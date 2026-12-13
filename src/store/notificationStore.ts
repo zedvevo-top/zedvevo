@@ -1,5 +1,11 @@
 import { create } from 'zustand'
-import { supabase, type Notification } from '@/lib/supabase'
+import { isConfigured, supabase, type Notification } from '@/lib/supabase'
+import {
+  getUserNotifications,
+  markNotificationRead,
+  markAllNotificationsRead,
+  deleteNotification as apiDeleteNotification,
+} from '@/lib/api'
 import { useAuthStore } from './authStore'
 
 interface NotificationState {
@@ -15,7 +21,7 @@ interface NotificationState {
   unsubscribeFromNotifications: () => void
 }
 
-export const useNotificationStore = create<NotificationState>()((set, get) => ({
+export const useNotificationStore = create<NotificationState>()((set) => ({
   notifications: [],
   unreadCount: 0,
   isLoading: false,
@@ -31,23 +37,13 @@ export const useNotificationStore = create<NotificationState>()((set, get) => ({
     set({ isLoading: true })
 
     try {
-      const { data, error } = await supabase
-        .from('notifications')
-        .select('*')
-        .eq('user_id', user.id)
-        .order('created_at', { ascending: false })
-        .limit(50)
+      const data = await getUserNotifications(user.id)
+      const list = (data || []) as unknown as Notification[]
+      const unreadCount = list.filter((n) => !n.is_read).length
 
-      if (error) {
-        console.warn('Warning fetching notifications from Supabase:', error.message || error)
-        return
-      }
-
-      const unreadCount = data?.filter((n) => !n.is_read).length || 0
-
-      set({ notifications: data || [], unreadCount })
+      set({ notifications: list, unreadCount })
     } catch (error: any) {
-      console.warn('Transient network issue fetching notifications:', error?.message || error)
+      console.warn('Transient issue fetching notifications:', error?.message || error)
     } finally {
       set({ isLoading: false })
     }
@@ -55,12 +51,7 @@ export const useNotificationStore = create<NotificationState>()((set, get) => ({
 
   markAsRead: async (id) => {
     try {
-      const { error } = await supabase
-        .from('notifications')
-        .update({ is_read: true, read_at: new Date().toISOString() })
-        .eq('id', id)
-
-      if (error) throw error
+      await markNotificationRead(id)
 
       set((state) => ({
         notifications: state.notifications.map((n) =>
@@ -78,13 +69,7 @@ export const useNotificationStore = create<NotificationState>()((set, get) => ({
     if (!user) return
 
     try {
-      const { error } = await supabase
-        .from('notifications')
-        .update({ is_read: true, read_at: new Date().toISOString() })
-        .eq('user_id', user.id)
-        .eq('is_read', false)
-
-      if (error) throw error
+      await markAllNotificationsRead(user.id)
 
       set((state) => ({
         notifications: state.notifications.map((n) => ({
@@ -101,16 +86,14 @@ export const useNotificationStore = create<NotificationState>()((set, get) => ({
 
   deleteNotification: async (id) => {
     try {
-      const { error } = await supabase.from('notifications').delete().eq('id', id)
-
-      if (error) throw error
+      await apiDeleteNotification(id)
 
       set((state) => {
         const notification = state.notifications.find((n) => n.id === id)
         return {
           notifications: state.notifications.filter((n) => n.id !== id),
           unreadCount: notification && !notification.is_read
-            ? state.unreadCount - 1
+            ? Math.max(0, state.unreadCount - 1)
             : state.unreadCount,
         }
       })
@@ -121,7 +104,7 @@ export const useNotificationStore = create<NotificationState>()((set, get) => ({
 
   subscribeToNotifications: () => {
     const user = useAuthStore.getState().user
-    if (!user) return
+    if (!user || !isConfigured) return
 
     const channel = supabase
       .channel('notifications')

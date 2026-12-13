@@ -2,9 +2,9 @@ import React, { useEffect, useState } from 'react';
 import { ExternalLink, Sparkles, ShieldCheck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { supabase } from '@/lib/supabase';
+import { isConfigured, supabase } from '@/lib/supabase';
 import { getActiveSponsors } from '@/lib/api';
-import { getRealAds, recordAdImpression, recordAdClick, type Advertisement } from '@/services/adsService';
+import { getRealAds, recordAdImpression, type Advertisement } from '@/services/adsService';
 import type { Sponsor } from '@/types';
 
 // Dynamic script injection wrapper using isolated iframe doc.write for full ad network compatibility (Adsterra, PropellerAds, PopAds, AdSense, etc.)
@@ -121,22 +121,36 @@ export default function AdBanner({
           if (smAdsense) client = smAdsense;
         } catch { /* continue */ }
 
-        // 2. Fetch latest settings from app_settings
-        const { data: settings } = await supabase
-          .from('app_settings')
-          .select('key, value')
-          .in('key', ['ads_enabled', 'adsense_client_id', 'ad_code_leaderboard', 'ad_code_feed']);
+        // 2. Sync latest settings from Firestore / Supabase
+        try {
+          const { fbGetSettings } = await import('@/lib/firebaseDb');
+          const { auth } = await import('@/lib/firebase');
+          const { isAdminEmail } = await import('@/lib/authHelpers');
+          const isAdmin = isAdminEmail(auth.currentUser?.email) && auth.currentUser?.emailVerified === true;
+          const fbSettings = await fbGetSettings(isAdmin);
+          if (fbSettings['ads_enabled'] === 'false') enabled = false;
+          if (fbSettings['adsense_client_id']) client = String(fbSettings['adsense_client_id']);
+          if (fbSettings['ad_code_leaderboard']) leaderboardCode = String(fbSettings['ad_code_leaderboard']);
+          if (fbSettings['ad_code_feed']) feedCode = String(fbSettings['ad_code_feed']);
+        } catch { /* continue */ }
 
-        if (settings) {
-          const adsSetting = settings.find((s: any) => s.key === 'ads_enabled');
-          const clientSetting = settings.find((s: any) => s.key === 'adsense_client_id');
-          const leaderboardSetting = settings.find((s: any) => s.key === 'ad_code_leaderboard');
-          const feedSetting = settings.find((s: any) => s.key === 'ad_code_feed');
+        if (isConfigured) {
+          const { data: settings } = await supabase
+            .from('app_settings')
+            .select('key, value')
+            .in('key', ['ads_enabled', 'adsense_client_id', 'ad_code_leaderboard', 'ad_code_feed']);
 
-          if (adsSetting && (adsSetting.value === false || adsSetting.value === 'false')) enabled = false;
-          if (clientSetting && clientSetting.value) client = String(clientSetting.value);
-          if (leaderboardSetting && leaderboardSetting.value) leaderboardCode = String(leaderboardSetting.value);
-          if (feedSetting && feedSetting.value) feedCode = String(feedSetting.value);
+          if (settings) {
+            const adsSetting = settings.find((s: any) => s.key === 'ads_enabled');
+            const clientSetting = settings.find((s: any) => s.key === 'adsense_client_id');
+            const leaderboardSetting = settings.find((s: any) => s.key === 'ad_code_leaderboard');
+            const feedSetting = settings.find((s: any) => s.key === 'ad_code_feed');
+
+            if (adsSetting && (adsSetting.value === false || adsSetting.value === 'false')) enabled = false;
+            if (clientSetting && clientSetting.value) client = String(clientSetting.value);
+            if (leaderboardSetting && leaderboardSetting.value) leaderboardCode = String(leaderboardSetting.value);
+            if (feedSetting && feedSetting.value) feedCode = String(feedSetting.value);
+          }
         }
 
         // 3. ALSO fetch real ads configured in Admin Ads Page
@@ -210,10 +224,12 @@ export default function AdBanner({
         if (matchingSponsors.length > 0) {
           const picked = matchingSponsors[Math.floor(Math.random() * matchingSponsors.length)];
           setActiveAd(picked);
-          void supabase
-            .from('sponsors')
-            .update({ impression_count: ((picked as any).impression_count || 0) + 1 })
-            .eq('id', picked.id);
+          if (isConfigured) {
+            void supabase
+              .from('sponsors')
+              .update({ impression_count: ((picked as any).impression_count || 0) + 1 })
+              .eq('id', picked.id);
+          }
         } else if (matchingRealBannerAd) {
           setActiveAd({
             id: matchingRealBannerAd.id,
@@ -295,7 +311,7 @@ export default function AdBanner({
 
   // Handle click to track clicks
   const handleAdClick = () => {
-    if (activeAd && activeAd.id) {
+    if (activeAd && activeAd.id && isConfigured) {
       void supabase
         .from('sponsors')
         .update({ click_count: ((activeAd as any).click_count || 0) + 1 })

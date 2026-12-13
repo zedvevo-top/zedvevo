@@ -1,4 +1,4 @@
-import { supabase } from '@/lib/supabase';
+import { isConfigured, supabase } from '@/lib/supabase';
 
 export interface ThemeConfig {
   mode: 'dark' | 'light' | 'system';
@@ -88,39 +88,12 @@ class SettingsManagerService {
 
     this.hydrateFromLocalStorage();
 
-    // 1. Fetch from Supabase cloud tables
-    for (const tableName of SETTINGS_TABLE_CANDIDATES) {
-      try {
-        const { data, error } = await supabase
-          .from(tableName)
-          .select('key, value');
-
-        if (!error && Array.isArray(data) && data.length > 0) {
-          this.activeTable = tableName;
-          data.forEach((row: { key: string; value: any }) => {
-            if (row.key) {
-              const strVal = typeof row.value === 'object' ? JSON.stringify(row.value) : String(row.value ?? '');
-              this.cache[row.key] = strVal;
-
-              // Sync to local storage
-              try {
-                localStorage.setItem(STORAGE_PREFIX + row.key, strVal);
-                localStorage.setItem(row.key, strVal);
-              } catch { /* ignore */ }
-            }
-          });
-          break; // successfully populated from active table
-        }
-      } catch {
-        // Continue fallback to next candidate table
-      }
-    }
-
-    // 1b. Merge/hydrate from Firebase Firestore app_settings
+    // 1. Hydrate from Firebase Firestore app_settings first
     try {
       const { fbGetSettings } = await import('@/lib/firebaseDb');
       const { auth } = await import('@/lib/firebase');
-      const isAdmin = auth.currentUser?.email?.toLowerCase() === 'topkuchalo@gmail.com';
+      const { isAdminEmail } = await import('@/lib/authHelpers');
+      const isAdmin = isAdminEmail(auth.currentUser?.email) && auth.currentUser?.emailVerified === true;
       const fbSettings = await fbGetSettings(isAdmin);
       if (fbSettings && Object.keys(fbSettings).length > 0) {
         Object.entries(fbSettings).forEach(([k, v]) => {
@@ -132,7 +105,36 @@ class SettingsManagerService {
         });
       }
     } catch {
-      // Firestore unseeded or unavailable; Supabase & localStorage cache remain active
+      // Firestore unseeded or unavailable; localStorage cache remains active
+    }
+
+    // 1b. Merge from Supabase cloud tables only when configured
+    if (isConfigured) {
+      for (const tableName of SETTINGS_TABLE_CANDIDATES) {
+        try {
+          const { data, error } = await supabase
+            .from(tableName)
+            .select('key, value');
+
+          if (!error && Array.isArray(data) && data.length > 0) {
+            this.activeTable = tableName;
+            data.forEach((row: { key: string; value: any }) => {
+              if (row.key) {
+                const strVal = typeof row.value === 'object' ? JSON.stringify(row.value) : String(row.value ?? '');
+                this.cache[row.key] = strVal;
+
+                try {
+                  localStorage.setItem(STORAGE_PREFIX + row.key, strVal);
+                  localStorage.setItem(row.key, strVal);
+                } catch { /* ignore */ }
+              }
+            });
+            break;
+          }
+        } catch {
+          // Continue fallback to next candidate table
+        }
+      }
     }
 
     this.initialized = true;
@@ -209,35 +211,36 @@ class SettingsManagerService {
       }
     }
 
-    // Persist to Supabase cloud
-    let cloudSuccess = false;
-    for (const tableName of SETTINGS_TABLE_CANDIDATES) {
-      try {
-        const payload: Record<string, any> = {
-          key,
-          value: stringVal,
-          updated_at: new Date().toISOString(),
-        };
-        if (description) payload.description = description;
+    // Persist to Supabase cloud only when configured
+    if (isConfigured) {
+      for (const tableName of SETTINGS_TABLE_CANDIDATES) {
+        try {
+          const payload: Record<string, any> = {
+            key,
+            value: stringVal,
+            updated_at: new Date().toISOString(),
+          };
+          if (description) payload.description = description;
 
-        const { error } = await supabase
-          .from(tableName)
-          .upsert(payload, { onConflict: 'key' });
+          const { error } = await supabase
+            .from(tableName)
+            .upsert(payload, { onConflict: 'key' });
 
-        if (!error) {
-          cloudSuccess = true;
-          this.activeTable = tableName;
-          break;
+          if (!error) {
+            this.activeTable = tableName;
+            break;
+          }
+        } catch {
+          // try next candidate
         }
-      } catch (err) {
-        // try next candidate
       }
     }
 
     // Also persist to Firebase Firestore app_settings if Admin session active
     try {
       const { auth } = await import('@/lib/firebase');
-      if (auth.currentUser?.email?.toLowerCase() === 'topkuchalo@gmail.com') {
+      const { isAdminEmail } = await import('@/lib/authHelpers');
+      if (isAdminEmail(auth.currentUser?.email) && auth.currentUser?.emailVerified === true) {
         const { fbUpsertSetting } = await import('@/lib/firebaseDb');
         await fbUpsertSetting(key, stringVal, description);
       }

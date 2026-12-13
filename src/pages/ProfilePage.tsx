@@ -10,6 +10,7 @@ import {
 import { useAuth } from '@/contexts/AuthContext';
 import { useAuthStore } from '@/store/authStore';
 import { getArtistRealStatistics, updateProfile } from '@/lib/api';
+import { isAdminEmail } from '@/lib/authHelpers';
 import { storageService } from '@/services/storageService';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -161,7 +162,7 @@ export default function ProfilePage() {
                     </Link>
                   </Button>
                 )}
-                {(profile?.role === 'admin' || profile?.role === 'super_admin' || user.email?.toLowerCase() === 'topkuchalo@gmail.com') && (
+                {(profile?.role === 'admin' || profile?.role === 'super_admin' || isAdminEmail(user.email)) && (
                   <Button size="sm" asChild className="gap-1.5 bg-primary text-primary-foreground">
                     <Link to="/admin">
                       <LayoutDashboard className="w-4 h-4" />

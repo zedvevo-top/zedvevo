@@ -1,4 +1,4 @@
-import { supabase } from '@/lib/supabase';
+import { supabase, isConfigured } from '@/lib/supabase';
 import { toast } from 'sonner';
 
 export type NotificationPermissionState = 'granted' | 'denied' | 'default' | 'unsupported';
@@ -193,7 +193,7 @@ export function getAdminNotificationPermission(): NotificationPermissionState {
  * Starts real-time listeners and polling fallback for songs, nominees, and votes.
  */
 export function startAdminNotificationMonitor(isAdmin: boolean) {
-  if (!isAdmin || typeof window === 'undefined') return () => {};
+  if (!isAdmin || !isConfigured || typeof window === 'undefined') return () => {};
 
   let active = true;
   let lastKnownSongId: string | null = null;

@@ -2,7 +2,10 @@ import { useState, useEffect, useCallback } from 'react';
 import { supabase, type Profile } from '@/lib/supabase';
 import { useAuth } from '@/contexts/AuthContext';
 import { formatAvatarUrl } from '@/components/ui/avatar';
-import { KNOWN_USER_PHOTOS } from '@/lib/api';
+import { KNOWN_USER_PHOTOS, getAllProfiles } from '@/lib/api';
+import { auth } from '@/lib/firebase';
+import { isAdminEmail } from '@/lib/authHelpers';
+import { fbGetProfile, fbUpsertProfile } from '@/lib/firebaseDb';
 
 /**
  * Resolves avatar URL for a profile, string URL, or known user.
@@ -20,6 +23,21 @@ export function resolveUserAvatarUrl(user?: Partial<Profile> | string | null): s
     return formatAvatarUrl(user.avatar_url);
   }
   return '';
+}
+
+function buildFallbackProfile(authUser: NonNullable<ReturnType<typeof useAuth>['user']>): Profile {
+  const meta = (authUser as unknown as { user_metadata?: Record<string, string | undefined> }).user_metadata || {};
+  return {
+    id: authUser.id,
+    email: authUser.email || '',
+    username: meta.username || authUser.email?.split('@')[0] || 'user',
+    display_name: authUser.displayName || meta.display_name || meta.full_name || authUser.email?.split('@')[0] || 'User',
+    avatar_url: authUser.photoURL || meta.avatar_url || meta.picture || meta.photo_url || null,
+    role: isAdminEmail(authUser.email) ? 'super_admin' : 'user',
+    is_artist: false,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  };
 }
 
 export function useUserProfile(targetUserId?: string | null) {
@@ -44,14 +62,28 @@ export function useUserProfile(targetUserId?: string | null) {
 
     try {
       setIsLoading(true);
-      const { data, error: fetchErr } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', userId)
-        .maybeSingle();
 
-      if (fetchErr) {
-        throw fetchErr;
+      const fbUser = auth.currentUser;
+      const canReadPrivateFb = Boolean(
+        fbUser && (fbUser.uid === userId || (isAdminEmail(fbUser.email) && fbUser.emailVerified))
+      );
+
+      let data: Profile | null = null;
+      if (canReadPrivateFb) {
+        data = await fbGetProfile(userId).catch(() => null);
+      }
+
+      if (!data) {
+        const { data: sbData, error: fetchErr } = await supabase
+          .from('profiles')
+          .select('*')
+          .eq('id', userId)
+          .maybeSingle();
+
+        if (fetchErr && !canReadPrivateFb) {
+          throw fetchErr;
+        }
+        data = (sbData as Profile | null) || null;
       }
 
       if (data) {
@@ -61,42 +93,17 @@ export function useUserProfile(targetUserId?: string | null) {
         }
         setProfile(data);
         setError(null);
+      } else if (authUser && userId === authUser.id) {
+        setProfile(buildFallbackProfile(authUser));
       } else {
-        if (authUser && userId === authUser.id) {
-          const meta = authUser.user_metadata || {};
-          const fallbackProfile: Profile = {
-            id: authUser.id,
-            email: authUser.email || '',
-            username: meta.username || authUser.email?.split('@')[0] || 'user',
-            display_name: meta.display_name || meta.full_name || authUser.email?.split('@')[0] || 'User',
-            avatar_url: meta.avatar_url || meta.picture || meta.photo_url || null,
-            role: 'user',
-            is_artist: false,
-            created_at: new Date().toISOString(),
-            updated_at: new Date().toISOString(),
-          };
-          setProfile(fallbackProfile);
-        } else {
-          setProfile(null);
-        }
+        setProfile(null);
       }
     } catch (err: any) {
       setError(err?.message || 'Failed to fetch profile');
       if (authProfile) {
         setProfile(authProfile);
       } else if (authUser && userId === authUser.id) {
-        const meta = authUser.user_metadata || {};
-        setProfile({
-          id: authUser.id,
-          email: authUser.email || '',
-          username: meta.username || authUser.email?.split('@')[0] || 'user',
-          display_name: meta.display_name || meta.full_name || authUser.email?.split('@')[0] || 'User',
-          avatar_url: meta.avatar_url || meta.picture || meta.photo_url || null,
-          role: 'user',
-          is_artist: false,
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        });
+        setProfile(buildFallbackProfile(authUser));
       }
     } finally {
       setIsLoading(false);
@@ -106,11 +113,37 @@ export function useUserProfile(targetUserId?: string | null) {
   const updateProfile = useCallback(async (updates: Partial<Profile>) => {
     if (!userId) return null;
     try {
+      const now = new Date().toISOString();
+      if (auth.currentUser) {
+        await fbUpsertProfile({
+          ...updates,
+          id: userId,
+        });
+        try {
+          await supabase
+            .from('profiles')
+            .update({ ...updates, updated_at: now })
+            .eq('id', userId);
+        } catch { /* best-effort */ }
+
+        const fbUpdated = await fbGetProfile(userId).catch(() => null);
+        const merged = (fbUpdated || { ...(profile || {}), ...updates, id: userId, updated_at: now }) as Profile;
+        if (merged.avatar_url && !merged.avatar_url.startsWith('http') && !merged.avatar_url.startsWith('data:') && !merged.avatar_url.startsWith('blob:')) {
+          const { data: pub } = supabase.storage.from('avatars').getPublicUrl(merged.avatar_url);
+          merged.avatar_url = pub.publicUrl;
+        }
+        setProfile(merged);
+        if (authRefreshProfile && (!targetUserId || targetUserId === authUser?.id)) {
+          await authRefreshProfile();
+        }
+        return merged;
+      }
+
       const { data, error: updateErr } = await supabase
         .from('profiles')
         .update({
           ...updates,
-          updated_at: new Date().toISOString(),
+          updated_at: now,
         })
         .eq('id', userId)
         .select()
@@ -132,7 +165,7 @@ export function useUserProfile(targetUserId?: string | null) {
       console.error('Error updating profile:', err);
       throw err;
     }
-  }, [userId, authUser, targetUserId, authRefreshProfile]);
+  }, [userId, authUser, targetUserId, authRefreshProfile, profile]);
 
   useEffect(() => {
     if (targetUserId && targetUserId !== authUser?.id) {
@@ -146,7 +179,7 @@ export function useUserProfile(targetUserId?: string | null) {
   }, [userId, targetUserId, authProfile, fetchProfile]);
 
   useEffect(() => {
-    if (!userId) return;
+    if (!userId || authUser?.provider === 'firebase') return;
 
     const channelId = `profile_sync_${userId}_${Math.random().toString(36).slice(2, 9)}`;
     const channel = supabase
@@ -170,7 +203,7 @@ export function useUserProfile(targetUserId?: string | null) {
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [userId]);
+  }, [userId, authUser?.provider]);
 
   const avatarUrl = resolveUserAvatarUrl(profile);
   const displayName = profile?.display_name || profile?.username || authUser?.email?.split('@')[0] || '';
@@ -195,14 +228,7 @@ export function useAllUserProfiles() {
   const fetchProfiles = useCallback(async () => {
     try {
       setLoading(true);
-      const { data, error: fetchErr } = await supabase
-        .from('profiles')
-        .select('*')
-        .order('created_at', { ascending: false });
-
-      if (fetchErr) {
-        throw fetchErr;
-      }
+      const data = await getAllProfiles();
 
       const formatted = (data || []).map((p: Profile) => {
         let avatar = p.avatar_url;

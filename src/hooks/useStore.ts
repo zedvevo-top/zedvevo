@@ -45,7 +45,7 @@ export function useCart() {
   return useQuery({
     queryKey: ['cart', user?.id],
     queryFn: async () => {
-      if (!user || !supabase) return []
+      if (!user || !isConfigured || !supabase) return []
       const { data, error } = await supabase.from('cart_items').select('*, merchandise:merchandise(*)').eq('user_id', user.id)
       if (error) throw error
       return data as (CartItem & { merchandise: Merchandise })[]
@@ -58,7 +58,7 @@ export function useAddToCart() {
   const user = useAuthStore((state) => state.user)
   return useMutation({
     mutationFn: async ({ merchandiseId, quantity = 1, size, color }: { merchandiseId: string; quantity?: number; size?: string; color?: string }) => {
-      if (!user || !supabase) throw new Error('Not authenticated')
+      if (!user || !isConfigured || !supabase) throw new Error('Store backend unavailable')
       const { error } = await supabase.from('cart_items').insert({ user_id: user.id, merchandise_id: merchandiseId, quantity, size, color })
       if (error) throw error
     },
@@ -70,7 +70,7 @@ export function useRemoveFromCart() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: async (id: string) => {
-      if (!supabase) throw new Error('Supabase not configured')
+      if (!isConfigured || !supabase) throw new Error('Store backend unavailable')
       const { error } = await supabase.from('cart_items').delete().eq('id', id)
       if (error) throw error
     },
@@ -83,7 +83,7 @@ export function useOrders() {
   return useQuery({
     queryKey: ['orders', user?.id],
     queryFn: async () => {
-      if (!user || !supabase) return []
+      if (!user || !isConfigured || !supabase) return []
       const { data, error } = await supabase.from('orders').select('*, items:order_items(*, merchandise:merchandise(*))').eq('user_id', user.id).order('created_at', { ascending: false })
       if (error) throw error
       return data as Order[]

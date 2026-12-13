@@ -34,7 +34,7 @@ service cloud.firestore {
 
     function isAdmin() {
       return isVerifiedUser() && (
-        request.auth.token.email == 'topkuchalo@gmail.com' ||
+        request.auth.token.email in ['topkuchalo@gmail.com', 'songiezkuchalo@gmail.com'] ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
@@ -423,7 +423,7 @@ service cloud.firestore {
         && isValidId(data.id)
         && isValidId(data.user_id)
         && isValidId(data.content_id)
-        && data.content_type in ['song', 'video']
+        && data.content_type in ['song', 'video', 'artist']
         && isOptStr(data, 'created_at', 64);
     }
 
@@ -433,7 +433,7 @@ service cloud.firestore {
         && isValidId(data.id)
         && isValidId(data.user_id)
         && isValidId(data.content_id)
-        && data.content_type in ['song', 'video']
+        && data.content_type in ['song', 'video', 'play_song', 'play_video']
         && isOptStr(data, 'created_at', 64);
     }
 
@@ -523,7 +523,7 @@ service cloud.firestore {
       allow list: if isAdmin();
       allow create: if isValidId(userId) && isValidAdminDoc(incoming()) && (
         isAdmin() ||
-        (isVerifiedUser() && request.auth.token.email == 'topkuchalo@gmail.com' && isOwner(userId))
+        (isVerifiedUser() && request.auth.token.email in ['topkuchalo@gmail.com', 'songiezkuchalo@gmail.com'] && isOwner(userId))
       );
       allow update: if isValidId(userId) && isAdmin() && isValidAdminDoc(incoming());
       allow delete: if isValidId(userId) && isAdmin();

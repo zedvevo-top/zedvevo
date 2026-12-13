@@ -23,6 +23,7 @@ import {
 } from '@/components/ui/select';
 import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
+import { isAdminEmail } from '@/lib/authHelpers';
 import { supabase } from '@/db/supabase';
 import {
   getAllProfiles, getSongs, getVideos, getAllPayments, getAllAwards,
@@ -422,7 +423,7 @@ export default function AdminPage() {
     load();
   }, [profile]);
 
-  const isAdminUser = profile?.role === 'admin' || profile?.role === 'super_admin' || user?.email === 'topkuchalo@gmail.com';
+  const isAdminUser = profile?.role === 'admin' || profile?.role === 'super_admin' || isAdminEmail(user?.email);
   if (!isAdminUser) return <Navigate to="/" replace />;
 
   // Settings updater

@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { getUserActiveSubscription } from '@/lib/api';
-import { supabase } from '@/db/supabase';
+import { supabase, isConfigured } from '@/db/supabase';
 import { toast } from 'sonner';
 
 export interface UseSubscriptionGuardReturn {
@@ -96,7 +96,7 @@ export function useSubscriptionGuard(): UseSubscriptionGuardReturn {
   useEffect(() => {
     void checkSubscription();
 
-    if (!userId) return;
+    if (!userId || !isConfigured) return;
     const channelName = `sub_hook_${userId}`;
     const channel = supabase
       .channel(channelName)

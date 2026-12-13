@@ -5,13 +5,20 @@ const envKey = import.meta.env.VITE_SUPABASE_ANON_KEY
 
 const isPlaceholder = (val: string | undefined) => !val || val.includes('your-project-ref') || val.includes('your-anon-key-here') || val.includes('mock.supabase.co')
 
-const supabaseUrl = isPlaceholder(envUrl) 
-  ? 'https://dgugpfpotxwyoiycracf.supabase.co' 
-  : envUrl
+export const isConfigured = !!(
+  envUrl &&
+  envKey &&
+  !isPlaceholder(envUrl) &&
+  !isPlaceholder(envKey)
+)
 
-const supabaseAnonKey = isPlaceholder(envKey)
-  ? 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRndWdwZnBvdHh3eW9peWNyYWNmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODU0ODA1NDUsImV4cCI6MjEwMTA1NjU0NX0.6g-0LXv-uKwe2IxKrxa8LMJBDbd6qNKSYeLa-4_87Sk'
-  : envKey
+const supabaseUrl = isConfigured
+  ? envUrl
+  : 'https://dgugpfpotxwyoiycracf.supabase.co'
+
+const supabaseAnonKey = isConfigured
+  ? envKey
+  : 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRndWdwZnBvdHh3eW9peWNyYWNmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODU0ODA1NDUsImV4cCI6MjEwMTA1NjU0NX0.6g-0LXv-uKwe2IxKrxa8LMJBDbd6qNKSYeLa-4_87Sk'
 
 // In-memory queue lock implementation to prevent browser Web Locks API collisions and "lock was stolen" errors
 const memoryLocks = new Map<string, Promise<unknown>>();
@@ -39,13 +46,46 @@ async function memoryLock<R>(name: string, _acquireTimeout: number, fn: () => Pr
   }
 }
 
+const unconfiguredFetch: typeof fetch = async (input, init) => {
+  const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+  const method = (init?.method || (input instanceof Request ? input.method : 'GET')).toUpperCase();
+  const headersObj = new Headers(init?.headers || (input instanceof Request ? input.headers : undefined));
+  const accept = headersObj.get('accept') || '';
+
+  if (url.includes('/auth/v1/')) {
+    if (method === 'GET' && url.includes('/user')) {
+      return new Response(JSON.stringify({ user: null }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return new Response(
+      JSON.stringify({ error: 'auth_not_configured', error_description: 'Use Google Sign-In for authentication.' }),
+      { status: 400, headers: { 'Content-Type': 'application/json' } }
+    );
+  }
+
+  if (accept.includes('application/vnd.pgrst.object+json')) {
+    return new Response(
+      JSON.stringify({ code: 'PGRST116', details: 'The result contains 0 rows', hint: null, message: 'Cannot coerce the result to a single JSON object' }),
+      { status: 406, headers: { 'Content-Type': 'application/json' } }
+    );
+  }
+
+  return new Response('[]', {
+    status: 200,
+    headers: { 'Content-Type': 'application/json', 'Content-Range': '0-0/0' },
+  });
+};
+
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   auth: {
-    autoRefreshToken: true,
-    persistSession: true,
-    detectSessionInUrl: true,
+    autoRefreshToken: isConfigured,
+    persistSession: isConfigured,
+    detectSessionInUrl: isConfigured,
     lock: memoryLock,
   },
+  ...(isConfigured ? {} : { global: { fetch: unconfiguredFetch } }),
   realtime: {
     params: {
       eventsPerSecond: 10,
@@ -53,7 +93,27 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   },
 })
 
-export const isConfigured = !!(import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY)
+if (!isConfigured) {
+  const createNoopChannel = (topic: string) => {
+    const ch: any = {
+      topic,
+      on: () => ch,
+      subscribe: (cb?: (status: string) => void) => {
+        if (typeof cb === 'function') cb('CLOSED');
+        return ch;
+      },
+      unsubscribe: async () => 'ok' as const,
+      send: async () => 'ok' as const,
+      track: async () => 'ok' as const,
+      untrack: async () => 'ok' as const,
+      presenceState: () => ({}),
+    };
+    return ch;
+  };
+  (supabase as any).channel = (topic: string) => createNoopChannel(topic);
+  (supabase as any).removeChannel = async () => 'ok';
+  (supabase as any).removeAllChannels = async () => [];
+}
 
 export function clearStaleAuthStorage() {
   if (typeof window === 'undefined' || !window.localStorage) return;

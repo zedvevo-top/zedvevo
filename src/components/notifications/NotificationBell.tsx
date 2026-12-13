@@ -15,7 +15,7 @@ import {
 } from '@/lib/api';
 import type { Notification } from '@/types/index';
 import { formatDate, cn } from '@/lib/utils';
-import { supabase } from '@/db/supabase';
+import { supabase, isConfigured } from '@/db/supabase';
 import { playNotificationChime } from '@/services/adminNotificationService';
 
 const getNotificationDetails = (n: Notification) => {
@@ -133,6 +133,12 @@ export default function NotificationBell({ className }: { className?: string }) 
     };
 
     window.addEventListener('zedvevo_refresh_notifications', handleExternalRefresh);
+
+    if (!isConfigured) {
+      return () => {
+        window.removeEventListener('zedvevo_refresh_notifications', handleExternalRefresh);
+      };
+    }
 
     // Real-time listener for instant badge count updates
     const channelId = `realtime_bell_${user.id}_${Math.random().toString(36).slice(2, 9)}`;

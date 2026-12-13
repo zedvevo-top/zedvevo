@@ -3,6 +3,8 @@ import { supabase, isConfigured, type Song, type Album, type Artist, type Playli
 import { useAuthStore } from '@/store/authStore'
 import { mockSongs, mockAlbums, mockArtists } from '@/lib/mockData'
 import { resolveArtistAvatar, toggleFollowArtist, checkIsFollowing, getArtistFollowerCount } from '@/lib/api'
+import { auth } from '@/lib/firebase'
+import { fbGetLikedContentIds, fbGetSongs } from '@/lib/firebaseDb'
 
 // Helper to normalize artist objects across different schema variants
 export function normalizeArtist(a: any): Artist {
@@ -696,7 +698,23 @@ export function useFollowingFeedSongs() {
   return useQuery({
     queryKey: ['following_feed_songs', user?.id],
     queryFn: async () => {
-      if (!user || !supabase) return []
+      if (!user) return []
+
+      if (auth.currentUser || !isConfigured) {
+        if (!auth.currentUser) return []
+        try {
+          const followedIds = await fbGetLikedContentIds(user.id, 'artist');
+          if (followedIds.length === 0) return [];
+          const songs = await fbGetSongs({ status: 'approved', limit: 100 });
+          const followedSet = new Set(followedIds);
+          return songs
+            .filter((s) => (s.artist_id && followedSet.has(s.artist_id)) || (s.user_id && followedSet.has(s.user_id)))
+            .slice(0, 30);
+        } catch {
+          return [];
+        }
+      }
+
       const { data: followRows } = await supabase
         .from('content_likes')
         .select('content_id')

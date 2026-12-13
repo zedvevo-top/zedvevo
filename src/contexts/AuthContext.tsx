@@ -8,8 +8,9 @@ import {
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { auth, googleProvider } from '@/lib/firebase';
+import { isAdminEmail } from '@/lib/authHelpers';
 import { fbGetProfile, fbUpsertProfile } from '@/lib/firebaseDb';
-import { clearStaleAuthStorage, supabase } from '@/lib/supabase';
+import { clearStaleAuthStorage, isConfigured, supabase } from '@/lib/supabase';
 import { ensureAdminDocForCurrentUser, isFirestoreSeeded, migrateAllDataToFirebase } from '@/services/firebaseMigration';
 import { autoActivateAllSuccessfulArtistPlans } from '@/services/lipila';
 import { useAuthStore } from '@/store/authStore';
@@ -50,7 +51,7 @@ function isRefreshTokenErr(err: any): boolean {
 
 export async function getFirebaseOrProvisionProfile(fbUser: FirebaseUser): Promise<Profile | null> {
   const email = fbUser.email || '';
-  const isOwner = email.toLowerCase() === 'topkuchalo@gmail.com' && fbUser.emailVerified;
+  const isOwner = isAdminEmail(email) && fbUser.emailVerified;
 
   if (isOwner) {
     await ensureAdminDocForCurrentUser();
@@ -65,25 +66,58 @@ export async function getFirebaseOrProvisionProfile(fbUser: FirebaseUser): Promi
 
   const now = new Date().toISOString();
   const resolvedRole = isOwner ? 'super_admin' : (existing?.role || 'user');
+  const resolvedUsername =
+    existing?.username ||
+    (email ? email.split('@')[0].replace(/[^a-zA-Z0-9_]/g, '_') : `user_${fbUser.uid.slice(0, 6)}`);
+  const resolvedDisplayName =
+    existing?.display_name ||
+    fbUser.displayName ||
+    (isOwner ? 'ZedVevo Admin' : (email ? email.split('@')[0] : 'User'));
+  const resolvedAvatarUrl = existing?.avatar_url || fbUser.photoURL || undefined;
+  const resolvedIsArtist = isOwner ? true : Boolean(existing?.is_artist ?? false);
+  const resolvedUploadAccess = isOwner ? 'active' : (existing?.upload_access || 'inactive');
+
   const prof: Profile = {
     id: fbUser.uid,
     email: email || existing?.email,
     phone: existing?.phone,
-    username: existing?.username || (email ? email.split('@')[0].replace(/[^a-zA-Z0-9_]/g, '_') : `user_${fbUser.uid.slice(0, 6)}`),
-    display_name: existing?.display_name || fbUser.displayName || (isOwner ? 'Admin TopKuchalo' : (email ? email.split('@')[0] : 'User')),
-    avatar_url: existing?.avatar_url || fbUser.photoURL || undefined,
+    username: resolvedUsername,
+    display_name: resolvedDisplayName,
+    avatar_url: resolvedAvatarUrl,
     bio: existing?.bio,
     role: resolvedRole,
-    is_artist: isOwner ? true : Boolean(existing?.is_artist ?? false),
-    upload_access: isOwner ? 'active' : (existing?.upload_access || 'inactive'),
+    is_artist: resolvedIsArtist,
+    upload_access: resolvedUploadAccess,
     created_at: existing?.created_at || now,
-    updated_at: now,
+    updated_at: existing?.updated_at || now,
   };
 
-  try {
-    await fbUpsertProfile(prof);
-  } catch (err) {
-    console.warn('[Auth] Could not upsert Firestore profile:', err);
+  // Only write to Firestore when creating a new profile, upgrading an admin, or filling missing identity info
+  const needsWrite =
+    !existing ||
+    (isOwner && (existing.role !== 'super_admin' || !existing.is_artist || existing.upload_access !== 'active')) ||
+    (!existing.display_name && Boolean(fbUser.displayName)) ||
+    (!existing.avatar_url && Boolean(fbUser.photoURL));
+
+  if (needsWrite) {
+    try {
+      if (!existing) {
+        await fbUpsertProfile(prof);
+      } else {
+        const patch: Partial<Profile> & { id: string } = { id: fbUser.uid };
+        if (!existing.display_name && fbUser.displayName) patch.display_name = fbUser.displayName;
+        if (!existing.avatar_url && fbUser.photoURL) patch.avatar_url = fbUser.photoURL;
+        if (isOwner) {
+          patch.email = email || existing.email;
+          patch.role = 'super_admin';
+          patch.is_artist = true;
+          patch.upload_access = 'active';
+        }
+        await fbUpsertProfile(patch);
+      }
+    } catch (err) {
+      console.warn('[Auth] Could not upsert Firestore profile:', err);
+    }
   }
 
   try {
@@ -126,12 +160,12 @@ export async function getProfile(userId: string): Promise<Profile | null> {
     try {
       const { data: authData } = await supabase.auth.getUser();
       const email = authData?.user?.email || '';
-      const isOwner = email.toLowerCase() === 'topkuchalo@gmail.com';
+      const isOwner = isAdminEmail(email);
       const initialProfile = {
         id: userId,
         email: email || undefined,
         username: email ? email.split('@')[0] : `user_${userId.slice(0, 6)}`,
-        display_name: isOwner ? 'Admin TopKuchalo' : (email ? email.split('@')[0] : 'User'),
+        display_name: isOwner ? 'ZedVevo Admin' : (email ? email.split('@')[0] : 'User'),
         role: isOwner ? 'super_admin' : 'user',
         is_artist: isOwner,
         upload_access: isOwner ? 'active' : 'none',
@@ -150,7 +184,7 @@ export async function getProfile(userId: string): Promise<Profile | null> {
   }
 
   if (data) {
-    const isOwnerEmail = data.email?.toLowerCase() === 'topkuchalo@gmail.com' || (data.username && data.username.toLowerCase() === 'topkuchalo');
+    const isOwnerEmail = isAdminEmail(data.email) || (data.username && data.username.toLowerCase() === 'topkuchalo');
     if (isOwnerEmail && data.role !== 'super_admin') {
       data.role = 'super_admin';
       data.is_artist = true;
@@ -254,8 +288,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         updateProfileState(prof);
         setLoading(false);
 
-        // If owner signs in via Google, ensure Firestore database has all music, users, and data populated
-        if (fbUser.email?.toLowerCase() === 'topkuchalo@gmail.com' && fbUser.emailVerified && !autoMigratedRef.current) {
+        // If owner signs in via Google and legacy Supabase is configured, ensure Firestore is seeded
+        if (isConfigured && isAdminEmail(fbUser.email) && fbUser.emailVerified && !autoMigratedRef.current) {
           autoMigratedRef.current = true;
           try {
             const seeded = await isFirestoreSeeded();
@@ -268,8 +302,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             console.warn('[FirebaseMigration] Auto-seed notice:', err);
           }
         }
+      } else {
+        setUser((prev) => {
+          if (prev?.provider === 'firebase') {
+            updateProfileState(null);
+            useAuthStore.getState().setUser(null);
+            return null;
+          }
+          return prev;
+        });
+        if (!isConfigured) {
+          clearTimeout(safetyTimeout);
+          setLoading(false);
+          initialLoadRef.current = false;
+        }
       }
     });
+
+    if (!isConfigured) {
+      return () => {
+        clearTimeout(safetyTimeout);
+        unsubFirebase();
+      };
+    }
 
     // 2. Supabase legacy session restore (fallback if not signed into Firebase)
     supabase.auth.getSession()
@@ -340,7 +395,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // Realtime profile synchronization for Supabase sessions
   useEffect(() => {
-    if (!user?.id || user.provider === 'firebase') return;
+    if (!isConfigured || !user?.id || user.provider === 'firebase') return;
     const channelId = `auth_profile_sync_${user.id}_${Math.random().toString(36).slice(2, 9)}`;
     const channel = supabase
       .channel(channelId)

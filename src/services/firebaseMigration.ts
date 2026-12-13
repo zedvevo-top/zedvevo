@@ -10,6 +10,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType, sanitizeId, stripUndefined, truncateStr } from '@/lib/firebase';
+import { ADMIN_EMAILS, isAdminEmail } from '@/lib/authHelpers';
 import { supabase } from '@/lib/supabase';
 
 export interface CollectionMigrationProgress {
@@ -101,7 +102,7 @@ async function batchUpsertFirestore(
 export async function ensureAdminDocForCurrentUser(): Promise<boolean> {
   const currentUser = auth.currentUser;
   if (!currentUser || !currentUser.emailVerified) return false;
-  if (currentUser.email?.toLowerCase() !== 'topkuchalo@gmail.com') return false;
+  if (!isAdminEmail(currentUser.email)) return false;
 
   try {
     await setDoc(
@@ -587,22 +588,22 @@ export async function getFirestoreCollectionCounts(): Promise<FirebaseDatabaseCo
         // For public/admin check, attempt count query
         let qRef;
         if (colName === 'songs' || colName === 'videos') {
-          const isAdminUser = auth.currentUser?.email?.toLowerCase() === 'topkuchalo@gmail.com';
+          const isAdminUser = isAdminEmail(auth.currentUser?.email);
           qRef = isAdminUser
             ? query(collection(db, colName))
             : query(collection(db, colName), where('status', '==', 'approved'));
         } else if (colName === 'nominees') {
-          const isAdminUser = auth.currentUser?.email?.toLowerCase() === 'topkuchalo@gmail.com';
+          const isAdminUser = isAdminEmail(auth.currentUser?.email);
           qRef = isAdminUser
             ? query(collection(db, colName))
             : query(collection(db, colName), where('nomination_status', 'in', ['approved', 'winner']));
         } else if (colName === 'upload_plans' || colName === 'hero_banners' || colName === 'sponsors' || colName === 'awards' || colName === 'award_categories') {
-          const isAdminUser = auth.currentUser?.email?.toLowerCase() === 'topkuchalo@gmail.com';
+          const isAdminUser = isAdminEmail(auth.currentUser?.email);
           qRef = isAdminUser
             ? query(collection(db, colName))
             : query(collection(db, colName), where('is_active', '==', true));
         } else if (colName === 'app_settings') {
-          const isAdminUser = auth.currentUser?.email?.toLowerCase() === 'topkuchalo@gmail.com';
+          const isAdminUser = isAdminEmail(auth.currentUser?.email);
           qRef = isAdminUser
             ? query(collection(db, colName))
             : query(collection(db, colName), where('is_public', '==', true));
@@ -693,8 +694,8 @@ export async function migrateAllDataToFirebase(
 async function runMigration(
   onProgress?: (items: CollectionMigrationProgress[]) => void
 ): Promise<{ success: boolean; totalWritten: number; details: CollectionMigrationProgress[] }> {
-  if (!auth.currentUser) {
-    throw new Error('Please sign in with Google as Admin (topkuchalo@gmail.com) to populate Firebase Firestore.');
+  if (!auth.currentUser || !isAdminEmail(auth.currentUser.email)) {
+    throw new Error(`Please sign in with Google as Admin (${ADMIN_EMAILS.join(' or ')}) to populate Firebase Firestore.`);
   }
 
   await ensureAdminDocForCurrentUser();

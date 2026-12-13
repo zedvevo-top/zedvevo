@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { toast } from 'sonner';
 import { auth, firebaseConfig } from '@/lib/firebase';
+import { ADMIN_EMAILS, isAdminEmail } from '@/lib/authHelpers';
 import { useAuth } from '@/contexts/AuthContext';
 import {
   getFirestoreCollectionCounts,
@@ -44,23 +45,23 @@ export function AdminFirebaseSync() {
 
   const isFirebaseAdmin =
     Boolean(firebaseUser) &&
-    firebaseUser?.email?.toLowerCase() === 'topkuchalo@gmail.com' &&
+    isAdminEmail(firebaseUser?.email) &&
     firebaseUser?.emailVerified;
 
   const handleConnectAndSync = async () => {
     setSyncing(true);
     try {
       const currentIsAdmin =
-        auth.currentUser?.email?.toLowerCase() === 'topkuchalo@gmail.com' &&
+        isAdminEmail(auth.currentUser?.email) &&
         auth.currentUser?.emailVerified;
       if (!auth.currentUser || !currentIsAdmin) {
         await signInWithGoogle();
       }
       if (
         !auth.currentUser ||
-        auth.currentUser.email?.toLowerCase() !== 'topkuchalo@gmail.com'
+        !isAdminEmail(auth.currentUser.email)
       ) {
-        toast.error('Please sign in with Google as topkuchalo@gmail.com to populate Firebase.');
+        toast.error(`Please sign in with Google as Admin (${ADMIN_EMAILS.join(' or ')}) to populate Firebase.`);
         return;
       }
       const res = await migrateAllDataToFirebase((items) => setProgress(items));

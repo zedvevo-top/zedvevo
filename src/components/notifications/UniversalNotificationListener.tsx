@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { supabase } from '@/lib/supabase';
+import { supabase, isConfigured } from '@/lib/supabase';
 import { toast } from 'sonner';
 import { Sparkles, Music2, Award, DollarSign, CheckCircle2, XCircle, Bell, X, ExternalLink } from 'lucide-react';
 import { showAdminPopNotification, requestAdminNotificationPermission, playNotificationChime } from '@/services/adminNotificationService';
 import { useAuth } from '@/contexts/AuthContext';
+import { isAdminEmail } from '@/lib/authHelpers';
 import { pushDiagnosticStore } from '@/services/pushDiagnosticStore';
 
 interface MobilePushNotification {
@@ -49,7 +50,7 @@ export function UniversalNotificationListener() {
   const isAdmin =
     profile?.role === 'admin' ||
     profile?.role === 'super_admin' ||
-    user?.email?.toLowerCase() === 'topkuchalo@gmail.com';
+    isAdminEmail(user?.email);
 
   // Play subtle haptic feedback and custom sound when alert arrives
   const triggerNotificationFeedback = () => {
@@ -81,6 +82,13 @@ export function UniversalNotificationListener() {
 
     window.addEventListener('click', handleFirstInteraction, { once: true });
     window.addEventListener('touchstart', handleFirstInteraction, { once: true });
+
+    if (!isConfigured) {
+      return () => {
+        window.removeEventListener('click', handleFirstInteraction);
+        window.removeEventListener('touchstart', handleFirstInteraction);
+      };
+    }
 
     // 2. Realtime Subscription for NEW SONGS (Only notify admins for all platform activity, or everyone if public release)
     const songChannel = supabase

@@ -16,6 +16,7 @@ import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
 import { useAllUserProfiles, resolveUserAvatarUrl } from '@/hooks/useUserProfile';
 import { updateProfile } from '@/lib/api';
+import { isAdminEmail } from '@/lib/authHelpers';
 import { supabase } from '@/lib/supabase';
 import { formatDate } from '@/lib/utils';
 import { ARTIST_PLANS } from '@/constants';
@@ -23,7 +24,7 @@ import type { Profile, UserRole } from '@/types/index';
 
 export default function AdminUsersPage() {
   const { profile: myProfile, user } = useAuth();
-  const isSuperAdmin = myProfile?.role === 'super_admin' || myProfile?.email?.toLowerCase() === 'topkuchalo@gmail.com' || user?.email?.toLowerCase() === 'topkuchalo@gmail.com';
+  const isSuperAdmin = myProfile?.role === 'super_admin' || isAdminEmail(myProfile?.email) || isAdminEmail(user?.email);
 
   const { profiles: initialProfiles, loading, refreshProfiles } = useAllUserProfiles();
   const [users, setUsers] = useState<Profile[]>([]);
@@ -89,7 +90,7 @@ export default function AdminUsersPage() {
   };
 
   const openRoleDialog = (u: Profile) => {
-    if (u.email?.toLowerCase() === 'topkuchalo@gmail.com') {
+    if (isAdminEmail(u.email)) {
       toast.error('The primary Super Admin account is protected.');
       return;
     }
@@ -98,7 +99,7 @@ export default function AdminUsersPage() {
 
   const handleChangeRole = async () => {
     if (!roleTarget) return;
-    if (roleTarget.email?.toLowerCase() === 'topkuchalo@gmail.com') {
+    if (isAdminEmail(roleTarget.email)) {
       toast.error('The primary Super Admin role is protected and cannot be changed.');
       return;
     }
@@ -128,7 +129,7 @@ export default function AdminUsersPage() {
                              promoteTarget.email?.split('@')[0] || 
                              'Artist';
 
-      const isSuper = promoteTarget.role === 'super_admin' || promoteTarget.email?.toLowerCase() === 'topkuchalo@gmail.com';
+      const isSuper = promoteTarget.role === 'super_admin' || isAdminEmail(promoteTarget.email);
       const isAdmin = promoteTarget.role === 'admin';
       const targetRole = isSuper ? 'super_admin' : (isAdmin ? 'admin' : 'artist');
 
@@ -301,7 +302,7 @@ export default function AdminUsersPage() {
                       </Button>
                     )}
                     {/* Role management — super_admin only, can't change own role or primary super admin */}
-                    {isSuperAdmin && u.id !== user?.id && u.email?.toLowerCase() !== 'topkuchalo@gmail.com' && (
+                    {isSuperAdmin && u.id !== user?.id && !isAdminEmail(u.email) && (
                       <Button size="sm" variant="outline" className="h-7 text-xs gap-1" onClick={() => openRoleDialog(u)}>
                         <UserCog className="h-3 w-3" />
                         Role
@@ -325,7 +326,7 @@ export default function AdminUsersPage() {
                         <ShieldCheck className="h-3 w-3" /> Promote
                       </Button>
                     )}
-                    {!isSuperAdmin && myProfile?.role === 'admin' && u.role === 'admin' && u.id !== user?.id && u.email?.toLowerCase() !== 'topkuchalo@gmail.com' && (
+                    {!isSuperAdmin && myProfile?.role === 'admin' && u.role === 'admin' && u.id !== user?.id && !isAdminEmail(u.email) && (
                       <Button size="sm" variant="outline" className="h-7 text-xs gap-1 text-destructive"
                         onClick={async () => {
                           await updateProfile(u.id, { role: 'user' });

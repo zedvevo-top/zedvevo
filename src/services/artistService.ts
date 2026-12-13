@@ -4,6 +4,7 @@ import { useAuthStore } from '@/store/authStore'
 import { ARTIST_PLANS } from '@/constants'
 import { lipilaService } from './lipila'
 import { generateId } from '@/utils'
+import { isAdminEmail } from '@/lib/authHelpers'
 
 export interface ArtistSubscription {
   id: string
@@ -133,7 +134,7 @@ class ArtistService {
         .eq('id', user.id)
         .single()
 
-      const isSuper = profile?.role === 'super_admin' || profile?.email?.toLowerCase() === 'topkuchalo@gmail.com'
+      const isSuper = profile?.role === 'super_admin' || isAdminEmail(profile?.email)
       const isAdmin = profile?.role === 'admin'
       const targetRole = isSuper ? 'super_admin' : (isAdmin ? 'admin' : 'artist')
 
@@ -360,7 +361,7 @@ class ArtistService {
         .eq('id', userId)
         .maybeSingle()
 
-      const isSuper = prof?.role === 'super_admin' || prof?.email?.toLowerCase() === 'topkuchalo@gmail.com'
+      const isSuper = prof?.role === 'super_admin' || isAdminEmail(prof?.email)
       const isAdmin = prof?.role === 'admin'
       const targetRole = isSuper ? 'super_admin' : (isAdmin ? 'admin' : 'artist')
 

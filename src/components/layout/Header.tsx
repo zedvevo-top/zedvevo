@@ -9,6 +9,7 @@ import {
   DropdownMenuSeparator, DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu';
 import { useAuth } from '@/contexts/AuthContext';
+import { isAdminEmail } from '@/lib/authHelpers';
 import { useUserProfile } from '@/hooks/useUserProfile';
 import CDLogo from '@/components/ui/CDLogo';
 import SearchBar from '@/components/search/SearchBar';
@@ -184,7 +185,7 @@ export default function Header() {
                   <DropdownMenuItem asChild>
                     <Link to="/downloads" className="flex items-center gap-2"><Download className="h-4 w-4" />My Downloads</Link>
                   </DropdownMenuItem>
-                  {(profile?.role === 'admin' || profile?.role === 'super_admin' || user?.email?.toLowerCase() === 'topkuchalo@gmail.com') && (
+                  {(profile?.role === 'admin' || profile?.role === 'super_admin' || isAdminEmail(user?.email)) && (
                     <DropdownMenuItem asChild>
                       <Link to="/admin" className="flex items-center gap-2 font-medium text-accent"><LayoutDashboard className="h-4 w-4" />Admin Panel</Link>
                     </DropdownMenuItem>

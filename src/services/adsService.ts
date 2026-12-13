@@ -1,4 +1,4 @@
-import { supabase } from '@/lib/supabase';
+import { isConfigured, supabase } from '@/lib/supabase';
 
 export type AdPlacement = 
   | 'download-button-overlay' 
@@ -71,14 +71,13 @@ export async function getRealAds(): Promise<Advertisement[]> {
   }
 
   try {
-    const { data, error } = await supabase
-      .from('app_settings')
-      .select('value')
-      .eq('key', ADS_STORAGE_KEY)
-      .maybeSingle();
-
-    if (!error && data?.value) {
-      const parsed = typeof data.value === 'string' ? JSON.parse(data.value) : data.value;
+    const { fbGetSettings } = await import('@/lib/firebaseDb');
+    const { auth } = await import('@/lib/firebase');
+    const { isAdminEmail } = await import('@/lib/authHelpers');
+    const isAdmin = isAdminEmail(auth.currentUser?.email) && auth.currentUser?.emailVerified === true;
+    const fbSettings = await fbGetSettings(isAdmin);
+    if (fbSettings?.[ADS_STORAGE_KEY]) {
+      const parsed = JSON.parse(fbSettings[ADS_STORAGE_KEY]);
       if (Array.isArray(parsed)) {
         const filtered = filterOutLegacyDummies(parsed);
         try {
@@ -88,8 +87,30 @@ export async function getRealAds(): Promise<Advertisement[]> {
         return filtered;
       }
     }
-  } catch (err) {
-    console.warn('Could not fetch ads from cloud settings:', err);
+  } catch { /* continue */ }
+
+  if (isConfigured) {
+    try {
+      const { data, error } = await supabase
+        .from('app_settings')
+        .select('value')
+        .eq('key', ADS_STORAGE_KEY)
+        .maybeSingle();
+
+      if (!error && data?.value) {
+        const parsed = typeof data.value === 'string' ? JSON.parse(data.value) : data.value;
+        if (Array.isArray(parsed)) {
+          const filtered = filterOutLegacyDummies(parsed);
+          try {
+            localStorage.setItem(ADS_STORAGE_KEY, JSON.stringify(filtered));
+            localStorage.setItem('zed_setting_' + ADS_STORAGE_KEY, JSON.stringify(filtered));
+          } catch { /* ignore */ }
+          return filtered;
+        }
+      }
+    } catch (err) {
+      console.warn('Could not fetch ads from cloud settings:', err);
+    }
   }
 
   try {

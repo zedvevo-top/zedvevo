@@ -13,9 +13,24 @@ import {
 } from '@/components/ui/dialog';
 import { toast } from 'sonner';
 import type { UploadPlan, UserSubscription, PaymentStatus } from '@/types/index';
-import { getActivePlans, getUserActiveSubscription, uploadFile, applyPaymentBenefits, checkUploadEntitlement } from '@/lib/api';
+import {
+  getActivePlans,
+  getUserActiveSubscription,
+  uploadFile,
+  applyPaymentBenefits,
+  checkUploadEntitlement,
+  createArtist,
+  updateArtist,
+  createSong,
+  createVideo,
+  updateProfile,
+  createNotification,
+  getPaymentStatus,
+} from '@/lib/api';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/db/supabase';
+import { auth } from '@/lib/firebase';
+import { fbGetArtistByUserId } from '@/lib/firebaseDb';
 import { generateIdempotencyKey, formatCurrency, formatDate, snakeCaseFileName } from '@/lib/utils';
 import { Navigate, useNavigate, Link } from 'react-router-dom';
 import CardPaymentForm from '@/components/payment/CardPaymentForm';
@@ -125,16 +140,24 @@ export default function UploadPage() {
   useEffect(() => {
     if (!user) return;
 
-    const regDisplayName = profile?.display_name || '';
-    const regFullName = (profile as any)?.full_name || user.user_metadata?.full_name || '';
-    const regUsername = profile?.username || user.user_metadata?.username || '';
+    const regDisplayName = profile?.display_name || user.displayName || '';
+    const regFullName = (profile as any)?.full_name || (user as any).user_metadata?.full_name || user.displayName || '';
+    const regUsername = profile?.username || (user as any).user_metadata?.username || '';
     const regEmail = user.email || '';
     const regPhone = profile?.phone || (user as any)?.phone || '';
 
     const primaryRegisteredName = regDisplayName || regFullName || regUsername || (regEmail ? regEmail.split('@')[0] : '') || 'Artist';
 
-    supabase.from('artists').select('stage_name, name').eq('user_id', user.id).maybeSingle()
-      .then(({ data: artistRecord }) => {
+    const loadArtistInfo = async () => {
+      try {
+        let artistRecord: { stage_name?: string | null; name?: string | null } | null = null;
+        if (auth.currentUser) {
+          artistRecord = await fbGetArtistByUserId(user.id).catch(() => null);
+        }
+        if (!artistRecord) {
+          const { data } = await supabase.from('artists').select('stage_name, name').eq('user_id', user.id).maybeSingle();
+          artistRecord = data;
+        }
         const bestStageName = artistRecord?.stage_name || artistRecord?.name || primaryRegisteredName;
         setArtistName(prev => (prev.trim() === '' ? bestStageName : prev));
         setRegisteredInfo({
@@ -145,8 +168,7 @@ export default function UploadPage() {
           phone: regPhone,
           stageName: bestStageName
         });
-      })
-      .catch(() => {
+      } catch {
         setArtistName(prev => (prev.trim() === '' ? primaryRegisteredName : prev));
         setRegisteredInfo({
           displayName: regDisplayName,
@@ -156,7 +178,9 @@ export default function UploadPage() {
           phone: regPhone,
           stageName: primaryRegisteredName
         });
-      });
+      }
+    };
+    loadArtistInfo();
 
     getActivePlans()
       .then((p) => { setPlans(p); })
@@ -324,7 +348,7 @@ export default function UploadPage() {
     const interval = setInterval(async () => {
       attempts++;
       try {
-        const { data } = await supabase.from('payments').select('status').eq('id', paymentId).maybeSingle();
+        const data = await getPaymentStatus(paymentId);
         if (data?.status && data.status !== 'pending') {
           clearInterval(interval);
           setPaymentStatus(data.status as PaymentStatus);
@@ -487,46 +511,68 @@ export default function UploadPage() {
       }
       setUploadProgress(80);
 
-      // Synchronize artist record in database
+      // Synchronize artist record in database (Firestore-first when signed in via Firebase)
       const finalArtistName = artistName.trim() || registeredInfo?.stageName || registeredInfo?.displayName || registeredInfo?.fullName || registeredInfo?.username || 'Artist';
       try {
-        await supabase.from('artists').upsert({
-          user_id: user.id,
-          name: finalArtistName,
-          stage_name: finalArtistName,
-          bio: profile?.bio || undefined,
-          avatar_url: profile?.avatar_url || undefined,
-          updated_at: new Date().toISOString(),
-        }, { onConflict: 'user_id' });
+        if (auth.currentUser) {
+          const existingArtist = await fbGetArtistByUserId(user.id).catch(() => null);
+          if (existingArtist) {
+            await updateArtist(existingArtist.id, {
+              name: finalArtistName,
+              stage_name: finalArtistName,
+              bio: profile?.bio || undefined,
+              avatar_url: profile?.avatar_url || undefined,
+            });
+          } else {
+            await createArtist({
+              user_id: user.id,
+              name: finalArtistName,
+              stage_name: finalArtistName,
+              bio: profile?.bio || undefined,
+              avatar_url: profile?.avatar_url || undefined,
+            });
+          }
+        } else {
+          await supabase.from('artists').upsert({
+            user_id: user.id,
+            name: finalArtistName,
+            stage_name: finalArtistName,
+            bio: profile?.bio || undefined,
+            avatar_url: profile?.avatar_url || undefined,
+            updated_at: new Date().toISOString(),
+          }, { onConflict: 'user_id' });
+        }
       } catch (e) {
         console.warn('Artist record upsert fallback:', e);
       }
 
-      // Confirm file write and insert record to database (always approved immediately)
-      const uploadStatus = 'approved';
-      const recordPayload = uploadType === 'song' ? {
-        user_id: user.id, title, artist_name: finalArtistName,
-        album: album || null, genre: genre || null,
-        featured_artists: featuredArtists || null,
-        producer: producer || null,
-        file_url: fileUrl, cover_url: coverUrl || null,
-        status: uploadStatus,
-      } : {
-        user_id: user.id, title, artist_name: finalArtistName,
-        genre: genre || null,
-        featured_artists: featuredArtists || null,
-        producer: producer || null,
-        file_url: fileUrl,
-        thumbnail_url: coverUrl || null,
-        status: uploadStatus,
-      };
-
-      const { error: insertErr } = uploadType === 'song'
-        ? await supabase.from('songs').insert(recordPayload)
-        : await supabase.from('videos').insert(recordPayload);
-
-      if (insertErr) {
-        throw new Error('Database insert failed: ' + insertErr.message);
+      // Confirm file write and insert record to database via unified Firebase-first API
+      const uploadStatus = isAdmin ? 'approved' : 'pending';
+      if (uploadType === 'song') {
+        await createSong({
+          user_id: user.id,
+          title,
+          artist_name: finalArtistName,
+          album: album || undefined,
+          genre: genre || undefined,
+          featured_artists: featuredArtists || undefined,
+          producer: producer || undefined,
+          file_url: fileUrl,
+          cover_url: coverUrl || undefined,
+          status: uploadStatus,
+        });
+      } else {
+        await createVideo({
+          user_id: user.id,
+          title,
+          artist_name: finalArtistName,
+          genre: genre || undefined,
+          featured_artists: featuredArtists || undefined,
+          producer: producer || undefined,
+          file_url: fileUrl,
+          thumbnail_url: coverUrl || undefined,
+          status: uploadStatus,
+        });
       }
 
       // ONLY AFTER FILE WRITE & DATABASE CONFIRMATION:
@@ -540,62 +586,56 @@ export default function UploadPage() {
         const newUsed = (subscription.uploads_used || 0) + 1;
 
         if (isOneTime) {
-          // Token consumed: set consumed = true, is_active = false, status = 'inactive'
-          await supabase.from('user_subscriptions')
-            .update({ 
-              uploads_used: newUsed, 
-              consumed: true, 
-              is_active: false, 
-              status: 'inactive' 
-            })
-            .eq('user_id', user.id);
+          try {
+            await supabase.from('user_subscriptions')
+              .update({
+                uploads_used: newUsed,
+                consumed: true,
+                is_active: false,
+                status: 'inactive'
+              })
+              .eq('user_id', user.id);
 
-          await supabase.from('artist_subscriptions')
-            .update({ 
-              upload_count: newUsed, 
-              status: 'expired' 
-            })
-            .eq('user_id', user.id);
+            await supabase.from('artist_subscriptions')
+              .update({
+                upload_count: newUsed,
+                status: 'expired'
+              })
+              .eq('user_id', user.id);
+          } catch { /* best-effort Supabase sync */ }
 
-          // Update profile upload_access to inactive
-          await supabase.from('profiles')
-            .update({ upload_access: 'inactive' })
-            .eq('id', user.id);
-
+          await updateProfile(user.id, { upload_access: 'inactive' }).catch(() => {});
           await checkSubscription();
 
-          // Notify user their single upload token has been consumed and expired
-          await supabase.from('notifications').insert({
+          await createNotification({
             user_id: user.id,
             title: 'Single Upload Consumed',
             message: 'Your single upload has been successfully published. Your one-time upload token has expired. Purchase a new plan to upload more content.',
             type: 'info',
             notification_type: 'package_expiry',
-          });
+          }).catch(() => {});
         } else {
-          // Multi-upload or subscription plan
           const hasReachedLimit = subscription.uploads_allowed !== null && newUsed >= subscription.uploads_allowed;
-          if (!subscription.id.startsWith('pay-') && !subscription.id.startsWith('profile-')) {
-            await supabase.from('user_subscriptions')
-              .update({ 
-                uploads_used: newUsed,
-                is_active: !hasReachedLimit,
-                status: hasReachedLimit ? 'inactive' : 'active',
-                consumed: hasReachedLimit
-              })
-              .eq('id', subscription.id);
-          }
+          try {
+            if (!subscription.id.startsWith('pay-') && !subscription.id.startsWith('profile-')) {
+              await supabase.from('user_subscriptions')
+                .update({
+                  uploads_used: newUsed,
+                  is_active: !hasReachedLimit,
+                  status: hasReachedLimit ? 'inactive' : 'active',
+                  consumed: hasReachedLimit
+                })
+                .eq('id', subscription.id);
+            }
 
-          await supabase.from('artist_subscriptions')
-            .update({ upload_count: newUsed })
-            .eq('user_id', user.id);
+            await supabase.from('artist_subscriptions')
+              .update({ upload_count: newUsed })
+              .eq('user_id', user.id);
+          } catch { /* best-effort Supabase sync */ }
         }
         await checkSubscription();
       } else if (!isAdmin) {
-        // Expire direct upload access after single upload confirmation
-        await supabase.from('profiles')
-          .update({ upload_access: 'inactive' })
-          .eq('id', user.id);
+        await updateProfile(user.id, { upload_access: 'inactive' }).catch(() => {});
         await checkSubscription();
       }
 

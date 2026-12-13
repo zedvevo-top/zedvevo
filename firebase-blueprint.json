@@ -336,7 +336,7 @@
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "user_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "content_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "content_type": { "type": "string", "enum": ["song", "video"] },
+        "content_type": { "type": "string", "enum": ["song", "video", "artist"] },
         "created_at": { "type": "string", "maxLength": 64 }
       },
       "required": ["id", "user_id", "content_id", "content_type"]
@@ -349,7 +349,7 @@
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "user_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "content_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "content_type": { "type": "string", "enum": ["song", "video"] },
+        "content_type": { "type": "string", "enum": ["song", "video", "play_song", "play_video"] },
         "created_at": { "type": "string", "maxLength": 64 }
       },
       "required": ["id", "user_id", "content_id", "content_type"]

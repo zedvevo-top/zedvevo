@@ -122,7 +122,7 @@ export const useAuthStore = create<AuthState>()(
               }
             }
 
-            const isOwner = profile?.email?.toLowerCase() === 'topkuchalo@gmail.com' || (profile?.username && profile.username.toLowerCase() === 'topkuchalo')
+            const isOwner = isAdminEmail(profile?.email) || (profile?.username && profile.username.toLowerCase() === 'topkuchalo')
             if (isOwner && profile?.role !== 'super_admin') {
               const { data: updatedProfile } = await supabase
                 .from('profiles')
