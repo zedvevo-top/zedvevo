@@ -157,19 +157,19 @@ export function Footer() {
         </div>
 
         {/* Bottom Bar */}
-        <div className="mt-12 pt-8 border-t border-border">
+        <div className="mt-12 pt-8 border-t border-border pb-16 lg:pb-0">
           <div className="flex flex-col md:flex-row justify-between items-center gap-4">
             <p className="text-sm text-gray-500">
-              &copy; {new Date().getFullYear()} ZedVevo. All rights reserved.
+              &copy; {new Date().getFullYear()} ZedVevo (zedvevo.xyz). All rights reserved.
             </p>
-            <div className="flex items-center gap-4 text-sm text-gray-500">
+            <div className="flex flex-wrap items-center justify-center gap-4 text-sm text-gray-500">
               <span className="flex items-center gap-1">
                 <MapPin className="h-4 w-4" />
                 Lusaka, Zambia
               </span>
               <span className="flex items-center gap-1">
                 <Mail className="h-4 w-4" />
-                support@zedvevo.com
+                support@zedvevo.xyz
               </span>
             </div>
           </div>

@@ -149,13 +149,22 @@ export default function HomePage() {
 
       {/* Trending Now */}
       <SectionRow title="Trending Now" viewAllLink="/music" loading={loading} grid skeletonCount={6} skeletonClassName="aspect-square">
-        {safeTrendingSongs.map(song => (
-          <MusicCard key={song.id} song={song} isPlaying={currentSong?.id === song.id} onPlay={s => playSong(s, safeTrendingSongs)} />
-        ))}
+        {safeTrendingSongs.length > 0
+          ? safeTrendingSongs.map(song => (
+              <MusicCard key={song.id} song={song} isPlaying={currentSong?.id === song.id} onPlay={s => playSong(s, safeTrendingSongs)} />
+            ))
+          : !loading && (
+              <div className="col-span-full text-center py-8 px-4 rounded-xl border border-dashed border-border bg-card/40 text-muted-foreground">
+                <p className="text-sm font-medium text-foreground">No tracks uploaded yet</p>
+                <p className="text-xs mt-1">Be the first artist to share your music on zedvevo.xyz.</p>
+                <Link to="/upload" className="text-xs text-accent hover:underline font-medium mt-2 inline-block">Upload Music →</Link>
+              </div>
+            )
+        }
       </SectionRow>
 
       {/* Real Ad: Top Leaderboard Placement */}
-      <div className="max-w-7xl mx-auto px-4">
+      <div className="max-w-7xl mx-auto px-3 sm:px-4">
         <AdBanner position="home" format="leaderboard" />
       </div>
 
@@ -163,18 +172,33 @@ export default function HomePage() {
 
       {/* New Releases */}
       <SectionRow title="New Releases" viewAllLink="/music" loading={loading} grid skeletonCount={6} skeletonClassName="aspect-square">
-        {safeNewSongs.map(song => (
-          <MusicCard key={song.id} song={song} isPlaying={currentSong?.id === song.id} onPlay={s => playSong(s, safeNewSongs)} />
-        ))}
+        {safeNewSongs.length > 0
+          ? safeNewSongs.map(song => (
+              <MusicCard key={song.id} song={song} isPlaying={currentSong?.id === song.id} onPlay={s => playSong(s, safeNewSongs)} />
+            ))
+          : !loading && (
+              <div className="col-span-full text-center py-8 px-4 rounded-xl border border-dashed border-border bg-card/40 text-muted-foreground">
+                <p className="text-sm">Fresh Zambian releases will appear here once published.</p>
+                <Link to="/music" className="text-xs text-accent hover:underline mt-1.5 inline-block">Browse Music Catalog →</Link>
+              </div>
+            )
+        }
       </SectionRow>
 
       <div className="border-t border-border" />
 
       {/* Popular Music */}
       <SectionRow title="Popular Music" viewAllLink="/music" loading={loading} grid skeletonCount={6} skeletonClassName="aspect-square">
-        {safePopularSongs.map(song => (
-          <MusicCard key={song.id} song={song} isPlaying={currentSong?.id === song.id} onPlay={s => playSong(s, safePopularSongs)} />
-        ))}
+        {safePopularSongs.length > 0
+          ? safePopularSongs.map(song => (
+              <MusicCard key={song.id} song={song} isPlaying={currentSong?.id === song.id} onPlay={s => playSong(s, safePopularSongs)} />
+            ))
+          : !loading && (
+              <div className="col-span-full text-center py-8 px-4 rounded-xl border border-dashed border-border bg-card/40 text-muted-foreground">
+                <p className="text-sm">Most-played songs on ZedVevo will chart here automatically.</p>
+              </div>
+            )
+        }
       </SectionRow>
 
       <div className="border-t border-border" />
@@ -191,7 +215,7 @@ export default function HomePage() {
               />
             ))
           : !loading && (
-              <div className="col-span-full text-center py-10 text-muted-foreground">
+              <div className="col-span-full text-center py-8 px-4 rounded-xl border border-dashed border-border bg-card/40 text-muted-foreground">
                 <p className="text-sm">No videos yet — be the first to upload!</p>
                 <Link to="/upload" className="text-xs text-accent hover:underline mt-1 inline-block">Upload Video →</Link>
               </div>
@@ -200,7 +224,7 @@ export default function HomePage() {
       </SectionRow>
 
       {/* Real Ad: Mid-page Feed Placement */}
-      <div className="max-w-7xl mx-auto px-4">
+      <div className="max-w-7xl mx-auto px-3 sm:px-4">
         <AdBanner position="home" format="feed" />
       </div>
 
@@ -208,31 +232,40 @@ export default function HomePage() {
 
       {/* Featured Artists — ordered by newest */}
       <SectionRow title="New Artists" viewAllLink="/artists" loading={loading} grid skeletonCount={6} skeletonClassName="aspect-square">
-        {safeArtists.map(artist => (
-          <button
-            key={artist.id}
-            type="button"
-            onClick={(e) => {
-              e.preventDefault();
-              setSelectedArtist(artist);
-              setArtistPreviewOpen(true);
-            }}
-            className="text-center group block w-full focus:outline-none cursor-pointer"
-          >
-            <div className="h-20 w-20 md:h-28 md:w-28 rounded-full overflow-hidden mx-auto mb-2 bg-muted border-2 border-border group-hover:border-primary group-hover:scale-105 transition-all duration-200">
-              <img
-                src={artist.avatar_url || artist.cover_image_url || artist.cover_url || '/app-icon.png'}
-                alt={artist.stage_name || artist.name || 'Artist'}
-                className="w-full h-full object-cover"
-                onError={(e) => {
-                  (e.currentTarget as HTMLImageElement).src = '/app-icon.png';
+        {safeArtists.length > 0
+          ? safeArtists.map(artist => (
+              <button
+                key={artist.id}
+                type="button"
+                onClick={(e) => {
+                  e.preventDefault();
+                  setSelectedArtist(artist);
+                  setArtistPreviewOpen(true);
                 }}
-              />
-            </div>
-            <p className="text-xs font-semibold truncate text-foreground group-hover:text-primary transition-colors">{artist.stage_name || artist.name || 'Artist'}</p>
-            <p className="text-[10px] text-muted-foreground">{(artist.play_count || 0).toLocaleString()} plays</p>
-          </button>
-        ))}
+                className="text-center group block w-full focus:outline-none cursor-pointer"
+              >
+                <div className="h-20 w-20 md:h-28 md:w-28 rounded-full overflow-hidden mx-auto mb-2 bg-muted border-2 border-border group-hover:border-primary group-hover:scale-105 transition-all duration-200">
+                  <img
+                    src={artist.avatar_url || artist.cover_image_url || artist.cover_url || '/app-icon.png'}
+                    alt={artist.stage_name || artist.name || 'Artist'}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                    onError={(e) => {
+                      (e.currentTarget as HTMLImageElement).src = '/app-icon.png';
+                    }}
+                  />
+                </div>
+                <p className="text-xs font-semibold truncate text-foreground group-hover:text-primary transition-colors">{artist.stage_name || artist.name || 'Artist'}</p>
+                <p className="text-[10px] text-muted-foreground">{(artist.play_count || 0).toLocaleString()} plays</p>
+              </button>
+            ))
+          : !loading && (
+              <div className="col-span-full text-center py-8 px-4 rounded-xl border border-dashed border-border bg-card/40 text-muted-foreground">
+                <p className="text-sm">No artist profiles listed yet.</p>
+                <Link to="/artists" className="text-xs text-accent hover:underline mt-1 inline-block">Explore Artists →</Link>
+              </div>
+            )
+        }
       </SectionRow>
 
       {/* Official Awards & Nominees Spotlight */}
@@ -240,20 +273,20 @@ export default function HomePage() {
         <>
           <div className="border-t border-border" />
           <section className="py-8 bg-card/40">
-            <div className="max-w-7xl mx-auto px-4">
-              <div className="flex items-center justify-between mb-4">
-                <div className="flex items-center gap-2">
-                  <Trophy className="h-5 w-5 text-accent" />
-                  <h2 className="text-sm md:text-base font-bold tracking-tight text-foreground">
+            <div className="max-w-7xl mx-auto px-3 sm:px-4">
+              <div className="flex items-center justify-between gap-2 mb-4">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Trophy className="h-5 w-5 text-accent shrink-0" />
+                  <h2 className="text-sm md:text-base font-bold tracking-tight text-foreground truncate">
                     ZedVevo Music Awards 2026 Nominees
                   </h2>
                 </div>
-                <Link to="/awards" className="text-xs text-accent hover:underline font-semibold flex items-center gap-1">
-                  View All Categories & Vote →
+                <Link to="/awards" className="text-xs text-accent hover:underline font-semibold flex items-center gap-1 shrink-0">
+                  Vote →
                 </Link>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3">
                 {safeAwards.flatMap(a => (a.award_categories || []).flatMap(c => c.nominees || [])).slice(0, 6).map(nom => (
                   <Link
                     key={nom.id}
@@ -264,6 +297,7 @@ export default function HomePage() {
                       <img
                         src={nom.photo_url || '/app-icon.png'}
                         alt={nom.name}
+                        referrerPolicy="no-referrer"
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                         onError={(e) => {
                           (e.currentTarget as HTMLImageElement).src = '/app-icon.png';
@@ -295,16 +329,16 @@ export default function HomePage() {
       {/* Sponsors & Official Partners */}
       <div className="border-t border-border" />
       <section className="py-8 bg-muted/20">
-        <div className="max-w-7xl mx-auto px-4">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-xs md:text-sm font-semibold text-muted-foreground uppercase tracking-widest">
+        <div className="max-w-7xl mx-auto px-3 sm:px-4">
+          <div className="flex items-center justify-between gap-2 mb-4">
+            <h2 className="text-xs md:text-sm font-semibold text-muted-foreground uppercase tracking-widest truncate">
               Official Partners & Award Sponsors
             </h2>
-            <Link to="/awards" className="text-xs text-primary hover:underline font-medium">
-              View Awards & Sponsors →
+            <Link to="/awards" className="text-xs text-primary hover:underline font-medium shrink-0">
+              View Awards →
             </Link>
           </div>
-          <div className="flex flex-wrap items-center justify-center md:justify-start gap-6">
+          <div className="flex flex-wrap items-center justify-center md:justify-start gap-4 sm:gap-6">
             {safeSponsors.length > 0 ? (
               safeSponsors.map(sponsor => (
                 <a
@@ -315,7 +349,7 @@ export default function HomePage() {
                   className="flex items-center gap-2 p-2 rounded-lg bg-card/60 border border-border/40 hover:border-primary/40 transition-all opacity-80 hover:opacity-100 shadow-sm"
                 >
                   {sponsor.logo_url ? (
-                    <img src={sponsor.logo_url} alt={sponsor.name} className="h-7 max-w-[120px] object-contain" />
+                    <img src={sponsor.logo_url} alt={sponsor.name} referrerPolicy="no-referrer" className="h-7 max-w-[120px] object-contain" />
                   ) : null}
                   <span className="text-xs font-medium text-foreground">{sponsor.name}</span>
                 </a>

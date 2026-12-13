@@ -63,19 +63,19 @@ export default function Header() {
           scrolled ? 'glass shadow-card py-2' : 'bg-transparent py-3 md:py-4'
         }`}
       >
-        <div className="max-w-7xl mx-auto px-4 flex items-center justify-between gap-4">
+        <div className="max-w-7xl mx-auto px-3 sm:px-4 flex items-center justify-between gap-2 sm:gap-4">
           {/* Brand & Back Navigation */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink-0">
             {location.pathname !== '/' && (
               <BackButton
                 variant="ghost"
                 size="sm"
-                className="h-8 w-8 bg-card/60 backdrop-blur border border-border/50 hover:bg-accent/15 hover:text-accent shadow-xs"
+                className="h-8 w-8 bg-card/60 backdrop-blur border border-border/50 hover:bg-accent/15 hover:text-accent shadow-xs shrink-0"
               />
             )}
-            <Link to="/" className="flex items-center gap-2">
-              <CDLogo size={40} spinning />
-              <span className="text-lg font-bold tracking-tight hidden sm:block">{siteName}</span>
+            <Link to="/" className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <CDLogo size={36} spinning />
+              <span className="text-base sm:text-lg font-bold tracking-tight hidden sm:block">{siteName}</span>
             </Link>
           </div>
 
@@ -109,7 +109,7 @@ export default function Header() {
           </nav>
 
           {/* Right side */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             {/* Search — md+ */}
             <div className="hidden md:block">
               <SearchBar />
@@ -128,8 +128,9 @@ export default function Header() {
             <Button
               variant="ghost"
               size="icon"
-              className="sm:hidden h-9 w-9"
+              className="sm:hidden h-8 w-8"
               onClick={() => setDonateOpen(true)}
+              aria-label="Donate"
             >
               <Heart className="h-4 w-4 text-destructive fill-destructive" />
             </Button>
@@ -139,7 +140,7 @@ export default function Header() {
               <InstallAppButton variant="header" />
             </div>
             <div className="sm:hidden">
-              <InstallAppButton variant="header-icon" />
+              <InstallAppButton variant="header-icon" className="h-8 w-8" />
             </div>
 
             {/* Theme switcher */}

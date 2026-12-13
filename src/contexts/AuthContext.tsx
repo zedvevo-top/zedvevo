@@ -417,13 +417,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [user?.id, user?.provider]);
 
   const signInWithGoogle = async () => {
-    const result = await signInWithPopup(auth, googleProvider);
-    if (result.user) {
-      setFirebaseUser(result.user);
-      setUser(fromFirebaseUser(result.user));
-      const prof = await getFirebaseOrProvisionProfile(result.user);
-      updateProfileState(prof);
-      toast.success(`Signed in with Google as ${prof?.display_name || result.user.email}`);
+    try {
+      const result = await signInWithPopup(auth, googleProvider);
+      if (result.user) {
+        setFirebaseUser(result.user);
+        setUser(fromFirebaseUser(result.user));
+        const prof = await getFirebaseOrProvisionProfile(result.user);
+        updateProfileState(prof);
+        toast.success(`Signed in with Google as ${prof?.display_name || result.user.email}`);
+      }
+    } catch (err: any) {
+      const code = err?.code || '';
+      const msg = err?.message || '';
+      if (code === 'auth/popup-blocked') {
+        throw new Error('Sign-in popup was blocked by your browser. Please allow popups for this site and try again.');
+      }
+      if (code === 'auth/unauthorized-domain') {
+        throw new Error('This domain is not yet authorized in Firebase Authentication > Settings > Authorized domains.');
+      }
+      if (msg.includes('redirect_uri_mismatch')) {
+        throw new Error('OAuth redirect URI mismatch: ensure https://zedvevo.xyz/__/auth/handler is added in Google Cloud OAuth Client Authorized redirect URIs.');
+      }
+      throw err;
     }
   };
 

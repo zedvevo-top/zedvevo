@@ -56,7 +56,7 @@ export default async function handler(req, res) {
     const pageTitle = `${displayName} — Stream Music & Videos on ZedVevo`;
     const pageDescription = artist.bio || `Listen to top songs, stream albums, and watch official music videos by ${displayName} on ZedVevo. Home of Zambian entertainment.`;
     const coverUrl = artist.avatar_url || artist.cover_image_url || 'https://zedvevo.xyz/og-image.png';
-    const host = req.headers ? (req.headers['x-forwarded-host'] || req.headers.host) : 'zedvevo.vercel.app';
+    const host = req.headers ? (req.headers['x-forwarded-host'] || req.headers.host) : 'zedvevo.xyz';
     const proto = req.headers && req.headers['x-forwarded-proto'] ? req.headers['x-forwarded-proto'] : 'https';
     const baseUrl = `${proto}://${host}`;
     const currentUrl = `${baseUrl}/artist/${encodeURIComponent(targetId)}`;

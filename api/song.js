@@ -56,7 +56,7 @@ export default async function handler(req, res) {
     const pageTitle = `${song.title || 'Song'} by ${artistName} — ZedVevo`;
     const pageDescription = `Stream and download "${song.title || 'Song'}" by ${artistName} on ZedVevo. ${song.album ? 'Album: ' + song.album : ''}`;
     const rawCover = song.cover_url || song.thumbnail_url || '';
-    const host = req.headers ? (req.headers['x-forwarded-host'] || req.headers.host) : 'zedvevo.vercel.app';
+    const host = req.headers ? (req.headers['x-forwarded-host'] || req.headers.host) : 'zedvevo.xyz';
     const proto = req.headers && req.headers['x-forwarded-proto'] ? req.headers['x-forwarded-proto'] : 'https';
     const baseUrl = `${proto}://${host}`;
 
