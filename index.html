@@ -18,40 +18,42 @@
         } catch(e) {}
       })();
     </script>
-    <!-- Android Viewport Transformation & Layout Scaling Script -->
+    <!-- Android & iOS Universal Viewport Fit & Detection Script -->
     <script>
       (function() {
         try {
-          var ua = navigator.userAgent || navigator.vendor || window.opera;
+          var ua = navigator.userAgent || navigator.vendor || window.opera || '';
           var isAndroid = /android/i.test(ua);
-          if (isAndroid) {
-            document.documentElement.classList.add('is-android-device');
-            function applyAndroidViewportFit() {
-              var root = document.getElementById('root');
-              if (!root) return;
-              var screenWidth = window.innerWidth || document.documentElement.clientWidth;
-              if (screenWidth < 480 && screenWidth > 0) {
-                root.style.transformOrigin = 'top center';
-                root.style.width = '100%';
-                root.style.maxWidth = '100vw';
-                root.style.overflowX = 'hidden';
-                root.style.overflowY = 'visible';
-                document.documentElement.style.overflowY = 'auto';
-                document.body.style.overflowY = 'auto';
-              }
-            }
-            if (document.readyState === 'loading') {
-              document.addEventListener('DOMContentLoaded', applyAndroidViewportFit);
-            } else {
-              applyAndroidViewportFit();
-            }
-            window.addEventListener('resize', applyAndroidViewportFit);
-            window.addEventListener('orientationchange', applyAndroidViewportFit);
+          var isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+          var isMobile = isAndroid || isIOS || (window.innerWidth <= 768);
+          var docEl = document.documentElement;
+
+          if (isAndroid) docEl.classList.add('is-android-device');
+          if (isIOS) docEl.classList.add('is-ios-device');
+          if (isMobile) docEl.classList.add('is-mobile-device');
+
+          function applyMobileViewportFit() {
+            var root = document.getElementById('root');
+            if (!root) return;
+            root.style.width = '100%';
+            root.style.maxWidth = '100vw';
+            root.style.overflowX = 'hidden';
+            var vh = window.innerHeight * 0.01;
+            docEl.style.setProperty('--vh', vh + 'px');
           }
+
+          if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', applyMobileViewportFit);
+          } else {
+            applyMobileViewportFit();
+          }
+          window.addEventListener('resize', applyMobileViewportFit, { passive: true });
+          window.addEventListener('orientationchange', applyMobileViewportFit, { passive: true });
         } catch(e) {}
       })();
     </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes, viewport-fit=cover" />
+    <meta name="format-detection" content="telephone=no" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />

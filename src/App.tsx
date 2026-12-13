@@ -170,9 +170,9 @@ const App: React.FC = () => {
 
                 {/* All other routes wrapped in the public layout */}
                 <Route path="/*" element={
-                  <div className="flex flex-col min-h-screen">
+                  <div className="flex flex-col min-h-screen min-h-[100dvh]">
                     <Header />
-                    <main className="flex-grow">
+                    <main className="flex-grow pb-[calc(76px+env(safe-area-inset-bottom,0px))] lg:pb-8">
                       <Routes>
                         {routes.filter(r => !r.path.startsWith('/admin')).map((route) => (
                           <Route key={route.path} path={route.path} element={<route.component />} />

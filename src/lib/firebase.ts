@@ -3,7 +3,27 @@ import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
-const app = initializeApp(firebaseConfig);
+// Dynamically resolve authDomain to custom domain (zedvevo.xyz / zevevo.xyz)
+const getResolvedAuthDomain = (): string => {
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname;
+    if (host.includes('zedvevo.xyz') || host.includes('zevevo.xyz')) {
+      return host;
+    }
+  }
+  return (
+    (import.meta as any).env?.VITE_FIREBASE_AUTH_DOMAIN ||
+    firebaseConfig.authDomain ||
+    'zedvevo.xyz'
+  );
+};
+
+const effectiveConfig = {
+  ...firebaseConfig,
+  authDomain: getResolvedAuthDomain(),
+};
+
+const app = initializeApp(effectiveConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();

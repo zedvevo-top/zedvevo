@@ -59,8 +59,8 @@ export default function Header() {
   return (
     <>
       <header
-        className={`fixed top-0 left-0 right-0 z-50 transition-all duration-300 ${
-          scrolled ? 'glass shadow-card py-2' : 'bg-transparent py-4'
+        className={`fixed top-0 left-0 right-0 z-50 transition-all duration-300 pt-[env(safe-area-inset-top,0px)] pl-[env(safe-area-inset-left,0px)] pr-[env(safe-area-inset-right,0px)] ${
+          scrolled ? 'glass shadow-card py-2' : 'bg-transparent py-3 md:py-4'
         }`}
       >
         <div className="max-w-7xl mx-auto px-4 flex items-center justify-between gap-4">
@@ -209,7 +209,7 @@ export default function Header() {
                   {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
                 </Button>
               </SheetTrigger>
-              <SheetContent side="right" className="w-72 bg-sidebar">
+              <SheetContent side="right" className="w-72 bg-sidebar pt-[calc(1.5rem+env(safe-area-inset-top,0px))] pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))]">
                 <div className="flex flex-col gap-1 mt-6">
                   <div className="px-2 mb-3">
                     <SearchBar />

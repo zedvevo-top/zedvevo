@@ -79,10 +79,10 @@ export default function MusicPlayer() {
 
   return (
     /* sits above MobileNav (z-40) and below Header (z-50) */
-    <div className="fixed bottom-[56px] md:bottom-0 left-0 right-0 z-[45] glass border-t border-border flex flex-col">
+    <div className="fixed bottom-[calc(54px+env(safe-area-inset-bottom,0px))] lg:bottom-0 left-0 right-0 z-[45] glass border-t border-border flex flex-col pl-[env(safe-area-inset-left,0px)] pr-[env(safe-area-inset-right,0px)]">
       <AdContainer containerName="above-player" className="px-3 py-1 max-w-7xl mx-auto w-full" />
-      <div className="pb-[env(safe-area-inset-bottom,0px)]">
-        <div className="max-w-7xl mx-auto px-3 py-2.5 flex items-center gap-2 md:gap-4">
+      <div className="lg:pb-[env(safe-area-inset-bottom,0px)]">
+        <div className="max-w-7xl mx-auto px-3 py-2 sm:py-2.5 flex items-center gap-2 md:gap-4">
 
           {/* Cover + info */}
           <div className="flex items-center gap-2.5 flex-1 min-w-0">

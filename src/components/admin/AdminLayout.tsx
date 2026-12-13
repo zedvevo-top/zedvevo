@@ -162,7 +162,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
       {/* Mobile header + drawer */}
       <div className="flex flex-col flex-1 min-w-0">
-        <header className="lg:hidden flex items-center justify-between px-4 py-3 border-b border-border bg-card sticky top-0 z-30">
+        <header className="lg:hidden flex items-center justify-between px-4 py-3 border-b border-border bg-card sticky top-0 z-30 pt-[calc(0.75rem+env(safe-area-inset-top,0px))] pl-[calc(1rem+env(safe-area-inset-left,0px))] pr-[calc(1rem+env(safe-area-inset-right,0px))]">
           <div className="flex items-center gap-2">
             <BackButton variant="ghost" size="sm" fallbackPath="/" className="h-8 w-8 border border-border/40" />
             <p className="text-sm font-bold">Admin Panel</p>
@@ -175,7 +175,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                   {mobileOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
                 </Button>
               </SheetTrigger>
-              <SheetContent side="left" className="w-56 p-0 bg-card">
+              <SheetContent side="left" className="w-56 p-0 bg-card pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)]">
                 <SidebarContent onNavigate={() => setMobileOpen(false)} onOpenFreshTunes={() => setShowFreshTunesModal(true)} />
               </SheetContent>
             </Sheet>
@@ -218,7 +218,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           </div>
         </div>
 
-        <main className="flex-1 min-w-0 overflow-x-hidden p-4 md:p-6">
+        <main className="flex-1 min-w-0 overflow-x-hidden p-4 md:p-6 pb-[calc(2rem+env(safe-area-inset-bottom,0px))]">
           {children}
         </main>
       </div>

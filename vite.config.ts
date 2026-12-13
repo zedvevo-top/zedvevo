@@ -55,6 +55,13 @@ export default defineConfig({
     port: 3000,
     allowedHosts: true,
     hmr: false,
+    proxy: {
+      "/__/auth": {
+        target: "https://plenary-cat-4c43l.firebaseapp.com",
+        changeOrigin: true,
+        secure: true,
+      },
+    },
   },
   plugins: [
     react(),

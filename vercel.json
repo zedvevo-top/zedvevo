@@ -3,6 +3,7 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "rewrites": [
+    { "source": "/__/auth/:path*", "destination": "https://plenary-cat-4c43l.firebaseapp.com/__/auth/:path*" },
     { "source": "/api/payments/verify", "destination": "/api/verify-payment.js" },
     { "source": "/api/verify-payment", "destination": "/api/verify-payment.js" },
     { "source": "/api/lipila/webhook", "destination": "/api/webhook.js" },
@@ -15,7 +16,7 @@
     { "source": "/video/:id", "destination": "/api/video.js?slug=:id" },
     { "source": "/watch/:id", "destination": "/api/video.js?slug=:id" },
     { "source": "/artist/:id", "destination": "/api/artist.js?slug=:id" },
-    { "source": "/((?!api/|assets/|sw\\.js|firebase-messaging-sw\\.js|manifest\\.json|favicon|app-icon).*)", "destination": "/index.html" }
+    { "source": "/((?!api/|assets/|sw\\.js|firebase-messaging-sw\\.js|manifest\\.json|favicon|app-icon|__/auth).*)", "destination": "/index.html" }
   ],
   "headers": [
     {
