@@ -60,7 +60,7 @@ const unconfiguredFetch: typeof fetch = async (input, init) => {
       });
     }
     return new Response(
-      JSON.stringify({ error: 'auth_not_configured', error_description: 'Use Google Sign-In for authentication.' }),
+      JSON.stringify({ error: 'auth_not_configured', error_description: 'Authentication is handled through Firebase Auth.' }),
       { status: 400, headers: { 'Content-Type': 'application/json' } }
     );
   }

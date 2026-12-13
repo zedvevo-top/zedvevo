@@ -28,7 +28,7 @@ type RegisterForm = z.infer<typeof registerSchema>
 export default function RegisterPage() {
   const navigate = useNavigate()
   const { fetchUser, loginDemo } = useAuthStore()
-  const { signInWithGoogle } = useAuth()
+  const { signInWithGoogle, signUpWithEmail } = useAuth()
   const { toast } = useToast()
   const [showPassword, setShowPassword] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
@@ -94,83 +94,18 @@ export default function RegisterPage() {
   }
 
   const onSubmit = async (data: RegisterForm) => {
-    if (!isConfigured || !supabase) {
-      toast({
-        title: 'Demo Mode',
-        description: 'Connect Supabase to enable real registration',
-        variant: 'destructive',
-      })
-      return
-    }
     setIsLoading(true)
     try {
-      const { error: signUpError, data: signUpData } = await supabase.auth.signUp({
-        email: data.email,
-        password: data.password,
-        options: {
-          data: {
-            full_name: data.fullName,
-          },
-        },
-      })
-
-      if (signUpError) {
-        const isRate = signUpError.message?.toLowerCase().includes('rate');
-        toast({
-          title: isRate ? 'Please wait a moment' : 'Registration failed',
-          description: isRate ? 'Too many registration requests. Please wait 60 seconds and try again.' : signUpError.message,
-          variant: 'destructive',
-        })
-        return
-      }
-
-      if (signUpData.user) {
-        let avatarUrl: string | undefined
-
-        // Upload photo if provided
-        if (photoFile) {
-          try {
-            const fileExt = photoFile.name.split('.').pop()
-            const fileName = `${signUpData.user.id}-${Date.now()}.${fileExt}`
-            const { error: uploadError, data: uploadData } = await supabase.storage
-              .from('avatars')
-              .upload(fileName, photoFile, { upsert: true })
-
-            if (uploadError) {
-              console.error('Photo upload error:', uploadError)
-              toast({ title: 'Warning', description: 'Photo upload failed, but account was created' })
-            } else if (uploadData) {
-              const { data: urlData } = await supabase.storage
-                .from('avatars')
-                .getPublicUrl(uploadData.path)
-              avatarUrl = urlData.publicUrl
-            }
-          } catch (photoError) {
-            console.error('Photo upload error:', photoError)
-          }
-        }
-
-        // Create profile
-        const { error: profileError } = await supabase.from('profiles').insert({
-          id: signUpData.user.id,
-          email: data.email,
-          full_name: data.fullName,
-          phone_number: data.phone,
-          username: data.fullName.trim(), // Spaces allowed, trimmed
-          avatar_url: avatarUrl,
-        })
-
-        if (profileError) {
-          console.error('Profile creation error:', profileError)
-        }
-      }
-
+      const username = data.fullName.toLowerCase().replace(/[^a-z0-9_]/g, '_').slice(0, 30) || 'user'
+      await signUpWithEmail(data.email, data.password, username, data.fullName)
       await fetchUser()
-      toast({ title: 'Account created successfully!' })
+      toast({ title: 'Account created successfully! Welcome to ZedVevo.' })
       navigate('/')
-    } catch {
+    } catch (err: unknown) {
+      const errMsg = (err as Error)?.message || 'Registration failed'
       toast({
-        title: 'An error occurred',
+        title: 'Registration notice',
+        description: errMsg,
         variant: 'destructive',
       })
     } finally {
@@ -215,14 +150,6 @@ export default function RegisterPage() {
             </div>
           </div>
 
-          {!isConfigured && (
-            <div className="mb-4 p-3 bg-muted/50 border border-border rounded-lg text-xs text-muted-foreground">
-              Use <span className="font-medium text-foreground">Continue with Google</span> above for instant Firebase account creation, or try demo mode.
-              <Button onClick={handleDemoLogin} className="w-full mt-2" variant="outline" size="sm">
-                <Play className="h-4 w-4 mr-2" /> Try Demo Mode
-              </Button>
-            </div>
-          )}
           
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
             <Input

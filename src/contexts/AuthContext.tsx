@@ -1,8 +1,11 @@
 import type { User as SupabaseUser } from '@supabase/supabase-js';
 import {
+  createUserWithEmailAndPassword,
   onAuthStateChanged,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut as firebaseSignOut,
+  updateProfile as updateFirebaseProfile,
   type User as FirebaseUser,
 } from 'firebase/auth';
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from 'react';
@@ -425,22 +428,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const signInWithEmail = async (email: string, password: string) => {
+    const cleanEmail = email.trim().toLowerCase();
     try {
-      const { error } = await supabase.auth.signInWithPassword({
-        email: email.trim().toLowerCase(),
-        password,
-      });
-      if (error) {
-        if (error.message?.toLowerCase().includes('rate') || (error as any).status === 429) {
-          throw new Error('Too many login attempts. Please wait 60 seconds and try again.');
-        }
-        throw error;
+      const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
+      if (cred.user) {
+        setFirebaseUser(cred.user);
+        setUser(fromFirebaseUser(cred.user));
+        const prof = await getFirebaseOrProvisionProfile(cred.user);
+        updateProfileState(prof);
       }
     } catch (err: any) {
-      if (err.message?.toLowerCase().includes('rate') || err.status === 429) {
-        throw new Error('Too many login attempts. Please wait 60 seconds and try again.');
+      const code = err?.code || '';
+      if (code === 'auth/operation-not-allowed') {
+        throw new Error('Email/password sign-in is not enabled in Firebase Console. Please sign in with Google or enable Email/Password provider in the Firebase Console.');
+      } else if (
+        code === 'auth/user-not-found' ||
+        code === 'auth/wrong-password' ||
+        code === 'auth/invalid-credential'
+      ) {
+        throw new Error('Invalid email or password. Please check your credentials or create an account.');
+      } else if (code === 'auth/too-many-requests') {
+        throw new Error('Too many failed login attempts. Please wait 60 seconds and try again.');
+      } else if (code === 'auth/invalid-email') {
+        throw new Error('Please enter a valid email address.');
       }
-      throw err;
+      throw new Error(err?.message || 'Login failed. Please check your email and password.');
     }
   };
 
@@ -450,29 +462,36 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     username: string,
     displayName?: string,
   ) => {
-    const authEmail = email.trim().toLowerCase();
+    const cleanEmail = email.trim().toLowerCase();
     try {
-      const { data, error } = await supabase.auth.signUp({ email: authEmail, password });
-      if (error) {
-        if (error.message?.toLowerCase().includes('rate') || (error as any).status === 429) {
-          throw new Error('Too many requests. Please wait 60 seconds and try again.');
+      const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+      if (cred.user) {
+        if (displayName || username) {
+          try {
+            await updateFirebaseProfile(cred.user, {
+              displayName: displayName || username,
+            });
+          } catch {
+            // ignore non-critical display name update error
+          }
         }
-        throw error;
-      }
-      if (data.user) {
-        await supabase.from('profiles').upsert({
-          id: data.user.id,
-          username: username.toLowerCase(),
-          display_name: displayName || username,
-          email: authEmail,
-          role: 'user',
-        }, { onConflict: 'id' });
+        setFirebaseUser(cred.user);
+        setUser(fromFirebaseUser(cred.user));
+        const prof = await getFirebaseOrProvisionProfile(cred.user);
+        updateProfileState(prof);
       }
     } catch (err: any) {
-      if (err.message?.toLowerCase().includes('rate') || err.status === 429) {
-        throw new Error('Too many requests. Please wait 60 seconds and try again.');
+      const code = err?.code || '';
+      if (code === 'auth/operation-not-allowed') {
+        throw new Error('Email registration is not enabled in Firebase Console. Please sign in with Google or enable Email/Password provider in the Firebase Console.');
+      } else if (code === 'auth/email-already-in-use') {
+        throw new Error('An account with this email already exists. Please sign in instead.');
+      } else if (code === 'auth/weak-password') {
+        throw new Error('Password is too weak. Please use at least 6 characters.');
+      } else if (code === 'auth/invalid-email') {
+        throw new Error('Please enter a valid email address.');
       }
-      throw err;
+      throw new Error(err?.message || 'Registration failed. Please try again.');
     }
   };
 
@@ -480,20 +499,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const email = usernameOrEmail.includes('@')
       ? usernameOrEmail.trim().toLowerCase()
       : `${usernameOrEmail.toLowerCase()}@zedvevo.app`;
-    try {
-      const { error } = await supabase.auth.signInWithPassword({ email, password });
-      if (error) {
-        if (error.message?.toLowerCase().includes('rate') || (error as any).status === 429) {
-          throw new Error('Too many login attempts. Please wait 60 seconds and try again.');
-        }
-        throw error;
-      }
-    } catch (err: any) {
-      if (err.message?.toLowerCase().includes('rate') || err.status === 429) {
-        throw new Error('Too many login attempts. Please wait 60 seconds and try again.');
-      }
-      throw err;
-    }
+    return signInWithEmail(email, password);
   };
 
   const signOut = async () => {

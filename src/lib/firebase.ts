@@ -3,19 +3,15 @@ import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
-// Dynamically resolve authDomain to custom domain (zedvevo.xyz / zevevo.xyz)
+// Resolve canonical authDomain to prevent Google OAuth redirect_uri_mismatch
+const defaultAuthDomain = firebaseConfig.projectId
+  ? `${firebaseConfig.projectId}.firebaseapp.com`
+  : 'plenary-cat-4c43l.firebaseapp.com';
+
 const getResolvedAuthDomain = (): string => {
-  if (typeof window !== 'undefined') {
-    const host = window.location.hostname;
-    if (host.includes('zedvevo.xyz') || host.includes('zevevo.xyz')) {
-      return host;
-    }
-  }
-  return (
-    (import.meta as any).env?.VITE_FIREBASE_AUTH_DOMAIN ||
-    firebaseConfig.authDomain ||
-    'zedvevo.xyz'
-  );
+  const envDomain = (import.meta as any).env?.VITE_FIREBASE_AUTH_DOMAIN;
+  if (envDomain) return envDomain;
+  return firebaseConfig.authDomain || defaultAuthDomain;
 };
 
 const effectiveConfig = {
