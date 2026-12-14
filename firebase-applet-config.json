@@ -1,12 +1,12 @@
 {
-  "projectId": "plenary-cat-4c43l",
-  "appId": "1:1064288291317:web:1dd84a7e22e281425eb8bc",
-  "apiKey": "AIzaSyDi43pykbfePWZf5KPxoWi7M7mZZEufJxc",
-  "authDomain": "plenary-cat-4c43l.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-zedvevo-f9f6ad68-1d73-4159-a278-fde289e500de",
-  "storageBucket": "plenary-cat-4c43l.firebasestorage.app",
-  "messagingSenderId": "1064288291317",
+  "projectId": "gen-lang-client-0523194160",
+  "appId": "1:137678739797:web:a071849b6059879cdab7dc",
+  "apiKey": "AIzaSyC0jkAv2mO3PhWGdI_5LFdemx4IIULHID4",
+  "authDomain": "gen-lang-client-0523194160.firebaseapp.com",
+  "storageBucket": "gen-lang-client-0523194160.firebasestorage.app",
+  "messagingSenderId": "137678739797",
   "measurementId": "",
-  "oAuthClientId": "1064288291317-di0q9vtvggptrd4ulhv9g2h5dmi60l63.apps.googleusercontent.com",
-  "recaptchaSiteKey": ""
+  "oAuthClientId": "137678739797-emfard88hg6vps9d4l82f8uugesj30kq.apps.googleusercontent.com",
+  "recaptchaSiteKey": "",
+  "firestoreDatabaseId": "ai-studio-zedvevo-2b78b745-9470-4fff-a8cc-cc9cb697d5a9"
 }

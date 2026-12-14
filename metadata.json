@@ -1,6 +1,6 @@
 {
-  "name": "ZedVevo",
-  "description": "Zambian Music, Video Streaming, and Annual Awards Platform",
+  "name": "Zedvevo",
+  "description": "ZEDVEVO – Complete Production-Ready Music & Video Streaming, Distribution & Creator Platform",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

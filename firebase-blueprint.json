@@ -1,521 +1,900 @@
 {
   "entities": {
-    "Admin": {
-      "title": "Admin",
-      "description": "Authorized platform administrator record keyed by Firebase Auth UID.",
-      "type": "object",
-      "properties": {
-        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "email": { "type": "string", "format": "email", "maxLength": 254 },
-        "role": { "type": "string", "enum": ["admin", "super_admin"] },
-        "created_at": { "type": "string", "maxLength": 64 }
-      },
-      "required": ["uid", "role"]
-    },
-    "Profile": {
-      "title": "Profile",
-      "description": "Private user profile containing PII (email, phone) and role/entitlement state. Strictly owner or admin readable.",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "email": { "type": "string", "maxLength": 254 },
-        "phone": { "type": "string", "maxLength": 32 },
-        "username": { "type": "string", "maxLength": 64 },
-        "display_name": { "type": "string", "maxLength": 120 },
-        "avatar_url": { "type": "string", "maxLength": 1024 },
-        "bio": { "type": "string", "maxLength": 5000 },
-        "role": { "type": "string", "enum": ["user", "artist", "admin", "super_admin", "judge"] },
-        "is_artist": { "type": "boolean" },
-        "upload_access": { "type": "string", "maxLength": 32 },
-        "created_at": { "type": "string", "maxLength": 64 },
-        "updated_at": { "type": "string", "maxLength": 64 }
-      },
-      "required": ["id", "role"]
-    },
     "PublicProfile": {
       "title": "PublicProfile",
-      "description": "Non-PII public user identity for attribution across songs, videos, and nominees.",
+      "description": "Publicly visible profile for an artist, creator, or listener.",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "username": { "type": "string", "maxLength": 64 },
-        "display_name": { "type": "string", "maxLength": 120 },
-        "avatar_url": { "type": "string", "maxLength": 1024 },
-        "bio": { "type": "string", "maxLength": 5000 },
-        "is_artist": { "type": "boolean" },
-        "created_at": { "type": "string", "maxLength": 64 }
-      },
-      "required": ["id"]
-    },
-    "Artist": {
-      "title": "Artist",
-      "description": "Artist profile and streaming metadata.",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "user_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "profile_id": { "type": "string", "maxLength": 128 },
-        "name": { "type": "string", "maxLength": 160 },
-        "stage_name": { "type": "string", "maxLength": 160 },
-        "bio": { "type": "string", "maxLength": 5000 },
-        "avatar_url": { "type": "string", "maxLength": 1024 },
-        "cover_url": { "type": "string", "maxLength": 1024 },
-        "genre": { "type": "string", "maxLength": 100 },
-        "is_featured": { "type": "boolean" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "username": { "type": "string", "maxLength": 60 },
+        "role": { "type": "string", "enum": ["listener", "artist", "creator"] },
+        "avatarUrl": { "type": "string", "maxLength": 2048 },
+        "coverUrl": { "type": "string", "maxLength": 2048 },
+        "bio": { "type": "string", "maxLength": 1000 },
+        "location": { "type": "string", "maxLength": 120 },
+        "country": { "type": "string", "maxLength": 80 },
+        "city": { "type": "string", "maxLength": 80 },
+        "genre": { "type": "string", "maxLength": 80 },
+        "contactEmail": { "type": "string", "maxLength": 254 },
+        "contactPhone": { "type": "string", "maxLength": 40 },
+        "socialLinks": { "type": "object" },
         "verified": { "type": "boolean" },
-        "play_count": { "type": "number" },
-        "total_followers": { "type": "number" },
-        "created_at": { "type": "string", "maxLength": 64 }
+        "featured": { "type": "boolean" },
+        "followersCount": { "type": "integer" },
+        "followingCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "name"]
+      "required": ["uid", "displayName", "role", "verified", "followersCount", "followingCount", "createdAt", "updatedAt"]
     },
-    "Song": {
-      "title": "Song",
-      "description": "Uploaded audio track in the ZedVevo music catalog.",
+    "ArtistProfile": {
+      "title": "ArtistProfile",
+      "description": "Canonical registered artist profile metadata.",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "user_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "artist_id": { "type": "string", "maxLength": 128 },
-        "title": { "type": "string", "maxLength": 200 },
-        "artist_name": { "type": "string", "maxLength": 200 },
-        "album": { "type": "string", "maxLength": 200 },
-        "genre": { "type": "string", "maxLength": 100 },
-        "cover_url": { "type": "string", "maxLength": 1024 },
-        "thumbnail_url": { "type": "string", "maxLength": 1024 },
-        "file_url": { "type": "string", "maxLength": 1024 },
-        "duration": { "type": "number" },
-        "play_count": { "type": "number" },
-        "like_count": { "type": "number" },
-        "download_count": { "type": "number" },
-        "share_count": { "type": "number" },
-        "featured_artists": { "type": "string", "maxLength": 250 },
-        "producer": { "type": "string", "maxLength": 200 },
-        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
-        "is_trending": { "type": "boolean" },
-        "is_featured": { "type": "boolean" },
-        "created_at": { "type": "string", "maxLength": 64 },
-        "updated_at": { "type": "string", "maxLength": 64 }
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "artistName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "genre": { "type": "string", "maxLength": 80 },
+        "country": { "type": "string", "maxLength": 80 },
+        "city": { "type": "string", "maxLength": 80 },
+        "bio": { "type": "string", "maxLength": 1000 },
+        "avatarUrl": { "type": "string", "maxLength": 2048 },
+        "verified": { "type": "boolean" },
+        "followersCount": { "type": "integer" },
+        "followingCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "user_id", "title", "artist_name", "file_url", "status"]
+      "required": ["uid", "artistName", "genre", "country", "city", "verified", "followersCount", "followingCount", "createdAt", "updatedAt"]
     },
-    "Video": {
-      "title": "Video",
-      "description": "Uploaded music video or YouTube video entry.",
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Private user account record including verified email and subscription entitlement.",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "user_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "artist_id": { "type": "string", "maxLength": 128 },
-        "title": { "type": "string", "maxLength": 200 },
-        "artist_name": { "type": "string", "maxLength": 200 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["listener", "artist", "creator"] },
+        "isSubscribed": { "type": "boolean" },
+        "subscriptionExpiry": { "type": "string", "maxLength": 40 },
+        "suspended": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "isSubscribed", "suspended", "createdAt", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Administrator privilege registry document.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "ArtistFollower": {
+      "title": "ArtistFollower",
+      "description": "Public follower relationship between a user and an artist/creator.",
+      "type": "object",
+      "properties": {
+        "followerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "artistId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["followerId", "artistId", "createdAt"]
+    },
+    "MusicTrack": {
+      "title": "MusicTrack",
+      "description": "Uploaded audio track with cover artwork, FFmpeg jingle status, and streaming metadata.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "artistId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "artistName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "featuring": { "type": "string", "maxLength": 160 },
+        "producer": { "type": "string", "maxLength": 120 },
+        "album": { "type": "string", "maxLength": 120 },
+        "albumId": { "type": "string", "maxLength": 128 },
+        "genre": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "duration": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "durationSec": { "type": "integer" },
+        "coverUrl": { "type": "string", "minLength": 1, "maxLength": 2048 },
+        "audioUrl": { "type": "string", "minLength": 1, "maxLength": 2048 },
+        "originalAudioUrl": { "type": "string", "maxLength": 2048 },
+        "brandedAudioUrl": { "type": "string", "maxLength": 2048 },
+        "jingleApplied": { "type": "boolean" },
+        "jingleStatus": { "type": "string", "enum": ["completed", "pending_jingle", "none"] },
+        "downloadPermitted": { "type": "boolean" },
+        "featured": { "type": "boolean" },
+        "exclusive": { "type": "boolean" },
+        "lyrics": { "type": "string", "maxLength": 8000 },
         "description": { "type": "string", "maxLength": 2000 },
-        "genre": { "type": "string", "maxLength": 100 },
-        "thumbnail_url": { "type": "string", "maxLength": 1024 },
-        "file_url": { "type": "string", "maxLength": 1024 },
-        "duration": { "type": "number" },
-        "view_count": { "type": "number" },
-        "like_count": { "type": "number" },
-        "download_count": { "type": "number" },
-        "share_count": { "type": "number" },
-        "downloads_enabled": { "type": "boolean" },
-        "featured_artists": { "type": "string", "maxLength": 250 },
-        "producer": { "type": "string", "maxLength": 200 },
-        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
-        "is_trending": { "type": "boolean" },
-        "is_featured": { "type": "boolean" },
-        "youtube_url": { "type": "string", "maxLength": 512 },
-        "youtube_id": { "type": "string", "maxLength": 64 },
-        "is_youtube": { "type": "boolean" },
-        "created_at": { "type": "string", "maxLength": 64 },
-        "updated_at": { "type": "string", "maxLength": 64 }
+        "releaseDate": { "type": "string", "maxLength": 40 },
+        "plays": { "type": "integer" },
+        "likes": { "type": "integer" },
+        "downloads": { "type": "integer" },
+        "isPublished": { "type": "boolean" },
+        "isPaidPublish": { "type": "boolean" },
+        "copyrightConfirmed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "user_id", "title", "artist_name", "file_url", "status"]
+      "required": ["id", "title", "artistId", "artistName", "genre", "duration", "durationSec", "coverUrl", "audioUrl", "releaseDate", "plays", "likes", "downloads", "isPublished", "isPaidPublish", "copyrightConfirmed", "createdAt", "updatedAt"]
     },
-    "UploadPlan": {
-      "title": "UploadPlan",
-      "description": "Subscription plan for artist content uploads.",
+    "AlbumItem": {
+      "title": "AlbumItem",
+      "description": "Music album grouping uploaded artist tracks.",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "name": { "type": "string", "maxLength": 120 },
-        "plan_type": { "type": "string", "maxLength": 64 },
-        "price": { "type": "number" },
-        "description": { "type": "string", "maxLength": 500 },
-        "uploads_allowed": { "type": "number" },
-        "validity_days": { "type": "number" },
-        "is_active": { "type": "boolean" },
-        "created_at": { "type": "string", "maxLength": 64 }
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "artistId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "artistName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "coverUrl": { "type": "string", "minLength": 1, "maxLength": 2048 },
+        "genre": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "releaseDate": { "type": "string", "maxLength": 40 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "trackIds": { "type": "array", "items": { "type": "string" } },
+        "likes": { "type": "integer" },
+        "featured": { "type": "boolean" },
+        "isPublished": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "name", "plan_type", "price", "is_active"]
+      "required": ["id", "title", "artistId", "artistName", "coverUrl", "genre", "releaseDate", "trackIds", "isPublished", "createdAt", "updatedAt"]
     },
-    "UserSubscription": {
-      "title": "UserSubscription",
-      "description": "Active or past upload plan entitlement for a user.",
+    "PlaylistItem": {
+      "title": "PlaylistItem",
+      "description": "User-created or editorial curated music playlist.",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "user_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "plan_id": { "type": "string", "maxLength": 128 },
-        "plan_type": { "type": "string", "maxLength": 64 },
-        "uploads_used": { "type": "number" },
-        "uploads_allowed": { "type": "number" },
-        "activated_at": { "type": "string", "maxLength": 64 },
-        "expires_at": { "type": "string", "maxLength": 64 },
-        "is_active": { "type": "boolean" },
-        "consumed": { "type": "boolean" },
-        "status": { "type": "string", "maxLength": 32 },
-        "created_at": { "type": "string", "maxLength": 64 }
-      },
-      "required": ["id", "user_id", "plan_id", "plan_type", "is_active"]
-    },
-    "Payment": {
-      "title": "Payment",
-      "description": "Mobile money or card payment transaction record.",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "user_id": { "type": "string", "maxLength": 128 },
-        "amount": { "type": "number" },
-        "currency": { "type": "string", "maxLength": 16 },
-        "payment_method": { "type": "string", "maxLength": 64 },
-        "lipila_transaction_id": { "type": "string", "maxLength": 128 },
-        "lipila_reference": { "type": "string", "maxLength": 128 },
-        "plan_id": { "type": "string", "maxLength": 128 },
-        "subscription_id": { "type": "string", "maxLength": 128 },
-        "payment_type": { "type": "string", "maxLength": 64 },
-        "status": { "type": "string", "enum": ["pending", "successful", "failed", "cancelled", "insufficient_funds", "invalid_transaction"] },
-        "failure_reason": { "type": "string", "maxLength": 500 },
-        "phone_number": { "type": "string", "maxLength": 32 },
-        "idempotency_key": { "type": "string", "maxLength": 128 },
-        "metadata": { "type": "object" },
-        "created_at": { "type": "string", "maxLength": 64 },
-        "updated_at": { "type": "string", "maxLength": 64 }
-      },
-      "required": ["id", "amount", "payment_type", "status"]
-    },
-    "Award": {
-      "title": "Award",
-      "description": "ZedVevo Music Awards season configuration.",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "name": { "type": "string", "maxLength": 200 },
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "coverUrl": { "type": "string", "maxLength": 2048 },
         "description": { "type": "string", "maxLength": 1000 },
-        "year": { "type": "number" },
-        "season_label": { "type": "string", "maxLength": 100 },
-        "is_active": { "type": "boolean" },
-        "voting_open": { "type": "boolean" },
-        "nominees_open": { "type": "boolean" },
-        "voting_starts_at": { "type": "string", "maxLength": 64 },
-        "voting_ends_at": { "type": "string", "maxLength": 64 },
-        "created_at": { "type": "string", "maxLength": 64 }
+        "trackIds": { "type": "array", "items": { "type": "string" } },
+        "isPublic": { "type": "boolean" },
+        "isEditorial": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "name", "is_active", "voting_open"]
+      "required": ["id", "title", "ownerId", "ownerName", "trackIds", "isPublic", "createdAt", "updatedAt"]
     },
-    "AwardCategory": {
-      "title": "AwardCategory",
-      "description": "Category within an Award season.",
+    "PodcastShow": {
+      "title": "PodcastShow",
+      "description": "Official Podcast by Zedvevo show.",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "award_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "name": { "type": "string", "maxLength": 160 },
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "hostName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "hostBio": { "type": "string", "maxLength": 1000 },
+        "hostAvatarUrl": { "type": "string", "maxLength": 2048 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "coverUrl": { "type": "string", "minLength": 1, "maxLength": 2048 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "featured": { "type": "boolean" },
+        "exclusive": { "type": "boolean" },
+        "isPublished": { "type": "boolean" },
+        "scheduledAt": { "type": "string", "maxLength": 40 },
+        "likes": { "type": "integer" },
+        "plays": { "type": "integer" },
+        "episodesCount": { "type": "integer" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "hostName", "coverUrl", "category", "isPublished", "likes", "plays", "episodesCount", "createdBy", "createdAt", "updatedAt"]
+    },
+    "PodcastEpisode": {
+      "title": "PodcastEpisode",
+      "description": "Podcast audio episode belonging to a Podcast by Zedvevo show.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "podcastId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "podcastTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "hostName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "description": { "type": "string", "maxLength": 3000 },
+        "audioUrl": { "type": "string", "minLength": 1, "maxLength": 2048 },
+        "coverUrl": { "type": "string", "minLength": 1, "maxLength": 2048 },
+        "duration": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "durationSec": { "type": "integer" },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "episodeNumber": { "type": "integer" },
+        "featured": { "type": "boolean" },
+        "exclusive": { "type": "boolean" },
+        "isPublished": { "type": "boolean" },
+        "scheduledAt": { "type": "string", "maxLength": 40 },
+        "plays": { "type": "integer" },
+        "likes": { "type": "integer" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "podcastId", "podcastTitle", "hostName", "title", "audioUrl", "coverUrl", "duration", "durationSec", "category", "episodeNumber", "isPublished", "plays", "likes", "createdBy", "createdAt", "updatedAt"]
+    },
+    "WeeklyTopSong": {
+      "title": "WeeklyTopSong",
+      "description": "Published weekly Top 5 Songs of the Week chart entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "periodId": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "weekStart": { "type": "string", "maxLength": 40 },
+        "weekEnd": { "type": "string", "maxLength": 40 },
+        "rank": { "type": "integer" },
+        "trackId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "artistId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "artistName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "coverUrl": { "type": "string", "minLength": 1, "maxLength": 2048 },
+        "weeklyStreams": { "type": "integer" },
+        "totalStreams": { "type": "integer" },
+        "weeklyLikes": { "type": "integer" },
+        "uniqueListeners": { "type": "integer" },
+        "score": { "type": "number" },
+        "featured": { "type": "boolean" },
+        "isOverride": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "periodId", "weekStart", "weekEnd", "rank", "trackId", "title", "artistId", "artistName", "coverUrl", "weeklyStreams", "totalStreams", "weeklyLikes", "uniqueListeners", "score", "updatedAt"]
+    },
+    "YouTubeUploadJob": {
+      "title": "YouTubeUploadJob",
+      "description": "Centralized @ZedvevoVideos video publishing job with SHA-256 duplicate protection.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "artistId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "artistName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "privacyStatus": { "type": "string", "enum": ["public", "unlisted", "private"] },
+        "category": { "type": "string", "enum": ["music", "interview", "documentary", "short", "live"] },
+        "channelHandle": { "type": "string", "maxLength": 80 },
+        "youtubeId": { "type": "string", "maxLength": 64 },
+        "thumbnailUrl": { "type": "string", "maxLength": 2048 },
+        "fileHash": { "type": "string", "maxLength": 128 },
+        "retryFileUrl": { "type": "string", "maxLength": 2048 },
+        "status": { "type": "string", "enum": ["uploading", "completed", "failed"] },
+        "progress": { "type": "integer" },
+        "errorMessage": { "type": "string", "maxLength": 500 },
+        "publishedAt": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "artistId", "artistName", "title", "status", "progress", "createdAt", "updatedAt"]
+    },
+    "YouTubeUploadHistoryEntry": {
+      "title": "YouTubeUploadHistoryEntry",
+      "description": "Immutable history log for centralized Zedvevo Videos publishing attempts.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "jobId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "artistId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "artistName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "youtubeId": { "type": "string", "maxLength": 64 },
+        "channelHandle": { "type": "string", "maxLength": 80 },
+        "fileHash": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["completed", "failed"] },
+        "errorMessage": { "type": "string", "maxLength": 500 },
+        "publishedAt": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "jobId", "artistId", "artistName", "title", "status", "createdAt"]
+    },
+    "UnifiedLike": {
+      "title": "UnifiedLike",
+      "description": "User like reference across songs, albums, videos, podcasts, episodes, and feed posts.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "targetType": { "type": "string", "enum": ["song", "album", "video", "podcast", "podcast_episode", "feed"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 200 },
+        "subtitle": { "type": "string", "maxLength": 160 },
+        "imageUrl": { "type": "string", "maxLength": 2048 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "targetType", "targetId", "userId", "createdAt"]
+    },
+    "AdvertisementItem": {
+      "title": "AdvertisementItem",
+      "description": "Managed image, video, HTML, or ad-network campaign across Zedvevo placements.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
         "description": { "type": "string", "maxLength": 500 },
-        "grand_prize": { "type": "string", "maxLength": 200 },
-        "is_active": { "type": "boolean" },
-        "created_at": { "type": "string", "maxLength": 64 }
+        "provider": { "type": "string", "enum": ["Direct", "Adsterra", "Google AdSense"] },
+        "mediaType": { "type": "string", "enum": ["image", "video", "html", "script"] },
+        "adFormat": { "type": "string", "enum": ["banner", "display", "responsive", "native", "video", "interstitial", "promotional_banner", "sponsored_content", "custom_html", "ad_network_script"] },
+        "adCode": { "type": "string", "maxLength": 12000 },
+        "imageUrl": { "type": "string", "maxLength": 2048 },
+        "videoUrl": { "type": "string", "maxLength": 2048 },
+        "targetUrl": { "type": "string", "maxLength": 2048 },
+        "placement": { "type": "string", "enum": ["homepage_hero", "home_above", "home_between_sections", "home_below_featured", "home_between_collections", "music", "music_between_albums", "music_discovery", "videos", "videos_between_collections", "videos_discovery", "podcasts", "podcasts_between_collections", "artists_discovery", "artist_profile", "search", "search_between_groups", "library", "between_collections", "promotional_banner"] },
+        "targetSections": { "type": "array", "items": { "type": "string" } },
+        "priority": { "type": "integer" },
+        "deviceTargeting": { "type": "string", "enum": ["all", "mobile", "desktop"] },
+        "startDate": { "type": "string", "maxLength": 40 },
+        "endDate": { "type": "string", "maxLength": 40 },
+        "frequencyHours": { "type": "number" },
+        "maxImpressionsPerSession": { "type": "integer" },
+        "impressions": { "type": "integer" },
+        "clicks": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "award_id", "name", "is_active"]
+      "required": ["id", "title", "provider", "mediaType", "placement", "impressions", "clicks", "active", "createdAt", "updatedAt"]
     },
-    "Nominee": {
-      "title": "Nominee",
-      "description": "Artist nomination entry for an award category.",
+    "UploadRecord": {
+      "title": "UploadRecord",
+      "description": "Song or video upload workflow state record.",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "user_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "category_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "name": { "type": "string", "maxLength": 200 },
-        "bio": { "type": "string", "maxLength": 2000 },
-        "photo_url": { "type": "string", "maxLength": 1024 },
-        "song_title": { "type": "string", "maxLength": 200 },
-        "song_url": { "type": "string", "maxLength": 1024 },
-        "video_url": { "type": "string", "maxLength": 1024 },
-        "total_votes": { "type": "number" },
-        "payment_id": { "type": "string", "maxLength": 128 },
-        "registration_status": { "type": "string", "maxLength": 32 },
-        "nomination_status": { "type": "string", "enum": ["pending_payment", "pending_review", "approved", "rejected", "winner"] },
-        "is_winner": { "type": "boolean" },
-        "achievements": { "type": "string", "maxLength": 1000 },
-        "social_links": { "type": "object" },
-        "contact_email": { "type": "string", "maxLength": 254 },
-        "created_at": { "type": "string", "maxLength": 64 }
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "uploadType": { "type": "string", "enum": ["song", "video"] },
+        "title": { "type": "string" },
+        "status": { "type": "string", "enum": ["draft", "awaiting_payment", "paid", "processing", "published", "failed"] },
+        "feeZmw": { "type": "integer" },
+        "paymentReference": { "type": "string" },
+        "contentId": { "type": "string" },
+        "errorMessage": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "user_id", "category_id", "name", "nomination_status"]
+      "required": ["id", "userId", "uploadType", "title", "status", "feeZmw", "createdAt", "updatedAt"]
     },
-    "Vote": {
-      "title": "Vote",
-      "description": "Fan vote record linked to a nominee and payment.",
+    "UploadPayment": {
+      "title": "UploadPayment",
+      "description": "Mandatory K12 Mobile Money upload payment record.",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "user_id": { "type": "string", "maxLength": 128 },
-        "nominee_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "category_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "id": { "type": "string" },
+        "paymentReference": { "type": "string" },
+        "providerTransactionId": { "type": "string" },
+        "userId": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "uploadId": { "type": "string" },
+        "uploadType": { "type": "string", "enum": ["song", "video"] },
+        "title": { "type": "string" },
         "amount": { "type": "number" },
-        "vote_count": { "type": "number" },
-        "payment_id": { "type": "string", "maxLength": 128 },
-        "payment_status": { "type": "string", "maxLength": 32 },
-        "vote_approval_status": { "type": "string", "maxLength": 32 },
-        "created_at": { "type": "string", "maxLength": 64 }
+        "currency": { "type": "string" },
+        "paymentMethod": { "type": "string", "enum": ["MTN Mobile Money", "Airtel Money", "Zamtel Money"] },
+        "phoneNumber": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "paid", "insufficient_funds", "declined", "cancelled", "timeout", "failed"] },
+        "statusMessage": { "type": "string" },
+        "uploadAuthProof": { "type": "string" },
+        "verifiedAt": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "nominee_id", "category_id", "amount", "vote_count", "payment_status"]
+      "required": ["id", "paymentReference", "userId", "uploadId", "uploadType", "amount", "currency", "paymentMethod", "phoneNumber", "status", "createdAt", "updatedAt"]
+    },
+    "AdvertisementAnalyticEvent": {
+      "title": "AdvertisementAnalyticEvent",
+      "description": "Impression and click telemetry log for advertisements.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "adId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "adTitle": { "type": "string", "maxLength": 160 },
+        "placement": { "type": "string", "maxLength": 60 },
+        "eventType": { "type": "string", "enum": ["impression", "click"] },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "adId", "placement", "eventType", "userId", "createdAt"]
+    },
+    "JingleSettings": {
+      "title": "JingleSettings",
+      "description": "Official Zedvevo audio branding jingle configuration.",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "jingleUrl": { "type": "string", "maxLength": 2048 },
+        "jingleName": { "type": "string", "maxLength": 160 },
+        "position": { "type": "string", "enum": ["beginning", "end"] },
+        "offsetSec": { "type": "number" },
+        "volume": { "type": "number" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["enabled", "jingleUrl", "position", "offsetSec", "volume", "updatedAt"]
+    },
+    "AudioProcessingJob": {
+      "title": "AudioProcessingJob",
+      "description": "FFmpeg jingle branding processing job record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trackId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "trackTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "artistId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "artistName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "originalAudioUrl": { "type": "string", "maxLength": 2048 },
+        "brandedAudioUrl": { "type": "string", "maxLength": 2048 },
+        "jingleUrl": { "type": "string", "maxLength": 2048 },
+        "status": { "type": "string", "enum": ["completed", "pending_jingle", "failed"] },
+        "message": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "trackId", "trackTitle", "artistId", "artistName", "originalAudioUrl", "status", "createdAt", "updatedAt"]
+    },
+    "DownloadRecord": {
+      "title": "DownloadRecord",
+      "description": "Branded audio download record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "trackId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "trackTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "artistName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "audioUrl": { "type": "string", "maxLength": 2048 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "trackId", "trackTitle", "artistName", "audioUrl", "createdAt"]
+    },
+    "StreamingHistoryEntry": {
+      "title": "StreamingHistoryEntry",
+      "description": "User music and podcast playback history entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "trackId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "mediaKind": { "type": "string", "enum": ["track", "podcast_episode"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "artistName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "coverUrl": { "type": "string", "maxLength": 2048 },
+        "playedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "trackId", "title", "artistName", "coverUrl", "playedAt"]
+    },
+    "WatchHistoryEntry": {
+      "title": "WatchHistoryEntry",
+      "description": "User video watch history entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "videoId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "youtubeId": { "type": "string", "maxLength": 64 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "artistName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "thumbnailUrl": { "type": "string", "maxLength": 2048 },
+        "watchedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "videoId", "title", "artistName", "thumbnailUrl", "watchedAt"]
+    },
+    "VideoBookmark": {
+      "title": "VideoBookmark",
+      "description": "User liked or saved video reference.",
+      "type": "object",
+      "properties": {
+        "videoId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "youtubeId": { "type": "string", "maxLength": 64 },
+        "title": { "type": "string", "maxLength": 200 },
+        "artistName": { "type": "string", "maxLength": 120 },
+        "thumbnailUrl": { "type": "string", "maxLength": 2048 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["videoId", "userId", "createdAt"]
+    },
+    "AdminLog": {
+      "title": "AdminLog",
+      "description": "Administrator audit action log.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "adminId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "adminEmail": { "type": "string", "maxLength": 254 },
+        "action": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "targetType": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "details": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "adminId", "adminEmail", "action", "targetType", "createdAt"]
+    },
+    "TrackLike": {
+      "title": "TrackLike",
+      "description": "User like record on a music track.",
+      "type": "object",
+      "properties": {
+        "trackId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["trackId", "userId", "createdAt"]
+    },
+    "VideoItem": {
+      "title": "VideoItem",
+      "description": "Published Zedvevo video synchronized from the centralized official channel or device.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "artistId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "artistName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "channelName": { "type": "string", "maxLength": 160 },
+        "thumbnailUrl": { "type": "string", "minLength": 1, "maxLength": 2048 },
+        "videoUrl": { "type": "string", "maxLength": 2048 },
+        "youtubeId": { "type": "string", "maxLength": 64 },
+        "sourceType": { "type": "string", "enum": ["device", "youtube"] },
+        "category": { "type": "string", "enum": ["music", "interview", "documentary", "short", "live"] },
+        "duration": { "type": "string", "maxLength": 16 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "releaseDate": { "type": "string", "maxLength": 40 },
+        "views": { "type": "integer" },
+        "likes": { "type": "integer" },
+        "commentsCount": { "type": "integer" },
+        "featured": { "type": "boolean" },
+        "recommended": { "type": "boolean" },
+        "isPublished": { "type": "boolean" },
+        "fileHash": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "artistId", "artistName", "thumbnailUrl", "sourceType", "category", "releaseDate", "views", "likes", "commentsCount", "isPublished", "createdAt", "updatedAt"]
+    },
+    "FeedPost": {
+      "title": "FeedPost",
+      "description": "Community feed post with optional device image/video or attached track.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "userAvatar": { "type": "string", "maxLength": 2048 },
+        "userRole": { "type": "string", "enum": ["listener", "artist", "creator", "admin"] },
+        "content": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "mediaUrl": { "type": "string", "maxLength": 2048 },
+        "mediaType": { "type": "string", "enum": ["none", "image", "video", "track"] },
+        "trackId": { "type": "string", "maxLength": 128 },
+        "likes": { "type": "integer" },
+        "commentsCount": { "type": "integer" },
+        "reposts": { "type": "integer" },
+        "isSponsored": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "userName", "userRole", "content", "mediaType", "likes", "commentsCount", "reposts", "isSponsored", "createdAt", "updatedAt"]
+    },
+    "FeedComment": {
+      "title": "FeedComment",
+      "description": "Comment on a community feed post.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "postId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "userAvatar": { "type": "string", "maxLength": 2048 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "postId", "userId", "userName", "content", "createdAt"]
+    },
+    "AdvertisingCampaign": {
+      "title": "AdvertisingCampaign",
+      "description": "Legacy configured advertising placement.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "provider": { "type": "string", "enum": ["Adsterra", "Google AdSense", "Direct"] },
+        "placement": { "type": "string", "enum": ["homepage_hero", "music_banner", "video_banner", "feed_sponsored", "music", "videos", "podcasts", "artist_profile", "search", "between_collections", "promotional_banner"] },
+        "imageUrl": { "type": "string", "maxLength": 2048 },
+        "targetUrl": { "type": "string", "maxLength": 2048 },
+        "impressions": { "type": "integer" },
+        "clicks": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "provider", "placement", "impressions", "clicks", "active", "createdAt", "updatedAt"]
     },
     "HeroBanner": {
       "title": "HeroBanner",
-      "description": "Homepage hero banner slider item.",
+      "description": "Admin-managed promotional hero banner.",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "image_url": { "type": "string", "maxLength": 1024 },
-        "title": { "type": "string", "maxLength": 200 },
-        "subtitle": { "type": "string", "maxLength": 300 },
-        "button_text": { "type": "string", "maxLength": 80 },
-        "button_url": { "type": "string", "maxLength": 512 },
-        "starts_at": { "type": "string", "maxLength": 64 },
-        "ends_at": { "type": "string", "maxLength": 64 },
-        "is_active": { "type": "boolean" },
-        "display_order": { "type": "number" },
-        "created_at": { "type": "string", "maxLength": 64 }
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "subtitle": { "type": "string", "maxLength": 400 },
+        "badge": { "type": "string", "maxLength": 60 },
+        "imageUrl": { "type": "string", "maxLength": 2048 },
+        "targetTab": { "type": "string", "enum": ["home", "music", "videos", "podcasts", "feed"] },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "image_url", "title", "is_active"]
+      "required": ["id", "title", "imageUrl", "targetTab", "active", "createdAt"]
     },
-    "Sponsor": {
-      "title": "Sponsor",
-      "description": "Admin-managed sponsor/ad partner record.",
+    "PaymentRecord": {
+      "title": "PaymentRecord",
+      "description": "Subscription or song publishing payment record.",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "award_id": { "type": "string", "maxLength": 128 },
-        "name": { "type": "string", "maxLength": 200 },
-        "headline": { "type": "string", "maxLength": 300 },
-        "logo_url": { "type": "string", "maxLength": 1024 },
-        "banner_url": { "type": "string", "maxLength": 1024 },
-        "website_url": { "type": "string", "maxLength": 512 },
-        "cta_text": { "type": "string", "maxLength": 80 },
-        "cta_url": { "type": "string", "maxLength": 512 },
-        "tier": { "type": "string", "enum": ["gold", "silver", "bronze"] },
-        "display_order": { "type": "number" },
-        "is_active": { "type": "boolean" },
-        "position": { "type": "string", "maxLength": 64 },
-        "impression_count": { "type": "number" },
-        "click_count": { "type": "number" },
-        "created_at": { "type": "string", "maxLength": 64 }
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["subscription", "song_publish"] },
+        "trackId": { "type": "string", "maxLength": 128 },
+        "amount": { "type": "number" },
+        "currency": { "type": "string", "maxLength": 10 },
+        "method": { "type": "string", "maxLength": 60 },
+        "accountRef": { "type": "string", "maxLength": 120 },
+        "gatewayRef": { "type": "string", "maxLength": 160 },
+        "status": { "type": "string", "enum": ["pending", "verified", "failed", "refunded"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "name", "tier", "is_active"]
+      "required": ["id", "userId", "type", "amount", "currency", "method", "accountRef", "status", "createdAt", "updatedAt"]
     },
-    "AppSetting": {
-      "title": "AppSetting",
-      "description": "Global platform configuration, theme, watermark, and admin-inserted ad codes.",
+    "WithdrawalRequest": {
+      "title": "WithdrawalRequest",
+      "description": "Artist payout withdrawal request.",
       "type": "object",
       "properties": {
-        "key": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "value": { "type": "string", "maxLength": 500000 },
-        "description": { "type": "string", "maxLength": 500 },
-        "is_public": { "type": "boolean" },
-        "updated_at": { "type": "string", "maxLength": 64 }
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "artistId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "artistName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "amount": { "type": "number" },
+        "currency": { "type": "string", "maxLength": 10 },
+        "method": { "type": "string", "enum": ["MTN Mobile Money", "Airtel Money", "Zamtel Kwacha", "Bank Transfer"] },
+        "accountDetails": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "status": { "type": "string", "enum": ["pending", "processing", "paid", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["key", "value"]
+      "required": ["id", "artistId", "artistName", "amount", "currency", "method", "accountDetails", "status", "createdAt", "updatedAt"]
     },
-    "ContentLike": {
-      "title": "ContentLike",
-      "description": "User like association for a song or video.",
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "User notification entry.",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "user_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "content_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "content_type": { "type": "string", "enum": ["song", "video", "artist"] },
-        "created_at": { "type": "string", "maxLength": 64 }
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "type": { "type": "string", "enum": ["follow", "like", "comment", "release", "payment", "withdrawal", "podcast", "video_upload"] },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "user_id", "content_id", "content_type"]
+      "required": ["id", "userId", "title", "message", "type", "read", "createdAt"]
     },
-    "UserLibraryItem": {
-      "title": "UserLibraryItem",
-      "description": "User saved bookmark for a song or video.",
+    "AdminSettings": {
+      "title": "AdminSettings",
+      "description": "Global platform pricing, branding, and layout configuration.",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "user_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "content_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "content_type": { "type": "string", "enum": ["song", "video", "play_song", "play_video"] },
-        "created_at": { "type": "string", "maxLength": 64 }
+        "songPublishFeeZmw": { "type": "number" },
+        "annualPlanFeeZmw": { "type": "number" },
+        "platformCommissionPct": { "type": "number" },
+        "adsterraPopunderUrl": { "type": "string", "maxLength": 2048 },
+        "appName": { "type": "string", "maxLength": 80 },
+        "appDescription": { "type": "string", "maxLength": 400 },
+        "logoUrl": { "type": "string", "maxLength": 2048 },
+        "faviconUrl": { "type": "string", "maxLength": 2048 },
+        "heroBannerUrl": { "type": "string", "maxLength": 2048 },
+        "backgroundImageUrl": { "type": "string", "maxLength": 2048 },
+        "primaryColor": { "type": "string", "maxLength": 24 },
+        "secondaryColor": { "type": "string", "maxLength": 24 },
+        "accentColor": { "type": "string", "maxLength": 24 },
+        "announcementText": { "type": "string", "maxLength": 300 },
+        "homepageSections": { "type": "array" },
+        "navLabels": { "type": "object" },
+        "officialYouTubeStatus": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "user_id", "content_id", "content_type"]
+      "required": ["songPublishFeeZmw", "annualPlanFeeZmw", "platformCommissionPct", "updatedAt"]
     },
-    "Download": {
-      "title": "Download",
-      "description": "User download log for songs and videos.",
+    "SocialConnection": {
+      "title": "SocialConnection",
+      "description": "External distribution connection status (Facebook, TikTok, Spotify, Boomplay, YouTube).",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "user_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "content_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "content_type": { "type": "string", "enum": ["song", "video"] },
-        "file_url": { "type": "string", "maxLength": 1024 },
-        "title": { "type": "string", "maxLength": 200 },
-        "artist_name": { "type": "string", "maxLength": 200 },
-        "cover_url": { "type": "string", "maxLength": 1024 },
-        "downloaded_at": { "type": "string", "maxLength": 64 }
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "platform": { "type": "string", "enum": ["Facebook", "TikTok", "Spotify", "Boomplay", "YouTube"] },
+        "accountName": { "type": "string", "maxLength": 160 },
+        "status": { "type": "string", "enum": ["not_configured", "pending_approval", "connected", "disconnected"] },
+        "publishingSupported": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "user_id", "content_id", "content_type", "file_url", "title"]
-    },
-    "Notification": {
-      "title": "Notification",
-      "description": "User-specific or broadcast notification.",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "user_id": { "type": "string", "maxLength": 128 },
-        "title": { "type": "string", "maxLength": 200 },
-        "message": { "type": "string", "maxLength": 2000 },
-        "type": { "type": "string", "maxLength": 64 },
-        "notification_type": { "type": "string", "maxLength": 64 },
-        "link": { "type": "string", "maxLength": 512 },
-        "is_read": { "type": "boolean" },
-        "created_at": { "type": "string", "maxLength": 64 }
-      },
-      "required": ["id", "title", "message", "notification_type", "is_read"]
-    },
-    "WeeklyTrending": {
-      "title": "WeeklyTrending",
-      "description": "Computed weekly chart entries.",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "week_start": { "type": "string", "maxLength": 32 },
-        "content_id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "content_type": { "type": "string", "enum": ["song", "video"] },
-        "rank": { "type": "number" },
-        "category": { "type": "string", "maxLength": 64 },
-        "metric_value": { "type": "number" },
-        "title": { "type": "string", "maxLength": 200 },
-        "artist_name": { "type": "string", "maxLength": 200 },
-        "cover_url": { "type": "string", "maxLength": 1024 },
-        "created_at": { "type": "string", "maxLength": 64 }
-      },
-      "required": ["id", "week_start", "content_id", "content_type", "rank", "category"]
-    },
-    "WinnerOfMonth": {
-      "title": "WinnerOfMonth",
-      "description": "Featured monthly artist winner announcement.",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "month": { "type": "number" },
-        "year": { "type": "number" },
-        "artist_name": { "type": "string", "maxLength": 200 },
-        "award": { "type": "string", "maxLength": 200 },
-        "award_category": { "type": "string", "maxLength": 200 },
-        "photo_url": { "type": "string", "maxLength": 1024 },
-        "prize": { "type": "string", "maxLength": 200 },
-        "description": { "type": "string", "maxLength": 1000 },
-        "is_published": { "type": "boolean" },
-        "created_at": { "type": "string", "maxLength": 64 },
-        "updated_at": { "type": "string", "maxLength": 64 }
-      },
-      "required": ["id", "month", "year", "artist_name", "award", "is_published"]
+      "required": ["userId", "platform", "status", "publishingSupported", "updatedAt"]
     }
   },
   "firestore": {
-    "/admins/{userId}": {
-      "schema": { "$ref": "#/entities/Admin" },
-      "description": "Administrator registry keyed by Firebase UID."
-    },
-    "/profiles/{userId}": {
-      "schema": { "$ref": "#/entities/Profile" },
-      "description": "Private user profiles with PII and role/entitlement state."
-    },
-    "/public_profiles/{userId}": {
+    "/publicProfiles/{userId}": {
       "schema": { "$ref": "#/entities/PublicProfile" },
-      "description": "Non-PII public user attribution profiles."
+      "description": "Publicly readable artist, creator, and listener profiles."
     },
-    "/artists/{artistId}": {
-      "schema": { "$ref": "#/entities/Artist" },
-      "description": "Public artist directory and streaming statistics."
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "Private user account documents containing email and subscription state."
     },
-    "/songs/{songId}": {
-      "schema": { "$ref": "#/entities/Song" },
-      "description": "Music catalog tracks."
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted administrator lookup registry."
+    },
+    "/artistFollowers/{followId}": {
+      "schema": { "$ref": "#/entities/ArtistFollower" },
+      "description": "Public follower relationship links keyed by followerId_artistId."
+    },
+    "/musicTracks/{trackId}": {
+      "schema": { "$ref": "#/entities/MusicTrack" },
+      "description": "Published and draft audio tracks uploaded from devices with FFmpeg jingle branding."
+    },
+    "/albums/{albumId}": {
+      "schema": { "$ref": "#/entities/AlbumItem" },
+      "description": "Artist-published music albums."
+    },
+    "/playlists/{playlistId}": {
+      "schema": { "$ref": "#/entities/PlaylistItem" },
+      "description": "User and editorial playlists."
+    },
+    "/podcasts/{podcastId}": {
+      "schema": { "$ref": "#/entities/PodcastShow" },
+      "description": "Podcast by Zedvevo shows."
+    },
+    "/podcast_episodes/{episodeId}": {
+      "schema": { "$ref": "#/entities/PodcastEpisode" },
+      "description": "Podcast by Zedvevo audio episodes."
+    },
+    "/weekly_top_songs/{entryId}": {
+      "schema": { "$ref": "#/entities/WeeklyTopSong" },
+      "description": "Official Top 5 Songs of the Week rankings."
+    },
+    "/youtube_upload_jobs/{jobId}": {
+      "schema": { "$ref": "#/entities/YouTubeUploadJob" },
+      "description": "Centralized @ZedvevoVideos video publishing queue."
+    },
+    "/youtube_upload_history/{historyId}": {
+      "schema": { "$ref": "#/entities/YouTubeUploadHistoryEntry" },
+      "description": "Centralized video publishing history audit log."
+    },
+    "/likes/{likeId}": {
+      "schema": { "$ref": "#/entities/UnifiedLike" },
+      "description": "Unified per-user likes across songs, albums, videos, podcasts, episodes, and posts."
+    },
+    "/advertisements/{adId}": {
+      "schema": { "$ref": "#/entities/AdvertisementItem" },
+      "description": "Managed image and video advertisements across Zedvevo placements."
+    },
+    "/advertisement_analytics/{eventId}": {
+      "schema": { "$ref": "#/entities/AdvertisementAnalyticEvent" },
+      "description": "Advertisement impression and click analytics events."
+    },
+    "/jingleSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/JingleSettings" },
+      "description": "Global Zedvevo official audio jingle configuration."
+    },
+    "/audioProcessingJobs/{jobId}": {
+      "schema": { "$ref": "#/entities/AudioProcessingJob" },
+      "description": "Audio FFmpeg branding processing jobs."
+    },
+    "/downloadRecords/{recordId}": {
+      "schema": { "$ref": "#/entities/DownloadRecord" },
+      "description": "User download records for branded MP3 tracks."
+    },
+    "/streamingHistory/{entryId}": {
+      "schema": { "$ref": "#/entities/StreamingHistoryEntry" },
+      "description": "User audio playback history entries."
+    },
+    "/watchHistory/{entryId}": {
+      "schema": { "$ref": "#/entities/WatchHistoryEntry" },
+      "description": "User video watch history entries."
+    },
+    "/videoLikes/{likeId}": {
+      "schema": { "$ref": "#/entities/VideoBookmark" },
+      "description": "User liked videos keyed by videoId_userId."
+    },
+    "/savedVideos/{saveId}": {
+      "schema": { "$ref": "#/entities/VideoBookmark" },
+      "description": "User saved videos keyed by videoId_userId."
+    },
+    "/adminLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AdminLog" },
+      "description": "Administrator activity audit logs."
+    },
+    "/trackLikes/{likeId}": {
+      "schema": { "$ref": "#/entities/TrackLike" },
+      "description": "Per-user track like records keyed by trackId_userId."
     },
     "/videos/{videoId}": {
-      "schema": { "$ref": "#/entities/Video" },
-      "description": "Music video catalog."
+      "schema": { "$ref": "#/entities/VideoItem" },
+      "description": "Centralized @ZedvevoVideos and device-uploaded videos."
     },
-    "/upload_plans/{planId}": {
-      "schema": { "$ref": "#/entities/UploadPlan" },
-      "description": "Artist upload subscription plans."
+    "/feedPosts/{postId}": {
+      "schema": { "$ref": "#/entities/FeedPost" },
+      "description": "Community feed posts."
     },
-    "/user_subscriptions/{subscriptionId}": {
-      "schema": { "$ref": "#/entities/UserSubscription" },
-      "description": "User upload access subscriptions."
+    "/feedPosts/{postId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/FeedComment" },
+      "description": "Comments belonging to a feed post."
+    },
+    "/advertisingCampaigns/{campaignId}": {
+      "schema": { "$ref": "#/entities/AdvertisingCampaign" },
+      "description": "Legacy advertising campaigns."
+    },
+    "/heroBanners/{bannerId}": {
+      "schema": { "$ref": "#/entities/HeroBanner" },
+      "description": "Admin-managed homepage hero banners."
     },
     "/payments/{paymentId}": {
-      "schema": { "$ref": "#/entities/Payment" },
-      "description": "Payment records strictly scoped to owner or admin."
+      "schema": { "$ref": "#/entities/PaymentRecord" },
+      "description": "Payment records."
     },
-    "/awards/{awardId}": {
-      "schema": { "$ref": "#/entities/Award" },
-      "description": "Awards seasons."
+    "/withdrawals/{withdrawalId}": {
+      "schema": { "$ref": "#/entities/WithdrawalRequest" },
+      "description": "Artist withdrawal payout requests."
     },
-    "/award_categories/{categoryId}": {
-      "schema": { "$ref": "#/entities/AwardCategory" },
-      "description": "Award categories."
+    "/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/NotificationItem" },
+      "description": "User notifications."
     },
-    "/nominees/{nomineeId}": {
-      "schema": { "$ref": "#/entities/Nominee" },
-      "description": "Award nominees."
+    "/adminSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/AdminSettings" },
+      "description": "Admin-only platform pricing, gateway, and private settings."
     },
-    "/votes/{voteId}": {
-      "schema": { "$ref": "#/entities/Vote" },
-      "description": "Fan votes for award nominees."
+    "/publicConfig/{configId}": {
+      "schema": { "$ref": "#/entities/AdminSettings" },
+      "description": "Public branding, homepage section ordering, and nav labels."
     },
-    "/hero_banners/{bannerId}": {
-      "schema": { "$ref": "#/entities/HeroBanner" },
-      "description": "Homepage hero sliders."
+    "/artist_profiles/{artistId}": {
+      "schema": { "$ref": "#/entities/ArtistProfile" },
+      "description": "Registered artist metadata profiles."
     },
-    "/sponsors/{sponsorId}": {
-      "schema": { "$ref": "#/entities/Sponsor" },
-      "description": "Admin-managed sponsors."
+    "/followers/{followId}": {
+      "schema": { "$ref": "#/entities/ArtistFollower" },
+      "description": "Follower relationship mirror keyed by followerId_artistId."
     },
-    "/app_settings/{settingKey}": {
-      "schema": { "$ref": "#/entities/AppSetting" },
-      "description": "Platform settings, themes, and admin-configured ad codes."
+    "/uploads/{uploadId}": {
+      "schema": { "$ref": "#/entities/UploadRecord" },
+      "description": "Song and video upload workflow records."
     },
-    "/content_likes/{likeId}": {
-      "schema": { "$ref": "#/entities/ContentLike" },
-      "description": "User likes on songs and videos."
+    "/upload_payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/UploadPayment" },
+      "description": "Mandatory K12 Mobile Money upload payments."
     },
-    "/user_library/{itemId}": {
-      "schema": { "$ref": "#/entities/UserLibraryItem" },
-      "description": "User saved songs and videos."
+    "/lipila_transactions/{txId}": {
+      "schema": { "$ref": "#/entities/UploadPayment" },
+      "description": "Lipila Mobile Money gateway transaction records."
     },
-    "/downloads/{downloadId}": {
-      "schema": { "$ref": "#/entities/Download" },
-      "description": "User content download history."
+    "/payment_webhook_events/{eventId}": {
+      "schema": { "$ref": "#/entities/UploadPayment" },
+      "description": "Server-side Lipila webhook audit log."
     },
-    "/notifications/{notificationId}": {
-      "schema": { "$ref": "#/entities/Notification" },
-      "description": "User and broadcast notifications."
+    "/upload_processing_jobs/{jobId}": {
+      "schema": { "$ref": "#/entities/UploadRecord" },
+      "description": "Upload audio jingle and video publishing job status."
     },
-    "/weekly_trending/{entryId}": {
-      "schema": { "$ref": "#/entities/WeeklyTrending" },
-      "description": "Weekly trending chart entries."
+    "/advertisement_placements/{placementId}": {
+      "schema": { "$ref": "#/entities/AdvertisementItem" },
+      "description": "Ad placement slot definitions."
     },
-    "/winner_of_month/{winnerId}": {
-      "schema": { "$ref": "#/entities/WinnerOfMonth" },
-      "description": "Published monthly artist winners."
+    "/socialConnections/{connId}": {
+      "schema": { "$ref": "#/entities/SocialConnection" },
+      "description": "Artist external distribution connection metadata."
     }
   }
 }
