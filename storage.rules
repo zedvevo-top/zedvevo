@@ -1,0 +1,57 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Default deny
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && (
+          request.auth.token.email in ['topkuchalo@gmail.com', 'songiezkuchalo@gmail.com']
+        );
+    }
+
+    function isValidVideoFile() {
+      return request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 2147483648 // 2 GB max video upload
+        && request.resource.contentType.matches('video/(mp4|quicktime|x-msvideo|x-matroska|webm|mpeg|3gpp)');
+    }
+
+    function isValidImageFile() {
+      return request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 10485760 // 10 MB max thumbnail/image
+        && request.resource.contentType.matches('image/(jpeg|jpg|png|webp)');
+    }
+
+    // Admin-uploaded raw videos staged for Cloud Functions -> YouTube upload
+    match /videos/{videoId}/{fileName} {
+      allow read: if isVerifiedAdmin();
+      allow write: if isVerifiedAdmin() && isValidVideoFile();
+      allow delete: if isVerifiedAdmin();
+    }
+
+    // Public video thumbnails (readable by all users, writable only by verified admins)
+    match /thumbnails/{videoId}/{fileName} {
+      allow read: if true;
+      allow write: if isVerifiedAdmin() && isValidImageFile();
+      allow delete: if isVerifiedAdmin();
+    }
+
+    // Media assets uploaded by admins
+    match /media/{folder}/{fileName} {
+      allow read: if true;
+      allow write: if isVerifiedAdmin() && (isValidImageFile() || isValidVideoFile());
+      allow delete: if isVerifiedAdmin();
+    }
+  }
+}

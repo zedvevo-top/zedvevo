@@ -1,0 +1,974 @@
+import React, { useState, useEffect } from 'react';
+import {
+  Play,
+  Star,
+  Music,
+  Video,
+  Mic,
+  ArrowRight,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Upload,
+  Disc,
+  ListMusic,
+  Clock,
+  Sparkles,
+  Flame,
+  Heart,
+  Users,
+} from 'lucide-react';
+import { useZedvevo, DEFAULT_HOMEPAGE_SECTIONS, toMillis } from '../../context/ZedvevoContext';
+import { YouTubeChannelVideo } from '../../types';
+import { AdSlot } from '../AdSlot';
+
+interface HomeViewProps {
+  setActiveTab: (tab: string) => void;
+  onSelectArtist: (uid: string) => void;
+  onSelectAlbum: (albumId: string) => void;
+  onSelectPodcast: (podcastId: string) => void;
+}
+
+export const HomeView: React.FC<HomeViewProps> = ({
+  setActiveTab,
+  onSelectArtist,
+  onSelectAlbum,
+  onSelectPodcast,
+}) => {
+  const {
+    profiles,
+    tracks,
+    albums,
+    playlists,
+    videos,
+    podcasts,
+    podcastEpisodes,
+    weeklyTop5,
+    computedWeeklyRankings,
+    weeklyPeriodInfo,
+    officialZedvevoVideos,
+    streamingHistory,
+    recentTrackIds,
+    youtubeDiscoverVideos,
+    loadingYouTubeDiscover,
+    heroBanners,
+    adminSettings,
+    playTrack,
+    playPodcastEpisode,
+    likeTrack,
+    likedTrackIds,
+    openVideoInPlayer,
+    toggleFollowArtist,
+    followedArtistIds,
+    firebaseUser,
+    openAuthModal,
+    loadingCatalog,
+  } = useZedvevo();
+
+  const [bannerIdx, setBannerIdx] = useState(0);
+
+  const artistsOnly = profiles
+    .filter((p) => p.role === 'artist')
+    .sort((a, b) => Number(Boolean(b.featured)) - Number(Boolean(a.featured)) || b.followersCount - a.followersCount);
+
+  const creatorsOnly = profiles
+    .filter((p) => p.role === 'creator')
+    .sort((a, b) => Number(Boolean(b.featured)) - Number(Boolean(a.featured)) || b.followersCount - a.followersCount);
+
+  const activeHeroBanners = heroBanners.filter((b) => b.active);
+
+  const existingYtIds = new Set(videos.map((v) => v.youtubeId).filter(Boolean));
+  type HomeVideoCard =
+    | {
+        kind: 'zedvevo';
+        key: string;
+        id: string;
+        title: string;
+        subtitle: string;
+        thumbnailUrl: string;
+        duration?: string;
+        views: number;
+      }
+    | {
+        kind: 'youtube';
+        key: string;
+        title: string;
+        subtitle: string;
+        thumbnailUrl: string;
+        duration?: string;
+        views: number;
+        video: YouTubeChannelVideo;
+      };
+
+  const mergedChannelAndDiscover = [
+    ...officialZedvevoVideos,
+    ...youtubeDiscoverVideos.filter(
+      (d) => !officialZedvevoVideos.some((o) => o.youtubeId === d.youtubeId)
+    ),
+  ];
+
+  const popularVideoCards: HomeVideoCard[] = [
+    ...videos.map((v) => ({
+      kind: 'zedvevo' as const,
+      key: v.id,
+      id: v.id,
+      title: v.title,
+      subtitle: `${v.artistName} · ${v.views.toLocaleString()} views`,
+      thumbnailUrl: v.thumbnailUrl,
+      duration: v.duration,
+      views: v.views,
+    })),
+    ...mergedChannelAndDiscover
+      .filter((yt) => !existingYtIds.has(yt.youtubeId))
+      .map((yt) => ({
+        kind: 'youtube' as const,
+        key: `vid_${yt.youtubeId}`,
+        title: yt.title,
+        subtitle: `${yt.channelTitle || 'Zedvevo Videos'}${yt.viewCount > 0 ? ` · ${yt.viewCount.toLocaleString()} views` : ''}`,
+        thumbnailUrl: yt.thumbnailUrl,
+        duration: yt.duration,
+        views: yt.viewCount || 0,
+        video: yt,
+      })),
+  ];
+
+  const top5Chart = (weeklyTop5.length > 0 ? weeklyTop5 : computedWeeklyRankings).slice(0, 5);
+  const trendingMusic = [...tracks].sort((a, b) => b.plays - a.plays || b.likes - a.likes);
+  const latestReleases = [...tracks].sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+  const exclusiveTracks = tracks.filter((t) => t.exclusive || t.jingleApplied);
+  const popularAlbums = [...albums].sort(
+    (a, b) => Number(Boolean(b.featured)) - Number(Boolean(a.featured)) || b.trackIds.length - a.trackIds.length
+  );
+  const recommendedPlaylists = [...playlists].sort(
+    (a, b) => Number(Boolean(b.isEditorial)) - Number(Boolean(a.isEditorial)) || b.trackIds.length - a.trackIds.length
+  );
+
+  const recentIdsCombined = Array.from(
+    new Set([
+      ...streamingHistory.map((h) => h.trackId),
+      ...recentTrackIds,
+    ])
+  );
+  const recentlyPlayedTracks = recentIdsCombined
+    .map((id) => tracks.find((t) => t.id === id))
+    .filter((t): t is NonNullable<typeof t> => Boolean(t));
+
+  useEffect(() => {
+    if (activeHeroBanners.length <= 1) return;
+    const timer = setInterval(() => {
+      setBannerIdx((prev) => (prev + 1) % activeHeroBanners.length);
+    }, 6000);
+    return () => clearInterval(timer);
+  }, [activeHeroBanners.length]);
+
+  const activeBanner = activeHeroBanners.length > 0 ? activeHeroBanners[bannerIdx % activeHeroBanners.length] : null;
+  const sectionsConfig =
+    adminSettings.homepageSections && adminSettings.homepageSections.length > 0
+      ? adminSettings.homepageSections
+      : DEFAULT_HOMEPAGE_SECTIONS;
+
+  const renderTrackRail = (
+    title: string,
+    icon: React.ReactNode,
+    items: typeof tracks,
+    emptyText: string,
+    seeAllTab = 'music'
+  ) => (
+    <section>
+      <div className="flex items-center justify-between mb-3.5">
+        <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
+          {icon} {title}
+        </h3>
+        <button
+          type="button"
+          onClick={() => setActiveTab(seeAllTab)}
+          className="text-xs font-bold text-[#236BCE] hover:text-[#071B3A] flex items-center gap-1"
+        >
+          See All <ArrowRight className="w-3.5 h-3.5" />
+        </button>
+      </div>
+
+      {loadingCatalog && items.length === 0 ? (
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+          {[1, 2, 3, 4].map((n) => (
+            <div key={n} className="ios-card p-3">
+              <div className="aspect-square rounded-2xl ios-skeleton mb-2.5" />
+              <div className="h-3 ios-skeleton rounded w-3/4 mb-1.5" />
+              <div className="h-2.5 ios-skeleton rounded w-1/2" />
+            </div>
+          ))}
+        </div>
+      ) : items.length === 0 ? (
+        <div className="ios-card p-6 text-center space-y-2">
+          <p className="text-xs font-medium text-[#5A6B82]">{emptyText}</p>
+        </div>
+      ) : (
+        <div className="flex gap-4 overflow-x-auto pb-2 no-scrollbar">
+          {items.slice(0, 12).map((track) => (
+            <div
+              key={track.id}
+              className="min-w-[162px] max-w-[175px] shrink-0 ios-card p-2.5 card-3d group"
+            >
+              <button
+                type="button"
+                onClick={() => playTrack(track, items)}
+                className="relative aspect-square w-full rounded-2xl overflow-hidden bg-[#F5F7FA] mb-2.5 block"
+              >
+                <img
+                  src={track.coverUrl}
+                  alt={track.title}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                />
+                <span className="absolute bottom-2 right-2 w-9 h-9 rounded-full bg-white text-[#071B3A] flex items-center justify-center shadow-md group-hover:bg-[#236BCE] group-hover:text-white transition-colors">
+                  <Play className="w-4 h-4 fill-current ml-0.5" />
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => playTrack(track, items)}
+                className="font-bold text-sm text-[#071B3A] hover:text-[#236BCE] truncate block w-full text-left"
+              >
+                {track.title}
+              </button>
+              <button
+                type="button"
+                onClick={() => onSelectArtist(track.artistId)}
+                className="text-xs text-[#5A6B82] hover:text-[#236BCE] truncate block w-full text-left"
+              >
+                {track.artistName}
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+
+  const renderSection = (section: { id: string; title: string; enabled: boolean }) => {
+    if (!section.enabled) return null;
+
+    switch (section.id) {
+      case 'featured_artists':
+        return (
+          <React.Fragment key={section.id}>
+          <section>
+            <div className="flex items-center justify-between mb-3.5">
+              <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
+                <Star className="w-5 h-5 text-[#236BCE] fill-current" /> {section.title}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setActiveTab('artists')}
+                className="text-xs font-bold text-[#236BCE] hover:text-[#071B3A] flex items-center gap-1"
+              >
+                See All <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {artistsOnly.length === 0 ? (
+              <div className="ios-card p-6 text-center space-y-2">
+                <p className="text-sm font-semibold text-[#071B3A]">No registered artists yet</p>
+                <p className="text-xs text-[#5A6B82]">
+                  Switch your role to Artist in Studio to showcase your profile and music here.
+                </p>
+              </div>
+            ) : (
+              <div className="flex gap-4 overflow-x-auto pb-2 no-scrollbar">
+                {artistsOnly.slice(0, 12).map((artist) => {
+                  const isFollowing = followedArtistIds.has(artist.uid);
+                  return (
+                    <div
+                      key={artist.uid}
+                      className="min-w-[162px] max-w-[175px] shrink-0 ios-card p-3 card-3d flex flex-col justify-between"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onSelectArtist(artist.uid)}
+                        className="text-left block w-full"
+                      >
+                        <div className="aspect-square rounded-2xl overflow-hidden bg-[#F5F7FA] mb-2.5">
+                          {artist.avatarUrl ? (
+                            <img
+                              src={artist.avatarUrl}
+                              alt={artist.displayName}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-[#071B3A]/10 to-[#236BCE]/20 text-2xl font-extrabold text-[#071B3A]">
+                              {artist.displayName.charAt(0).toUpperCase()}
+                            </div>
+                          )}
+                        </div>
+                        <h4 className="font-bold text-sm text-[#071B3A] flex items-center gap-1 truncate">
+                          <span className="truncate">{artist.displayName}</span>
+                          {artist.verified && <CheckCircle2 className="w-3.5 h-3.5 text-[#236BCE] shrink-0" />}
+                        </h4>
+                        <p className="text-xs text-[#5A6B82] tabular-nums mt-0.5 truncate">
+                          {artist.genre || 'Artist'} · {artist.followersCount.toLocaleString()}
+                        </p>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => toggleFollowArtist(artist.uid)}
+                        className={`mt-3 w-full py-2 rounded-xl text-xs font-bold transition-colors ${
+                          isFollowing
+                            ? 'bg-[#EDF3FC] text-[#071B3A] hover:bg-[#DCEAFE]'
+                            : 'bg-[#071B3A] text-white hover:bg-[#102D52]'
+                        }`}
+                      >
+                        {isFollowing ? 'Unfollow' : 'Follow'}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+          <AdSlot placement="home_below_featured" />
+        </React.Fragment>
+        );
+
+      case 'top5_weekly':
+        return (
+          <section key={section.id} className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-display text-lg sm:text-xl font-extrabold text-[#071B3A] flex items-center gap-2">
+                  <Flame className="w-5 h-5 text-[#236BCE]" /> Top 5 Songs of the Week
+                </h3>
+                <p className="text-xs text-[#5A6B82]">
+                  Official weekly chart ({weeklyPeriodInfo.weekStart} – {weeklyPeriodInfo.weekEnd})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveTab('music')}
+                className="text-xs font-bold text-[#236BCE] hover:text-[#071B3A] flex items-center gap-1"
+              >
+                Full Charts <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {top5Chart.length === 0 ? (
+              <div className="ios-card p-6 text-center text-xs text-[#5A6B82]">
+                Publish songs and stream tracks to rank the Top 5 Songs of the Week.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3.5">
+                {top5Chart.map((entry, idx) => {
+                  const fullTrack = tracks.find((t) => t.id === entry.trackId);
+                  const isLiked = likedTrackIds.has(entry.trackId);
+                  return (
+                    <div
+                      key={entry.trackId}
+                      className="ios-card p-3.5 card-3d flex md:flex-col items-center md:items-stretch gap-3 justify-between"
+                    >
+                      <div className="flex md:block items-center gap-3 min-w-0 flex-1">
+                        <div className="relative w-16 h-16 md:w-full md:aspect-square rounded-2xl overflow-hidden bg-[#F5F7FA] shrink-0 md:mb-2.5">
+                          <img
+                            src={entry.coverUrl}
+                            alt={entry.title}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                          <span className="absolute top-2 left-2 min-w-[26px] h-[26px] px-1.5 rounded-xl bg-[#071B3A]/90 text-white text-xs font-extrabold flex items-center justify-center tabular-nums shadow">
+                            #{entry.rank || idx + 1}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={`Play ${entry.title}`}
+                            onClick={() => {
+                              if (fullTrack) {
+                                const topTracks = top5Chart
+                                  .map((e) => tracks.find((t) => t.id === e.trackId))
+                                  .filter((t): t is NonNullable<typeof t> => Boolean(t));
+                                playTrack(fullTrack, topTracks);
+                              }
+                            }}
+                            className="absolute bottom-2 right-2 w-8 h-8 rounded-full bg-[#236BCE] text-white flex items-center justify-center shadow-md hover:scale-105 transition-transform"
+                          >
+                            <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                          </button>
+                        </div>
+
+                        <div className="min-w-0 flex-1">
+                          <button
+                            type="button"
+                            onClick={() => fullTrack && playTrack(fullTrack, tracks)}
+                            className="font-bold text-sm text-[#071B3A] hover:text-[#236BCE] truncate block w-full text-left"
+                          >
+                            {entry.title}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onSelectArtist(entry.artistId)}
+                            className="text-xs text-[#5A6B82] hover:text-[#236BCE] truncate block text-left"
+                          >
+                            {entry.artistName}
+                          </button>
+                          <p className="text-[11px] text-[#5A6B82] mt-1 tabular-nums truncate">
+                            {entry.weeklyStreams.toLocaleString()} wk · {entry.totalStreams.toLocaleString()} total
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between md:pt-2 md:border-t md:border-[#EFF4FA] shrink-0">
+                        <span className="hidden md:inline text-[11px] font-bold text-[#236BCE] tabular-nums">
+                          Top #{entry.rank || idx + 1}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void likeTrack(entry.trackId)}
+                          aria-label="Like song"
+                          className={`min-h-[36px] min-w-[36px] rounded-xl flex items-center justify-center transition-colors ${
+                            isLiked ? 'text-[#236BCE] bg-[#EDF3FC]' : 'text-[#5A6B82] hover:bg-[#F5F7FA]'
+                          }`}
+                        >
+                          <Heart className={`w-4 h-4 ${isLiked ? 'fill-current' : ''}`} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        );
+
+      case 'podcasts':
+        return (
+          <section key={section.id} className="space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
+                <Mic className="w-5 h-5 text-[#236BCE]" /> Podcast by Zedvevo
+              </h3>
+              <button
+                type="button"
+                onClick={() => setActiveTab('podcasts')}
+                className="text-xs font-bold text-[#236BCE] hover:text-[#071B3A] flex items-center gap-1"
+              >
+                All Podcasts <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {podcasts.length === 0 && podcastEpisodes.length === 0 ? (
+              <div className="ios-card p-6 text-center text-xs text-[#5A6B82]">
+                Original Zedvevo shows and podcast episodes will appear here once published.
+              </div>
+            ) : (
+              <div className="flex gap-4 overflow-x-auto pb-2 no-scrollbar">
+                {podcasts.slice(0, 10).map((show) => (
+                  <button
+                    key={show.id}
+                    type="button"
+                    onClick={() => onSelectPodcast(show.id)}
+                    className="min-w-[172px] max-w-[185px] shrink-0 text-left ios-card p-3 card-3d group"
+                  >
+                    <div className="aspect-square rounded-2xl overflow-hidden bg-[#EDF3FC] mb-2.5 relative">
+                      <img
+                        src={show.coverUrl}
+                        alt={show.title}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      />
+                    </div>
+                    <h4 className="font-bold text-sm text-[#071B3A] truncate">{show.title}</h4>
+                    <p className="text-xs text-[#5A6B82] truncate">
+                      {show.hostName} · {show.category}
+                    </p>
+                  </button>
+                ))}
+                {podcasts.length === 0 &&
+                  podcastEpisodes.slice(0, 6).map((ep) => (
+                    <button
+                      key={ep.id}
+                      type="button"
+                      onClick={() => playPodcastEpisode(ep, podcastEpisodes)}
+                      className="min-w-[172px] max-w-[185px] shrink-0 text-left ios-card p-3 card-3d"
+                    >
+                      <div className="aspect-square rounded-2xl overflow-hidden bg-[#EDF3FC] mb-2.5">
+                        <img
+                          src={ep.coverUrl}
+                          alt={ep.title}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
+                      <h4 className="font-bold text-sm text-[#071B3A] truncate">{ep.title}</h4>
+                      <p className="text-xs text-[#5A6B82] truncate">{ep.podcastTitle}</p>
+                    </button>
+                  ))}
+              </div>
+            )}
+          </section>
+        );
+
+      case 'trending_music':
+        return (
+          <React.Fragment key={section.id}>
+            {renderTrackRail(
+              section.title,
+              <Music className="w-5 h-5 text-[#236BCE]" />,
+              trendingMusic,
+              'Upload tracks from your device to populate Trending Music.'
+            )}
+          </React.Fragment>
+        );
+
+      case 'latest_releases':
+        return (
+          <React.Fragment key={section.id}>
+            {renderTrackRail(
+              section.title,
+              <Disc className="w-5 h-5 text-[#102D52]" />,
+              latestReleases,
+              'New song releases will appear here as soon as artists publish them.'
+            )}
+          </React.Fragment>
+        );
+
+      case 'trending_videos':
+        return (
+          <React.Fragment key={section.id}>
+            <section>
+              <div className="flex items-center justify-between mb-3.5">
+                <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
+                  <Video className="w-5 h-5 text-[#236BCE]" /> {section.title}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('videos')}
+                  className="text-xs font-bold text-[#236BCE] hover:text-[#071B3A] flex items-center gap-1"
+                >
+                  See All <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              {loadingYouTubeDiscover && popularVideoCards.length === 0 ? (
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                  {[1, 2, 3, 4].map((n) => (
+                    <div key={n} className="ios-card overflow-hidden">
+                      <div className="aspect-video ios-skeleton" />
+                      <div className="p-3 space-y-2">
+                        <div className="h-3 ios-skeleton rounded w-3/4" />
+                        <div className="h-2.5 ios-skeleton rounded w-1/2" />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : popularVideoCards.length === 0 ? (
+                <div className="ios-card p-6 text-center space-y-2">
+                  <p className="text-xs font-medium text-[#5A6B82]">
+                    Upload videos in Studio to display trending videos here.
+                  </p>
+                </div>
+              ) : (
+                <div className="flex gap-4 overflow-x-auto pb-2 no-scrollbar">
+                  {popularVideoCards.slice(0, 12).map((card) => (
+                    <button
+                      key={card.key}
+                      type="button"
+                      onClick={() => {
+                        openVideoInPlayer(
+                          card.kind === 'zedvevo'
+                            ? { kind: 'zedvevo', id: card.id }
+                            : { kind: 'youtube', video: card.video }
+                        );
+                        setActiveTab('videos');
+                      }}
+                      className="min-w-[245px] max-w-[260px] shrink-0 text-left ios-card overflow-hidden card-3d group"
+                    >
+                      <div className="relative aspect-video bg-[#071B3A] overflow-hidden">
+                        <img
+                          src={card.thumbnailUrl}
+                          alt={card.title}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        />
+                        <div className="absolute inset-0 bg-[#071B3A]/20 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+                          <span className="w-10 h-10 rounded-full bg-[#236BCE] text-white flex items-center justify-center shadow-lg">
+                            <Play className="w-4 h-4 fill-current ml-0.5" />
+                          </span>
+                        </div>
+                        {card.duration && (
+                          <span className="absolute bottom-2 right-2 bg-[#071B3A]/85 text-white text-[10px] font-bold px-2 py-0.5 rounded-lg tabular-nums">
+                            {card.duration}
+                          </span>
+                        )}
+                      </div>
+                      <div className="p-3">
+                        <h4 className="font-bold text-xs md:text-sm text-[#071B3A] line-clamp-1">{card.title}</h4>
+                        <p className="text-xs text-[#5A6B82] mt-0.5 tabular-nums line-clamp-1">{card.subtitle}</p>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </section>
+            <AdSlot placement="between_collections" sectionId="trending_videos" />
+          </React.Fragment>
+        );
+
+      case 'popular_albums':
+        return (
+          <React.Fragment key={section.id}>
+          <section>
+            <div className="flex items-center justify-between mb-3.5">
+              <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
+                <Disc className="w-5 h-5 text-[#236BCE]" /> {section.title}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setActiveTab('music')}
+                className="text-xs font-bold text-[#236BCE] hover:text-[#071B3A] flex items-center gap-1"
+              >
+                See All <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            {popularAlbums.length === 0 ? (
+              <div className="ios-card p-6 text-center">
+                <p className="text-xs text-[#5A6B82]">Albums published by artists in Studio will appear here.</p>
+              </div>
+            ) : (
+              <div className="flex gap-4 overflow-x-auto pb-2 no-scrollbar">
+                {popularAlbums.slice(0, 10).map((album) => (
+                  <button
+                    key={album.id}
+                    type="button"
+                    onClick={() => onSelectAlbum(album.id)}
+                    className="min-w-[165px] max-w-[180px] shrink-0 text-left ios-card p-2.5 card-3d group"
+                  >
+                    <div className="aspect-square rounded-2xl overflow-hidden bg-[#F5F7FA] mb-2.5">
+                      <img
+                        src={album.coverUrl}
+                        alt={album.title}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      />
+                    </div>
+                    <h4 className="font-bold text-sm text-[#071B3A] truncate">{album.title}</h4>
+                    <p className="text-xs text-[#5A6B82] truncate">
+                      {album.artistName} · {album.trackIds.length} songs
+                    </p>
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+          <AdSlot placement="home_between_collections" sectionId="popular_albums" />
+        </React.Fragment>
+        );
+
+      case 'new_music':
+        return (
+          <React.Fragment key={section.id}>
+            {renderTrackRail(
+              section.title,
+              <Sparkles className="w-5 h-5 text-[#236BCE]" />,
+              latestReleases,
+              'Freshly uploaded music will appear here.'
+            )}
+          </React.Fragment>
+        );
+
+      case 'recommended_playlists':
+        return (
+          <section key={section.id}>
+            <div className="flex items-center justify-between mb-3.5">
+              <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
+                <ListMusic className="w-5 h-5 text-[#236BCE]" /> {section.title}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setActiveTab('library')}
+                className="text-xs font-bold text-[#236BCE] hover:text-[#071B3A] flex items-center gap-1"
+              >
+                Playlists <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            {recommendedPlaylists.length === 0 ? (
+              <div className="ios-card p-6 text-center">
+                <p className="text-xs text-[#5A6B82]">Create public playlists in Music or Library to feature them here.</p>
+              </div>
+            ) : (
+              <div className="flex gap-4 overflow-x-auto pb-2 no-scrollbar">
+                {recommendedPlaylists.slice(0, 10).map((pl) => {
+                  const plTracks = tracks.filter((t) => pl.trackIds.includes(t.id));
+                  return (
+                    <button
+                      key={pl.id}
+                      type="button"
+                      onClick={() => {
+                        if (plTracks.length > 0) {
+                          playTrack(plTracks[0], plTracks);
+                        } else {
+                          setActiveTab('library');
+                        }
+                      }}
+                      className="min-w-[180px] max-w-[200px] shrink-0 text-left ios-card p-3 card-3d group"
+                    >
+                      <div className="aspect-square rounded-2xl overflow-hidden bg-gradient-to-br from-[#071B3A] to-[#236BCE] text-white flex items-center justify-center mb-2.5">
+                        {pl.coverUrl ? (
+                          <img
+                            src={pl.coverUrl}
+                            alt={pl.title}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <ListMusic className="w-9 h-9 opacity-90" />
+                        )}
+                      </div>
+                      <h4 className="font-bold text-sm text-[#071B3A] truncate">{pl.title}</h4>
+                      <p className="text-xs text-[#5A6B82] truncate">
+                        {pl.ownerName} · {pl.trackIds.length} tracks
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        );
+
+      case 'recently_played':
+        if (recentlyPlayedTracks.length === 0) return null;
+        return (
+          <React.Fragment key={section.id}>
+            {renderTrackRail(
+              section.title,
+              <Clock className="w-5 h-5 text-[#102D52]" />,
+              recentlyPlayedTracks,
+              'Start listening to build your Recently Played history.',
+              'library'
+            )}
+          </React.Fragment>
+        );
+
+      case 'featured_creators':
+        return (
+          <section key={section.id}>
+            <div className="flex items-center justify-between mb-3.5">
+              <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
+                <Users className="w-5 h-5 text-[#236BCE]" /> {section.title}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setActiveTab('artists')}
+                className="text-xs font-bold text-[#236BCE] hover:text-[#071B3A] flex items-center gap-1"
+              >
+                See All <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            {creatorsOnly.length === 0 ? (
+              <div className="ios-card p-6 text-center">
+                <p className="text-xs text-[#5A6B82]">Creators registered with the Creator role appear here.</p>
+              </div>
+            ) : (
+              <div className="flex gap-4 overflow-x-auto pb-2 no-scrollbar">
+                {creatorsOnly.slice(0, 10).map((creator) => {
+                  const isFollowing = followedArtistIds.has(creator.uid);
+                  return (
+                    <div
+                      key={creator.uid}
+                      className="min-w-[162px] max-w-[175px] shrink-0 ios-card p-3 card-3d flex flex-col justify-between"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onSelectArtist(creator.uid)}
+                        className="text-left block w-full"
+                      >
+                        <div className="aspect-square rounded-2xl overflow-hidden bg-[#F5F7FA] mb-2.5">
+                          {creator.avatarUrl ? (
+                            <img
+                              src={creator.avatarUrl}
+                              alt={creator.displayName}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-[#102D52]/15 to-[#236BCE]/25 text-2xl font-extrabold text-[#071B3A]">
+                              {creator.displayName.charAt(0).toUpperCase()}
+                            </div>
+                          )}
+                        </div>
+                        <h4 className="font-bold text-sm text-[#071B3A] truncate flex items-center gap-1">
+                          <span className="truncate">{creator.displayName}</span>
+                          {creator.verified && <CheckCircle2 className="w-3.5 h-3.5 text-[#236BCE] shrink-0" />}
+                        </h4>
+                        <p className="text-xs text-[#5A6B82] tabular-nums mt-0.5">
+                          Creator · {creator.followersCount.toLocaleString()}
+                        </p>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleFollowArtist(creator.uid)}
+                        className={`mt-3 w-full py-2 rounded-xl text-xs font-bold transition-colors ${
+                          isFollowing ? 'bg-[#EDF3FC] text-[#071B3A]' : 'bg-[#102D52] text-white hover:bg-[#071B3A]'
+                        }`}
+                      >
+                        {isFollowing ? 'Unfollow' : 'Follow'}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        );
+
+      case 'zedvevo_exclusive':
+        return (
+          <React.Fragment key={section.id}>
+            {renderTrackRail(
+              section.title,
+              <Sparkles className="w-5 h-5 text-[#071B3A]" />,
+              exclusiveTracks.length > 0 ? exclusiveTracks : latestReleases.slice(0, 6),
+              'Zedvevo-branded exclusives will appear here.'
+            )}
+          </React.Fragment>
+        );
+
+      default:
+        return null;
+    }
+  };
+
+  return (
+    <div className="max-w-7xl mx-auto px-4 pt-4 pb-36 space-y-8">
+      {/* Hero Sliding Banner */}
+      <section aria-label="Featured Showcase">
+        {activeBanner ? (
+          <div className="relative h-64 md:h-88 rounded-[28px] overflow-hidden shadow-xl bg-[#071B3A]">
+            <img
+              src={activeBanner.imageUrl}
+              alt={activeBanner.title}
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover"
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#071B3A]/95 via-[#071B3A]/55 to-transparent flex flex-col justify-end p-6 md:p-10">
+              {activeBanner.badge && (
+                <span className="bg-[#236BCE] text-white text-xs font-bold px-3 py-1 rounded-xl w-max mb-2.5">
+                  {activeBanner.badge}
+                </span>
+              )}
+              <h2 className="font-display text-2xl md:text-4xl font-extrabold text-white max-w-2xl text-balance">
+                {activeBanner.title}
+              </h2>
+              {activeBanner.subtitle && (
+                <p className="text-xs md:text-sm text-blue-100 mt-1.5 max-w-xl">{activeBanner.subtitle}</p>
+              )}
+              <div className="mt-4">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab(activeBanner.targetTab)}
+                  className="bg-[#236BCE] hover:bg-[#1D5BB3] text-white font-bold text-xs md:text-sm px-5 py-2.5 rounded-2xl inline-flex items-center gap-2 shadow-lg shadow-[#236BCE]/30 transition-transform active:scale-95"
+                >
+                  <Play className="w-4 h-4 fill-current" /> Explore Now
+                </button>
+              </div>
+            </div>
+
+            {activeHeroBanners.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  aria-label="Previous slide"
+                  onClick={() => setBannerIdx((bannerIdx - 1 + activeHeroBanners.length) % activeHeroBanners.length)}
+                  className="absolute left-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-white/90 text-[#071B3A] flex items-center justify-center shadow"
+                >
+                  <ChevronLeft className="w-5 h-5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Next slide"
+                  onClick={() => setBannerIdx((bannerIdx + 1) % activeHeroBanners.length)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-white/90 text-[#071B3A] flex items-center justify-center shadow"
+                >
+                  <ChevronRight className="w-5 h-5" />
+                </button>
+                <div className="absolute bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-1.5">
+                  {activeHeroBanners.map((b, i) => (
+                    <button
+                      key={b.id}
+                      type="button"
+                      aria-label={`Slide ${i + 1}`}
+                      onClick={() => setBannerIdx(i)}
+                      className={`h-2 rounded-full transition-all ${
+                        i === bannerIdx % activeHeroBanners.length ? 'w-5 bg-[#236BCE]' : 'w-2 bg-white/60'
+                      }`}
+                    />
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+        ) : (
+          <div
+            className="relative rounded-[28px] overflow-hidden bg-gradient-to-br from-[#071B3A] via-[#102D52] to-[#236BCE] text-white p-7 md:p-10 shadow-xl"
+            style={
+              adminSettings.heroBannerUrl
+                ? {
+                    backgroundImage: `linear-gradient(to right, rgba(7,27,58,0.92), rgba(16,45,82,0.75)), url(${adminSettings.heroBannerUrl})`,
+                    backgroundSize: 'cover',
+                    backgroundPosition: 'center',
+                  }
+                : undefined
+            }
+          >
+            <div className="max-w-2xl space-y-3">
+              <p className="text-xs font-bold text-[#8FB8FF]">Zambia & Africa Streaming Network</p>
+              <h2 className="font-display text-2xl md:text-4xl font-extrabold leading-tight text-balance">
+                Stream Authentic Music, Videos &amp; Podcasts on {adminSettings.appName || 'Zedvevo'}
+              </h2>
+              <p className="text-sm text-blue-100 max-w-xl">
+                Upload music with automatic Zedvevo audio branding, watch HD music videos, listen to Podcast by Zedvevo, and follow your favorite creators.
+              </p>
+              <div className="pt-2 flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => (firebaseUser ? setActiveTab('artist_dashboard') : openAuthModal('register'))}
+                  className="bg-[#236BCE] hover:bg-[#1D5BB3] text-white font-bold text-xs md:text-sm px-5 py-2.5 rounded-2xl inline-flex items-center gap-2 shadow-lg shadow-[#236BCE]/30 transition-colors"
+                >
+                  <Upload className="w-4 h-4" /> {firebaseUser ? 'Upload From Device' : 'Register / Upload'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('music')}
+                  className="bg-white/15 hover:bg-white/25 text-white font-semibold text-xs md:text-sm px-5 py-2.5 rounded-2xl transition-colors"
+                >
+                  Browse Music
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('podcasts')}
+                  className="bg-white/15 hover:bg-white/25 text-white font-semibold text-xs md:text-sm px-5 py-2.5 rounded-2xl transition-colors"
+                >
+                  Listen to Podcasts
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Homepage Hero & Top Ad Placements */}
+      <AdSlot placement="home_above" />
+      <AdSlot placement="homepage_hero" />
+
+      {/* Dynamic Admin-Ordered Homepage Sections */}
+      {sectionsConfig.map((section, idx) => (
+        <React.Fragment key={section.id}>
+          {renderSection(section)}
+          {idx === 3 && <AdSlot placement="home_between_sections" />}
+        </React.Fragment>
+      ))}
+
+      {/* Bottom Promotional Banner Ad Placement */}
+      <AdSlot placement="promotional_banner" />
+    </div>
+  );
+};

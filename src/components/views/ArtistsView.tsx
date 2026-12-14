@@ -1,0 +1,683 @@
+import React, { useState, useEffect } from 'react';
+import {
+  Users,
+  CheckCircle2,
+  Play,
+  Music,
+  Video,
+  Disc,
+  ArrowLeft,
+  MapPin,
+  Crown,
+  Sparkles,
+  Download,
+  Heart,
+  Mail,
+  Phone,
+  Globe,
+  ListMusic,
+  X,
+} from 'lucide-react';
+import { useZedvevo } from '../../context/ZedvevoContext';
+import { PublicProfile } from '../../types';
+import { AdSlot } from '../AdSlot';
+
+interface ArtistsViewProps {
+  selectedArtistId: string | null;
+  onSelectArtist: (uid: string | null) => void;
+  setActiveTab: (tab: string) => void;
+  onSelectAlbum: (albumId: string) => void;
+}
+
+export const ArtistsView: React.FC<ArtistsViewProps> = ({
+  selectedArtistId,
+  onSelectArtist,
+  setActiveTab,
+  onSelectAlbum,
+}) => {
+  const {
+    profiles,
+    tracks,
+    albums,
+    videos,
+    playlists,
+    followedArtistIds,
+    likedTrackIds,
+    likedAlbumIds,
+    toggleFollowArtist,
+    toggleLikeItem,
+    fetchProfileFollowers,
+    fetchProfileFollowing,
+    likeTrack,
+    playTrack,
+    openVideoInPlayer,
+    recordTrackDownload,
+    firebaseUser,
+  } = useZedvevo();
+
+  const [roleFilter, setRoleFilter] = useState<'all' | 'artist' | 'creator'>('all');
+  const [profileSectionTab, setProfileSectionTab] = useState<'popular' | 'songs' | 'albums' | 'videos' | 'playlists'>('popular');
+  const [downloadNote, setDownloadNote] = useState('');
+  const [socialListModal, setSocialListModal] = useState<{
+    type: 'followers' | 'following';
+    users: PublicProfile[];
+    loading: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    setProfileSectionTab('popular');
+  }, [selectedArtistId]);
+
+  const talent = profiles
+    .filter((p) => (p.role === 'artist' || p.role === 'creator') && (roleFilter === 'all' || p.role === roleFilter))
+    .sort((a, b) => Number(Boolean(b.featured)) - Number(Boolean(a.featured)) || b.followersCount - a.followersCount);
+
+  const selectedProfile = selectedArtistId ? profiles.find((p) => p.uid === selectedArtistId) || null : null;
+
+  const openSocialModal = async (uid: string, type: 'followers' | 'following') => {
+    setSocialListModal({ type, users: [], loading: true });
+    try {
+      const list =
+        type === 'followers' ? await fetchProfileFollowers(uid) : await fetchProfileFollowing(uid);
+      setSocialListModal({ type, users: list, loading: false });
+    } catch {
+      setSocialListModal({ type, users: [], loading: false });
+    }
+  };
+
+  if (selectedProfile) {
+    const artistTracks = tracks.filter((t) => t.artistId === selectedProfile.uid);
+    const popularTracks = [...artistTracks].sort((a, b) => b.plays - a.plays || b.likes - a.likes);
+    const artistAlbums = albums.filter((a) => a.artistId === selectedProfile.uid);
+    const artistVideos = videos.filter((v) => v.artistId === selectedProfile.uid);
+    const artistPlaylists = playlists.filter(
+      (p) =>
+        p.ownerId === selectedProfile.uid ||
+        p.trackIds.some((tid) => artistTracks.some((at) => at.id === tid))
+    );
+    const isFollowing = followedArtistIds.has(selectedProfile.uid);
+    const isSelf = firebaseUser?.uid === selectedProfile.uid;
+    const socials = selectedProfile.socialLinks || {};
+
+    return (
+      <div className="max-w-7xl mx-auto px-4 py-6 space-y-6 pb-36">
+        <button
+          type="button"
+          onClick={() => onSelectArtist(null)}
+          className="text-xs font-bold text-[#236BCE] hover:text-[#071B3A] inline-flex items-center gap-1.5"
+        >
+          <ArrowLeft className="w-4 h-4" /> Back to Artists &amp; Creators
+        </button>
+
+        {/* Artist / Creator Cover Profile Header */}
+        <div className="ios-card overflow-hidden shadow-lg">
+          <div
+            className="h-44 md:h-60 bg-gradient-to-r from-[#071B3A] via-[#102D52] to-[#236BCE] relative"
+            style={
+              selectedProfile.coverUrl
+                ? {
+                    backgroundImage: `linear-gradient(to top, rgba(7,27,58,0.85), rgba(7,27,58,0.25)), url(${selectedProfile.coverUrl})`,
+                    backgroundSize: 'cover',
+                    backgroundPosition: 'center',
+                  }
+                : undefined
+            }
+          />
+          <div className="px-6 pb-6 -mt-12 relative flex flex-col md:flex-row md:items-end justify-between gap-4">
+            <div className="flex flex-col sm:flex-row sm:items-end gap-4">
+              {selectedProfile.avatarUrl ? (
+                <img
+                  src={selectedProfile.avatarUrl}
+                  alt={selectedProfile.displayName}
+                  referrerPolicy="no-referrer"
+                  className="w-24 h-24 md:w-28 md:h-28 rounded-3xl object-cover ring-4 ring-white shadow-xl bg-white"
+                />
+              ) : (
+                <div className="w-24 h-24 md:w-28 md:h-28 rounded-3xl bg-[#071B3A] text-white font-extrabold text-3xl flex items-center justify-center ring-4 ring-white shadow-xl">
+                  {selectedProfile.displayName.charAt(0).toUpperCase()}
+                </div>
+              )}
+
+              <div className="space-y-1 pt-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="font-display text-2xl md:text-3xl font-extrabold text-[#071B3A]">
+                    {selectedProfile.displayName}
+                  </h2>
+                  {selectedProfile.verified && <CheckCircle2 className="w-5 h-5 text-[#236BCE]" />}
+                  <span className="px-2.5 py-0.5 rounded-lg bg-[#EDF3FC] text-[#102D52] text-[11px] font-bold capitalize">
+                    {selectedProfile.role}
+                  </span>
+                </div>
+                {selectedProfile.username && (
+                  <p className="text-xs font-semibold text-[#236BCE]">@{selectedProfile.username}</p>
+                )}
+                <div className="text-xs text-[#5A6B82] flex flex-wrap items-center gap-3 pt-0.5">
+                  <button
+                    type="button"
+                    onClick={() => void openSocialModal(selectedProfile.uid, 'followers')}
+                    className="font-bold text-[#071B3A] hover:text-[#236BCE] tabular-nums"
+                  >
+                    {(selectedProfile.followersCount || 0).toLocaleString()} Followers
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void openSocialModal(selectedProfile.uid, 'following')}
+                    className="font-bold text-[#071B3A] hover:text-[#236BCE] tabular-nums"
+                  >
+                    {(selectedProfile.followingCount || 0).toLocaleString()} Following
+                  </button>
+                  {selectedProfile.genre && <span>· {selectedProfile.genre}</span>}
+                  {selectedProfile.location && (
+                    <span className="inline-flex items-center gap-1">
+                      <MapPin className="w-3.5 h-3.5 text-[#236BCE]" /> {selectedProfile.location}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {popularTracks.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => playTrack(popularTracks[0], popularTracks)}
+                  className="bg-[#236BCE] hover:bg-[#1D5BB3] text-white font-bold px-4 py-2.5 rounded-2xl text-xs inline-flex items-center gap-1.5"
+                >
+                  <Play className="w-4 h-4 fill-current" /> Play Top Song
+                </button>
+              )}
+              {!isSelf && (
+                <button
+                  type="button"
+                  onClick={() => void toggleFollowArtist(selectedProfile.uid)}
+                  className={`px-5 py-2.5 rounded-2xl text-xs font-bold transition-colors ${
+                    isFollowing ? 'bg-[#EDF3FC] text-[#071B3A] border border-[#DCE6F2]' : 'bg-[#071B3A] text-white hover:bg-[#102D52]'
+                  }`}
+                >
+                  {isFollowing ? 'Unfollow' : 'Follow'}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {(selectedProfile.bio ||
+            selectedProfile.contactEmail ||
+            selectedProfile.contactPhone ||
+            Object.values(socials).some(Boolean)) && (
+            <div className="px-6 pb-6 space-y-3">
+              {selectedProfile.bio && (
+                <p className="text-sm text-[#142238] bg-[#F5F7FA] rounded-2xl p-4 border border-[#DCE6F2]">
+                  {selectedProfile.bio}
+                </p>
+              )}
+              <div className="flex flex-wrap items-center gap-3 text-xs text-[#5A6B82]">
+                {selectedProfile.contactEmail && (
+                  <a
+                    href={`mailto:${selectedProfile.contactEmail}`}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#F5F7FA] hover:bg-[#EDF3FC] text-[#071B3A] font-semibold"
+                  >
+                    <Mail className="w-3.5 h-3.5 text-[#236BCE]" /> {selectedProfile.contactEmail}
+                  </a>
+                )}
+                {selectedProfile.contactPhone && (
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#F5F7FA] text-[#071B3A] font-semibold">
+                    <Phone className="w-3.5 h-3.5 text-[#236BCE]" /> {selectedProfile.contactPhone}
+                  </span>
+                )}
+                {socials.website && (
+                  <a
+                    href={socials.website.startsWith('http') ? socials.website : `https://${socials.website}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#F5F7FA] hover:bg-[#EDF3FC] text-[#236BCE] font-bold"
+                  >
+                    <Globe className="w-3.5 h-3.5" /> Website
+                  </a>
+                )}
+                {socials.instagram && (
+                  <span className="px-3 py-1.5 rounded-xl bg-[#F5F7FA] text-[#071B3A] font-semibold">
+                    IG: {socials.instagram}
+                  </span>
+                )}
+                {socials.tiktok && (
+                  <span className="px-3 py-1.5 rounded-xl bg-[#F5F7FA] text-[#071B3A] font-semibold">
+                    TikTok: {socials.tiktok}
+                  </span>
+                )}
+                {socials.facebook && (
+                  <span className="px-3 py-1.5 rounded-xl bg-[#F5F7FA] text-[#071B3A] font-semibold">
+                    FB: {socials.facebook}
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {downloadNote && (
+          <div className="bg-[#EDF3FC] border border-[#236BCE]/30 text-[#071B3A] px-4 py-2.5 rounded-xl text-xs font-semibold">
+            {downloadNote}
+          </div>
+        )}
+
+        <AdSlot placement="artist_profile" />
+
+        {/* Artist Profile Tabs */}
+        <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+          {(
+            [
+              { id: 'popular', label: `Popular Releases (${popularTracks.length})` },
+              { id: 'songs', label: `Songs (${artistTracks.length})` },
+              { id: 'albums', label: `Albums (${artistAlbums.length})` },
+              { id: 'videos', label: `Videos (${artistVideos.length})` },
+              { id: 'playlists', label: `Playlists (${artistPlaylists.length})` },
+            ] as const
+          ).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setProfileSectionTab(t.id)}
+              className={`px-4 py-2 rounded-2xl text-xs font-bold whitespace-nowrap transition-colors ${
+                profileSectionTab === t.id
+                  ? 'bg-[#071B3A] text-white'
+                  : 'bg-white text-[#5A6B82] hover:text-[#071B3A] border border-[#DCE6F2]'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Popular Releases or Songs */}
+        {(profileSectionTab === 'popular' || profileSectionTab === 'songs') && (
+          <section className="space-y-3">
+            <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
+              <Music className="w-5 h-5 text-[#236BCE]" />
+              {profileSectionTab === 'popular' ? 'Popular Releases' : `All Songs (${artistTracks.length})`}
+            </h3>
+            {artistTracks.length === 0 ? (
+              <div className="ios-card p-6 text-xs text-[#5A6B82]">
+                No songs published by this {selectedProfile.role} yet.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {(profileSectionTab === 'popular' ? popularTracks : artistTracks).map((track, idx) => {
+                  const liked = likedTrackIds.has(track.id);
+                  return (
+                    <div
+                      key={track.id}
+                      className="ios-card p-3 flex items-center gap-3 card-3d"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => playTrack(track, artistTracks)}
+                        className="w-14 h-14 rounded-2xl overflow-hidden shrink-0"
+                      >
+                        <img
+                          src={track.coverUrl}
+                          alt={track.title}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => playTrack(track, artistTracks)}
+                        className="flex-1 min-w-0 text-left"
+                      >
+                        <h4 className="font-bold text-sm text-[#071B3A] truncate">
+                          {profileSectionTab === 'popular' ? `#${idx + 1} · ` : ''}
+                          {track.title}
+                        </h4>
+                        <p className="text-xs text-[#5A6B82] tabular-nums">
+                          {track.genre} · {track.plays.toLocaleString()} plays · {track.duration}
+                        </p>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void likeTrack(track.id)}
+                        className={`p-2 rounded-xl ${liked ? 'text-[#236BCE] bg-[#EDF3FC]' : 'text-[#5A6B82] hover:bg-[#F5F7FA]'}`}
+                        aria-label="Like song"
+                      >
+                        <Heart className={`w-4 h-4 ${liked ? 'fill-current' : ''}`} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setDownloadNote('');
+                          try {
+                            await recordTrackDownload(track);
+                          } catch (err) {
+                            setDownloadNote(err instanceof Error ? err.message : 'Download unavailable.');
+                          }
+                        }}
+                        className="p-2 rounded-xl text-[#071B3A] hover:bg-[#EDF3FC]"
+                        title="Download Branded MP3"
+                      >
+                        <Download className="w-4 h-4" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* Artist Albums */}
+        {(profileSectionTab === 'popular' || profileSectionTab === 'albums') && artistAlbums.length > 0 && (
+          <section className="space-y-3">
+            <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
+              <Disc className="w-5 h-5 text-[#236BCE]" /> Albums ({artistAlbums.length})
+            </h3>
+            <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-4">
+              {artistAlbums.map((album) => {
+                const liked = likedAlbumIds.has(album.id);
+                return (
+                  <div key={album.id} className="ios-card p-2.5 card-3d flex flex-col justify-between">
+                    <button
+                      type="button"
+                      onClick={() => onSelectAlbum(album.id)}
+                      className="text-left block w-full"
+                    >
+                      <img
+                        src={album.coverUrl}
+                        alt={album.title}
+                        referrerPolicy="no-referrer"
+                        className="aspect-square w-full rounded-2xl object-cover mb-2"
+                      />
+                      <h4 className="font-bold text-sm text-[#071B3A] truncate">{album.title}</h4>
+                      <p className="text-xs text-[#5A6B82] tabular-nums">{album.trackIds.length} songs</p>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void toggleLikeItem('album', album.id, {
+                          title: album.title,
+                          subtitle: album.artistName,
+                          imageUrl: album.coverUrl,
+                        })
+                      }
+                      className={`mt-2 w-full py-1.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1 ${
+                        liked ? 'bg-[#EDF3FC] text-[#236BCE]' : 'bg-[#F5F7FA] text-[#5A6B82]'
+                      }`}
+                    >
+                      <Heart className={`w-3.5 h-3.5 ${liked ? 'fill-current' : ''}`} />
+                      {liked ? 'Liked' : 'Like'}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* Artist / Creator Videos */}
+        {(profileSectionTab === 'popular' || profileSectionTab === 'videos') && (
+          <section className="space-y-3">
+            <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
+              <Video className="w-5 h-5 text-[#236BCE]" /> Videos ({artistVideos.length})
+            </h3>
+            {artistVideos.length === 0 ? (
+              <div className="ios-card p-6 text-xs text-[#5A6B82]">
+                No videos uploaded by this {selectedProfile.role} yet.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {artistVideos.map((vid) => (
+                  <button
+                    key={vid.id}
+                    type="button"
+                    onClick={() => {
+                      openVideoInPlayer({ kind: 'zedvevo', id: vid.id });
+                      setActiveTab('videos');
+                    }}
+                    className="text-left ios-card overflow-hidden card-3d"
+                  >
+                    <div className="aspect-video bg-[#071B3A]">
+                      <img
+                        src={vid.thumbnailUrl}
+                        alt={vid.title}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                    <div className="p-3.5">
+                      <h4 className="font-bold text-sm text-[#071B3A] line-clamp-1">{vid.title}</h4>
+                      <p className="text-xs text-[#5A6B82] mt-0.5 tabular-nums">
+                        {vid.views.toLocaleString()} views · {vid.category}
+                      </p>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* Playlists featuring or owned by artist */}
+        {profileSectionTab === 'playlists' && (
+          <section className="space-y-3">
+            <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
+              <ListMusic className="w-5 h-5 text-[#236BCE]" /> Playlists ({artistPlaylists.length})
+            </h3>
+            {artistPlaylists.length === 0 ? (
+              <div className="ios-card p-6 text-xs text-[#5A6B82]">
+                No playlists connected to this {selectedProfile.role} yet.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {artistPlaylists.map((pl) => {
+                  const plTracks = tracks.filter((t) => pl.trackIds.includes(t.id));
+                  return (
+                    <button
+                      key={pl.id}
+                      type="button"
+                      onClick={() => plTracks.length > 0 && playTrack(plTracks[0], plTracks)}
+                      className="text-left ios-card p-4 card-3d flex items-center gap-3"
+                    >
+                      <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#071B3A] to-[#236BCE] text-white flex items-center justify-center shrink-0">
+                        <ListMusic className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <h4 className="font-bold text-sm text-[#071B3A] truncate">{pl.title}</h4>
+                        <p className="text-xs text-[#5A6B82] truncate">
+                          {pl.ownerName} · {pl.trackIds.length} tracks
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* Followers / Following Modal */}
+        {socialListModal && (
+          <div className="fixed inset-0 z-50 bg-[#071B3A]/60 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="ios-sheet max-w-md w-full p-5 space-y-4 max-h-[80vh] flex flex-col">
+              <div className="flex items-center justify-between border-b border-[#E8EEF6] pb-3">
+                <h3 className="font-display font-bold text-base text-[#071B3A] capitalize">
+                  {selectedProfile.displayName} — {socialListModal.type}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setSocialListModal(null)}
+                  className="w-8 h-8 rounded-full bg-[#F5F7FA] flex items-center justify-center text-[#5A6B82]"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="overflow-y-auto space-y-2.5 flex-1">
+                {socialListModal.loading ? (
+                  <p className="text-xs text-center text-[#5A6B82] py-6">Loading...</p>
+                ) : socialListModal.users.length === 0 ? (
+                  <p className="text-xs text-center text-[#5A6B82] py-6">
+                    No {socialListModal.type} yet.
+                  </p>
+                ) : (
+                  socialListModal.users.map((u) => {
+                    const isF = followedArtistIds.has(u.uid);
+                    const selfUser = firebaseUser?.uid === u.uid;
+                    return (
+                      <div key={u.uid} className="flex items-center justify-between gap-3 p-2.5 rounded-2xl bg-[#F5F7FA]">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSocialListModal(null);
+                            onSelectArtist(u.uid);
+                          }}
+                          className="flex items-center gap-3 min-w-0 flex-1 text-left"
+                        >
+                          {u.avatarUrl ? (
+                            <img src={u.avatarUrl} alt={u.displayName} referrerPolicy="no-referrer" className="w-10 h-10 rounded-full object-cover shrink-0" />
+                          ) : (
+                            <div className="w-10 h-10 rounded-full bg-[#071B3A] text-white font-bold flex items-center justify-center shrink-0">
+                              {u.displayName.charAt(0).toUpperCase()}
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <p className="font-bold text-xs text-[#071B3A] truncate flex items-center gap-1">
+                              {u.displayName}
+                              {u.verified && <CheckCircle2 className="w-3.5 h-3.5 text-[#236BCE]" />}
+                            </p>
+                            <p className="text-[11px] text-[#5A6B82] capitalize">{u.role}</p>
+                          </div>
+                        </button>
+                        {!selfUser && (
+                          <button
+                            type="button"
+                            onClick={() => void toggleFollowArtist(u.uid)}
+                            className={`px-3 py-1.5 rounded-xl text-[11px] font-bold ${
+                              isF ? 'bg-white text-[#071B3A] border border-[#DCE6F2]' : 'bg-[#071B3A] text-white'
+                            }`}
+                          >
+                            {isF ? 'Unfollow' : 'Follow'}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="max-w-7xl mx-auto px-4 py-6 space-y-6 pb-36">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+          <h2 className="font-display text-2xl md:text-3xl font-extrabold text-[#071B3A] flex items-center gap-2.5">
+            <Users className="w-7 h-7 text-[#236BCE]" /> Artists &amp; Creators
+          </h2>
+          <p className="text-sm text-[#5A6B82] mt-1">
+            Discover musicians, producers, and video creators across Zambia and Africa.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-1.5 bg-white p-1 rounded-2xl border border-[#DCE6F2] w-max">
+          {(
+            [
+              { id: 'all', label: 'All Talent' },
+              { id: 'artist', label: 'Artists' },
+              { id: 'creator', label: 'Creators' },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setRoleFilter(tab.id)}
+              className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
+                roleFilter === tab.id ? 'bg-[#071B3A] text-white' : 'text-[#5A6B82] hover:text-[#071B3A]'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <AdSlot placement="artists_discovery" />
+      <AdSlot placement="artist_profile" />
+
+      {talent.length === 0 ? (
+        <div className="ios-card p-10 text-center space-y-2">
+          <p className="text-base font-bold text-[#071B3A]">No artists or creators registered in this filter yet</p>
+          <p className="text-xs text-[#5A6B82]">
+            Artists and Creators can activate their role inside Profile or Artist &amp; Creator Studio.
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+          {talent.map((person) => {
+            const isFollowing = followedArtistIds.has(person.uid);
+            const songCount = tracks.filter((t) => t.artistId === person.uid).length;
+            const videoCount = videos.filter((v) => v.artistId === person.uid).length;
+
+            return (
+              <div
+                key={person.uid}
+                className="ios-card p-3.5 card-3d flex flex-col justify-between"
+              >
+                <button
+                  type="button"
+                  onClick={() => onSelectArtist(person.uid)}
+                  className="text-left block w-full"
+                >
+                  <div className="aspect-square rounded-2xl overflow-hidden bg-[#F5F7FA] mb-3 relative">
+                    {person.avatarUrl ? (
+                      <img
+                        src={person.avatarUrl}
+                        alt={person.displayName}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-[#071B3A]/15 to-[#236BCE]/25 text-3xl font-extrabold text-[#071B3A]">
+                        {person.displayName.charAt(0).toUpperCase()}
+                      </div>
+                    )}
+                    {person.featured && (
+                      <span className="absolute top-2 left-2 bg-[#071B3A]/85 text-white text-[10px] font-bold px-2 py-0.5 rounded-lg inline-flex items-center gap-1">
+                        <Sparkles className="w-2.5 h-2.5 text-[#8FB8FF]" /> Featured
+                      </span>
+                    )}
+                  </div>
+                  <h4 className="font-bold text-sm text-[#071B3A] flex items-center gap-1 truncate">
+                    <span className="truncate">{person.displayName}</span>
+                    {person.verified && <CheckCircle2 className="w-3.5 h-3.5 text-[#236BCE] shrink-0" />}
+                  </h4>
+                  <p className="text-[11px] text-[#236BCE] font-semibold capitalize flex items-center gap-1 mt-0.5">
+                    {person.role === 'artist' ? <Crown className="w-3 h-3" /> : <Video className="w-3 h-3" />}
+                    {person.role}
+                    {person.genre ? ` · ${person.genre}` : ''}
+                  </p>
+                  <p className="text-[11px] text-[#5A6B82] mt-1 tabular-nums">
+                    {person.followersCount.toLocaleString()} followers · {songCount} songs · {videoCount} videos
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void toggleFollowArtist(person.uid)}
+                  className={`mt-3 w-full py-2 rounded-xl text-xs font-bold transition-colors ${
+                    isFollowing
+                      ? 'bg-[#EDF3FC] text-[#071B3A] hover:bg-[#DCEAFE]'
+                      : 'bg-[#071B3A] text-white hover:bg-[#102D52]'
+                  }`}
+                >
+                  {isFollowing ? 'Unfollow' : 'Follow'}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};

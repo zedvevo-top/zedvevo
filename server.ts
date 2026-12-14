@@ -18,7 +18,14 @@ interface AuthenticatedRequest extends Request {
 }
 
 const PORT = Number(process.env.PORT || 3000);
-const ADMIN_EMAIL = 'aluyetaxizambia@gmail.com';
+const ADMIN_EMAILS = new Set([
+  'songiezkuchalo@gmail.com',
+  'topkuchalo@gmail.com',
+  'aluyetaxizambia@gmail.com',
+]);
+function isAdminEmail(email?: string): boolean {
+  return Boolean(email && ADMIN_EMAILS.has(email.trim().toLowerCase()));
+}
 const UPLOAD_FEE_ZMW = 12;
 const ALLOWED_MOBILE_MONEY_METHODS = ['MTN Mobile Money', 'Airtel Money', 'Zamtel Money'] as const;
 type MobileMoneyMethod = (typeof ALLOWED_MOBILE_MONEY_METHODS)[number];
@@ -382,6 +389,10 @@ async function startServer() {
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '1mb' }));
 
+  app.get('/api/health', (_req: Request, res: Response) => {
+    res.json({ ok: true, service: 'zedvevo-backend', timestamp: new Date().toISOString() });
+  });
+
   // Serve uploaded device media safely with Range support and explicit MIME types for audio/video seeking
   app.use(
     '/uploads',
@@ -557,7 +568,7 @@ async function startServer() {
   // Scoped Integration Configuration Status (only verified admin sees full gateway & API configuration)
   app.get('/api/integrations/status', async (req: AuthenticatedRequest, res: Response) => {
     await extractOptionalAuth(req);
-    const isAdminCaller = req.userEmail === ADMIN_EMAIL;
+    const isAdminCaller = isAdminEmail(req.userEmail);
     const lipilaConfigured = Boolean(process.env.LIPILA_API_KEY && process.env.LIPILA_API_SECRET);
 
     if (!isAdminCaller) {
@@ -686,7 +697,7 @@ async function startServer() {
 
   // Generate a clean built-in studio chime jingle if admin wants an instant starter official jingle
   app.post('/api/audio/generate-default-jingle', requireFirebaseAuth, async (req: AuthenticatedRequest, res: Response) => {
-    if (req.userEmail !== 'aluyetaxizambia@gmail.com') {
+    if (!isAdminEmail(req.userEmail)) {
       res.status(403).json({ error: 'Only verified administrators can generate the official jingle.' });
       return;
     }
@@ -751,7 +762,7 @@ async function startServer() {
       mode,
     } = req.body || {};
 
-    const isAdminReprocess = mode === 'admin_reprocess' && req.userEmail === ADMIN_EMAIL;
+    const isAdminReprocess = mode === 'admin_reprocess' && isAdminEmail(req.userEmail);
     let verifiedPaymentRef: string | null = null;
     if (!isAdminReprocess) {
       const proofCheck = verifyUploadAuthToken(uploadAuthToken, req.uid || '', 'song');
@@ -1198,7 +1209,7 @@ async function startServer() {
       res.status(404).json({ error: 'Invalid payment reference.' });
       return;
     }
-    if (tx.userId !== req.uid && req.userEmail !== ADMIN_EMAIL) {
+    if (tx.userId !== req.uid && !isAdminEmail(req.userEmail)) {
       res.status(403).json({ error: 'You are not authorized to access this payment record.' });
       return;
     }
@@ -1414,7 +1425,7 @@ async function startServer() {
 
   // Admin-Only Lipila Ledger & Webhook Reconciliation
   app.get('/api/payments/lipila/ledger', requireFirebaseAuth, (req: AuthenticatedRequest, res: Response) => {
-    if (req.userEmail !== ADMIN_EMAIL) {
+    if (!isAdminEmail(req.userEmail)) {
       res.status(403).json({ error: 'Only verified administrators can inspect payment ledger data.' });
       return;
     }
@@ -1429,7 +1440,7 @@ async function startServer() {
   });
 
   app.post('/api/payments/lipila/reconcile/:referenceId', requireFirebaseAuth, async (req: AuthenticatedRequest, res: Response) => {
-    if (req.userEmail !== ADMIN_EMAIL) {
+    if (!isAdminEmail(req.userEmail)) {
       res.status(403).json({ error: 'Only verified administrators can reconcile Lipila payments.' });
       return;
     }
@@ -1782,7 +1793,7 @@ async function startServer() {
   app.get('/api/youtube/official/status', async (req: AuthenticatedRequest, res: Response) => {
     await extractOptionalAuth(req);
     const token = await refreshOfficialTokenIfNeeded();
-    const isAdminCaller = req.userEmail === ADMIN_EMAIL;
+    const isAdminCaller = isAdminEmail(req.userEmail);
     res.json({
       connected: Boolean(token && officialYouTubeSession?.channelId),
       channelVerified: Boolean(officialYouTubeSession?.channelId),
@@ -1799,7 +1810,7 @@ async function startServer() {
 
   // Admin-Only Authorization of Official @ZedvevoVideos Channel
   app.post('/api/youtube/official/authorize', requireFirebaseAuth, async (req: AuthenticatedRequest, res: Response) => {
-    if (req.userEmail !== 'aluyetaxizambia@gmail.com') {
+    if (!isAdminEmail(req.userEmail)) {
       res.status(403).json({ error: 'Only verified administrators can connect the official @ZedvevoVideos channel.' });
       return;
     }
@@ -1833,7 +1844,7 @@ async function startServer() {
   });
 
   app.post('/api/youtube/official/disconnect', requireFirebaseAuth, (req: AuthenticatedRequest, res: Response) => {
-    if (req.userEmail !== 'aluyetaxizambia@gmail.com') {
+    if (!isAdminEmail(req.userEmail)) {
       res.status(403).json({ error: 'Only verified administrators can disconnect the official YouTube channel.' });
       return;
     }
@@ -2194,7 +2205,7 @@ async function startServer() {
       let preserveForRetry = false;
       let verifiedPaymentRef: string | null = null;
       try {
-        const isAdminDirect = req.body?.adminDirect === 'true' && req.userEmail === ADMIN_EMAIL;
+        const isAdminDirect = req.body?.adminDirect === 'true' && isAdminEmail(req.userEmail);
         if (!isAdminDirect) {
           const proofCheck = verifyUploadAuthToken(req.body?.uploadAuthToken, req.uid || '', 'video');
           if (!proofCheck.ok || !proofCheck.payload) {
@@ -2333,7 +2344,7 @@ async function startServer() {
 
   // Admin-Only Retry of Failed Centralized Video Upload Jobs
   app.post('/api/youtube/central-retry', requireFirebaseAuth, async (req: AuthenticatedRequest, res: Response) => {
-    if (req.userEmail !== 'aluyetaxizambia@gmail.com') {
+    if (!isAdminEmail(req.userEmail)) {
       res.status(403).json({ error: 'Only verified administrators can retry failed publishing jobs.' });
       return;
     }
@@ -2393,7 +2404,7 @@ async function startServer() {
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
+    app.get(/.*/, (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

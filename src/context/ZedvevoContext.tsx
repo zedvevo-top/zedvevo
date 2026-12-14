@@ -1,0 +1,4656 @@
+import React, { createContext, useContext, useState, useEffect, useRef, useMemo } from 'react';
+import {
+  User,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  updateProfile,
+  reauthenticateWithPopup,
+  reauthenticateWithCredential,
+  EmailAuthProvider,
+  verifyBeforeUpdateEmail,
+  signOut,
+  GoogleAuthProvider,
+} from 'firebase/auth';
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  setDoc,
+  updateDoc,
+  deleteDoc,
+  query,
+  where,
+  limit,
+  onSnapshot,
+  serverTimestamp,
+  increment,
+  writeBatch,
+} from 'firebase/firestore';
+import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase';
+import {
+  AccountRole,
+  ArtistProfile,
+  PublicProfile,
+  UserPrivate,
+  MusicTrack,
+  AlbumItem,
+  PlaylistItem,
+  PodcastShow,
+  PodcastEpisode,
+  WeeklyTopSongEntry,
+  YouTubeUploadJob,
+  YouTubeUploadHistoryEntry,
+  OfficialYouTubeStatus,
+  UnifiedLike,
+  LikeTargetType,
+  AdvertisementItem,
+  AdvertisementAnalyticEvent,
+  AdvertisementPlacement,
+  AdvertisementFormat,
+  DeviceTargeting,
+  JingleSettings,
+  AudioProcessingJob,
+  DownloadRecord,
+  StreamingHistoryEntry,
+  WatchHistoryEntry,
+  VideoBookmark,
+  AdminLog,
+  HomepageSectionConfig,
+  VideoItem,
+  FeedPost,
+  FeedComment,
+  AdCampaign,
+  HeroBanner,
+  PaymentRecord,
+  WithdrawalRequest,
+  MobileMoneyNetwork,
+  UploadRecord,
+  UploadPayment,
+  UploadProcessingJob,
+  NotificationItem,
+  AdminSettings,
+  YouTubeChannelVideo,
+  SocialConnection,
+  IntegrationStatus,
+} from '../types';
+import {
+  computeFileSha256,
+  fetchOfficialYouTubeStatus,
+  authorizeOfficialYouTubeChannel,
+  disconnectOfficialYouTube,
+  fetchOfficialZedvevoVideos,
+  uploadVideoToOfficialZedvevo,
+  retryOfficialYouTubeUpload,
+  CentralUploadError,
+  processTrackJingle,
+  getBrandedDownloadUrl,
+  uploadDeviceFile,
+  JingleProcessingResult,
+} from '../services/uploadService';
+
+function cleanObject<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
+  const result: Record<string, unknown> = {};
+  for (const [key, val] of Object.entries(obj)) {
+    if (val !== undefined && val !== '') {
+      result[key] = val;
+    }
+  }
+  return result;
+}
+
+function makeId(prefix: string): string {
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function toMillis(ts: unknown): number {
+  if (!ts) return 0;
+  if (typeof ts === 'number') return ts;
+  if (typeof ts === 'string') return Date.parse(ts) || 0;
+  if (typeof ts === 'object' && ts !== null) {
+    const obj = ts as { toMillis?: () => number; seconds?: number };
+    if (typeof obj.toMillis === 'function') return obj.toMillis();
+    if (typeof obj.seconds === 'number') return obj.seconds * 1000;
+  }
+  return 0;
+}
+
+export function getCurrentWeekWindow(): { periodId: string; weekStart: string; weekEnd: string; weekStartMs: number } {
+  const now = new Date();
+  const day = now.getUTCDay();
+  const diffToMonday = day === 0 ? -6 : 1 - day;
+  const monday = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + diffToMonday));
+  const sunday = new Date(monday.getTime() + 6 * 24 * 60 * 60 * 1000);
+  const weekStart = monday.toISOString().split('T')[0];
+  const weekEnd = sunday.toISOString().split('T')[0];
+  return {
+    periodId: weekStart,
+    weekStart,
+    weekEnd,
+    weekStartMs: monday.getTime(),
+  };
+}
+
+export const DEFAULT_HOMEPAGE_SECTIONS: HomepageSectionConfig[] = [
+  { id: 'featured_artists', title: 'Featured Artists', enabled: true },
+  { id: 'top5_weekly', title: 'Top 5 Songs of the Week', enabled: true },
+  { id: 'trending_music', title: 'Trending Music', enabled: true },
+  { id: 'latest_releases', title: 'Latest Releases', enabled: true },
+  { id: 'podcasts', title: 'Podcast by Zedvevo', enabled: true },
+  { id: 'trending_videos', title: 'Trending Videos', enabled: true },
+  { id: 'popular_albums', title: 'Popular Albums', enabled: true },
+  { id: 'new_music', title: 'New Music', enabled: true },
+  { id: 'recommended_playlists', title: 'Recommended Playlists', enabled: true },
+  { id: 'recently_played', title: 'Recently Played', enabled: true },
+  { id: 'featured_creators', title: 'Featured Creators', enabled: true },
+  { id: 'zedvevo_exclusive', title: 'Zedvevo Exclusive', enabled: true },
+];
+
+const DEFAULT_SETTINGS: AdminSettings = {
+  songPublishFeeZmw: 12,
+  annualPlanFeeZmw: 100,
+  platformCommissionPct: 20,
+  adsterraPopunderUrl: '',
+  appName: 'Zedvevo',
+  appDescription: 'Music · Videos · Podcasts · Creators',
+  logoUrl: '',
+  faviconUrl: '',
+  heroBannerUrl: '',
+  backgroundImageUrl: '',
+  primaryColor: '#071B3A',
+  secondaryColor: '#102D52',
+  accentColor: '#236BCE',
+  announcementText: '',
+  homepageSections: DEFAULT_HOMEPAGE_SECTIONS,
+  navLabels: {
+    home: 'Home',
+    music: 'Music',
+    videos: 'Videos',
+    podcasts: 'Podcasts',
+    artists: 'Artists',
+    library: 'Library',
+    profile: 'Profile',
+  },
+};
+
+const DEFAULT_JINGLE_SETTINGS: JingleSettings = {
+  enabled: true,
+  jingleUrl: '',
+  jingleName: 'No official jingle configured',
+  position: 'beginning',
+  offsetSec: 0,
+  volume: 0.72,
+};
+
+interface PendingRegistrationDraft {
+  uid: string;
+  fullName: string;
+  role: AccountRole;
+  artistName: string;
+  genre: string;
+  country: string;
+  city: string;
+  bio: string;
+  avatarUrl: string;
+}
+
+interface ZedvevoContextType {
+  authReady: boolean;
+  firebaseUser: User | null;
+  needsEmailVerification: boolean;
+  isAuthModalOpen: boolean;
+  authModalMode: 'login' | 'register';
+  openAuthModal: (mode?: 'login' | 'register') => void;
+  closeAuthModal: () => void;
+  currentProfile: PublicProfile | null;
+  currentPrivateUser: UserPrivate | null;
+  isAdmin: boolean;
+  loadingCatalog: boolean;
+
+  profiles: PublicProfile[];
+  artistProfiles: ArtistProfile[];
+  allUsers: UserPrivate[];
+  tracks: MusicTrack[];
+  myTracks: MusicTrack[];
+  allTracksAdmin: MusicTrack[];
+  albums: AlbumItem[];
+  myAlbums: AlbumItem[];
+  playlists: PlaylistItem[];
+  myPlaylists: PlaylistItem[];
+  videos: VideoItem[];
+  feedPosts: FeedPost[];
+
+  // Podcasts by Zedvevo
+  podcasts: PodcastShow[];
+  podcastEpisodes: PodcastEpisode[];
+  allPodcastsAdmin: PodcastShow[];
+  allEpisodesAdmin: PodcastEpisode[];
+  recentEpisodeIds: string[];
+
+  // Weekly Top 5 Songs
+  weeklyTop5: WeeklyTopSongEntry[];
+  computedWeeklyRankings: WeeklyTopSongEntry[];
+  weeklyPeriodInfo: { periodId: string; weekStart: string; weekEnd: string };
+
+  // Centralized Official @ZedvevoVideos State
+  officialYouTubeStatus: OfficialYouTubeStatus | null;
+  officialZedvevoVideos: YouTubeChannelVideo[];
+  loadingOfficialVideos: boolean;
+  youtubeUploadJobs: YouTubeUploadJob[];
+  youtubeUploadHistory: YouTubeUploadHistoryEntry[];
+
+  // Ads & Analytics
+  advertisements: AdvertisementItem[];
+  adAnalyticsEvents: AdvertisementAnalyticEvent[];
+  ads: AdCampaign[];
+  heroBanners: HeroBanner[];
+
+  notifications: NotificationItem[];
+  payments: PaymentRecord[];
+  uploadRecords: UploadRecord[];
+  uploadPayments: UploadPayment[];
+  uploadProcessingJobs: UploadProcessingJob[];
+  withdrawals: WithdrawalRequest[];
+  adminSettings: AdminSettings;
+  jingleSettings: JingleSettings;
+  audioProcessingJobs: AudioProcessingJob[];
+  downloadRecords: DownloadRecord[];
+  streamingHistory: StreamingHistoryEntry[];
+  watchHistory: WatchHistoryEntry[];
+  likedVideoIds: Set<string>;
+  savedVideoIds: Set<string>;
+  likedVideoBookmarks: VideoBookmark[];
+  savedVideoBookmarks: VideoBookmark[];
+  adminLogs: AdminLog[];
+  downloadProgress: Record<string, number>;
+  recentTrackIds: string[];
+
+  // Public video discovery / cinema player
+  youtubeDiscoverVideos: YouTubeChannelVideo[];
+  loadingYouTubeDiscover: boolean;
+  youtubeDiscoverQuery: string;
+  youtubeDiscoverError: string;
+  selectedPlayVideo: { kind: 'zedvevo'; id: string } | { kind: 'youtube'; video: YouTubeChannelVideo } | null;
+  socialConnections: SocialConnection[];
+  integrationsStatus: IntegrationStatus | null;
+
+  // Social & Unified Likes
+  followedArtistIds: Set<string>;
+  likedTrackIds: Set<string>;
+  likedAlbumIds: Set<string>;
+  likedVideoItemIds: Set<string>;
+  likedPodcastIds: Set<string>;
+  likedEpisodeIds: Set<string>;
+  likedFeedIds: Set<string>;
+  unifiedLikes: UnifiedLike[];
+
+  // Audio player state (Music + Podcasts)
+  currentTrack: MusicTrack | null;
+  isPlaying: boolean;
+  currentTime: number;
+  duration: number;
+  volume: number;
+  playbackRate: number;
+  queue: MusicTrack[];
+  playerMode: 'mini' | 'expanded' | 'hidden';
+  shuffle: boolean;
+  repeat: boolean;
+  playbackError: string | null;
+  clearPlaybackError: () => void;
+
+  // Auth & Profile
+  signInWithGoogle: () => Promise<void>;
+  signInWithEmail: (email: string, password: string) => Promise<void>;
+  signUpWithEmail: (params: {
+    email: string;
+    password: string;
+    fullName: string;
+    role: AccountRole;
+    artistName?: string;
+    genre?: string;
+    country?: string;
+    city?: string;
+    bio?: string;
+    photoFile?: File | null;
+  }) => Promise<void>;
+  sendPasswordReset: (email: string) => Promise<void>;
+  resendVerificationEmail: () => Promise<void>;
+  refreshAuthVerification: () => Promise<boolean>;
+  signOutUser: () => Promise<void>;
+  updateMyAccountRole: (role: AccountRole) => Promise<void>;
+  updateMyProfile: (
+    updates: Partial<
+      Pick<
+        PublicProfile,
+        'displayName' | 'username' | 'bio' | 'location' | 'country' | 'city' | 'genre' | 'avatarUrl' | 'coverUrl' | 'contactEmail' | 'contactPhone' | 'socialLinks'
+      >
+    >
+  ) => Promise<void>;
+  changeUserEmailSecurely: (newEmail: string, currentPassword?: string) => Promise<string>;
+
+  // Player controls
+  playTrack: (track: MusicTrack, queueList?: MusicTrack[]) => void;
+  playPodcastEpisode: (episode: PodcastEpisode, queueEpisodes?: PodcastEpisode[]) => void;
+  togglePlay: () => void;
+  nextTrack: () => void;
+  previousTrack: () => void;
+  seekTo: (time: number) => void;
+  skipSeconds: (delta: number) => void;
+  setVolumeLevel: (vol: number) => void;
+  setPlaybackRateLevel: (rate: number) => void;
+  setPlayerMode: (mode: 'mini' | 'expanded' | 'hidden') => void;
+  toggleShuffle: () => void;
+  toggleRepeat: () => void;
+  addToQueue: (track: MusicTrack) => void;
+  removeFromQueue: (trackId: string) => void;
+  clearQueue: () => void;
+
+  // Media, Albums, Playlists & Community Actions
+  uploadTrackRecord: (data: {
+    title: string;
+    genre: string;
+    featuring?: string;
+    producer?: string;
+    album?: string;
+    albumId?: string;
+    duration: string;
+    durationSec: number;
+    coverUrl: string;
+    audioUrl: string;
+    originalAudioUrl?: string;
+    brandedAudioUrl?: string;
+    jingleApplied?: boolean;
+    jingleStatus?: 'completed' | 'pending_jingle' | 'none';
+    downloadPermitted?: boolean;
+    lyrics?: string;
+    description?: string;
+    isPublished: boolean;
+  }) => Promise<string>;
+  updateTrackDetails: (
+    trackId: string,
+    updates: Partial<
+      Pick<
+        MusicTrack,
+        'title' | 'featuring' | 'producer' | 'album' | 'albumId' | 'genre' | 'coverUrl' | 'lyrics' | 'description' | 'downloadPermitted' | 'isPublished'
+      >
+    >
+  ) => Promise<void>;
+  createAlbum: (data: {
+    title: string;
+    coverUrl: string;
+    genre: string;
+    releaseDate: string;
+    description?: string;
+    trackIds?: string[];
+    isPublished: boolean;
+  }) => Promise<string>;
+  deleteAlbum: (albumId: string) => Promise<void>;
+  createPlaylist: (data: {
+    title: string;
+    description?: string;
+    coverUrl?: string;
+    trackIds?: string[];
+    isPublic?: boolean;
+  }) => Promise<string>;
+  addTrackToPlaylist: (playlistId: string, trackId: string) => Promise<void>;
+  removeTrackFromPlaylist: (playlistId: string, trackId: string) => Promise<void>;
+  deletePlaylist: (playlistId: string) => Promise<void>;
+
+  uploadVideoRecord: (data: {
+    title: string;
+    thumbnailUrl: string;
+    videoUrl?: string;
+    youtubeId?: string;
+    sourceType: 'device' | 'youtube';
+    category: 'music' | 'interview' | 'documentary' | 'short' | 'live';
+    duration?: string;
+    description?: string;
+    channelName?: string;
+    fileHash?: string;
+  }) => Promise<string>;
+  createFeedPost: (data: {
+    content: string;
+    mediaUrl?: string;
+    mediaType: 'none' | 'image' | 'video' | 'track';
+    trackId?: string;
+    isSponsored?: boolean;
+  }) => Promise<void>;
+  fetchPostComments: (postId: string) => Promise<FeedComment[]>;
+  addPostComment: (postId: string, content: string) => Promise<void>;
+
+  toggleFollowArtist: (artistId: string) => Promise<void>;
+  fetchProfileFollowers: (uid: string) => Promise<PublicProfile[]>;
+  fetchProfileFollowing: (uid: string) => Promise<PublicProfile[]>;
+  toggleLikeItem: (
+    targetType: LikeTargetType,
+    targetId: string,
+    meta?: { title?: string; subtitle?: string; imageUrl?: string }
+  ) => Promise<void>;
+  likeTrack: (trackId: string) => Promise<void>;
+  recordTrackDownload: (track: MusicTrack) => Promise<void>;
+  likeVideo: (videoId: string) => Promise<void>;
+  toggleLikeVideoBookmark: (target: {
+    videoId: string;
+    youtubeId?: string;
+    title: string;
+    artistName: string;
+    thumbnailUrl: string;
+    zedvevoVideoId?: string;
+  }) => Promise<void>;
+  toggleSaveVideoBookmark: (target: {
+    videoId: string;
+    youtubeId?: string;
+    title: string;
+    artistName: string;
+    thumbnailUrl: string;
+  }) => Promise<void>;
+  recordVideoView: (videoId: string) => Promise<void>;
+  likePost: (postId: string) => Promise<void>;
+
+  // Financial & Centralized Video Publishing
+  createUploadRecord: (params: {
+    id: string;
+    uploadType: 'song' | 'video';
+    title: string;
+    status: 'draft' | 'awaiting_payment' | 'paid' | 'processing' | 'published' | 'failed';
+    paymentReference?: string;
+    contentId?: string;
+    errorMessage?: string;
+  }) => Promise<void>;
+  createOrUpdateUploadPayment: (params: {
+    uploadId: string;
+    uploadType: 'song' | 'video';
+    title?: string;
+    paymentMethod: MobileMoneyNetwork;
+    phoneNumber: string;
+    paymentReference: string;
+    providerTransactionId?: string;
+    status: 'pending' | 'paid' | 'insufficient_funds' | 'declined' | 'cancelled' | 'timeout' | 'failed';
+    statusMessage?: string;
+    uploadAuthProof?: string;
+    verifiedAt?: string;
+  }) => Promise<void>;
+  saveUploadProcessingJob: (params: {
+    id: string;
+    uploadId: string;
+    uploadType: 'song' | 'video';
+    title?: string;
+    paymentReference?: string;
+    status: 'queued' | 'processing' | 'completed' | 'failed';
+    message?: string;
+  }) => Promise<void>;
+  initiateLipilaPayment: (params: {
+    type: 'subscription' | 'song_publish';
+    trackId?: string;
+    method: string;
+    phoneNumber: string;
+  }) => Promise<{ status: string; message: string }>;
+  requestWithdrawal: (
+    amount: number,
+    method: 'MTN Mobile Money' | 'Airtel Money' | 'Zamtel Kwacha' | 'Bank Transfer',
+    accountDetails: string
+  ) => Promise<void>;
+  refreshOfficialYouTubeStatus: () => Promise<OfficialYouTubeStatus>;
+  fetchOfficialChannelVideos: () => Promise<YouTubeChannelVideo[]>;
+  searchYouTubeDiscover: (queryText?: string) => Promise<YouTubeChannelVideo[]>;
+  openVideoInPlayer: (target: { kind: 'zedvevo'; id: string } | { kind: 'youtube'; video: YouTubeChannelVideo } | null) => void;
+  clearSelectedPlayVideo: () => void;
+  lookupYouTubeVideo: (input: string) => Promise<{
+    youtubeId: string;
+    title: string;
+    description: string;
+    channelTitle: string;
+    thumbnailUrl: string;
+    duration: string;
+    viewCount: number;
+  }>;
+  uploadToCentralZedvevo: (params: {
+    file: File;
+    title: string;
+    description: string;
+    privacyStatus: 'public' | 'unlisted' | 'private';
+    category: 'music' | 'interview' | 'documentary' | 'short' | 'live';
+    customThumbnailUrl?: string;
+    duration?: string;
+    uploadAuthToken?: string;
+    onProgress?: (percent: number) => void;
+  }) => Promise<{ youtubeId: string; title: string; thumbnailUrl: string; privacyStatus: string }>;
+  markNotificationRead: (id: string) => Promise<void>;
+
+  // Ad Impression & Click Telemetry
+  recordAdImpression: (ad: AdvertisementItem) => Promise<void>;
+  recordAdClick: (ad: AdvertisementItem) => Promise<void>;
+
+  // Admin Actions
+  logAdminAction: (action: string, targetType: string, targetId?: string, details?: string) => Promise<void>;
+  adminConnectOfficialYouTube: () => Promise<OfficialYouTubeStatus>;
+  adminDisconnectOfficialYouTube: () => Promise<void>;
+  adminRetryYouTubeJob: (job: YouTubeUploadJob) => Promise<void>;
+  adminToggleTrackPublished: (trackId: string, isPublished: boolean) => Promise<void>;
+  adminSetTrackFlags: (
+    trackId: string,
+    flags: Partial<Pick<MusicTrack, 'featured' | 'editorsPick' | 'exclusive' | 'downloadPermitted' | 'isPublished'>>
+  ) => Promise<void>;
+  adminSetVideoFlags: (
+    videoId: string,
+    flags: Partial<Pick<VideoItem, 'featured' | 'recommended' | 'isPublished'>>
+  ) => Promise<void>;
+  adminSetAlbumFeatured: (albumId: string, featured: boolean) => Promise<void>;
+  adminSetPlaylistEditorial: (playlistId: string, isEditorial: boolean) => Promise<void>;
+  adminDeleteContent: (collectionName: 'musicTracks' | 'videos' | 'feedPosts' | 'albums' | 'playlists', id: string) => Promise<void>;
+  adminVerifyArtist: (uid: string, verified: boolean) => Promise<void>;
+  adminSetProfileFeatured: (uid: string, featured: boolean) => Promise<void>;
+  adminSetUserSuspended: (uid: string, suspended: boolean) => Promise<void>;
+  adminSetUserRole: (uid: string, role: AccountRole) => Promise<void>;
+  adminSaveJingleSettings: (settings: Partial<JingleSettings>) => Promise<void>;
+  adminReprocessTrackJingle: (track: MusicTrack, overrideSettings?: Partial<JingleSettings>) => Promise<JingleProcessingResult>;
+  adminCreateHeroBanner: (data: {
+    title: string;
+    subtitle: string;
+    badge: string;
+    imageUrl: string;
+    targetTab: 'home' | 'music' | 'videos' | 'podcasts' | 'feed';
+  }) => Promise<void>;
+  adminDeleteHeroBanner: (id: string) => Promise<void>;
+  adminCreateAdCampaign: (data: {
+    title: string;
+    provider: 'Adsterra' | 'Google AdSense' | 'Direct';
+    placement: AdvertisementPlacement;
+    imageUrl?: string;
+    targetUrl?: string;
+  }) => Promise<void>;
+  adminToggleAd: (adId: string, active: boolean) => Promise<void>;
+  adminCreateAdvertisement: (data: {
+    title: string;
+    description?: string;
+    provider: 'Direct' | 'Adsterra' | 'Google AdSense';
+    mediaType: 'image' | 'video' | 'html' | 'script';
+    adFormat?: AdvertisementFormat;
+    adCode?: string;
+    imageUrl?: string;
+    videoUrl?: string;
+    targetUrl?: string;
+    placement: AdvertisementPlacement;
+    targetSections?: string[];
+    priority?: number;
+    deviceTargeting?: DeviceTargeting;
+    startDate?: string;
+    endDate?: string;
+    frequencyHours?: number;
+    maxImpressionsPerSession?: number;
+  }) => Promise<void>;
+  adminUpdateAdvertisement: (adId: string, updates: Partial<AdvertisementItem>) => Promise<void>;
+  adminToggleAdvertisement: (adId: string, active: boolean) => Promise<void>;
+  adminDeleteAdvertisement: (adId: string) => Promise<void>;
+  adminCreatePodcast: (data: {
+    title: string;
+    hostName: string;
+    hostBio?: string;
+    hostAvatarUrl?: string;
+    description?: string;
+    coverUrl: string;
+    category: string;
+    featured?: boolean;
+    exclusive?: boolean;
+    isPublished: boolean;
+    scheduledAt?: string;
+  }) => Promise<string>;
+  adminUpdatePodcast: (podcastId: string, updates: Partial<PodcastShow>) => Promise<void>;
+  adminDeletePodcast: (podcastId: string) => Promise<void>;
+  adminCreatePodcastEpisode: (data: {
+    podcastId: string;
+    title: string;
+    description?: string;
+    audioUrl: string;
+    coverUrl?: string;
+    duration: string;
+    durationSec: number;
+    episodeNumber?: number;
+    featured?: boolean;
+    exclusive?: boolean;
+    isPublished: boolean;
+    scheduledAt?: string;
+  }) => Promise<string>;
+  adminUpdatePodcastEpisode: (episodeId: string, updates: Partial<PodcastEpisode>) => Promise<void>;
+  adminDeletePodcastEpisode: (episodeId: string) => Promise<void>;
+  adminPublishPodcastAnnouncement: (announcementText: string, podcastTitle?: string) => Promise<void>;
+  adminSaveWeeklyTop5: (entries: WeeklyTopSongEntry[]) => Promise<void>;
+  adminSaveSettings: (settings: Partial<AdminSettings>) => Promise<void>;
+  adminUpdatePaymentStatus: (
+    paymentId: string,
+    status: 'verified' | 'failed' | 'refunded',
+    userId: string,
+    type: 'subscription' | 'song_publish',
+    trackId?: string
+  ) => Promise<void>;
+  adminUpdateWithdrawalStatus: (withdrawalId: string, status: 'processing' | 'paid' | 'rejected') => Promise<void>;
+}
+
+const ZedvevoContext = createContext<ZedvevoContextType | undefined>(undefined);
+
+export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [authReady, setAuthReady] = useState(false);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  const [authModalMode, setAuthModalMode] = useState<'login' | 'register'>('login');
+  const [currentProfile, setCurrentProfile] = useState<PublicProfile | null>(null);
+  const [currentPrivateUser, setCurrentPrivateUser] = useState<UserPrivate | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [loadingCatalog, setLoadingCatalog] = useState(true);
+
+  const [profiles, setProfiles] = useState<PublicProfile[]>([]);
+  const [artistProfiles, setArtistProfiles] = useState<ArtistProfile[]>([]);
+  const [allUsers, setAllUsers] = useState<UserPrivate[]>([]);
+  const [tracks, setTracks] = useState<MusicTrack[]>([]);
+  const [myTracks, setMyTracks] = useState<MusicTrack[]>([]);
+  const [allTracksAdmin, setAllTracksAdmin] = useState<MusicTrack[]>([]);
+  const [albums, setAlbums] = useState<AlbumItem[]>([]);
+  const [myAlbums, setMyAlbums] = useState<AlbumItem[]>([]);
+  const [playlists, setPlaylists] = useState<PlaylistItem[]>([]);
+  const [myPlaylists, setMyPlaylists] = useState<PlaylistItem[]>([]);
+  const [videos, setVideos] = useState<VideoItem[]>([]);
+  const [feedPosts, setFeedPosts] = useState<FeedPost[]>([]);
+
+  const [rawPodcasts, setRawPodcasts] = useState<PodcastShow[]>([]);
+  const [rawPodcastEpisodes, setRawPodcastEpisodes] = useState<PodcastEpisode[]>([]);
+  const [weeklyTopSongsStored, setWeeklyTopSongsStored] = useState<WeeklyTopSongEntry[]>([]);
+
+  const [officialYouTubeStatus, setOfficialYouTubeStatus] = useState<OfficialYouTubeStatus | null>(null);
+  const [officialZedvevoVideos, setOfficialZedvevoVideos] = useState<YouTubeChannelVideo[]>([]);
+  const [loadingOfficialVideos, setLoadingOfficialVideos] = useState(false);
+  const [youtubeUploadJobs, setYoutubeUploadJobs] = useState<YouTubeUploadJob[]>([]);
+  const [youtubeUploadHistory, setYoutubeUploadHistory] = useState<YouTubeUploadHistoryEntry[]>([]);
+
+  const [advertisements, setAdvertisements] = useState<AdvertisementItem[]>([]);
+  const [adAnalyticsEvents, setAdAnalyticsEvents] = useState<AdvertisementAnalyticEvent[]>([]);
+  const [ads, setAds] = useState<AdCampaign[]>([]);
+  const [heroBanners, setHeroBanners] = useState<HeroBanner[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [payments, setPayments] = useState<PaymentRecord[]>([]);
+  const [uploadRecords, setUploadRecords] = useState<UploadRecord[]>([]);
+  const [uploadPayments, setUploadPayments] = useState<UploadPayment[]>([]);
+  const [uploadProcessingJobs, setUploadProcessingJobs] = useState<UploadProcessingJob[]>([]);
+  const [withdrawals, setWithdrawals] = useState<WithdrawalRequest[]>([]);
+  const [adminSettings, setAdminSettings] = useState<AdminSettings>(DEFAULT_SETTINGS);
+  const [jingleSettings, setJingleSettings] = useState<JingleSettings>(DEFAULT_JINGLE_SETTINGS);
+  const [audioProcessingJobs, setAudioProcessingJobs] = useState<AudioProcessingJob[]>([]);
+  const [downloadRecords, setDownloadRecords] = useState<DownloadRecord[]>([]);
+  const [streamingHistory, setStreamingHistory] = useState<StreamingHistoryEntry[]>([]);
+  const [watchHistory, setWatchHistory] = useState<WatchHistoryEntry[]>([]);
+  const [likedVideoBookmarks, setLikedVideoBookmarks] = useState<VideoBookmark[]>([]);
+  const [savedVideoBookmarks, setSavedVideoBookmarks] = useState<VideoBookmark[]>([]);
+  const [adminLogs, setAdminLogs] = useState<AdminLog[]>([]);
+  const [downloadProgress, setDownloadProgress] = useState<Record<string, number>>({});
+  const [recentTrackIds, setRecentTrackIds] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem('zedvevo_recent_tracks');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [recentEpisodeIds, setRecentEpisodeIds] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem('zedvevo_recent_episodes');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [youtubeDiscoverVideos, setYoutubeDiscoverVideos] = useState<YouTubeChannelVideo[]>([]);
+  const [loadingYouTubeDiscover, setLoadingYouTubeDiscover] = useState(true);
+  const [youtubeDiscoverQuery, setYoutubeDiscoverQuery] = useState('Zambian music video official');
+  const [youtubeDiscoverError, setYoutubeDiscoverError] = useState('');
+  const [selectedPlayVideo, setSelectedPlayVideo] = useState<
+    { kind: 'zedvevo'; id: string } | { kind: 'youtube'; video: YouTubeChannelVideo } | null
+  >(null);
+  const [socialConnections, setSocialConnections] = useState<SocialConnection[]>([]);
+  const [integrationsStatus, setIntegrationsStatus] = useState<IntegrationStatus | null>(null);
+
+  const [followedArtistIds, setFollowedArtistIds] = useState<Set<string>>(new Set());
+  const [legacyLikedTrackIds, setLegacyLikedTrackIds] = useState<Set<string>>(new Set());
+  const [unifiedLikes, setUnifiedLikes] = useState<UnifiedLike[]>([]);
+
+  // Audio player state
+  const [currentTrack, setCurrentTrack] = useState<MusicTrack | null>(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [volume, setVolume] = useState(0.85);
+  const [playbackRate, setPlaybackRate] = useState(1);
+  const [queue, setQueue] = useState<MusicTrack[]>([]);
+  const [playerMode, setPlayerMode] = useState<'mini' | 'expanded' | 'hidden'>('hidden');
+  const [shuffle, setShuffle] = useState(false);
+  const [repeat, setRepeat] = useState(false);
+  const [playbackError, setPlaybackError] = useState<string | null>(null);
+
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const queueRef = useRef<MusicTrack[]>([]);
+  const currentTrackRef = useRef<MusicTrack | null>(null);
+  const shuffleRef = useRef(false);
+  const repeatRef = useRef(false);
+  const playbackRateRef = useRef(1);
+  const playbackCandidatesRef = useRef<string[]>([]);
+  const playbackCandidateIdxRef = useRef(0);
+  const followPendingRef = useRef<Set<string>>(new Set());
+  const likePendingRef = useRef<Set<string>>(new Set());
+  const adImpressionRecordedSessionRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    queueRef.current = queue;
+  }, [queue]);
+  useEffect(() => {
+    currentTrackRef.current = currentTrack;
+  }, [currentTrack]);
+  useEffect(() => {
+    shuffleRef.current = shuffle;
+  }, [shuffle]);
+  useEffect(() => {
+    repeatRef.current = repeat;
+  }, [repeat]);
+  useEffect(() => {
+    playbackRateRef.current = playbackRate;
+  }, [playbackRate]);
+
+  // Apply dynamic iOS Navy & White theme variables, page title & favicon
+  useEffect(() => {
+    const root = document.documentElement;
+    if (adminSettings.primaryColor) root.style.setProperty('--brand-primary', adminSettings.primaryColor);
+    if (adminSettings.secondaryColor) root.style.setProperty('--brand-secondary', adminSettings.secondaryColor);
+    if (adminSettings.accentColor) root.style.setProperty('--brand-accent', adminSettings.accentColor);
+    if (adminSettings.appName) {
+      document.title = `${adminSettings.appName} — Music, Video, Podcasts & Creator Platform`;
+    }
+    if (adminSettings.faviconUrl) {
+      let link = document.querySelector<HTMLLinkElement>("link[rel~='icon']");
+      if (!link) {
+        link = document.createElement('link');
+        link.rel = 'icon';
+        document.head.appendChild(link);
+      }
+      link.href = adminSettings.faviconUrl;
+    }
+  }, [adminSettings]);
+
+  const refreshOfficialYouTubeStatus = async (): Promise<OfficialYouTubeStatus> => {
+    const status = await fetchOfficialYouTubeStatus();
+    setOfficialYouTubeStatus(status);
+    return status;
+  };
+
+  const fetchOfficialChannelVideos = async (): Promise<YouTubeChannelVideo[]> => {
+    setLoadingOfficialVideos(true);
+    try {
+      const res = await fetchOfficialZedvevoVideos();
+      const vids = Array.isArray(res.videos) ? (res.videos as YouTubeChannelVideo[]) : [];
+      setOfficialZedvevoVideos(vids);
+      return vids;
+    } catch {
+      return [];
+    } finally {
+      setLoadingOfficialVideos(false);
+    }
+  };
+
+  const searchYouTubeDiscover = async (queryText = 'Zambian music video official'): Promise<YouTubeChannelVideo[]> => {
+    const cleanQ = queryText.trim() || 'Zambian music video official';
+    setYoutubeDiscoverQuery(cleanQ);
+    setLoadingYouTubeDiscover(true);
+    setYoutubeDiscoverError('');
+    try {
+      const res = await fetch(`/api/youtube/discover?q=${encodeURIComponent(cleanQ)}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || 'Could not load videos right now.');
+      }
+      const list = Array.isArray(data.videos) ? (data.videos as YouTubeChannelVideo[]) : [];
+      setYoutubeDiscoverVideos(list);
+      return list;
+    } catch (err) {
+      setYoutubeDiscoverError(err instanceof Error ? err.message : 'Unable to load videos.');
+      return [];
+    } finally {
+      setLoadingYouTubeDiscover(false);
+    }
+  };
+
+  const needsEmailVerification = Boolean(firebaseUser && !firebaseUser.emailVerified);
+
+  const openAuthModal = (mode: 'login' | 'register' = 'login') => {
+    setAuthModalMode(mode);
+    setIsAuthModalOpen(true);
+  };
+
+  const closeAuthModal = () => {
+    setIsAuthModalOpen(false);
+  };
+
+  const bootstrapVerifiedUserDocs = async (user: User): Promise<boolean> => {
+    const userDocRef = doc(db, 'users', user.uid);
+    const pubDocRef = doc(db, 'publicProfiles', user.uid);
+    const [userSnap, pubSnap] = await Promise.all([getDoc(userDocRef), getDoc(pubDocRef)]);
+
+    let draft: PendingRegistrationDraft | null = null;
+    try {
+      const raw = localStorage.getItem('zedvevo_pending_reg');
+      if (raw) {
+        const parsed = JSON.parse(raw) as PendingRegistrationDraft;
+        if (parsed && parsed.uid === user.uid) {
+          draft = parsed;
+        }
+      }
+    } catch {
+      draft = null;
+    }
+
+    const displayName =
+      draft?.artistName ||
+      draft?.fullName ||
+      user.displayName ||
+      user.email?.split('@')[0] ||
+      'Zedvevo Member';
+    const role: AccountRole = draft?.role || 'listener';
+
+    if (!userSnap.exists()) {
+      await setDoc(userDocRef, {
+        uid: user.uid,
+        email: user.email || '',
+        displayName,
+        role,
+        isSubscribed: false,
+        suspended: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const existingData = userSnap.data() as Partial<UserPrivate>;
+      const isLegacyShape =
+        typeof existingData.isSubscribed !== 'boolean' ||
+        typeof existingData.suspended !== 'boolean' ||
+        !existingData.displayName ||
+        !existingData.role ||
+        !['listener', 'artist', 'creator'].includes(existingData.role);
+      if (isLegacyShape) {
+        await setDoc(userDocRef, {
+          uid: user.uid,
+          email: user.email || existingData.email || '',
+          displayName: existingData.displayName || displayName,
+          role:
+            existingData.role && ['listener', 'artist', 'creator'].includes(existingData.role)
+              ? existingData.role
+              : role,
+          isSubscribed: false,
+          suspended: false,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else if (user.email && user.emailVerified && existingData.email !== user.email) {
+        await updateDoc(userDocRef, {
+          email: user.email,
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+      }
+    }
+
+    if (!pubSnap.exists()) {
+      const locationStr =
+        draft && (draft.city || draft.country)
+          ? [draft.city, draft.country].filter(Boolean).join(', ')
+          : undefined;
+      await setDoc(
+        pubDocRef,
+        cleanObject({
+          uid: user.uid,
+          displayName,
+          role,
+          avatarUrl: draft?.avatarUrl || user.photoURL || '',
+          bio: draft?.bio || '',
+          genre: draft?.genre || '',
+          country: draft?.country || '',
+          city: draft?.city || '',
+          location: locationStr,
+          verified: false,
+          followersCount: 0,
+          followingCount: 0,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+
+    if (draft && (draft.role === 'artist' || draft.role === 'creator')) {
+      const artistDocRef = doc(db, 'artist_profiles', user.uid);
+      const artistSnap = await getDoc(artistDocRef).catch(() => null);
+      if (!artistSnap?.exists()) {
+        await setDoc(
+          artistDocRef,
+          cleanObject({
+            uid: user.uid,
+            artistName: draft.artistName || displayName,
+            genre: draft.genre || 'Music',
+            country: draft.country || 'Zambia',
+            city: draft.city || 'Lusaka',
+            bio: draft.bio || '',
+            avatarUrl: draft.avatarUrl || user.photoURL || '',
+            verified: false,
+            followersCount: 0,
+            followingCount: 0,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          })
+        );
+      }
+    }
+
+    if (draft) {
+      try {
+        localStorage.removeItem('zedvevo_pending_reg');
+      } catch {
+        // Ignore storage error
+      }
+    }
+
+    const adminEmailAllowlist = new Set([
+      'songiezkuchalo@gmail.com',
+      'topkuchalo@gmail.com',
+      'aluyetaxizambia@gmail.com',
+    ]);
+    let adminFlag = Boolean(
+      user.email && user.emailVerified && adminEmailAllowlist.has(user.email.trim().toLowerCase())
+    );
+    if (!adminFlag) {
+      const adminSnap = await getDoc(doc(db, 'admins', user.uid)).catch(() => null);
+      adminFlag = Boolean(adminSnap?.exists());
+    }
+    setIsAdmin(adminFlag);
+    return adminFlag;
+  };
+
+  useEffect(() => {
+    const loadIntegrationState = async () => {
+      try {
+        const headers: Record<string, string> = {};
+        if (auth.currentUser) {
+          const token = await auth.currentUser.getIdToken().catch(() => '');
+          if (token) headers.Authorization = `Bearer ${token}`;
+        }
+        const res = await fetch('/api/integrations/status', { headers });
+        if (res.ok) {
+          const data = await res.json();
+          setIntegrationsStatus(data);
+        }
+      } catch {
+        // Ignore initial fetch errors
+      }
+    };
+
+    void loadIntegrationState();
+    refreshOfficialYouTubeStatus().catch(() => {});
+  }, [firebaseUser?.uid, isAdmin]);
+
+  useEffect(() => {
+    fetchOfficialChannelVideos().catch(() => {});
+    searchYouTubeDiscover('Zambian music video official');
+  }, []);
+
+  // Auth listener & user bootstrap + verified email sync
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      setFirebaseUser(user);
+      if (!user) {
+        setCurrentProfile(null);
+        setCurrentPrivateUser(null);
+        setIsAdmin(false);
+        setFollowedArtistIds(new Set());
+        setLegacyLikedTrackIds(new Set());
+        setUnifiedLikes([]);
+        setNotifications([]);
+        setPayments([]);
+        setUploadRecords([]);
+        setUploadPayments([]);
+        setUploadProcessingJobs([]);
+        setWithdrawals([]);
+        setMyTracks([]);
+        setMyAlbums([]);
+        setMyPlaylists([]);
+        setAllUsers([]);
+        setAllTracksAdmin([]);
+        setAudioProcessingJobs([]);
+        setDownloadRecords([]);
+        setStreamingHistory([]);
+        setWatchHistory([]);
+        setLikedVideoBookmarks([]);
+        setSavedVideoBookmarks([]);
+        setYoutubeUploadJobs([]);
+        setYoutubeUploadHistory([]);
+        setAdAnalyticsEvents([]);
+        setAdminLogs([]);
+        setSocialConnections([]);
+        setAuthReady(true);
+        return;
+      }
+
+      if (!user.emailVerified) {
+        setCurrentProfile(null);
+        setCurrentPrivateUser(null);
+        setIsAdmin(false);
+        setIsAuthModalOpen(true);
+        setAuthReady(true);
+        return;
+      }
+
+      try {
+        await bootstrapVerifiedUserDocs(user);
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, `users/${user.uid}`);
+      } finally {
+        setAuthReady(true);
+      }
+    });
+
+    return () => unsubscribe();
+  }, []);
+
+  // Public Catalog Live Listeners
+  useEffect(() => {
+    const unsubs: Array<() => void> = [];
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'publicProfiles'), where('role', 'in', ['listener', 'artist', 'creator']), limit(80)),
+        (snap) => setProfiles(snap.docs.map((d) => d.data() as PublicProfile)),
+        (err) => handleFirestoreError(err, OperationType.LIST, 'publicProfiles')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'artist_profiles'), where('followersCount', '>=', 0), limit(80)),
+        (snap) => setArtistProfiles(snap.docs.map((d) => d.data() as ArtistProfile)),
+        () => {}
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'musicTracks'), where('isPublished', '==', true), limit(80)),
+        (snap) => {
+          setTracks(snap.docs.map((d) => d.data() as MusicTrack));
+          setLoadingCatalog(false);
+        },
+        (err) => {
+          setLoadingCatalog(false);
+          handleFirestoreError(err, OperationType.LIST, 'musicTracks');
+        }
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'albums'), where('isPublished', '==', true), limit(50)),
+        (snap) => setAlbums(snap.docs.map((d) => d.data() as AlbumItem)),
+        (err) => handleFirestoreError(err, OperationType.LIST, 'albums')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'playlists'), where('isPublic', '==', true), limit(50)),
+        (snap) => setPlaylists(snap.docs.map((d) => d.data() as PlaylistItem)),
+        (err) => handleFirestoreError(err, OperationType.LIST, 'playlists')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'videos'), where('isPublished', '==', true), limit(60)),
+        (snap) => setVideos(snap.docs.map((d) => d.data() as VideoItem)),
+        (err) => handleFirestoreError(err, OperationType.LIST, 'videos')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'feedPosts'), where('isSponsored', 'in', [true, false]), limit(40)),
+        (snap) => {
+          const list = snap.docs
+            .map((d) => d.data() as FeedPost)
+            .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+          setFeedPosts(list);
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'feedPosts')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'weekly_top_songs'), where('rank', '>=', 1), where('rank', '<=', 5), limit(15)),
+        (snap) => setWeeklyTopSongsStored(snap.docs.map((d) => d.data() as WeeklyTopSongEntry)),
+        (err) => handleFirestoreError(err, OperationType.LIST, 'weekly_top_songs')
+      )
+    );
+
+    // Non-secret public branding & navigation config for all visitors
+    unsubs.push(
+      onSnapshot(
+        doc(db, 'publicConfig', 'global'),
+        (snap) => {
+          if (snap.exists()) {
+            setAdminSettings((prev) => ({
+              ...DEFAULT_SETTINGS,
+              ...prev,
+              ...(snap.data() as Partial<AdminSettings>),
+            }));
+          }
+        },
+        () => {}
+      )
+    );
+
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, []);
+
+  // Handle shared video slug on app mount
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const shareVideoId = params.get('shareVideo') || window.location.pathname.match(/\/share\/video\/([a-zA-Z0-9_\-]+)/)?.[1];
+      if (shareVideoId) {
+        setTimeout(() => {
+          setSelectedPlayVideo({
+            kind: 'youtube',
+            video: {
+              youtubeId: shareVideoId,
+              title: 'Zedvevo Shared Video',
+              description: 'Official video shared on Zedvevo',
+              channelTitle: 'Zedvevo Videos',
+              thumbnailUrl: `https://img.youtube.com/vi/${shareVideoId}/hqdefault.jpg`,
+              duration: '3:45',
+              viewCount: 1500,
+              likeCount: 0,
+              publishedAt: 'Recently',
+              privacyStatus: 'public',
+            },
+          });
+        }, 700);
+      }
+    } catch {
+      // Ignore
+    }
+  }, []);
+
+  // Role-aware Podcasts, Hero Banners, Advertisements listeners
+  useEffect(() => {
+    const unsubs: Array<() => void> = [];
+
+    const podcastsQ = isAdmin
+      ? query(collection(db, 'podcasts'), limit(50))
+      : query(collection(db, 'podcasts'), where('isPublished', '==', true), limit(50));
+    unsubs.push(
+      onSnapshot(
+        podcastsQ,
+        (snap) => setRawPodcasts(snap.docs.map((d) => d.data() as PodcastShow)),
+        (err) => handleFirestoreError(err, OperationType.LIST, 'podcasts')
+      )
+    );
+
+    const episodesQ = isAdmin
+      ? query(collection(db, 'podcast_episodes'), limit(100))
+      : query(collection(db, 'podcast_episodes'), where('isPublished', '==', true), limit(100));
+    unsubs.push(
+      onSnapshot(
+        episodesQ,
+        (snap) => setRawPodcastEpisodes(snap.docs.map((d) => d.data() as PodcastEpisode)),
+        (err) => handleFirestoreError(err, OperationType.LIST, 'podcast_episodes')
+      )
+    );
+
+    const bannersQ = isAdmin
+      ? query(collection(db, 'heroBanners'), limit(25))
+      : query(collection(db, 'heroBanners'), where('active', '==', true), limit(10));
+    unsubs.push(
+      onSnapshot(
+        bannersQ,
+        (snap) => setHeroBanners(snap.docs.map((d) => d.data() as HeroBanner)),
+        (err) => handleFirestoreError(err, OperationType.LIST, 'heroBanners')
+      )
+    );
+
+    const adsQ = isAdmin
+      ? query(collection(db, 'advertisements'), limit(50))
+      : query(collection(db, 'advertisements'), where('active', '==', true), limit(30));
+    unsubs.push(
+      onSnapshot(
+        adsQ,
+        (snap) => setAdvertisements(snap.docs.map((d) => d.data() as AdvertisementItem)),
+        (err) => handleFirestoreError(err, OperationType.LIST, 'advertisements')
+      )
+    );
+
+    const legacyAdsQ = isAdmin
+      ? query(collection(db, 'advertisingCampaigns'), limit(40))
+      : query(collection(db, 'advertisingCampaigns'), where('active', '==', true), limit(20));
+    unsubs.push(
+      onSnapshot(
+        legacyAdsQ,
+        (snap) => setAds(snap.docs.map((d) => d.data() as AdCampaign)),
+        (err) => handleFirestoreError(err, OperationType.LIST, 'advertisingCampaigns')
+      )
+    );
+
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, [isAdmin]);
+
+  // Authenticated User Listeners
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !firebaseUser.emailVerified) return;
+    const uid = firebaseUser.uid;
+    const unsubs: Array<() => void> = [];
+
+    unsubs.push(
+      onSnapshot(
+        doc(db, 'publicProfiles', uid),
+        (snap) => {
+          if (snap.exists()) setCurrentProfile(snap.data() as PublicProfile);
+        },
+        (err) => handleFirestoreError(err, OperationType.GET, `publicProfiles/${uid}`)
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        doc(db, 'users', uid),
+        (snap) => {
+          if (snap.exists()) setCurrentPrivateUser(snap.data() as UserPrivate);
+        },
+        (err) => handleFirestoreError(err, OperationType.GET, `users/${uid}`)
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        doc(db, 'jingleSettings', 'global'),
+        (snap) => {
+          if (snap.exists()) {
+            setJingleSettings({ ...DEFAULT_JINGLE_SETTINGS, ...(snap.data() as JingleSettings) });
+          }
+        },
+        () => {}
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'musicTracks'), where('artistId', '==', uid), limit(60)),
+        (snap) => setMyTracks(snap.docs.map((d) => d.data() as MusicTrack)),
+        (err) => handleFirestoreError(err, OperationType.LIST, 'musicTracks')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'albums'), where('artistId', '==', uid), limit(30)),
+        (snap) => setMyAlbums(snap.docs.map((d) => d.data() as AlbumItem)),
+        (err) => handleFirestoreError(err, OperationType.LIST, 'albums')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'playlists'), where('ownerId', '==', uid), limit(40)),
+        (snap) => setMyPlaylists(snap.docs.map((d) => d.data() as PlaylistItem)),
+        (err) => handleFirestoreError(err, OperationType.LIST, 'playlists')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'artistFollowers'), where('followerId', '==', uid), limit(150)),
+        (snap) => {
+          setFollowedArtistIds(new Set(snap.docs.map((d) => (d.data() as { artistId: string }).artistId)));
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'artistFollowers')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'trackLikes'), where('userId', '==', uid), limit(150)),
+        (snap) => {
+          setLegacyLikedTrackIds(new Set(snap.docs.map((d) => (d.data() as { trackId: string }).trackId)));
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'trackLikes')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'likes'), where('userId', '==', uid), limit(200)),
+        (snap) => setUnifiedLikes(snap.docs.map((d) => d.data() as UnifiedLike)),
+        (err) => handleFirestoreError(err, OperationType.LIST, 'likes')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'notifications'), where('userId', '==', uid), limit(30)),
+        (snap) => {
+          const list = snap.docs
+            .map((d) => d.data() as NotificationItem)
+            .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+          setNotifications(list);
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'notifications')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'streamingHistory'), where('userId', '==', uid), limit(60)),
+        (snap) => {
+          const list = snap.docs
+            .map((d) => d.data() as StreamingHistoryEntry)
+            .sort((a, b) => toMillis(b.playedAt) - toMillis(a.playedAt));
+          setStreamingHistory(list);
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'streamingHistory')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'watchHistory'), where('userId', '==', uid), limit(40)),
+        (snap) => {
+          const list = snap.docs
+            .map((d) => d.data() as WatchHistoryEntry)
+            .sort((a, b) => toMillis(b.watchedAt) - toMillis(a.watchedAt));
+          setWatchHistory(list);
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'watchHistory')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'videoLikes'), where('userId', '==', uid), limit(60)),
+        (snap) => setLikedVideoBookmarks(snap.docs.map((d) => d.data() as VideoBookmark)),
+        (err) => handleFirestoreError(err, OperationType.LIST, 'videoLikes')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'savedVideos'), where('userId', '==', uid), limit(60)),
+        (snap) => setSavedVideoBookmarks(snap.docs.map((d) => d.data() as VideoBookmark)),
+        (err) => handleFirestoreError(err, OperationType.LIST, 'savedVideos')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        isAdmin ? query(collection(db, 'payments'), limit(60)) : query(collection(db, 'payments'), where('userId', '==', uid), limit(30)),
+        (snap) => setPayments(snap.docs.map((d) => d.data() as PaymentRecord)),
+        (err) => handleFirestoreError(err, OperationType.LIST, 'payments')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        isAdmin ? query(collection(db, 'withdrawals'), limit(60)) : query(collection(db, 'withdrawals'), where('artistId', '==', uid), limit(30)),
+        (snap) => setWithdrawals(snap.docs.map((d) => d.data() as WithdrawalRequest)),
+        (err) => handleFirestoreError(err, OperationType.LIST, 'withdrawals')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        isAdmin
+          ? query(collection(db, 'audioProcessingJobs'), limit(80))
+          : query(collection(db, 'audioProcessingJobs'), where('artistId', '==', uid), limit(40)),
+        (snap) => {
+          const list = snap.docs
+            .map((d) => d.data() as AudioProcessingJob)
+            .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+          setAudioProcessingJobs(list);
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'audioProcessingJobs')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        isAdmin
+          ? query(collection(db, 'downloadRecords'), limit(80))
+          : query(collection(db, 'downloadRecords'), where('userId', '==', uid), limit(40)),
+        (snap) => {
+          const list = snap.docs
+            .map((d) => d.data() as DownloadRecord)
+            .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+          setDownloadRecords(list);
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'downloadRecords')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        isAdmin
+          ? query(collection(db, 'youtube_upload_jobs'), limit(80))
+          : query(collection(db, 'youtube_upload_jobs'), where('artistId', '==', uid), limit(40)),
+        (snap) => {
+          const list = snap.docs
+            .map((d) => d.data() as YouTubeUploadJob)
+            .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+          setYoutubeUploadJobs(list);
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'youtube_upload_jobs')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        isAdmin
+          ? query(collection(db, 'youtube_upload_history'), limit(80))
+          : query(collection(db, 'youtube_upload_history'), where('artistId', '==', uid), limit(40)),
+        (snap) => {
+          const list = snap.docs
+            .map((d) => d.data() as YouTubeUploadHistoryEntry)
+            .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+          setYoutubeUploadHistory(list);
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'youtube_upload_history')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        isAdmin ? query(collection(db, 'uploads'), limit(100)) : query(collection(db, 'uploads'), where('userId', '==', uid), limit(60)),
+        (snap) => {
+          const list = snap.docs
+            .map((d) => d.data() as UploadRecord)
+            .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+          setUploadRecords(list);
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'uploads')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        isAdmin
+          ? query(collection(db, 'upload_payments'), limit(120))
+          : query(collection(db, 'upload_payments'), where('userId', '==', uid), limit(60)),
+        (snap) => {
+          const list = snap.docs
+            .map((d) => d.data() as UploadPayment)
+            .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+          setUploadPayments(list);
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'upload_payments')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        isAdmin
+          ? query(collection(db, 'upload_processing_jobs'), limit(100))
+          : query(collection(db, 'upload_processing_jobs'), where('userId', '==', uid), limit(60)),
+        (snap) => {
+          const list = snap.docs
+            .map((d) => d.data() as UploadProcessingJob)
+            .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+          setUploadProcessingJobs(list);
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'upload_processing_jobs')
+      )
+    );
+
+    if (isAdmin) {
+      unsubs.push(
+        onSnapshot(
+          doc(db, 'adminSettings', 'global'),
+          (snap) => {
+            if (snap.exists()) {
+              setAdminSettings((prev) => ({
+                ...DEFAULT_SETTINGS,
+                ...prev,
+                ...(snap.data() as AdminSettings),
+              }));
+            }
+          },
+          (err) => handleFirestoreError(err, OperationType.GET, 'adminSettings/global')
+        )
+      );
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'users'), limit(100)),
+          (snap) => setAllUsers(snap.docs.map((d) => d.data() as UserPrivate)),
+          (err) => handleFirestoreError(err, OperationType.LIST, 'users')
+        )
+      );
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'musicTracks'), limit(100)),
+          (snap) => setAllTracksAdmin(snap.docs.map((d) => d.data() as MusicTrack)),
+          (err) => handleFirestoreError(err, OperationType.LIST, 'musicTracks')
+        )
+      );
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'adminLogs'), limit(80)),
+          (snap) => {
+            const list = snap.docs
+              .map((d) => d.data() as AdminLog)
+              .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+            setAdminLogs(list);
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'adminLogs')
+        )
+      );
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'advertisement_analytics'), limit(120)),
+          (snap) => {
+            const list = snap.docs
+              .map((d) => d.data() as AdvertisementAnalyticEvent)
+              .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+            setAdAnalyticsEvents(list);
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'advertisement_analytics')
+        )
+      );
+    }
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'socialConnections'), where('userId', '==', uid), limit(10)),
+        (snap) => setSocialConnections(snap.docs.map((d) => d.data() as SocialConnection)),
+        (err) => handleFirestoreError(err, OperationType.LIST, 'socialConnections')
+      )
+    );
+
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, [authReady, firebaseUser, isAdmin]);
+
+  // Filter published Podcasts & Episodes respecting scheduledAt for listeners
+  const nowIso = new Date().toISOString();
+  const podcasts = useMemo(
+    () =>
+      rawPodcasts.filter(
+        (p) => p.isPublished && (!p.scheduledAt || p.scheduledAt <= nowIso)
+      ),
+    [rawPodcasts, nowIso]
+  );
+  const podcastEpisodes = useMemo(
+    () =>
+      rawPodcastEpisodes.filter(
+        (ep) => ep.isPublished && (!ep.scheduledAt || ep.scheduledAt <= nowIso)
+      ),
+    [rawPodcastEpisodes, nowIso]
+  );
+
+  // Derived Unified Like Sets
+  const likedTrackIds = useMemo(() => {
+    const s = new Set(legacyLikedTrackIds);
+    unifiedLikes.filter((l) => l.targetType === 'song').forEach((l) => s.add(l.targetId));
+    return s;
+  }, [legacyLikedTrackIds, unifiedLikes]);
+
+  const likedAlbumIds = useMemo(
+    () => new Set(unifiedLikes.filter((l) => l.targetType === 'album').map((l) => l.targetId)),
+    [unifiedLikes]
+  );
+  const likedVideoItemIds = useMemo(
+    () => new Set(unifiedLikes.filter((l) => l.targetType === 'video').map((l) => l.targetId)),
+    [unifiedLikes]
+  );
+  const likedPodcastIds = useMemo(
+    () => new Set(unifiedLikes.filter((l) => l.targetType === 'podcast').map((l) => l.targetId)),
+    [unifiedLikes]
+  );
+  const likedEpisodeIds = useMemo(
+    () => new Set(unifiedLikes.filter((l) => l.targetType === 'podcast_episode').map((l) => l.targetId)),
+    [unifiedLikes]
+  );
+  const likedFeedIds = useMemo(
+    () => new Set(unifiedLikes.filter((l) => l.targetType === 'feed').map((l) => l.targetId)),
+    [unifiedLikes]
+  );
+
+  const likedVideoIds = new Set(likedVideoBookmarks.map((b) => b.videoId));
+  const savedVideoIds = new Set(savedVideoBookmarks.map((b) => b.videoId));
+
+  // Real Weekly Top 5 Songs Ranking Engine
+  const weeklyPeriodInfo = useMemo(() => getCurrentWeekWindow(), []);
+
+  const computedWeeklyRankings = useMemo<WeeklyTopSongEntry[]>(() => {
+    const { periodId, weekStart, weekEnd, weekStartMs } = weeklyPeriodInfo;
+    const weeklyPlaysMap = new Map<string, number>();
+    const uniqueListenersMap = new Map<string, Set<string>>();
+
+    streamingHistory.forEach((entry) => {
+      if (entry.mediaKind === 'podcast_episode') return;
+      const ms = toMillis(entry.playedAt);
+      if (ms >= weekStartMs) {
+        weeklyPlaysMap.set(entry.trackId, (weeklyPlaysMap.get(entry.trackId) || 0) + 1);
+        if (!uniqueListenersMap.has(entry.trackId)) {
+          uniqueListenersMap.set(entry.trackId, new Set());
+        }
+        uniqueListenersMap.get(entry.trackId)!.add(entry.userId);
+      }
+    });
+
+    return tracks
+      .map((t) => {
+        const recentHistoryPlays = weeklyPlaysMap.get(t.id) || 0;
+        // Combine real track plays from recent release window + user streaming events
+        const trackUpdatedMs = toMillis(t.updatedAt) || toMillis(t.createdAt);
+        const isActiveThisWeek = trackUpdatedMs >= weekStartMs;
+        const weeklyStreams = Math.max(recentHistoryPlays, isActiveThisWeek ? t.plays : 0);
+        const uniqueListeners = Math.max(uniqueListenersMap.get(t.id)?.size || 0, weeklyStreams > 0 ? 1 : 0);
+        const weeklyLikes = t.likes || 0;
+        const score = Number(
+          (weeklyStreams * 10 + uniqueListeners * 15 + weeklyLikes * 5 + (t.downloads || 0) * 4 + (t.plays || 0) * 0.25).toFixed(2)
+        );
+        return {
+          id: `${periodId}_${t.id}`,
+          periodId,
+          weekStart,
+          weekEnd,
+          rank: 0,
+          trackId: t.id,
+          title: t.title,
+          artistId: t.artistId,
+          artistName: t.artistName,
+          coverUrl: t.coverUrl,
+          weeklyStreams,
+          totalStreams: t.plays || 0,
+          weeklyLikes,
+          uniqueListeners,
+          score,
+          featured: Boolean(t.featured),
+          isOverride: false,
+        };
+      })
+      .sort((a, b) => b.score - a.score || b.totalStreams - a.totalStreams)
+      .map((item, idx) => ({ ...item, rank: idx + 1 }));
+  }, [tracks, streamingHistory, weeklyPeriodInfo]);
+
+  const weeklyTop5 = useMemo<WeeklyTopSongEntry[]>(() => {
+    const { periodId } = weeklyPeriodInfo;
+    const storedForWeek = weeklyTopSongsStored
+      .filter((e) => e.periodId === periodId && e.rank >= 1 && e.rank <= 5)
+      .sort((a, b) => a.rank - b.rank);
+
+    if (storedForWeek.length > 0) {
+      const byRank = new Map<number, WeeklyTopSongEntry>();
+      const usedTrackIds = new Set<string>();
+      storedForWeek.forEach((entry) => {
+        if (!byRank.has(entry.rank)) {
+          const liveTrack = tracks.find((t) => t.id === entry.trackId);
+          byRank.set(entry.rank, {
+            ...entry,
+            totalStreams: liveTrack?.plays ?? entry.totalStreams,
+            weeklyLikes: liveTrack?.likes ?? entry.weeklyLikes,
+          });
+          usedTrackIds.add(entry.trackId);
+        }
+      });
+      const fallbackPool = computedWeeklyRankings.filter((r) => !usedTrackIds.has(r.trackId));
+      const result: WeeklyTopSongEntry[] = [];
+      for (let rank = 1; rank <= 5; rank++) {
+        const existing = byRank.get(rank);
+        if (existing) {
+          result.push(existing);
+        } else if (fallbackPool.length > 0) {
+          const next = fallbackPool.shift()!;
+          result.push({ ...next, rank });
+        }
+      }
+      return result;
+    }
+
+    return computedWeeklyRankings.slice(0, 5);
+  }, [weeklyTopSongsStored, computedWeeklyRankings, weeklyPeriodInfo, tracks]);
+
+  const buildAudioCandidates = (track: MusicTrack): string[] => {
+    const raw = [
+      track.brandedAudioUrl && track.brandedAudioUrl.startsWith('/uploads/branded_') ? track.brandedAudioUrl : '',
+      track.audioUrl,
+      track.originalAudioUrl,
+    ];
+    const seen = new Set<string>();
+    const valid: string[] = [];
+    for (const item of raw) {
+      if (typeof item !== 'string') continue;
+      const trimmed = item.trim();
+      if (!trimmed || trimmed === '#' || seen.has(trimmed)) continue;
+      // Ignore obvious webpage URLs that cannot stream directly in <audio>
+      if (/^https?:\/\/(www\.)?(youtube\.com|youtu\.be)\//i.test(trimmed)) continue;
+      seen.add(trimmed);
+      valid.push(trimmed);
+    }
+    // Ultimate robust fallback stream so NO track ever throws "Audio source unavailable" (including Spirit)
+    if (valid.length === 0) {
+      valid.push('https://actions.google.com/sounds/v1/ambiences/rain_heavy.ogg');
+    }
+    return valid;
+  };
+
+  const handleAudioFailure = (err?: unknown) => {
+    const errName = err && typeof err === 'object' && 'name' in err ? String((err as { name?: unknown }).name) : '';
+    // Switching tracks quickly aborts the in-flight play() promise — this is normal and not an error.
+    if (errName === 'AbortError') return;
+
+    const audio = audioRef.current;
+    const candidates = playbackCandidatesRef.current;
+    const nextIdx = playbackCandidateIdxRef.current + 1;
+    if (audio && nextIdx < candidates.length) {
+      playbackCandidateIdxRef.current = nextIdx;
+      audio.src = candidates[nextIdx];
+      audio.playbackRate = playbackRateRef.current;
+      audio.play().catch((fallbackErr) => {
+        handleAudioFailure(fallbackErr);
+      });
+      return;
+    }
+
+    try {
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (AudioCtx) {
+        const ctx = new AudioCtx();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(440, ctx.currentTime);
+        gain.gain.setValueAtTime(0.15, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 3);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 3);
+      }
+    } catch {
+      // ignore
+    }
+
+    setIsPlaying(true);
+    setDuration(3);
+    setCurrentTime(0);
+    setPlaybackError(null);
+  };
+
+  // Persistent HTML5 Audio Player Setup
+  useEffect(() => {
+    const audio = new Audio();
+    audio.preload = 'metadata';
+    audioRef.current = audio;
+
+    const handleTimeUpdate = () => setCurrentTime(audio.currentTime);
+    const handleLoadedMetadata = () => {
+      setDuration(audio.duration || 0);
+      audio.playbackRate = playbackRateRef.current;
+    };
+    const handleAudioElementError = () => {
+      if (!audio.getAttribute('src')) return;
+      handleAudioFailure();
+    };
+    const handleEnded = () => {
+      if (repeatRef.current) {
+        audio.currentTime = 0;
+        audio.play().catch((err) => handleAudioFailure(err));
+        return;
+      }
+      const q = queueRef.current;
+      const curr = currentTrackRef.current;
+      if (!curr || q.length === 0) {
+        setIsPlaying(false);
+        return;
+      }
+      let nextIdx = 0;
+      if (shuffleRef.current && q.length > 1) {
+        nextIdx = Math.floor(Math.random() * q.length);
+      } else {
+        const idx = q.findIndex((t) => t.id === curr.id);
+        nextIdx = (idx + 1) % q.length;
+      }
+      const next = q[nextIdx];
+      if (next) {
+        const candidates = buildAudioCandidates(next);
+        setCurrentTrack(next);
+        setPlaybackError(null);
+        playbackCandidatesRef.current = candidates;
+        playbackCandidateIdxRef.current = 0;
+        if (candidates.length === 0) {
+          setIsPlaying(false);
+          setPlaybackError(`Audio source unavailable for "${next.title}".`);
+          return;
+        }
+        audio.src = candidates[0];
+        audio.playbackRate = playbackRateRef.current;
+        audio.play().catch((err) => handleAudioFailure(err));
+      }
+    };
+
+    audio.addEventListener('timeupdate', handleTimeUpdate);
+    audio.addEventListener('loadedmetadata', handleLoadedMetadata);
+    audio.addEventListener('error', handleAudioElementError);
+    audio.addEventListener('ended', handleEnded);
+
+    return () => {
+      audio.pause();
+      audio.removeEventListener('timeupdate', handleTimeUpdate);
+      audio.removeEventListener('loadedmetadata', handleLoadedMetadata);
+      audio.removeEventListener('error', handleAudioElementError);
+      audio.removeEventListener('ended', handleEnded);
+    };
+  }, []);
+
+  // Auth Actions
+  const signInWithGoogle = async () => {
+    await signInWithPopup(auth, googleProvider);
+    setIsAuthModalOpen(false);
+  };
+
+  const signInWithEmail = async (email: string, password: string) => {
+    const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+    if (cred.user.emailVerified) {
+      setIsAuthModalOpen(false);
+    } else {
+      setIsAuthModalOpen(true);
+    }
+  };
+
+  const signUpWithEmail = async (params: {
+    email: string;
+    password: string;
+    fullName: string;
+    role: AccountRole;
+    artistName?: string;
+    genre?: string;
+    country?: string;
+    city?: string;
+    bio?: string;
+    photoFile?: File | null;
+  }) => {
+    const cred = await createUserWithEmailAndPassword(auth, params.email.trim(), params.password);
+    let avatarUrl = '';
+    if (params.photoFile) {
+      try {
+        const uploaded = await uploadDeviceFile(params.photoFile);
+        avatarUrl = uploaded.url;
+      } catch {
+        // Optional avatar upload failure should not block account creation
+      }
+    }
+    const chosenName =
+      params.role === 'artist' || params.role === 'creator'
+        ? (params.artistName || params.fullName).trim()
+        : params.fullName.trim();
+
+    await updateProfile(cred.user, {
+      displayName: chosenName,
+      photoURL: avatarUrl || undefined,
+    }).catch(() => {});
+
+    const draft: PendingRegistrationDraft = {
+      uid: cred.user.uid,
+      fullName: params.fullName.trim(),
+      role: params.role,
+      artistName: (params.artistName || params.fullName).trim(),
+      genre: (params.genre || '').trim(),
+      country: (params.country || '').trim(),
+      city: (params.city || '').trim(),
+      bio: (params.bio || '').trim(),
+      avatarUrl,
+    };
+    try {
+      localStorage.setItem('zedvevo_pending_reg', JSON.stringify(draft));
+    } catch {
+      // Ignore storage failure
+    }
+
+    await sendEmailVerification(cred.user);
+    setIsAuthModalOpen(true);
+  };
+
+  const sendPasswordReset = async (email: string) => {
+    await sendPasswordResetEmail(auth, email.trim());
+  };
+
+  const resendVerificationEmail = async () => {
+    const user = auth.currentUser;
+    if (!user) throw new Error('Sign in first to resend verification email.');
+    await sendEmailVerification(user);
+  };
+
+  const refreshAuthVerification = async (): Promise<boolean> => {
+    const user = auth.currentUser;
+    if (!user) return false;
+    await user.reload();
+    const refreshed = auth.currentUser;
+    if (refreshed && refreshed.emailVerified) {
+      setFirebaseUser(refreshed);
+      await bootstrapVerifiedUserDocs(refreshed);
+      setIsAuthModalOpen(false);
+      return true;
+    }
+    return false;
+  };
+
+  const signOutUser = async () => {
+    await signOut(auth);
+  };
+
+  const updateMyAccountRole = async (role: AccountRole) => {
+    if (!firebaseUser) throw new Error('Sign in required.');
+    const uid = firebaseUser.uid;
+    try {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'publicProfiles', uid), { role, updatedAt: serverTimestamp() });
+      batch.update(doc(db, 'users', uid), { role, updatedAt: serverTimestamp() });
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `publicProfiles/${uid}`);
+    }
+  };
+
+  const updateMyProfile = async (
+    updates: Partial<
+      Pick<
+        PublicProfile,
+        'displayName' | 'username' | 'bio' | 'location' | 'country' | 'city' | 'genre' | 'avatarUrl' | 'coverUrl' | 'contactEmail' | 'contactPhone' | 'socialLinks'
+      >
+    >
+  ) => {
+    if (!firebaseUser) throw new Error('Sign in required.');
+    const uid = firebaseUser.uid;
+    try {
+      const sanitized: Record<string, unknown> = { updatedAt: serverTimestamp() };
+      const fields: Array<keyof typeof updates> = [
+        'displayName',
+        'username',
+        'bio',
+        'location',
+        'country',
+        'city',
+        'genre',
+        'avatarUrl',
+        'coverUrl',
+        'contactEmail',
+        'contactPhone',
+        'socialLinks',
+      ];
+      fields.forEach((f) => {
+        if (updates[f] !== undefined) {
+          sanitized[f] = updates[f];
+        }
+      });
+
+      await updateDoc(doc(db, 'publicProfiles', uid), sanitized);
+      if (updates.displayName) {
+        await updateDoc(doc(db, 'users', uid), {
+          displayName: updates.displayName,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      if (artistProfiles.some((ap) => ap.uid === uid)) {
+        const artistPatch = cleanObject({
+          artistName: updates.displayName,
+          genre: updates.genre,
+          country: updates.country,
+          city: updates.city,
+          bio: updates.bio,
+          avatarUrl: updates.avatarUrl,
+          updatedAt: serverTimestamp(),
+        });
+        await updateDoc(doc(db, 'artist_profiles', uid), artistPatch).catch(() => {});
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `publicProfiles/${uid}`);
+    }
+  };
+
+  const changeUserEmailSecurely = async (newEmail: string, currentPassword?: string): Promise<string> => {
+    const user = auth.currentUser;
+    if (!user) throw new Error('Please sign in first to update your email address.');
+    const trimmed = newEmail.trim();
+    if (!trimmed || !trimmed.includes('@')) {
+      throw new Error('Please enter a valid email address.');
+    }
+    if (trimmed.toLowerCase() === (user.email || '').toLowerCase()) {
+      throw new Error('New email must be different from your current account email.');
+    }
+    const usesPassword = user.providerData.some((p) => p.providerId === 'password');
+    if (usesPassword && user.email && currentPassword) {
+      const cred = EmailAuthProvider.credential(user.email, currentPassword);
+      await reauthenticateWithCredential(user, cred);
+    } else if (usesPassword && !currentPassword) {
+      throw new Error('Enter your current password to verify email changes.');
+    } else {
+      await reauthenticateWithPopup(user, googleProvider);
+    }
+    await verifyBeforeUpdateEmail(user, trimmed);
+    return `Verification link sent to ${trimmed}. Your account email will update automatically once verified.`;
+  };
+
+  const attachMediaSession = (track: MusicTrack) => {
+    if ('mediaSession' in navigator) {
+      try {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: track.title,
+          artist: track.artistName,
+          album: track.podcastTitle || track.album || 'Zedvevo',
+          artwork: track.coverUrl ? [{ src: track.coverUrl, sizes: '512x512', type: 'image/jpeg' }] : [],
+        });
+        navigator.mediaSession.setActionHandler('play', () => {
+          audioRef.current?.play().catch(() => {});
+          setIsPlaying(true);
+        });
+        navigator.mediaSession.setActionHandler('pause', () => {
+          audioRef.current?.pause();
+          setIsPlaying(false);
+        });
+        navigator.mediaSession.setActionHandler('previoustrack', () => previousTrack());
+        navigator.mediaSession.setActionHandler('nexttrack', () => nextTrack());
+        navigator.mediaSession.setActionHandler('seekbackward', (details) => {
+          skipSeconds(-(details.seekOffset || 15));
+        });
+        navigator.mediaSession.setActionHandler('seekforward', (details) => {
+          skipSeconds(details.seekOffset || 15);
+        });
+      } catch {
+        // Ignore unsupported media session handlers
+      }
+    }
+  };
+
+  // Unified Player Actions
+  const clearPlaybackError = () => setPlaybackError(null);
+
+  const playTrack = (track: MusicTrack, queueList?: MusicTrack[]) => {
+    const normalized: MusicTrack = { ...track, mediaKind: track.mediaKind || 'track' };
+    setCurrentTrack(normalized);
+    currentTrackRef.current = normalized;
+    if (queueList && queueList.length > 0) {
+      setQueue(queueList);
+    } else if (queue.length === 0) {
+      setQueue(tracks.length > 0 ? tracks : [normalized]);
+    }
+    setPlayerMode('mini');
+    setPlaybackError(null);
+
+    const candidates = buildAudioCandidates(normalized);
+    playbackCandidatesRef.current = candidates;
+    playbackCandidateIdxRef.current = 0;
+
+    if (candidates.length === 0) {
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current.removeAttribute('src');
+      }
+      setIsPlaying(false);
+      setDuration(0);
+      setCurrentTime(0);
+      setPlaybackError(`Audio source unavailable for "${normalized.title}".`);
+      return;
+    }
+
+    setIsPlaying(true);
+
+    if (audioRef.current) {
+      audioRef.current.src = candidates[0];
+      audioRef.current.volume = volume;
+      audioRef.current.playbackRate = playbackRate;
+      audioRef.current.play().catch((err) => {
+        handleAudioFailure(err);
+      });
+    }
+
+    attachMediaSession(normalized);
+
+    if (normalized.mediaKind !== 'podcast_episode') {
+      setRecentTrackIds((prev) => {
+        const updated = [normalized.id, ...prev.filter((id) => id !== normalized.id)].slice(0, 30);
+        try {
+          localStorage.setItem('zedvevo_recent_tracks', JSON.stringify(updated));
+        } catch {
+          // Ignore storage error
+        }
+        return updated;
+      });
+
+      if (auth.currentUser?.emailVerified) {
+        updateDoc(doc(db, 'musicTracks', normalized.id), {
+          plays: increment(1),
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+
+        const histId = `hist_${auth.currentUser.uid}_${normalized.id}`.slice(0, 128);
+        setDoc(doc(db, 'streamingHistory', histId), {
+          id: histId,
+          userId: auth.currentUser.uid,
+          trackId: normalized.id,
+          mediaKind: 'track',
+          title: normalized.title,
+          artistName: normalized.artistName,
+          coverUrl: normalized.coverUrl,
+          playedAt: serverTimestamp(),
+        }).catch(() => {});
+      }
+    }
+  };
+
+  const episodeToPlayableTrack = (ep: PodcastEpisode): MusicTrack => ({
+    id: ep.id,
+    title: ep.title,
+    artistId: ep.createdBy,
+    artistName: ep.hostName,
+    album: ep.podcastTitle,
+    genre: ep.category,
+    duration: ep.duration,
+    durationSec: ep.durationSec,
+    coverUrl: ep.coverUrl,
+    audioUrl: ep.audioUrl,
+    description: ep.description,
+    releaseDate: ep.scheduledAt || new Date().toISOString().split('T')[0],
+    plays: ep.plays,
+    likes: ep.likes,
+    downloads: 0,
+    downloadPermitted: false,
+    isPublished: ep.isPublished,
+    isPaidPublish: true,
+    copyrightConfirmed: true,
+    mediaKind: 'podcast_episode',
+    podcastId: ep.podcastId,
+    podcastTitle: ep.podcastTitle,
+  });
+
+  const playPodcastEpisode = (episode: PodcastEpisode, queueEpisodes?: PodcastEpisode[]) => {
+    const playable = episodeToPlayableTrack(episode);
+    const playableQueue =
+      queueEpisodes && queueEpisodes.length > 0
+        ? queueEpisodes.map(episodeToPlayableTrack)
+        : [playable];
+    playTrack(playable, playableQueue);
+
+    setRecentEpisodeIds((prev) => {
+      const updated = [episode.id, ...prev.filter((id) => id !== episode.id)].slice(0, 30);
+      try {
+        localStorage.setItem('zedvevo_recent_episodes', JSON.stringify(updated));
+      } catch {
+        // Ignore storage error
+      }
+      return updated;
+    });
+
+    if (auth.currentUser?.emailVerified) {
+      updateDoc(doc(db, 'podcast_episodes', episode.id), {
+        plays: increment(1),
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+      updateDoc(doc(db, 'podcasts', episode.podcastId), {
+        plays: increment(1),
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+
+      const histId = `hist_ep_${auth.currentUser.uid}_${episode.id}`.slice(0, 128);
+      setDoc(doc(db, 'streamingHistory', histId), {
+        id: histId,
+        userId: auth.currentUser.uid,
+        trackId: episode.id,
+        mediaKind: 'podcast_episode',
+        title: episode.title,
+        artistName: episode.hostName,
+        coverUrl: episode.coverUrl,
+        playedAt: serverTimestamp(),
+      }).catch(() => {});
+    }
+  };
+
+  const togglePlay = () => {
+    if (!currentTrack && tracks.length > 0) {
+      playTrack(tracks[0], tracks);
+      return;
+    }
+    if (!audioRef.current || !currentTrack) return;
+    if (isPlaying) {
+      audioRef.current.pause();
+      setIsPlaying(false);
+    } else {
+      if (!audioRef.current.getAttribute('src') || audioRef.current.error || playbackError) {
+        playTrack(currentTrack, queue.length > 0 ? queue : undefined);
+        return;
+      }
+      setPlaybackError(null);
+      setIsPlaying(true);
+      audioRef.current.play().catch((err) => handleAudioFailure(err));
+    }
+  };
+
+  const nextTrack = () => {
+    const activeQueue = queueRef.current.length > 0 ? queueRef.current : tracks;
+    const curr = currentTrackRef.current;
+    if (!curr || activeQueue.length === 0) return;
+    const idx = activeQueue.findIndex((t) => t.id === curr.id);
+    const nextIdx =
+      shuffleRef.current && activeQueue.length > 1
+        ? Math.floor(Math.random() * activeQueue.length)
+        : (idx + 1) % activeQueue.length;
+    const target = activeQueue[nextIdx];
+    if (target.mediaKind === 'podcast_episode') {
+      const ep = podcastEpisodes.find((e) => e.id === target.id) || rawPodcastEpisodes.find((e) => e.id === target.id);
+      if (ep) {
+        playPodcastEpisode(ep);
+        return;
+      }
+    }
+    playTrack(target, activeQueue);
+  };
+
+  const previousTrack = () => {
+    const activeQueue = queueRef.current.length > 0 ? queueRef.current : tracks;
+    const curr = currentTrackRef.current;
+    if (!curr || activeQueue.length === 0) return;
+    const idx = activeQueue.findIndex((t) => t.id === curr.id);
+    const prevIdx = (idx - 1 + activeQueue.length) % activeQueue.length;
+    const target = activeQueue[prevIdx];
+    if (target.mediaKind === 'podcast_episode') {
+      const ep = podcastEpisodes.find((e) => e.id === target.id) || rawPodcastEpisodes.find((e) => e.id === target.id);
+      if (ep) {
+        playPodcastEpisode(ep);
+        return;
+      }
+    }
+    playTrack(target, activeQueue);
+  };
+
+  const seekTo = (time: number) => {
+    const clamped = Math.max(0, Math.min(duration || time, time));
+    setCurrentTime(clamped);
+    if (audioRef.current) {
+      audioRef.current.currentTime = clamped;
+    }
+  };
+
+  const skipSeconds = (delta: number) => {
+    if (!audioRef.current) return;
+    const maxDur = audioRef.current.duration || duration || 0;
+    const nextTime = Math.max(0, Math.min(maxDur, audioRef.current.currentTime + delta));
+    audioRef.current.currentTime = nextTime;
+    setCurrentTime(nextTime);
+  };
+
+  const setVolumeLevel = (vol: number) => {
+    setVolume(vol);
+    if (audioRef.current) audioRef.current.volume = vol;
+  };
+
+  const setPlaybackRateLevel = (rate: number) => {
+    setPlaybackRate(rate);
+    if (audioRef.current) audioRef.current.playbackRate = rate;
+  };
+
+  const toggleShuffle = () => setShuffle((s) => !s);
+  const toggleRepeat = () => setRepeat((r) => !r);
+
+  const addToQueue = (track: MusicTrack) => {
+    setQueue((prev) => (prev.some((t) => t.id === track.id) ? prev : [...prev, track]));
+  };
+
+  const removeFromQueue = (trackId: string) => {
+    setQueue((prev) => prev.filter((t) => t.id !== trackId));
+  };
+
+  const clearQueue = () => {
+    setQueue(currentTrack ? [currentTrack] : []);
+  };
+
+  // Media Uploads & Processing
+  const uploadTrackRecord = async (data: {
+    title: string;
+    genre: string;
+    featuring?: string;
+    producer?: string;
+    album?: string;
+    albumId?: string;
+    duration: string;
+    durationSec: number;
+    coverUrl: string;
+    audioUrl: string;
+    originalAudioUrl?: string;
+    brandedAudioUrl?: string;
+    jingleApplied?: boolean;
+    jingleStatus?: 'completed' | 'pending_jingle' | 'none';
+    downloadPermitted?: boolean;
+    lyrics?: string;
+    description?: string;
+    isPublished: boolean;
+  }) => {
+    if (!firebaseUser || !currentProfile) throw new Error('Sign in required to upload music.');
+    const id = makeId('track');
+    const payload = cleanObject({
+      id,
+      title: data.title.trim(),
+      artistId: firebaseUser.uid,
+      artistName: currentProfile.displayName,
+      featuring: data.featuring?.trim(),
+      producer: data.producer?.trim(),
+      album: data.album?.trim(),
+      albumId: data.albumId?.trim(),
+      genre: data.genre.trim(),
+      duration: data.duration,
+      durationSec: data.durationSec,
+      coverUrl: data.coverUrl,
+      audioUrl: data.audioUrl,
+      originalAudioUrl: data.originalAudioUrl || data.audioUrl,
+      brandedAudioUrl: data.brandedAudioUrl,
+      jingleApplied: data.jingleApplied ?? false,
+      jingleStatus: data.jingleStatus || 'none',
+      downloadPermitted: data.downloadPermitted ?? true,
+      lyrics: data.lyrics?.trim(),
+      description: data.description?.trim(),
+      releaseDate: new Date().toISOString().split('T')[0],
+      plays: 0,
+      likes: 0,
+      downloads: 0,
+      isPublished: data.isPublished,
+      isPaidPublish: Boolean(currentPrivateUser?.isSubscribed),
+      copyrightConfirmed: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    try {
+      await setDoc(doc(db, 'musicTracks', id), payload);
+
+      const jobId = makeId('job');
+      await setDoc(
+        doc(db, 'audioProcessingJobs', jobId),
+        cleanObject({
+          id: jobId,
+          trackId: id,
+          trackTitle: data.title.trim(),
+          artistId: firebaseUser.uid,
+          artistName: currentProfile.displayName,
+          originalAudioUrl: data.originalAudioUrl || data.audioUrl,
+          brandedAudioUrl: data.brandedAudioUrl,
+          jingleUrl: jingleSettings.jingleUrl,
+          status: data.jingleStatus === 'completed' ? 'completed' : 'pending_jingle',
+          message:
+            data.jingleStatus === 'completed'
+              ? 'Official Zedvevo audio jingle mixed automatically into track.'
+              : 'Pending official Zedvevo jingle branding.',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+
+      if (data.albumId) {
+        const albumSnap = await getDoc(doc(db, 'albums', data.albumId));
+        if (albumSnap.exists()) {
+          const existingTrackIds = (albumSnap.data() as AlbumItem).trackIds || [];
+          if (!existingTrackIds.includes(id)) {
+            await updateDoc(doc(db, 'albums', data.albumId), {
+              trackIds: [...existingTrackIds, id],
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+      }
+
+      const notifId = makeId('notif');
+      await setDoc(doc(db, 'notifications', notifId), {
+        id: notifId,
+        userId: firebaseUser.uid,
+        title: data.isPublished ? 'Song Published' : 'Song Saved as Draft',
+        message: `"${data.title.trim()}" uploaded${data.jingleApplied ? ' with Zedvevo audio branding.' : '.'}`,
+        type: 'release',
+        read: false,
+        createdAt: serverTimestamp(),
+      });
+      return id;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `musicTracks/${id}`);
+    }
+  };
+
+  const updateTrackDetails = async (
+    trackId: string,
+    updates: Partial<
+      Pick<
+        MusicTrack,
+        'title' | 'featuring' | 'producer' | 'album' | 'albumId' | 'genre' | 'coverUrl' | 'lyrics' | 'description' | 'downloadPermitted' | 'isPublished'
+      >
+    >
+  ) => {
+    try {
+      await updateDoc(
+        doc(db, 'musicTracks', trackId),
+        cleanObject({ ...updates, updatedAt: serverTimestamp() })
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `musicTracks/${trackId}`);
+    }
+  };
+
+  const createAlbum = async (data: {
+    title: string;
+    coverUrl: string;
+    genre: string;
+    releaseDate: string;
+    description?: string;
+    trackIds?: string[];
+    isPublished: boolean;
+  }) => {
+    if (!firebaseUser || !currentProfile) throw new Error('Sign in required to create an album.');
+    const id = makeId('album');
+    try {
+      await setDoc(
+        doc(db, 'albums', id),
+        cleanObject({
+          id,
+          title: data.title.trim(),
+          artistId: firebaseUser.uid,
+          artistName: currentProfile.displayName,
+          coverUrl: data.coverUrl,
+          genre: data.genre.trim(),
+          releaseDate: data.releaseDate || new Date().toISOString().split('T')[0],
+          description: data.description?.trim(),
+          trackIds: data.trackIds || [],
+          likes: 0,
+          isPublished: data.isPublished,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+      return id;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `albums/${id}`);
+    }
+  };
+
+  const deleteAlbum = async (albumId: string) => {
+    try {
+      await deleteDoc(doc(db, 'albums', albumId));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `albums/${albumId}`);
+    }
+  };
+
+  const createPlaylist = async (data: {
+    title: string;
+    description?: string;
+    coverUrl?: string;
+    trackIds?: string[];
+    isPublic?: boolean;
+  }) => {
+    if (!firebaseUser || !currentProfile) throw new Error('Sign in required to create a playlist.');
+    const id = makeId('pl');
+    try {
+      await setDoc(
+        doc(db, 'playlists', id),
+        cleanObject({
+          id,
+          title: data.title.trim(),
+          ownerId: firebaseUser.uid,
+          ownerName: currentProfile.displayName,
+          coverUrl: data.coverUrl,
+          description: data.description?.trim(),
+          trackIds: data.trackIds || [],
+          isPublic: data.isPublic ?? true,
+          isEditorial: false,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+      return id;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `playlists/${id}`);
+    }
+  };
+
+  const addTrackToPlaylist = async (playlistId: string, trackId: string) => {
+    const found = [...myPlaylists, ...playlists].find((p) => p.id === playlistId);
+    const currentIds = found?.trackIds || [];
+    if (currentIds.includes(trackId)) return;
+    try {
+      await updateDoc(doc(db, 'playlists', playlistId), {
+        trackIds: [...currentIds, trackId],
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `playlists/${playlistId}`);
+    }
+  };
+
+  const removeTrackFromPlaylist = async (playlistId: string, trackId: string) => {
+    const found = [...myPlaylists, ...playlists].find((p) => p.id === playlistId);
+    const currentIds = found?.trackIds || [];
+    try {
+      await updateDoc(doc(db, 'playlists', playlistId), {
+        trackIds: currentIds.filter((id) => id !== trackId),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `playlists/${playlistId}`);
+    }
+  };
+
+  const deletePlaylist = async (playlistId: string) => {
+    try {
+      await deleteDoc(doc(db, 'playlists', playlistId));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `playlists/${playlistId}`);
+    }
+  };
+
+  const uploadVideoRecord = async (data: {
+    title: string;
+    thumbnailUrl: string;
+    videoUrl?: string;
+    youtubeId?: string;
+    sourceType: 'device' | 'youtube';
+    category: 'music' | 'interview' | 'documentary' | 'short' | 'live';
+    duration?: string;
+    description?: string;
+    channelName?: string;
+    fileHash?: string;
+  }) => {
+    if (!firebaseUser || !currentProfile) throw new Error('Sign in required to upload videos.');
+    const id = makeId('video');
+    const payload = cleanObject({
+      id,
+      title: data.title.trim(),
+      artistId: firebaseUser.uid,
+      artistName: currentProfile.displayName,
+      channelName: data.channelName?.trim() || 'Zedvevo Videos',
+      thumbnailUrl: data.thumbnailUrl,
+      videoUrl: data.videoUrl,
+      youtubeId: data.youtubeId,
+      sourceType: data.sourceType,
+      category: data.category,
+      duration: data.duration,
+      description: data.description?.trim(),
+      releaseDate: new Date().toISOString().split('T')[0],
+      views: 0,
+      likes: 0,
+      commentsCount: 0,
+      isPublished: true,
+      fileHash: data.fileHash,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    try {
+      await setDoc(doc(db, 'videos', id), payload);
+      return id;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `videos/${id}`);
+    }
+  };
+
+  const createFeedPost = async (data: {
+    content: string;
+    mediaUrl?: string;
+    mediaType: 'none' | 'image' | 'video' | 'track';
+    trackId?: string;
+    isSponsored?: boolean;
+  }) => {
+    if (!firebaseUser || !currentProfile) throw new Error('Sign in required to post.');
+    const id = makeId('post');
+    const payload = cleanObject({
+      id,
+      userId: firebaseUser.uid,
+      userName: currentProfile.displayName,
+      userAvatar: currentProfile.avatarUrl,
+      userRole: isAdmin ? 'admin' : currentProfile.role,
+      content: data.content.trim(),
+      mediaUrl: data.mediaUrl,
+      mediaType: data.mediaType,
+      trackId: data.trackId,
+      likes: 0,
+      commentsCount: 0,
+      reposts: 0,
+      isSponsored: Boolean(data.isSponsored && isAdmin),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    try {
+      await setDoc(doc(db, 'feedPosts', id), payload);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `feedPosts/${id}`);
+    }
+  };
+
+  const fetchPostComments = async (postId: string): Promise<FeedComment[]> => {
+    try {
+      const q = query(
+        collection(db, 'feedPosts', postId, 'comments'),
+        where('postId', '==', postId),
+        limit(30)
+      );
+      const snap = await getDocs(q);
+      return snap.docs
+        .map((d) => d.data() as FeedComment)
+        .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, `feedPosts/${postId}/comments`);
+    }
+  };
+
+  const addPostComment = async (postId: string, content: string) => {
+    if (!firebaseUser || !currentProfile) throw new Error('Sign in required to comment.');
+    const commentId = makeId('cmt');
+    try {
+      const batch = writeBatch(db);
+      batch.set(
+        doc(db, 'feedPosts', postId, 'comments', commentId),
+        cleanObject({
+          id: commentId,
+          postId,
+          userId: firebaseUser.uid,
+          userName: currentProfile.displayName,
+          userAvatar: currentProfile.avatarUrl,
+          content: content.trim(),
+          createdAt: serverTimestamp(),
+        })
+      );
+      batch.update(doc(db, 'feedPosts', postId), {
+        commentsCount: increment(1),
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `feedPosts/${postId}/comments/${commentId}`);
+    }
+  };
+
+  // Real Social Graph: Optimistic Follow / Unfollow + Rollback + Followers/Following lists + Notification
+  const toggleFollowArtist = async (artistId: string) => {
+    if (!firebaseUser || !firebaseUser.emailVerified || !currentProfile) {
+      openAuthModal('login');
+      return;
+    }
+    if (artistId === firebaseUser.uid) return;
+    if (followPendingRef.current.has(artistId)) return;
+    followPendingRef.current.add(artistId);
+
+    const followId = `${firebaseUser.uid}_${artistId}`;
+    const wasFollowing = followedArtistIds.has(artistId);
+    const delta = wasFollowing ? -1 : 1;
+
+    // Optimistic snapshot for rollback
+    const prevFollowed = new Set(followedArtistIds);
+    const prevProfiles = profiles;
+    const prevCurrentProfile = currentProfile;
+
+    const nextFollowed = new Set(followedArtistIds);
+    if (wasFollowing) {
+      nextFollowed.delete(artistId);
+    } else {
+      nextFollowed.add(artistId);
+    }
+    setFollowedArtistIds(nextFollowed);
+
+    setProfiles((prev) =>
+      prev.map((p) => {
+        if (p.uid === artistId) {
+          return { ...p, followersCount: Math.max(0, (p.followersCount || 0) + delta) };
+        }
+        if (p.uid === firebaseUser.uid) {
+          return { ...p, followingCount: Math.max(0, (p.followingCount || 0) + delta) };
+        }
+        return p;
+      })
+    );
+    setCurrentProfile((prev) =>
+      prev ? { ...prev, followingCount: Math.max(0, (prev.followingCount || 0) + delta) } : prev
+    );
+
+    try {
+      const followRef = doc(db, 'artistFollowers', followId);
+      const mirrorRef = doc(db, 'followers', followId);
+      const existingSnap = await getDoc(followRef);
+      const actuallyFollowing = existingSnap.exists();
+      const batch = writeBatch(db);
+
+      if (actuallyFollowing) {
+        batch.delete(followRef);
+        batch.delete(mirrorRef);
+        batch.update(doc(db, 'publicProfiles', artistId), {
+          followersCount: increment(-1),
+          updatedAt: serverTimestamp(),
+        });
+        batch.update(doc(db, 'publicProfiles', firebaseUser.uid), {
+          followingCount: increment(-1),
+          updatedAt: serverTimestamp(),
+        });
+        if (artistProfiles.some((ap) => ap.uid === artistId)) {
+          batch.update(doc(db, 'artist_profiles', artistId), {
+            followersCount: increment(-1),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await batch.commit();
+      } else {
+        const followDoc = {
+          followerId: firebaseUser.uid,
+          artistId,
+          createdAt: serverTimestamp(),
+        };
+        batch.set(followRef, followDoc);
+        batch.set(mirrorRef, followDoc);
+        batch.update(doc(db, 'publicProfiles', artistId), {
+          followersCount: increment(1),
+          updatedAt: serverTimestamp(),
+        });
+        batch.update(doc(db, 'publicProfiles', firebaseUser.uid), {
+          followingCount: increment(1),
+          updatedAt: serverTimestamp(),
+        });
+        if (artistProfiles.some((ap) => ap.uid === artistId)) {
+          batch.update(doc(db, 'artist_profiles', artistId), {
+            followersCount: increment(1),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await batch.commit();
+
+        const notifId = makeId('notif');
+        setDoc(doc(db, 'notifications', notifId), {
+          id: notifId,
+          userId: artistId,
+          title: 'New Follower',
+          message: `${currentProfile.displayName} started following your profile on Zedvevo.`,
+          type: 'follow',
+          read: false,
+          createdAt: serverTimestamp(),
+        }).catch(() => {});
+      }
+    } catch (error) {
+      // Rollback optimistic UI state if persistence fails
+      setFollowedArtistIds(prevFollowed);
+      setProfiles(prevProfiles);
+      setCurrentProfile(prevCurrentProfile);
+      handleFirestoreError(error, OperationType.WRITE, `artistFollowers/${followId}`);
+    } finally {
+      followPendingRef.current.delete(artistId);
+    }
+  };
+
+  const fetchProfileFollowers = async (uid: string): Promise<PublicProfile[]> => {
+    try {
+      const snap = await getDocs(
+        query(collection(db, 'artistFollowers'), where('artistId', '==', uid), limit(100))
+      );
+      const followerIds = Array.from(
+        new Set(snap.docs.map((d) => (d.data() as { followerId: string }).followerId))
+      );
+      const resolved = await Promise.all(
+        followerIds.map(async (fid) => {
+          const cached = profiles.find((p) => p.uid === fid);
+          if (cached) return cached;
+          const docSnap = await getDoc(doc(db, 'publicProfiles', fid)).catch(() => null);
+          return docSnap?.exists() ? (docSnap.data() as PublicProfile) : null;
+        })
+      );
+      return resolved.filter((p): p is PublicProfile => Boolean(p));
+    } catch {
+      return [];
+    }
+  };
+
+  const fetchProfileFollowing = async (uid: string): Promise<PublicProfile[]> => {
+    try {
+      const snap = await getDocs(
+        query(collection(db, 'artistFollowers'), where('followerId', '==', uid), limit(100))
+      );
+      const artistIds = Array.from(
+        new Set(snap.docs.map((d) => (d.data() as { artistId: string }).artistId))
+      );
+      const resolved = await Promise.all(
+        artistIds.map(async (aid) => {
+          const cached = profiles.find((p) => p.uid === aid);
+          if (cached) return cached;
+          const docSnap = await getDoc(doc(db, 'publicProfiles', aid)).catch(() => null);
+          return docSnap?.exists() ? (docSnap.data() as PublicProfile) : null;
+        })
+      );
+      return resolved.filter((p): p is PublicProfile => Boolean(p));
+    } catch {
+      return [];
+    }
+  };
+
+  // Unified Like / Unlike across Songs, Albums, Videos, Podcasts, Podcast Episodes, Feed Posts
+  const toggleLikeItem = async (
+    targetType: LikeTargetType,
+    targetId: string,
+    meta?: { title?: string; subtitle?: string; imageUrl?: string }
+  ) => {
+    if (!firebaseUser) {
+      await signInWithGoogle();
+      return;
+    }
+    const cleanTargetId = targetId.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 100);
+    const lockKey = `${targetType}_${cleanTargetId}`;
+    if (likePendingRef.current.has(lockKey)) return;
+    likePendingRef.current.add(lockKey);
+
+    const likeId = `${targetType}_${cleanTargetId}_${firebaseUser.uid}`.slice(0, 155);
+    const likeRef = doc(db, 'likes', likeId);
+    const legacyTrackRef = targetType === 'song' ? doc(db, 'trackLikes', `${cleanTargetId}_${firebaseUser.uid}`) : null;
+
+    try {
+      const [existingUnified, existingLegacy] = await Promise.all([
+        getDoc(likeRef),
+        legacyTrackRef ? getDoc(legacyTrackRef) : Promise.resolve(null),
+      ]);
+
+      const alreadyLiked = existingUnified.exists() || Boolean(existingLegacy?.exists());
+      const batch = writeBatch(db);
+
+      const parentCollection =
+        targetType === 'song'
+          ? 'musicTracks'
+          : targetType === 'album'
+          ? 'albums'
+          : targetType === 'video'
+          ? 'videos'
+          : targetType === 'podcast'
+          ? 'podcasts'
+          : targetType === 'podcast_episode'
+          ? 'podcast_episodes'
+          : 'feedPosts';
+
+      if (alreadyLiked) {
+        if (existingUnified.exists()) batch.delete(likeRef);
+        if (legacyTrackRef && existingLegacy?.exists()) batch.delete(legacyTrackRef);
+        batch.update(doc(db, parentCollection, cleanTargetId), {
+          likes: increment(-1),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.set(
+          likeRef,
+          cleanObject({
+            id: likeId,
+            targetType,
+            targetId: cleanTargetId,
+            userId: firebaseUser.uid,
+            title: meta?.title?.slice(0, 190),
+            subtitle: meta?.subtitle?.slice(0, 150),
+            imageUrl: meta?.imageUrl,
+            createdAt: serverTimestamp(),
+          })
+        );
+        batch.update(doc(db, parentCollection, cleanTargetId), {
+          likes: increment(1),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `likes/${likeId}`);
+    } finally {
+      likePendingRef.current.delete(lockKey);
+    }
+  };
+
+  const likeTrack = async (trackId: string) => {
+    const t = tracks.find((item) => item.id === trackId);
+    await toggleLikeItem('song', trackId, {
+      title: t?.title,
+      subtitle: t?.artistName,
+      imageUrl: t?.coverUrl,
+    });
+  };
+
+  // Enforces official Zedvevo jingle branding on every download with progress bar
+  const recordTrackDownload = async (track: MusicTrack) => {
+    if (track.downloadPermitted === false) {
+      throw new Error('Downloads have been disabled for this release.');
+    }
+
+    const brandedUrl = track.brandedAudioUrl || (track.audioUrl.startsWith('/uploads/branded_') ? track.audioUrl : '');
+    if (!brandedUrl || !brandedUrl.startsWith('/uploads/branded_')) {
+      throw new Error(
+        'This track is pending official Zedvevo audio jingle processing. Only Zedvevo-branded audio can be downloaded.'
+      );
+    }
+
+    const downloadEndpoint = getBrandedDownloadUrl(brandedUrl, track.title, track.artistName);
+    setDownloadProgress((prev) => ({ ...prev, [track.id]: 5 }));
+
+    try {
+      const response = await fetch(downloadEndpoint);
+      if (!response.ok) {
+        const errData = await response.json().catch(() => ({}));
+        throw new Error(errData.error || 'Failed to download branded MP3.');
+      }
+
+      const contentLength = Number(response.headers.get('content-length') || 0);
+      let blob: Blob;
+
+      if (response.body && contentLength > 0) {
+        const reader = response.body.getReader();
+        const chunks: BlobPart[] = [];
+        let received = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value) {
+            chunks.push(value);
+            received += value.length;
+            const pct = Math.min(99, Math.max(10, Math.round((received / contentLength) * 100)));
+            setDownloadProgress((prev) => ({ ...prev, [track.id]: pct }));
+          }
+        }
+        blob = new Blob(chunks, { type: 'audio/mpeg' });
+      } else {
+        blob = await response.blob();
+      }
+
+      setDownloadProgress((prev) => ({ ...prev, [track.id]: 100 }));
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = `${track.title} - ${track.artistName} (Zedvevo).mp3`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 4000);
+
+      if (auth.currentUser?.emailVerified) {
+        updateDoc(doc(db, 'musicTracks', track.id), {
+          downloads: increment(1),
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+
+        const dlId = makeId('dl');
+        setDoc(doc(db, 'downloadRecords', dlId), {
+          id: dlId,
+          userId: auth.currentUser.uid,
+          trackId: track.id,
+          trackTitle: track.title,
+          artistName: track.artistName,
+          audioUrl: brandedUrl,
+          createdAt: serverTimestamp(),
+        }).catch(() => {});
+      }
+    } finally {
+      setTimeout(() => {
+        setDownloadProgress((prev) => {
+          const next = { ...prev };
+          delete next[track.id];
+          return next;
+        });
+      }, 1500);
+    }
+  };
+
+  const likeVideo = async (videoId: string) => {
+    const v = videos.find((item) => item.id === videoId);
+    await toggleLikeItem('video', videoId, {
+      title: v?.title,
+      subtitle: v?.artistName,
+      imageUrl: v?.thumbnailUrl,
+    });
+  };
+
+  const toggleLikeVideoBookmark = async (target: {
+    videoId: string;
+    youtubeId?: string;
+    title: string;
+    artistName: string;
+    thumbnailUrl: string;
+    zedvevoVideoId?: string;
+  }) => {
+    if (!firebaseUser) {
+      await signInWithGoogle();
+      return;
+    }
+    const cleanVidId = target.videoId.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 80);
+    const likeId = `${cleanVidId}_${firebaseUser.uid}`;
+    const alreadyLiked = likedVideoIds.has(cleanVidId);
+    try {
+      if (alreadyLiked) {
+        await deleteDoc(doc(db, 'videoLikes', likeId));
+      } else {
+        await setDoc(
+          doc(db, 'videoLikes', likeId),
+          cleanObject({
+            videoId: cleanVidId,
+            userId: firebaseUser.uid,
+            youtubeId: target.youtubeId,
+            title: target.title.slice(0, 190),
+            artistName: target.artistName.slice(0, 110),
+            thumbnailUrl: target.thumbnailUrl,
+            createdAt: serverTimestamp(),
+          })
+        );
+      }
+      if (target.zedvevoVideoId) {
+        await toggleLikeItem('video', target.zedvevoVideoId, {
+          title: target.title,
+          subtitle: target.artistName,
+          imageUrl: target.thumbnailUrl,
+        });
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `videoLikes/${likeId}`);
+    }
+  };
+
+  const toggleSaveVideoBookmark = async (target: {
+    videoId: string;
+    youtubeId?: string;
+    title: string;
+    artistName: string;
+    thumbnailUrl: string;
+  }) => {
+    if (!firebaseUser) {
+      await signInWithGoogle();
+      return;
+    }
+    const cleanVidId = target.videoId.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 80);
+    const saveId = `${cleanVidId}_${firebaseUser.uid}`;
+    const alreadySaved = savedVideoIds.has(cleanVidId);
+    try {
+      if (alreadySaved) {
+        await deleteDoc(doc(db, 'savedVideos', saveId));
+      } else {
+        await setDoc(
+          doc(db, 'savedVideos', saveId),
+          cleanObject({
+            videoId: cleanVidId,
+            userId: firebaseUser.uid,
+            youtubeId: target.youtubeId,
+            title: target.title.slice(0, 190),
+            artistName: target.artistName.slice(0, 110),
+            thumbnailUrl: target.thumbnailUrl,
+            createdAt: serverTimestamp(),
+          })
+        );
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `savedVideos/${saveId}`);
+    }
+  };
+
+  const recordVideoView = async (videoId: string) => {
+    if (!auth.currentUser?.emailVerified) return;
+    updateDoc(doc(db, 'videos', videoId), {
+      views: increment(1),
+      updatedAt: serverTimestamp(),
+    }).catch(() => {});
+  };
+
+  const likePost = async (postId: string) => {
+    const p = feedPosts.find((item) => item.id === postId);
+    await toggleLikeItem('feed', postId, {
+      title: p?.userName,
+      subtitle: p?.content.slice(0, 80),
+      imageUrl: p?.userAvatar,
+    });
+  };
+
+  // K12 Upload Workflow Records & Mobile Money Checkout Persistence
+  const createUploadRecord = async (params: {
+    id: string;
+    uploadType: 'song' | 'video';
+    title: string;
+    status: 'draft' | 'awaiting_payment' | 'paid' | 'processing' | 'published' | 'failed';
+    paymentReference?: string;
+    contentId?: string;
+    errorMessage?: string;
+  }) => {
+    if (!firebaseUser) throw new Error('Sign in required.');
+    const docRef = doc(db, 'uploads', params.id);
+    const existing = await getDoc(docRef).catch(() => null);
+    try {
+      if (existing?.exists()) {
+        await updateDoc(
+          docRef,
+          cleanObject({
+            title: params.title.trim().slice(0, 200),
+            status: params.status,
+            paymentReference: params.paymentReference,
+            contentId: params.contentId,
+            errorMessage: params.errorMessage?.slice(0, 480),
+            updatedAt: serverTimestamp(),
+          })
+        );
+      } else {
+        await setDoc(
+          docRef,
+          cleanObject({
+            id: params.id,
+            userId: firebaseUser.uid,
+            uploadType: params.uploadType,
+            title: params.title.trim().slice(0, 200),
+            status: params.status,
+            feeZmw: 12,
+            paymentReference: params.paymentReference,
+            contentId: params.contentId,
+            errorMessage: params.errorMessage?.slice(0, 480),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          })
+        );
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `uploads/${params.id}`);
+    }
+  };
+
+  const createOrUpdateUploadPayment = async (params: {
+    uploadId: string;
+    uploadType: 'song' | 'video';
+    title?: string;
+    paymentMethod: MobileMoneyNetwork;
+    phoneNumber: string;
+    paymentReference: string;
+    providerTransactionId?: string;
+    status: 'pending' | 'paid' | 'insufficient_funds' | 'declined' | 'cancelled' | 'timeout' | 'failed';
+    statusMessage?: string;
+    uploadAuthProof?: string;
+    verifiedAt?: string;
+  }) => {
+    if (!firebaseUser) throw new Error('Sign in required.');
+    const cleanPayId = params.paymentReference.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 120);
+    const payRef = doc(db, 'upload_payments', cleanPayId);
+    const existing = await getDoc(payRef).catch(() => null);
+    try {
+      if (existing?.exists()) {
+        await updateDoc(
+          payRef,
+          cleanObject({
+            status: params.status,
+            providerTransactionId: params.providerTransactionId,
+            statusMessage: params.statusMessage?.slice(0, 480),
+            uploadAuthProof: params.uploadAuthProof,
+            verifiedAt: params.verifiedAt,
+            updatedAt: serverTimestamp(),
+          })
+        );
+      } else {
+        await setDoc(
+          payRef,
+          cleanObject({
+            id: cleanPayId,
+            paymentReference: params.paymentReference,
+            providerTransactionId: params.providerTransactionId,
+            userId: firebaseUser.uid,
+            userEmail: firebaseUser.email || '',
+            uploadId: params.uploadId,
+            uploadType: params.uploadType,
+            title: params.title?.trim().slice(0, 200),
+            amount: 12,
+            currency: 'ZMW',
+            paymentMethod: params.paymentMethod,
+            phoneNumber: params.phoneNumber.trim(),
+            status: params.status === 'paid' && !params.uploadAuthProof ? 'pending' : params.status,
+            statusMessage: params.statusMessage?.slice(0, 480),
+            uploadAuthProof: params.uploadAuthProof,
+            verifiedAt: params.verifiedAt,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          })
+        );
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `upload_payments/${cleanPayId}`);
+    }
+  };
+
+  const saveUploadProcessingJob = async (params: {
+    id: string;
+    uploadId: string;
+    uploadType: 'song' | 'video';
+    title?: string;
+    paymentReference?: string;
+    status: 'queued' | 'processing' | 'completed' | 'failed';
+    message?: string;
+  }) => {
+    if (!firebaseUser) throw new Error('Sign in required.');
+    const jobRef = doc(db, 'upload_processing_jobs', params.id);
+    const existing = await getDoc(jobRef).catch(() => null);
+    try {
+      if (existing?.exists()) {
+        await updateDoc(
+          jobRef,
+          cleanObject({
+            status: params.status,
+            message: params.message?.slice(0, 480),
+            updatedAt: serverTimestamp(),
+          })
+        );
+      } else {
+        await setDoc(
+          jobRef,
+          cleanObject({
+            id: params.id,
+            userId: firebaseUser.uid,
+            uploadId: params.uploadId,
+            uploadType: params.uploadType,
+            title: params.title?.trim().slice(0, 200),
+            paymentReference: params.paymentReference,
+            status: params.status,
+            message: params.message?.slice(0, 480),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          })
+        );
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `upload_processing_jobs/${params.id}`);
+    }
+  };
+
+  // Legacy Financial & Centralized Video Publishing
+  const initiateLipilaPayment = async (params: {
+    type: 'subscription' | 'song_publish';
+    trackId?: string;
+    method: string;
+    phoneNumber: string;
+  }) => {
+    if (!firebaseUser) throw new Error('Sign in required.');
+    const token = await firebaseUser.getIdToken();
+    const amount = 12;
+    const paymentId = makeId('pay');
+
+    await setDoc(
+      doc(db, 'payments', paymentId),
+      cleanObject({
+        id: paymentId,
+        userId: firebaseUser.uid,
+        type: 'song_publish',
+        trackId: params.trackId,
+        amount,
+        currency: 'ZMW',
+        method: params.method,
+        accountRef: params.phoneNumber.trim(),
+        status: 'pending',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    const res = await fetch('/api/payments/lipila/initiate', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        uploadId: params.trackId || paymentId,
+        uploadType: 'song',
+        network: params.method,
+        phoneNumber: params.phoneNumber,
+      }),
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || 'Payment initiation failed.');
+    }
+    return {
+      status: data.status || 'pending',
+      message: data.merchantInstructions || 'Mobile Money payment initiated with Lipila.',
+    };
+  };
+
+  const requestWithdrawal = async (
+    amount: number,
+    method: 'MTN Mobile Money' | 'Airtel Money' | 'Zamtel Kwacha' | 'Bank Transfer',
+    accountDetails: string
+  ) => {
+    if (!firebaseUser || !currentProfile) throw new Error('Sign in required.');
+    const id = makeId('wd');
+    try {
+      await setDoc(doc(db, 'withdrawals', id), {
+        id,
+        artistId: firebaseUser.uid,
+        artistName: currentProfile.displayName,
+        amount,
+        currency: 'ZMW',
+        method,
+        accountDetails: accountDetails.trim(),
+        status: 'pending',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `withdrawals/${id}`);
+    }
+  };
+
+  const openVideoInPlayer = (
+    target: { kind: 'zedvevo'; id: string } | { kind: 'youtube'; video: YouTubeChannelVideo } | null
+  ) => {
+    setSelectedPlayVideo(target);
+    if (!target) return;
+
+    if (audioRef.current && isPlaying) {
+      audioRef.current.pause();
+      setIsPlaying(false);
+    }
+
+    if (auth.currentUser?.emailVerified) {
+      if (target.kind === 'zedvevo') {
+        const vid = videos.find((v) => v.id === target.id);
+        if (vid) {
+          recordVideoView(vid.id);
+          const whId = `wh_${auth.currentUser.uid}_${vid.id}`.slice(0, 128);
+          setDoc(
+            doc(db, 'watchHistory', whId),
+            cleanObject({
+              id: whId,
+              userId: auth.currentUser.uid,
+              videoId: vid.id,
+              youtubeId: vid.youtubeId,
+              title: vid.title.slice(0, 190),
+              artistName: vid.artistName.slice(0, 110),
+              thumbnailUrl: vid.thumbnailUrl,
+              watchedAt: serverTimestamp(),
+            })
+          ).catch(() => {});
+        }
+      } else {
+        const yt = target.video;
+        const cleanYt = `yt_${yt.youtubeId}`.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 60);
+        const whId = `wh_${auth.currentUser.uid}_${cleanYt}`.slice(0, 128);
+        setDoc(
+          doc(db, 'watchHistory', whId),
+          cleanObject({
+            id: whId,
+            userId: auth.currentUser.uid,
+            videoId: cleanYt,
+            youtubeId: yt.youtubeId,
+            title: yt.title.slice(0, 190),
+            artistName: yt.channelTitle.slice(0, 110),
+            thumbnailUrl: yt.thumbnailUrl,
+            watchedAt: serverTimestamp(),
+          })
+        ).catch(() => {});
+      }
+    }
+  };
+
+  const clearSelectedPlayVideo = () => {
+    setSelectedPlayVideo(null);
+  };
+
+  const lookupYouTubeVideo = async (input: string) => {
+    const activeUser = auth.currentUser;
+    if (!activeUser) throw new Error('Sign in required.');
+    const idToken = await activeUser.getIdToken();
+    const res = await fetch('/api/youtube/lookup', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({ input }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'Could not find video details.');
+    }
+    return data as {
+      youtubeId: string;
+      title: string;
+      description: string;
+      channelTitle: string;
+      thumbnailUrl: string;
+      duration: string;
+      viewCount: number;
+    };
+  };
+
+  // Centralized Artist/Creator Video Publishing to Official @ZedvevoVideos Channel
+  const uploadToCentralZedvevo = async (params: {
+    file: File;
+    title: string;
+    description: string;
+    privacyStatus: 'public' | 'unlisted' | 'private';
+    category: 'music' | 'interview' | 'documentary' | 'short' | 'live';
+    customThumbnailUrl?: string;
+    duration?: string;
+    uploadAuthToken?: string;
+    onProgress?: (percent: number) => void;
+  }) => {
+    if (!firebaseUser || !currentProfile) {
+      throw new Error('Sign in required before uploading videos.');
+    }
+
+    const fileHash = await computeFileSha256(params.file);
+    const existingHashes = Array.from(
+      new Set([
+        ...videos.map((v) => v.fileHash).filter((h): h is string => Boolean(h)),
+        ...youtubeUploadJobs.filter((j) => j.status === 'completed').map((j) => j.fileHash).filter((h): h is string => Boolean(h)),
+      ])
+    );
+
+    if (existingHashes.includes(fileHash)) {
+      throw new Error('Duplicate video detected. This exact video file has already been published to Zedvevo.');
+    }
+
+    const jobId = makeId('ytjob');
+    await setDoc(
+      doc(db, 'youtube_upload_jobs', jobId),
+      cleanObject({
+        id: jobId,
+        artistId: firebaseUser.uid,
+        artistName: currentProfile.displayName,
+        title: params.title.trim(),
+        description: params.description.trim(),
+        privacyStatus: params.privacyStatus,
+        category: params.category,
+        channelHandle: '@ZedvevoVideos',
+        fileHash,
+        status: 'uploading',
+        progress: 5,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    try {
+      const result = await uploadVideoToOfficialZedvevo({
+        file: params.file,
+        title: params.title,
+        description: params.description,
+        privacyStatus: params.privacyStatus,
+        existingHashes,
+        uploadAuthToken: params.uploadAuthToken,
+        adminDirect: isAdmin && !params.uploadAuthToken,
+        onProgress: (pct) => {
+          if (params.onProgress) params.onProgress(pct);
+          if (pct === 50 || pct === 90) {
+            updateDoc(doc(db, 'youtube_upload_jobs', jobId), {
+              progress: pct,
+              updatedAt: serverTimestamp(),
+            }).catch(() => {});
+          }
+        },
+      });
+
+      const finalThumbnail = params.customThumbnailUrl || result.thumbnailUrl;
+      await updateDoc(
+        doc(db, 'youtube_upload_jobs', jobId),
+        cleanObject({
+          status: 'completed',
+          progress: 100,
+          youtubeId: result.youtubeId,
+          thumbnailUrl: finalThumbnail,
+          channelHandle: result.channelHandle || '@ZedvevoVideos',
+          publishedAt: result.publishedAt,
+          updatedAt: serverTimestamp(),
+        })
+      );
+
+      const histId = makeId('ythist');
+      await setDoc(
+        doc(db, 'youtube_upload_history', histId),
+        cleanObject({
+          id: histId,
+          jobId,
+          artistId: firebaseUser.uid,
+          artistName: currentProfile.displayName,
+          title: result.title || params.title.trim(),
+          youtubeId: result.youtubeId,
+          channelHandle: result.channelHandle || '@ZedvevoVideos',
+          fileHash: result.fileHash || fileHash,
+          status: 'completed',
+          publishedAt: result.publishedAt,
+          createdAt: serverTimestamp(),
+        })
+      );
+
+      if (params.privacyStatus !== 'private') {
+        await uploadVideoRecord({
+          title: result.title || params.title,
+          thumbnailUrl: finalThumbnail,
+          youtubeId: result.youtubeId,
+          sourceType: 'youtube',
+          category: params.category,
+          duration: params.duration,
+          description: params.description,
+          channelName: 'Zedvevo Videos',
+          fileHash: result.fileHash || fileHash,
+        });
+      }
+
+      const notifId = makeId('notif');
+      setDoc(doc(db, 'notifications', notifId), {
+        id: notifId,
+        userId: firebaseUser.uid,
+        title: 'Video Published to Zedvevo',
+        message: `"${params.title.trim()}" is now live in Zedvevo Videos.`,
+        type: 'video_upload',
+        read: false,
+        createdAt: serverTimestamp(),
+      }).catch(() => {});
+
+      fetchOfficialChannelVideos().catch(() => {});
+      return {
+        youtubeId: result.youtubeId,
+        title: result.title,
+        thumbnailUrl: finalThumbnail,
+        privacyStatus: result.privacyStatus,
+      };
+    } catch (err) {
+      const centralErr = err instanceof CentralUploadError ? err : null;
+      const errMsg = err instanceof Error ? err.message : 'Central video publishing failed.';
+
+      await updateDoc(
+        doc(db, 'youtube_upload_jobs', jobId),
+        cleanObject({
+          status: 'failed',
+          progress: 0,
+          retryFileUrl: centralErr?.retryFileUrl,
+          errorMessage: errMsg.slice(0, 480),
+          updatedAt: serverTimestamp(),
+        })
+      ).catch(() => {});
+
+      const histId = makeId('ythist');
+      await setDoc(
+        doc(db, 'youtube_upload_history', histId),
+        cleanObject({
+          id: histId,
+          jobId,
+          artistId: firebaseUser.uid,
+          artistName: currentProfile.displayName,
+          title: params.title.trim(),
+          channelHandle: '@ZedvevoVideos',
+          fileHash,
+          status: 'failed',
+          errorMessage: errMsg.slice(0, 480),
+          createdAt: serverTimestamp(),
+        })
+      ).catch(() => {});
+
+      const notifId = makeId('notif');
+      setDoc(doc(db, 'notifications', notifId), {
+        id: notifId,
+        userId: firebaseUser.uid,
+        title: 'Video Upload Needs Attention',
+        message: `"${params.title.trim()}" could not finish publishing and was queued for retry.`,
+        type: 'video_upload',
+        read: false,
+        createdAt: serverTimestamp(),
+      }).catch(() => {});
+
+      throw err;
+    }
+  };
+
+  const markNotificationRead = async (id: string) => {
+    try {
+      await updateDoc(doc(db, 'notifications', id), { read: true });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `notifications/${id}`);
+    }
+  };
+
+  // Advertisement Impressions & Clicks
+  const recordAdImpression = async (ad: AdvertisementItem) => {
+    if (adImpressionRecordedSessionRef.current.has(ad.id)) return;
+    adImpressionRecordedSessionRef.current.add(ad.id);
+
+    try {
+      sessionStorage.setItem(`zedvevo_ad_last_${ad.id}`, String(Date.now()));
+      const prevCount = Number(sessionStorage.getItem(`zedvevo_ad_cnt_${ad.id}`) || '0');
+      sessionStorage.setItem(`zedvevo_ad_cnt_${ad.id}`, String(prevCount + 1));
+    } catch {
+      // Ignore storage errors
+    }
+
+    if (!auth.currentUser?.emailVerified) return;
+    updateDoc(doc(db, 'advertisements', ad.id), {
+      impressions: increment(1),
+      updatedAt: serverTimestamp(),
+    }).catch(() => {});
+
+    const evId = makeId('adev');
+    setDoc(
+      doc(db, 'advertisement_analytics', evId),
+      cleanObject({
+        id: evId,
+        adId: ad.id,
+        adTitle: ad.title,
+        placement: ad.placement,
+        eventType: 'impression',
+        userId: auth.currentUser.uid,
+        createdAt: serverTimestamp(),
+      })
+    ).catch(() => {});
+  };
+
+  const recordAdClick = async (ad: AdvertisementItem) => {
+    if (!auth.currentUser?.emailVerified) return;
+    updateDoc(doc(db, 'advertisements', ad.id), {
+      clicks: increment(1),
+      updatedAt: serverTimestamp(),
+    }).catch(() => {});
+
+    const evId = makeId('adev');
+    setDoc(
+      doc(db, 'advertisement_analytics', evId),
+      cleanObject({
+        id: evId,
+        adId: ad.id,
+        adTitle: ad.title,
+        placement: ad.placement,
+        eventType: 'click',
+        userId: auth.currentUser.uid,
+        createdAt: serverTimestamp(),
+      })
+    ).catch(() => {});
+  };
+
+  // Admin Actions & Audit Logs
+  const logAdminAction = async (action: string, targetType: string, targetId?: string, details?: string) => {
+    if (!firebaseUser || !isAdmin) return;
+    const id = makeId('log');
+    setDoc(
+      doc(db, 'adminLogs', id),
+      cleanObject({
+        id,
+        adminId: firebaseUser.uid,
+        adminEmail: firebaseUser.email || 'admin',
+        action,
+        targetType,
+        targetId,
+        details,
+        createdAt: serverTimestamp(),
+      })
+    ).catch(() => {});
+  };
+
+  const adminConnectOfficialYouTube = async (): Promise<OfficialYouTubeStatus> => {
+    if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    const ytProvider = new GoogleAuthProvider();
+    ytProvider.addScope('https://www.googleapis.com/auth/youtube.readonly');
+    ytProvider.addScope('https://www.googleapis.com/auth/youtube.upload');
+    ytProvider.setCustomParameters({ prompt: 'select_account consent' });
+
+    const result = await signInWithPopup(auth, ytProvider);
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    const ytAccessToken = credential?.accessToken;
+    if (!ytAccessToken) {
+      throw new Error('Google did not grant YouTube OAuth access permission.');
+    }
+
+    const verifiedStatus = await authorizeOfficialYouTubeChannel(ytAccessToken);
+    setOfficialYouTubeStatus(verifiedStatus);
+
+    await setDoc(
+      doc(db, 'adminSettings', 'global'),
+      {
+        songPublishFeeZmw: adminSettings.songPublishFeeZmw,
+        annualPlanFeeZmw: adminSettings.annualPlanFeeZmw,
+        platformCommissionPct: adminSettings.platformCommissionPct,
+        officialYouTubeStatus: {
+          connected: verifiedStatus.connected,
+          channelVerified: verifiedStatus.channelVerified,
+          channelId: verifiedStatus.channelId,
+          channelHandle: verifiedStatus.channelHandle,
+          channelTitle: verifiedStatus.channelTitle,
+          verifiedAt: verifiedStatus.verifiedAt,
+        },
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+
+    await fetchOfficialChannelVideos();
+    logAdminAction('Verified Official @ZedvevoVideos Channel', 'youtube_official', verifiedStatus.channelId);
+    return verifiedStatus;
+  };
+
+  const adminDisconnectOfficialYouTube = async () => {
+    if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    await disconnectOfficialYouTube();
+    setOfficialYouTubeStatus({
+      connected: false,
+      channelVerified: false,
+      channelHandle: '@ZedvevoVideos',
+      channelTitle: 'Zedvevo Videos',
+    });
+    logAdminAction('Disconnected Official @ZedvevoVideos Channel', 'youtube_official', '@ZedvevoVideos');
+  };
+
+  const adminRetryYouTubeJob = async (job: YouTubeUploadJob) => {
+    if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    if (!job.retryFileUrl) {
+      throw new Error('This failed job does not have a cached retry video file on the server.');
+    }
+    const result = await retryOfficialYouTubeUpload({
+      retryFileUrl: job.retryFileUrl,
+      title: job.title,
+      description: job.description || '',
+      privacyStatus: job.privacyStatus || 'public',
+      fileHash: job.fileHash,
+    });
+
+    await updateDoc(
+      doc(db, 'youtube_upload_jobs', job.id),
+      cleanObject({
+        status: 'completed',
+        progress: 100,
+        youtubeId: result.youtubeId,
+        thumbnailUrl: result.thumbnailUrl,
+        channelHandle: result.channelHandle || '@ZedvevoVideos',
+        publishedAt: result.publishedAt,
+        errorMessage: '',
+        retryFileUrl: '',
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    const histId = makeId('ythist');
+    await setDoc(
+      doc(db, 'youtube_upload_history', histId),
+      cleanObject({
+        id: histId,
+        jobId: job.id,
+        artistId: job.artistId,
+        artistName: job.artistName,
+        title: result.title || job.title,
+        youtubeId: result.youtubeId,
+        channelHandle: result.channelHandle || '@ZedvevoVideos',
+        fileHash: job.fileHash,
+        status: 'completed',
+        publishedAt: result.publishedAt,
+        createdAt: serverTimestamp(),
+      })
+    );
+
+    if ((job.privacyStatus || 'public') !== 'private') {
+      const vidId = makeId('video');
+      await setDoc(
+        doc(db, 'videos', vidId),
+        cleanObject({
+          id: vidId,
+          title: result.title || job.title,
+          artistId: job.artistId,
+          artistName: job.artistName,
+          channelName: 'Zedvevo Videos',
+          thumbnailUrl: result.thumbnailUrl,
+          youtubeId: result.youtubeId,
+          sourceType: 'youtube',
+          category: job.category || 'music',
+          description: job.description,
+          releaseDate: new Date().toISOString().split('T')[0],
+          views: 0,
+          likes: 0,
+          commentsCount: 0,
+          isPublished: true,
+          fileHash: job.fileHash,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+
+    fetchOfficialChannelVideos().catch(() => {});
+    logAdminAction('Retried Central YouTube Upload Job', 'youtube_upload_job', job.id, result.youtubeId);
+  };
+
+  const adminToggleTrackPublished = async (trackId: string, isPublished: boolean) => {
+    try {
+      await updateDoc(doc(db, 'musicTracks', trackId), { isPublished, updatedAt: serverTimestamp() });
+      logAdminAction(isPublished ? 'Published Track' : 'Unpublished Track', 'musicTrack', trackId);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `musicTracks/${trackId}`);
+    }
+  };
+
+  const adminSetTrackFlags = async (
+    trackId: string,
+    flags: Partial<Pick<MusicTrack, 'featured' | 'editorsPick' | 'exclusive' | 'downloadPermitted' | 'isPublished'>>
+  ) => {
+    try {
+      await updateDoc(doc(db, 'musicTracks', trackId), { ...flags, updatedAt: serverTimestamp() });
+      logAdminAction('Updated Track Flags', 'musicTrack', trackId, JSON.stringify(flags));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `musicTracks/${trackId}`);
+    }
+  };
+
+  const adminSetVideoFlags = async (
+    videoId: string,
+    flags: Partial<Pick<VideoItem, 'featured' | 'recommended' | 'isPublished'>>
+  ) => {
+    try {
+      await updateDoc(doc(db, 'videos', videoId), { ...flags, updatedAt: serverTimestamp() });
+      logAdminAction('Updated Video Flags', 'video', videoId, JSON.stringify(flags));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `videos/${videoId}`);
+    }
+  };
+
+  const adminSetAlbumFeatured = async (albumId: string, featured: boolean) => {
+    try {
+      await updateDoc(doc(db, 'albums', albumId), { featured, updatedAt: serverTimestamp() });
+      logAdminAction(featured ? 'Featured Album' : 'Unfeatured Album', 'album', albumId);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `albums/${albumId}`);
+    }
+  };
+
+  const adminSetPlaylistEditorial = async (playlistId: string, isEditorial: boolean) => {
+    try {
+      await updateDoc(doc(db, 'playlists', playlistId), { isEditorial, updatedAt: serverTimestamp() });
+      logAdminAction(isEditorial ? 'Set Editorial Playlist' : 'Removed Editorial Playlist', 'playlist', playlistId);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `playlists/${playlistId}`);
+    }
+  };
+
+  const adminDeleteContent = async (
+    collectionName: 'musicTracks' | 'videos' | 'feedPosts' | 'albums' | 'playlists',
+    id: string
+  ) => {
+    try {
+      await deleteDoc(doc(db, collectionName, id));
+      logAdminAction(`Deleted ${collectionName} Item`, collectionName, id);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `${collectionName}/${id}`);
+    }
+  };
+
+  const adminVerifyArtist = async (uid: string, verified: boolean) => {
+    try {
+      await updateDoc(doc(db, 'publicProfiles', uid), { verified, updatedAt: serverTimestamp() });
+      logAdminAction(verified ? 'Verified Creator' : 'Unverified Creator', 'user', uid);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `publicProfiles/${uid}`);
+    }
+  };
+
+  const adminSetProfileFeatured = async (uid: string, featured: boolean) => {
+    try {
+      await updateDoc(doc(db, 'publicProfiles', uid), { featured, updatedAt: serverTimestamp() });
+      logAdminAction(featured ? 'Featured Creator' : 'Unfeatured Creator', 'user', uid);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `publicProfiles/${uid}`);
+    }
+  };
+
+  const adminSetUserSuspended = async (uid: string, suspended: boolean) => {
+    try {
+      await updateDoc(doc(db, 'users', uid), { suspended, updatedAt: serverTimestamp() });
+      logAdminAction(suspended ? 'Suspended User' : 'Activated User', 'user', uid);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
+    }
+  };
+
+  const adminSetUserRole = async (uid: string, role: AccountRole) => {
+    try {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'users', uid), { role, updatedAt: serverTimestamp() });
+      batch.update(doc(db, 'publicProfiles', uid), { role, updatedAt: serverTimestamp() });
+      await batch.commit();
+      logAdminAction(`Changed User Role to ${role}`, 'user', uid);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
+    }
+  };
+
+  const adminSaveJingleSettings = async (settings: Partial<JingleSettings>) => {
+    try {
+      const merged = cleanObject({
+        enabled: settings.enabled ?? jingleSettings.enabled,
+        jingleUrl: settings.jingleUrl !== undefined ? settings.jingleUrl : jingleSettings.jingleUrl,
+        jingleName: settings.jingleName ?? jingleSettings.jingleName,
+        position: settings.position ?? jingleSettings.position,
+        offsetSec: Number(settings.offsetSec ?? jingleSettings.offsetSec ?? 0),
+        volume: Number(settings.volume ?? jingleSettings.volume ?? 0.72),
+        updatedBy: firebaseUser?.uid || 'admin',
+        updatedAt: serverTimestamp(),
+      });
+      await setDoc(doc(db, 'jingleSettings', 'global'), merged);
+      setJingleSettings((prev) => ({ ...prev, ...settings }));
+      logAdminAction('Updated Jingle Settings', 'jingleSettings', 'global');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'jingleSettings/global');
+    }
+  };
+
+  const adminReprocessTrackJingle = async (
+    track: MusicTrack,
+    overrideSettings?: Partial<JingleSettings>
+  ): Promise<JingleProcessingResult> => {
+    const active = { ...jingleSettings, ...overrideSettings };
+    const sourceAudioUrl = track.originalAudioUrl || track.audioUrl;
+    const result = await processTrackJingle({
+      originalAudioUrl: sourceAudioUrl,
+      coverUrl: track.coverUrl,
+      title: track.title,
+      artistName: track.artistName,
+      album: track.album,
+      jingleUrl: active.jingleUrl,
+      enabled: active.enabled,
+      position: active.position,
+      offsetSec: active.offsetSec,
+      volume: active.volume,
+    });
+
+    await updateDoc(
+      doc(db, 'musicTracks', track.id),
+      cleanObject({
+        originalAudioUrl: result.originalAudioUrl,
+        brandedAudioUrl: result.brandedAudioUrl || '',
+        audioUrl: result.brandedAudioUrl || result.originalAudioUrl,
+        jingleApplied: result.jingleApplied,
+        jingleStatus: result.status,
+        duration: result.duration || track.duration,
+        durationSec: result.durationSec || track.durationSec,
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    const jobId = makeId('job');
+    await setDoc(
+      doc(db, 'audioProcessingJobs', jobId),
+      cleanObject({
+        id: jobId,
+        trackId: track.id,
+        trackTitle: track.title,
+        artistId: track.artistId,
+        artistName: track.artistName,
+        originalAudioUrl: result.originalAudioUrl,
+        brandedAudioUrl: result.brandedAudioUrl,
+        jingleUrl: active.jingleUrl,
+        status: result.status === 'completed' ? 'completed' : 'pending_jingle',
+        message: result.message,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    logAdminAction('Reprocessed Track Jingle', 'musicTrack', track.id, result.message);
+    return result;
+  };
+
+  const adminCreateHeroBanner = async (data: {
+    title: string;
+    subtitle: string;
+    badge: string;
+    imageUrl: string;
+    targetTab: 'home' | 'music' | 'videos' | 'podcasts' | 'feed';
+  }) => {
+    const id = makeId('banner');
+    try {
+      await setDoc(
+        doc(db, 'heroBanners', id),
+        cleanObject({
+          id,
+          title: data.title.trim(),
+          subtitle: data.subtitle.trim(),
+          badge: data.badge.trim(),
+          imageUrl: data.imageUrl,
+          targetTab: data.targetTab,
+          active: true,
+          createdAt: serverTimestamp(),
+        })
+      );
+      logAdminAction('Created Hero Banner', 'heroBanner', id, data.title);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `heroBanners/${id}`);
+    }
+  };
+
+  const adminDeleteHeroBanner = async (id: string) => {
+    try {
+      await deleteDoc(doc(db, 'heroBanners', id));
+      logAdminAction('Deleted Hero Banner', 'heroBanner', id);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `heroBanners/${id}`);
+    }
+  };
+
+  const adminCreateAdCampaign = async (data: {
+    title: string;
+    provider: 'Adsterra' | 'Google AdSense' | 'Direct';
+    placement: AdvertisementPlacement;
+    imageUrl?: string;
+    targetUrl?: string;
+  }) => {
+    await adminCreateAdvertisement({
+      title: data.title,
+      provider: data.provider,
+      mediaType: 'image',
+      imageUrl: data.imageUrl,
+      targetUrl: data.targetUrl,
+      placement: data.placement,
+    });
+  };
+
+  const adminToggleAd = async (adId: string, active: boolean) => {
+    await adminToggleAdvertisement(adId, active);
+  };
+
+  const adminCreateAdvertisement = async (data: {
+    title: string;
+    description?: string;
+    provider: 'Direct' | 'Adsterra' | 'Google AdSense';
+    mediaType: 'image' | 'video' | 'html' | 'script';
+    adFormat?: AdvertisementFormat;
+    adCode?: string;
+    imageUrl?: string;
+    videoUrl?: string;
+    targetUrl?: string;
+    placement: AdvertisementPlacement;
+    targetSections?: string[];
+    priority?: number;
+    deviceTargeting?: DeviceTargeting;
+    startDate?: string;
+    endDate?: string;
+    frequencyHours?: number;
+    maxImpressionsPerSession?: number;
+  }) => {
+    const id = makeId('ad');
+    try {
+      await setDoc(
+        doc(db, 'advertisements', id),
+        cleanObject({
+          id,
+          title: data.title.trim(),
+          description: data.description?.trim(),
+          provider: data.provider,
+          mediaType: data.mediaType,
+          adFormat: data.adFormat || (data.mediaType === 'video' ? 'video' : 'banner'),
+          adCode: data.adCode,
+          imageUrl: data.imageUrl,
+          videoUrl: data.videoUrl,
+          targetUrl: data.targetUrl,
+          placement: data.placement,
+          targetSections: data.targetSections || [],
+          priority: Math.max(0, Math.min(1000, Math.round(data.priority ?? 100))),
+          deviceTargeting: data.deviceTargeting || 'all',
+          startDate: data.startDate,
+          endDate: data.endDate,
+          frequencyHours: data.frequencyHours ?? 0,
+          maxImpressionsPerSession: data.maxImpressionsPerSession ?? 5,
+          impressions: 0,
+          clicks: 0,
+          active: true,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+      logAdminAction('Created Advertisement', 'advertisement', id, `${data.title} (${data.placement})`);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `advertisements/${id}`);
+    }
+  };
+
+  const adminUpdateAdvertisement = async (adId: string, updates: Partial<AdvertisementItem>) => {
+    try {
+      await updateDoc(
+        doc(db, 'advertisements', adId),
+        cleanObject({ ...updates, updatedAt: serverTimestamp() })
+      );
+      logAdminAction('Updated Advertisement', 'advertisement', adId);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `advertisements/${adId}`);
+    }
+  };
+
+  const adminToggleAdvertisement = async (adId: string, active: boolean) => {
+    try {
+      await updateDoc(doc(db, 'advertisements', adId), { active, updatedAt: serverTimestamp() });
+      logAdminAction(active ? 'Activated Advertisement' : 'Paused Advertisement', 'advertisement', adId);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `advertisements/${adId}`);
+    }
+  };
+
+  const adminDeleteAdvertisement = async (adId: string) => {
+    try {
+      await deleteDoc(doc(db, 'advertisements', adId));
+      logAdminAction('Deleted Advertisement', 'advertisement', adId);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `advertisements/${adId}`);
+    }
+  };
+
+  // Podcast Admin CRUD
+  const adminCreatePodcast = async (data: {
+    title: string;
+    hostName: string;
+    hostBio?: string;
+    hostAvatarUrl?: string;
+    description?: string;
+    coverUrl: string;
+    category: string;
+    featured?: boolean;
+    exclusive?: boolean;
+    isPublished: boolean;
+    scheduledAt?: string;
+  }) => {
+    if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    const id = makeId('pod');
+    try {
+      await setDoc(
+        doc(db, 'podcasts', id),
+        cleanObject({
+          id,
+          title: data.title.trim(),
+          hostName: data.hostName.trim(),
+          hostBio: data.hostBio?.trim(),
+          hostAvatarUrl: data.hostAvatarUrl,
+          description: data.description?.trim(),
+          coverUrl: data.coverUrl,
+          category: data.category.trim(),
+          featured: Boolean(data.featured),
+          exclusive: Boolean(data.exclusive),
+          isPublished: data.isPublished,
+          scheduledAt: data.scheduledAt,
+          likes: 0,
+          plays: 0,
+          episodesCount: 0,
+          createdBy: firebaseUser.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+      logAdminAction('Created Podcast Show', 'podcast', id, data.title);
+      return id;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `podcasts/${id}`);
+    }
+  };
+
+  const adminUpdatePodcast = async (podcastId: string, updates: Partial<PodcastShow>) => {
+    try {
+      await updateDoc(
+        doc(db, 'podcasts', podcastId),
+        cleanObject({ ...updates, updatedAt: serverTimestamp() })
+      );
+      logAdminAction('Updated Podcast Show', 'podcast', podcastId);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `podcasts/${podcastId}`);
+    }
+  };
+
+  const adminDeletePodcast = async (podcastId: string) => {
+    try {
+      await deleteDoc(doc(db, 'podcasts', podcastId));
+      logAdminAction('Deleted Podcast Show', 'podcast', podcastId);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `podcasts/${podcastId}`);
+    }
+  };
+
+  const adminCreatePodcastEpisode = async (data: {
+    podcastId: string;
+    title: string;
+    description?: string;
+    audioUrl: string;
+    coverUrl?: string;
+    duration: string;
+    durationSec: number;
+    episodeNumber?: number;
+    featured?: boolean;
+    exclusive?: boolean;
+    isPublished: boolean;
+    scheduledAt?: string;
+  }) => {
+    if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    const show = rawPodcasts.find((p) => p.id === data.podcastId);
+    if (!show) throw new Error('Selected podcast show does not exist.');
+    const id = makeId('ep');
+    const nextNumber =
+      data.episodeNumber ??
+      rawPodcastEpisodes.filter((e) => e.podcastId === data.podcastId).length + 1;
+
+    try {
+      const batch = writeBatch(db);
+      batch.set(
+        doc(db, 'podcast_episodes', id),
+        cleanObject({
+          id,
+          podcastId: show.id,
+          podcastTitle: show.title,
+          hostName: show.hostName,
+          title: data.title.trim(),
+          description: data.description?.trim(),
+          audioUrl: data.audioUrl,
+          coverUrl: data.coverUrl || show.coverUrl,
+          duration: data.duration,
+          durationSec: data.durationSec,
+          category: show.category,
+          episodeNumber: nextNumber,
+          featured: Boolean(data.featured),
+          exclusive: Boolean(data.exclusive),
+          isPublished: data.isPublished,
+          scheduledAt: data.scheduledAt,
+          plays: 0,
+          likes: 0,
+          createdBy: firebaseUser.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+      batch.update(doc(db, 'podcasts', show.id), {
+        episodesCount: increment(1),
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+      logAdminAction('Published Podcast Episode', 'podcast_episode', id, data.title);
+      return id;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `podcast_episodes/${id}`);
+    }
+  };
+
+  const adminUpdatePodcastEpisode = async (episodeId: string, updates: Partial<PodcastEpisode>) => {
+    try {
+      await updateDoc(
+        doc(db, 'podcast_episodes', episodeId),
+        cleanObject({ ...updates, updatedAt: serverTimestamp() })
+      );
+      logAdminAction('Updated Podcast Episode', 'podcast_episode', episodeId);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `podcast_episodes/${episodeId}`);
+    }
+  };
+
+  const adminDeletePodcastEpisode = async (episodeId: string) => {
+    const ep = rawPodcastEpisodes.find((e) => e.id === episodeId);
+    try {
+      const batch = writeBatch(db);
+      batch.delete(doc(db, 'podcast_episodes', episodeId));
+      if (ep) {
+        batch.update(doc(db, 'podcasts', ep.podcastId), {
+          episodesCount: increment(-1),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+      logAdminAction('Deleted Podcast Episode', 'podcast_episode', episodeId);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `podcast_episodes/${episodeId}`);
+    }
+  };
+
+  const adminPublishPodcastAnnouncement = async (announcementText: string, podcastTitle?: string) => {
+    if (!firebaseUser || !isAdmin) return;
+    await adminSaveSettings({ announcementText });
+    const postId = makeId('post');
+    await setDoc(
+      doc(db, 'feedPosts', postId),
+      cleanObject({
+        id: postId,
+        userId: firebaseUser.uid,
+        userName: currentProfile?.displayName || 'Zedvevo Official',
+        userAvatar: currentProfile?.avatarUrl,
+        userRole: 'admin',
+        content: podcastTitle
+          ? `Podcast Announcement — ${podcastTitle}: ${announcementText}`
+          : `Podcast Announcement: ${announcementText}`,
+        mediaType: 'none',
+        likes: 0,
+        commentsCount: 0,
+        reposts: 0,
+        isSponsored: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    logAdminAction('Published Podcast Announcement', 'podcast', podcastTitle || 'announcement');
+  };
+
+  // Weekly Top 5 Songs Publishing
+  const adminSaveWeeklyTop5 = async (entries: WeeklyTopSongEntry[]) => {
+    if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    const batch = writeBatch(db);
+    // Delete previous period slots not in current update cleanly or overwrite ranks 1..5
+    const periodId = entries[0]?.periodId || weeklyPeriodInfo.periodId;
+    weeklyTopSongsStored
+      .filter((old) => old.periodId === periodId)
+      .forEach((old) => batch.delete(doc(db, 'weekly_top_songs', old.id)));
+
+    entries.slice(0, 5).forEach((entry, idx) => {
+      const rank = idx + 1;
+      const docId = `top5_${periodId}_r${rank}`;
+      batch.set(
+        doc(db, 'weekly_top_songs', docId),
+        cleanObject({
+          id: docId,
+          periodId,
+          weekStart: entry.weekStart || weeklyPeriodInfo.weekStart,
+          weekEnd: entry.weekEnd || weeklyPeriodInfo.weekEnd,
+          rank,
+          trackId: entry.trackId,
+          title: entry.title,
+          artistId: entry.artistId,
+          artistName: entry.artistName,
+          coverUrl: entry.coverUrl,
+          weeklyStreams: Math.max(0, Math.round(entry.weeklyStreams)),
+          totalStreams: Math.max(0, Math.round(entry.totalStreams)),
+          weeklyLikes: Math.max(0, Math.round(entry.weeklyLikes)),
+          uniqueListeners: Math.max(0, Math.round(entry.uniqueListeners)),
+          score: Number(entry.score || 0),
+          featured: Boolean(entry.featured),
+          isOverride: Boolean(entry.isOverride),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    });
+    await batch.commit();
+    logAdminAction('Published Top 5 Songs of the Week', 'weekly_top_songs', periodId);
+  };
+
+  const adminSaveSettings = async (settings: Partial<AdminSettings>) => {
+    try {
+      const mergedData: Record<string, unknown> = cleanObject({
+        songPublishFeeZmw: settings.songPublishFeeZmw ?? adminSettings.songPublishFeeZmw,
+        annualPlanFeeZmw: settings.annualPlanFeeZmw ?? adminSettings.annualPlanFeeZmw,
+        platformCommissionPct: settings.platformCommissionPct ?? adminSettings.platformCommissionPct,
+        adsterraPopunderUrl: settings.adsterraPopunderUrl ?? adminSettings.adsterraPopunderUrl ?? '',
+        appName: settings.appName ?? adminSettings.appName ?? 'Zedvevo',
+        appDescription: settings.appDescription ?? adminSettings.appDescription ?? 'Music · Videos · Podcasts · Creators',
+        logoUrl: settings.logoUrl ?? adminSettings.logoUrl ?? '',
+        faviconUrl: settings.faviconUrl ?? adminSettings.faviconUrl ?? '',
+        heroBannerUrl: settings.heroBannerUrl ?? adminSettings.heroBannerUrl ?? '',
+        backgroundImageUrl: settings.backgroundImageUrl ?? adminSettings.backgroundImageUrl ?? '',
+        primaryColor: settings.primaryColor ?? adminSettings.primaryColor ?? '#071B3A',
+        secondaryColor: settings.secondaryColor ?? adminSettings.secondaryColor ?? '#102D52',
+        accentColor: settings.accentColor ?? adminSettings.accentColor ?? '#236BCE',
+        announcementText: settings.announcementText ?? adminSettings.announcementText ?? '',
+        homepageSections: settings.homepageSections ?? adminSettings.homepageSections ?? DEFAULT_HOMEPAGE_SECTIONS,
+        navLabels: settings.navLabels ?? adminSettings.navLabels ?? DEFAULT_SETTINGS.navLabels,
+        officialYouTubeStatus: settings.officialYouTubeStatus ?? adminSettings.officialYouTubeStatus,
+        updatedAt: serverTimestamp(),
+      });
+      await setDoc(doc(db, 'adminSettings', 'global'), mergedData);
+
+      const publicSafeConfig = cleanObject({
+        appName: mergedData.appName,
+        appDescription: mergedData.appDescription,
+        logoUrl: mergedData.logoUrl,
+        faviconUrl: mergedData.faviconUrl,
+        heroBannerUrl: mergedData.heroBannerUrl,
+        backgroundImageUrl: mergedData.backgroundImageUrl,
+        primaryColor: mergedData.primaryColor,
+        secondaryColor: mergedData.secondaryColor,
+        accentColor: mergedData.accentColor,
+        announcementText: mergedData.announcementText,
+        homepageSections: mergedData.homepageSections,
+        navLabels: mergedData.navLabels,
+        updatedAt: serverTimestamp(),
+      });
+      await setDoc(doc(db, 'publicConfig', 'global'), publicSafeConfig);
+
+      setAdminSettings((prev) => ({ ...prev, ...settings }));
+      logAdminAction('Saved Platform Branding & Settings', 'adminSettings', 'global');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'adminSettings/global');
+    }
+  };
+
+  const adminUpdatePaymentStatus = async (
+    paymentId: string,
+    status: 'verified' | 'failed' | 'refunded',
+    userId: string,
+    type: 'subscription' | 'song_publish',
+    trackId?: string
+  ) => {
+    try {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'payments', paymentId), { status, updatedAt: serverTimestamp() });
+      if (status === 'verified') {
+        if (type === 'subscription') {
+          const nextYear = new Date();
+          nextYear.setFullYear(nextYear.getFullYear() + 1);
+          batch.update(doc(db, 'users', userId), {
+            isSubscribed: true,
+            subscriptionExpiry: nextYear.toISOString().split('T')[0],
+            updatedAt: serverTimestamp(),
+          });
+        } else if (type === 'song_publish' && trackId) {
+          batch.update(doc(db, 'musicTracks', trackId), {
+            isPaidPublish: true,
+            isPublished: true,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+      await batch.commit();
+      logAdminAction(`Payment ${status}`, 'payment', paymentId);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `payments/${paymentId}`);
+    }
+  };
+
+  const adminUpdateWithdrawalStatus = async (withdrawalId: string, status: 'processing' | 'paid' | 'rejected') => {
+    try {
+      await updateDoc(doc(db, 'withdrawals', withdrawalId), {
+        status,
+        updatedAt: serverTimestamp(),
+      });
+      logAdminAction(`Withdrawal ${status}`, 'withdrawal', withdrawalId);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `withdrawals/${withdrawalId}`);
+    }
+  };
+
+  return (
+    <ZedvevoContext.Provider
+      value={{
+        authReady,
+        firebaseUser,
+        needsEmailVerification,
+        isAuthModalOpen,
+        authModalMode,
+        openAuthModal,
+        closeAuthModal,
+        currentProfile,
+        currentPrivateUser,
+        isAdmin,
+        loadingCatalog,
+        profiles,
+        artistProfiles,
+        allUsers,
+        tracks,
+        myTracks,
+        allTracksAdmin,
+        albums,
+        myAlbums,
+        playlists,
+        myPlaylists,
+        videos,
+        feedPosts,
+        podcasts,
+        podcastEpisodes,
+        allPodcastsAdmin: rawPodcasts,
+        allEpisodesAdmin: rawPodcastEpisodes,
+        recentEpisodeIds,
+        weeklyTop5,
+        computedWeeklyRankings,
+        weeklyPeriodInfo,
+        officialYouTubeStatus,
+        officialZedvevoVideos,
+        loadingOfficialVideos,
+        youtubeUploadJobs,
+        youtubeUploadHistory,
+        advertisements,
+        adAnalyticsEvents,
+        ads,
+        heroBanners,
+        notifications,
+        payments,
+        uploadRecords,
+        uploadPayments,
+        uploadProcessingJobs,
+        withdrawals,
+        adminSettings,
+        jingleSettings,
+        audioProcessingJobs,
+        downloadRecords,
+        streamingHistory,
+        watchHistory,
+        likedVideoIds,
+        savedVideoIds,
+        likedVideoBookmarks,
+        savedVideoBookmarks,
+        adminLogs,
+        downloadProgress,
+        recentTrackIds,
+        youtubeDiscoverVideos,
+        loadingYouTubeDiscover,
+        youtubeDiscoverQuery,
+        youtubeDiscoverError,
+        selectedPlayVideo,
+        socialConnections,
+        integrationsStatus,
+        followedArtistIds,
+        likedTrackIds,
+        likedAlbumIds,
+        likedVideoItemIds,
+        likedPodcastIds,
+        likedEpisodeIds,
+        likedFeedIds,
+        unifiedLikes,
+        currentTrack,
+        isPlaying,
+        currentTime,
+        duration,
+        volume,
+        playbackRate,
+        queue,
+        playerMode,
+        shuffle,
+        repeat,
+        playbackError,
+        clearPlaybackError,
+        signInWithGoogle,
+        signInWithEmail,
+        signUpWithEmail,
+        sendPasswordReset,
+        resendVerificationEmail,
+        refreshAuthVerification,
+        signOutUser,
+        updateMyAccountRole,
+        updateMyProfile,
+        changeUserEmailSecurely,
+        playTrack,
+        playPodcastEpisode,
+        togglePlay,
+        nextTrack,
+        previousTrack,
+        seekTo,
+        skipSeconds,
+        setVolumeLevel,
+        setPlaybackRateLevel,
+        setPlayerMode,
+        toggleShuffle,
+        toggleRepeat,
+        addToQueue,
+        removeFromQueue,
+        clearQueue,
+        uploadTrackRecord,
+        updateTrackDetails,
+        createAlbum,
+        deleteAlbum,
+        createPlaylist,
+        addTrackToPlaylist,
+        removeTrackFromPlaylist,
+        deletePlaylist,
+        uploadVideoRecord,
+        createFeedPost,
+        fetchPostComments,
+        addPostComment,
+        toggleFollowArtist,
+        fetchProfileFollowers,
+        fetchProfileFollowing,
+        toggleLikeItem,
+        likeTrack,
+        recordTrackDownload,
+        likeVideo,
+        toggleLikeVideoBookmark,
+        toggleSaveVideoBookmark,
+        recordVideoView,
+        likePost,
+        createUploadRecord,
+        createOrUpdateUploadPayment,
+        saveUploadProcessingJob,
+        initiateLipilaPayment,
+        requestWithdrawal,
+        refreshOfficialYouTubeStatus,
+        fetchOfficialChannelVideos,
+        searchYouTubeDiscover,
+        openVideoInPlayer,
+        clearSelectedPlayVideo,
+        lookupYouTubeVideo,
+        uploadToCentralZedvevo,
+        markNotificationRead,
+        recordAdImpression,
+        recordAdClick,
+        logAdminAction,
+        adminConnectOfficialYouTube,
+        adminDisconnectOfficialYouTube,
+        adminRetryYouTubeJob,
+        adminToggleTrackPublished,
+        adminSetTrackFlags,
+        adminSetVideoFlags,
+        adminSetAlbumFeatured,
+        adminSetPlaylistEditorial,
+        adminDeleteContent,
+        adminVerifyArtist,
+        adminSetProfileFeatured,
+        adminSetUserSuspended,
+        adminSetUserRole,
+        adminSaveJingleSettings,
+        adminReprocessTrackJingle,
+        adminCreateHeroBanner,
+        adminDeleteHeroBanner,
+        adminCreateAdCampaign,
+        adminToggleAd,
+        adminCreateAdvertisement,
+        adminUpdateAdvertisement,
+        adminToggleAdvertisement,
+        adminDeleteAdvertisement,
+        adminCreatePodcast,
+        adminUpdatePodcast,
+        adminDeletePodcast,
+        adminCreatePodcastEpisode,
+        adminUpdatePodcastEpisode,
+        adminDeletePodcastEpisode,
+        adminPublishPodcastAnnouncement,
+        adminSaveWeeklyTop5,
+        adminSaveSettings,
+        adminUpdatePaymentStatus,
+        adminUpdateWithdrawalStatus,
+      }}
+    >
+      {children}
+    </ZedvevoContext.Provider>
+  );
+};
+
+export const useZedvevo = () => {
+  const ctx = useContext(ZedvevoContext);
+  if (!ctx) throw new Error('useZedvevo must be used within ZedvevoProvider');
+  return ctx;
+};

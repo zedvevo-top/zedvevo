@@ -1,0 +1,2710 @@
+import React, { useState, useEffect } from 'react';
+import {
+  Crown,
+  Upload,
+  Music,
+  Video,
+  TrendingUp,
+  Settings,
+  CheckCircle2,
+  Play,
+  Disc,
+  Edit3,
+  Trash2,
+  ShieldCheck,
+  Clock,
+  Sparkles,
+  BarChart3,
+  ListMusic,
+  Plus,
+  Eye,
+  Mail,
+  X,
+  AlertCircle,
+  Users,
+  History,
+  Receipt,
+  RefreshCw,
+  LogIn,
+  UserPlus,
+  KeyRound,
+  Lock,
+} from 'lucide-react';
+import { useZedvevo, toMillis } from '../../context/ZedvevoContext';
+import {
+  uploadDeviceFile,
+  readMediaDuration,
+  processTrackJingle,
+  consumeVideoPaymentProof,
+} from '../../services/uploadService';
+import { MusicTrack, PublicProfile, YouTubeChannelVideo } from '../../types';
+import { PaymentModal, VerifiedUploadPaymentProof } from '../PaymentModal';
+
+interface ArtistDashboardProps {
+  setActiveTab?: (tab: string) => void;
+}
+
+type StudioTab =
+  | 'overview'
+  | 'upload_music'
+  | 'upload_video'
+  | 'my_music'
+  | 'my_videos'
+  | 'followers'
+  | 'settings'
+  | 'upload_history'
+  | 'payment_history'
+  | 'monetization';
+
+function newUploadSessionId(prefix: 'song' | 'video'): string {
+  return `upl_${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: navigateAppTab }) => {
+  const {
+    firebaseUser,
+    needsEmailVerification,
+    currentProfile,
+    myTracks,
+    myAlbums,
+    myPlaylists,
+    videos,
+    audioProcessingJobs,
+    youtubeUploadJobs,
+    youtubeUploadHistory,
+    uploadRecords,
+    uploadPayments,
+    uploadProcessingJobs,
+    jingleSettings,
+    openAuthModal,
+    resendVerificationEmail,
+    refreshAuthVerification,
+    sendPasswordReset,
+    updateMyAccountRole,
+    updateMyProfile,
+    changeUserEmailSecurely,
+    fetchProfileFollowers,
+    fetchProfileFollowing,
+    toggleFollowArtist,
+    followedArtistIds,
+    uploadTrackRecord,
+    updateTrackDetails,
+    createAlbum,
+    deleteAlbum,
+    createPlaylist,
+    deletePlaylist,
+    uploadVideoRecord,
+    uploadToCentralZedvevo,
+    createUploadRecord,
+    saveUploadProcessingJob,
+    openVideoInPlayer,
+    playTrack,
+  } = useZedvevo();
+
+  const [studioTab, setStudioTab] = useState<StudioTab>(
+    currentProfile?.role === 'creator' ? 'upload_video' : 'overview'
+  );
+
+  // Payment Checkout Modal state
+  const [activeCheckout, setActiveCheckout] = useState<{
+    uploadType: 'song' | 'video';
+    uploadId: string;
+    title: string;
+  } | null>(null);
+
+  // Music device upload + K12 payment + FFmpeg jingle state
+  const [songUploadId, setSongUploadId] = useState(() => newUploadSessionId('song'));
+  const [verifiedSongProof, setVerifiedSongProof] = useState<VerifiedUploadPaymentProof | null>(null);
+  const [songTitle, setSongTitle] = useState('');
+  const [songGenre, setSongGenre] = useState('Afro-Pop');
+  const [songFeaturing, setSongFeaturing] = useState('');
+  const [songProducer, setSongProducer] = useState('');
+  const [songAlbumId, setSongAlbumId] = useState('');
+  const [songAlbumName, setSongAlbumName] = useState('');
+  const [songLyrics, setSongLyrics] = useState('');
+  const [songDescription, setSongDescription] = useState('');
+  const [downloadPermitted, setDownloadPermitted] = useState(true);
+  const [audioFile, setAudioFile] = useState<File | null>(null);
+  const [coverFile, setCoverFile] = useState<File | null>(null);
+  const [coverPreview, setCoverPreview] = useState('');
+  const [copyrightOk, setCopyrightOk] = useState(false);
+  const [publishNow, setPublishNow] = useState(true);
+  const [musicProgress, setMusicProgress] = useState(0);
+  const [musicStepLabel, setMusicStepLabel] = useState('');
+  const [musicSubmitting, setMusicSubmitting] = useState(false);
+  const [musicStatusMsg, setMusicStatusMsg] = useState<{ type: 'success' | 'warning'; text: string } | null>(null);
+
+  // Edit Track Modal state
+  const [editingTrack, setEditingTrack] = useState<MusicTrack | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editGenre, setEditGenre] = useState('Afro-Pop');
+  const [editFeaturing, setEditFeaturing] = useState('');
+  const [editProducer, setEditProducer] = useState('');
+  const [editAlbumId, setEditAlbumId] = useState('');
+  const [editAlbumName, setEditAlbumName] = useState('');
+  const [editLyrics, setEditLyrics] = useState('');
+  const [editDescription, setEditDescription] = useState('');
+  const [editDownloadPermitted, setEditDownloadPermitted] = useState(true);
+  const [editIsPublished, setEditIsPublished] = useState(true);
+  const [editCoverFile, setEditCoverFile] = useState<File | null>(null);
+  const [editSaving, setEditSaving] = useState(false);
+
+  // Album & Playlist Creation state
+  const [albumTitle, setAlbumTitle] = useState('');
+  const [albumGenre, setAlbumGenre] = useState('Afro-Pop');
+  const [albumReleaseDate, setAlbumReleaseDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [albumDescription, setAlbumDescription] = useState('');
+  const [albumCoverFile, setAlbumCoverFile] = useState<File | null>(null);
+  const [albumSelectedTrackIds, setAlbumSelectedTrackIds] = useState<string[]>([]);
+  const [albumSubmitting, setAlbumSubmitting] = useState(false);
+  const [albumMsg, setAlbumMsg] = useState('');
+
+  const [playlistTitle, setPlaylistTitle] = useState('');
+  const [playlistDesc, setPlaylistDesc] = useState('');
+  const [playlistPublic, setPlaylistPublic] = useState(true);
+  const [playlistSelectedTracks, setPlaylistSelectedTracks] = useState<string[]>([]);
+  const [playlistSubmitting, setPlaylistSubmitting] = useState(false);
+
+  // Centralized Video Upload state + K12 payment
+  const [videoUploadId, setVideoUploadId] = useState(() => newUploadSessionId('video'));
+  const [verifiedVideoProof, setVerifiedVideoProof] = useState<VerifiedUploadPaymentProof | null>(null);
+  const [videoSource, setVideoSource] = useState<'central_publish' | 'device'>('central_publish');
+  const [videoTitle, setVideoTitle] = useState('');
+  const [videoCategory, setVideoCategory] = useState<'music' | 'interview' | 'documentary' | 'short' | 'live'>('music');
+  const [videoDescription, setVideoDescription] = useState('');
+  const [videoFile, setVideoFile] = useState<File | null>(null);
+  const [thumbFile, setThumbFile] = useState<File | null>(null);
+  const [thumbPreview, setThumbPreview] = useState('');
+  const [privacyStatus, setPrivacyStatus] = useState<'public' | 'unlisted' | 'private'>('public');
+  const [publishedVideoTarget, setPublishedVideoTarget] = useState<YouTubeChannelVideo | null>(null);
+  const [videoProgress, setVideoProgress] = useState(0);
+  const [videoSubmitting, setVideoSubmitting] = useState(false);
+  const [videoStatusMsg, setVideoStatusMsg] = useState<{ type: 'success' | 'warning'; text: string } | null>(null);
+
+  // Followers tab data
+  const [followersList, setFollowersList] = useState<PublicProfile[]>([]);
+  const [followingList, setFollowingList] = useState<PublicProfile[]>([]);
+  const [loadingFollowers, setLoadingFollowers] = useState(false);
+
+  // Profile Settings & Preview state
+  const [displayName, setDisplayName] = useState(currentProfile?.displayName || '');
+  const [username, setUsername] = useState(currentProfile?.username || '');
+  const [bio, setBio] = useState(currentProfile?.bio || '');
+  const [country, setCountry] = useState(currentProfile?.country || '');
+  const [city, setCity] = useState(currentProfile?.city || '');
+  const [location, setLocation] = useState(currentProfile?.location || '');
+  const [genre, setGenre] = useState(currentProfile?.genre || '');
+  const [contactEmail, setContactEmail] = useState(currentProfile?.contactEmail || '');
+  const [contactPhone, setContactPhone] = useState(currentProfile?.contactPhone || '');
+  const [website, setWebsite] = useState(currentProfile?.socialLinks?.website || '');
+  const [instagram, setInstagram] = useState(currentProfile?.socialLinks?.instagram || '');
+  const [tiktok, setTiktok] = useState(currentProfile?.socialLinks?.tiktok || '');
+  const [facebook, setFacebook] = useState(currentProfile?.socialLinks?.facebook || '');
+  const [avatarFile, setAvatarFile] = useState<File | null>(null);
+  const [avatarPreview, setAvatarPreview] = useState('');
+  const [coverProfileFile, setCoverProfileFile] = useState<File | null>(null);
+  const [coverProfilePreview, setCoverProfilePreview] = useState('');
+  const [showProfilePreview, setShowProfilePreview] = useState(false);
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileMsg, setProfileMsg] = useState('');
+
+  // Secure Account Email Change
+  const [newAuthEmail, setNewAuthEmail] = useState('');
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [emailSaving, setEmailSaving] = useState(false);
+  const [emailMsg, setEmailMsg] = useState('');
+  const [resetMsg, setResetMsg] = useState('');
+
+  useEffect(() => {
+    if (currentProfile) {
+      setDisplayName(currentProfile.displayName || '');
+      setUsername(currentProfile.username || '');
+      setBio(currentProfile.bio || '');
+      setCountry(currentProfile.country || '');
+      setCity(currentProfile.city || '');
+      setLocation(currentProfile.location || '');
+      setGenre(currentProfile.genre || '');
+      setContactEmail(currentProfile.contactEmail || '');
+      setContactPhone(currentProfile.contactPhone || '');
+      setWebsite(currentProfile.socialLinks?.website || '');
+      setInstagram(currentProfile.socialLinks?.instagram || '');
+      setTiktok(currentProfile.socialLinks?.tiktok || '');
+      setFacebook(currentProfile.socialLinks?.facebook || '');
+    }
+  }, [currentProfile]);
+
+  useEffect(() => {
+    if (studioTab !== 'followers' || !currentProfile) return;
+    let active = true;
+    setLoadingFollowers(true);
+    Promise.all([fetchProfileFollowers(currentProfile.uid), fetchProfileFollowing(currentProfile.uid)])
+      .then(([flwrs, flwng]) => {
+        if (!active) return;
+        setFollowersList(flwrs);
+        setFollowingList(flwng);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoadingFollowers(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [studioTab, currentProfile?.uid]);
+
+  if (!firebaseUser) {
+    return (
+      <div className="max-w-xl mx-auto px-4 py-16 text-center space-y-5">
+        <div className="ios-card p-8 space-y-4">
+          <div className="w-16 h-16 rounded-2xl bg-[#EDF3FC] text-[#236BCE] flex items-center justify-center mx-auto">
+            <Crown className="w-8 h-8" />
+          </div>
+          <h2 className="font-display text-2xl font-extrabold text-[#071B3A]">Artist &amp; Creator Studio</h2>
+          <p className="text-sm text-[#5A6B82]">
+            Sign in or register an Artist account to upload songs (K12), upload music videos (K12), manage albums, and grow your followers.
+          </p>
+          <div className="flex flex-wrap gap-2.5 justify-center pt-1">
+            <button
+              type="button"
+              onClick={() => openAuthModal('login')}
+              className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold px-6 py-3 rounded-2xl text-xs inline-flex items-center gap-2 shadow-md"
+            >
+              <LogIn className="w-4 h-4" /> Sign In
+            </button>
+            <button
+              type="button"
+              onClick={() => openAuthModal('register')}
+              className="bg-[#236BCE] hover:bg-[#1D5BB3] text-white font-bold px-6 py-3 rounded-2xl text-xs inline-flex items-center gap-2 shadow-md"
+            >
+              <UserPlus className="w-4 h-4" /> Register as Artist
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (needsEmailVerification || !currentProfile) {
+    return (
+      <div className="max-w-md mx-auto px-4 py-16 text-center space-y-4">
+        <div className="ios-card p-8 space-y-4">
+          <AlertCircle className="w-10 h-10 text-[#236BCE] mx-auto" />
+          <h2 className="font-display text-xl font-extrabold text-[#071B3A]">Email Verification Required</h2>
+          <p className="text-xs text-[#5A6B82]">
+            Please verify <strong className="text-[#071B3A]">{firebaseUser.email}</strong> via the link sent to your inbox before accessing the Artist &amp; Creator Studio.
+          </p>
+          <div className="flex flex-wrap gap-2 justify-center">
+            <button
+              type="button"
+              onClick={() => void refreshAuthVerification()}
+              className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold px-5 py-2.5 rounded-2xl text-xs inline-flex items-center gap-1.5"
+            >
+              <RefreshCw className="w-3.5 h-3.5" /> I Verified My Email
+            </button>
+            <button
+              type="button"
+              onClick={() => void resendVerificationEmail()}
+              className="bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] font-bold px-5 py-2.5 rounded-2xl text-xs"
+            >
+              Resend Verification Email
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const isPasswordProvider = firebaseUser.providerData.some((p) => p.providerId === 'password');
+  const isCreatorMode = currentProfile.role === 'creator';
+  const myVideos = videos.filter((v) => v.artistId === firebaseUser.uid);
+  const myUploadJobs = youtubeUploadJobs.filter((j) => j.artistId === firebaseUser.uid);
+  const myUploadHistory = youtubeUploadHistory.filter((h) => h.artistId === firebaseUser.uid);
+  const totalPlays = myTracks.reduce((acc, t) => acc + t.plays, 0);
+  const totalLikes = myTracks.reduce((acc, t) => acc + t.likes, 0) + myVideos.reduce((acc, v) => acc + v.likes, 0);
+  const totalDownloads = myTracks.reduce((acc, t) => acc + t.downloads, 0);
+  const totalVideoViews = myVideos.reduce((acc, v) => acc + v.views, 0);
+  const brandedCount = myTracks.filter((t) => t.jingleApplied && t.brandedAudioUrl).length;
+
+  const openVideoInsideZedvevo = (target: { kind: 'zedvevo'; id: string } | { kind: 'youtube'; video: YouTubeChannelVideo }) => {
+    openVideoInPlayer(target);
+    if (navigateAppTab) {
+      navigateAppTab('videos');
+    }
+  };
+
+  // Step 4 Execution for Song Upload (uses verified K12 payment token; preserves proof on failure)
+  const executeSongProcessingAndPublish = async (proof: VerifiedUploadPaymentProof) => {
+    if (!audioFile || !coverFile) {
+      setMusicStatusMsg({ type: 'warning', text: 'Select both your audio file and cover art before finalizing.' });
+      return;
+    }
+
+    setMusicSubmitting(true);
+    setMusicStatusMsg(null);
+    setMusicProgress(5);
+    setMusicStepLabel('Payment verified. Preparing audio mastering...');
+
+    try {
+      await createUploadRecord({
+        id: proof.uploadId,
+        uploadType: 'song',
+        title: songTitle.trim(),
+        status: 'processing',
+        paymentReference: proof.paymentReference,
+      }).catch(() => {});
+
+      const durationInfo = await readMediaDuration(audioFile, 'audio');
+      const uploadedCover = await uploadDeviceFile(coverFile, (p) => setMusicProgress(Math.round(p * 0.2)));
+
+      setMusicStepLabel('Uploading original audio from device...');
+      const uploadedAudio = await uploadDeviceFile(audioFile, (p) => setMusicProgress(20 + Math.round(p * 0.45)));
+
+      setMusicStepLabel('Applying automatic Zedvevo audio jingle & mastering MP3...');
+      setMusicProgress(72);
+
+      const selectedAlbumObj = myAlbums.find((a) => a.id === songAlbumId);
+      const resolvedAlbumName = selectedAlbumObj?.title || songAlbumName.trim();
+
+      const jingleRes = await processTrackJingle({
+        originalAudioUrl: uploadedAudio.url,
+        coverUrl: uploadedCover.url,
+        title: songTitle.trim(),
+        artistName: currentProfile.displayName,
+        album: resolvedAlbumName || undefined,
+        jingleUrl: jingleSettings.jingleUrl || '',
+        enabled: jingleSettings.enabled,
+        position: jingleSettings.position || 'beginning',
+        offsetSec: Number(jingleSettings.offsetSec || 0),
+        volume: Number(jingleSettings.volume ?? 0.72),
+        uploadAuthToken: proof.uploadAuthToken,
+      });
+
+      setMusicProgress(95);
+      setMusicStepLabel('Publishing release to catalog...');
+
+      const createdTrackId = await uploadTrackRecord({
+        title: songTitle.trim(),
+        genre: songGenre,
+        featuring: songFeaturing,
+        producer: songProducer,
+        album: resolvedAlbumName,
+        albumId: songAlbumId || undefined,
+        duration: jingleRes.duration || durationInfo.formatted || '0:00',
+        durationSec: jingleRes.durationSec || durationInfo.seconds || 0,
+        coverUrl: uploadedCover.url,
+        audioUrl: jingleRes.brandedAudioUrl || uploadedAudio.url,
+        originalAudioUrl: uploadedAudio.url,
+        brandedAudioUrl: jingleRes.brandedAudioUrl || undefined,
+        jingleApplied: jingleRes.jingleApplied,
+        jingleStatus: jingleRes.status,
+        downloadPermitted,
+        lyrics: songLyrics,
+        description: songDescription,
+        isPublished: publishNow,
+      });
+
+      await saveUploadProcessingJob({
+        id: `job_${proof.uploadId}`,
+        uploadId: proof.uploadId,
+        uploadType: 'song',
+        title: songTitle.trim(),
+        paymentReference: proof.paymentReference,
+        status: 'completed',
+        message: jingleRes.jingleApplied
+          ? 'Branded MP3 published successfully.'
+          : 'Uploaded & published (jingle pending admin setup).',
+      }).catch(() => {});
+
+      await createUploadRecord({
+        id: proof.uploadId,
+        uploadType: 'song',
+        title: songTitle.trim(),
+        status: 'published',
+        paymentReference: proof.paymentReference,
+        contentId: createdTrackId,
+      }).catch(() => {});
+
+      setMusicProgress(100);
+      setMusicStepLabel('');
+      setMusicStatusMsg({
+        type: 'success',
+        text: jingleRes.jingleApplied
+          ? `"${songTitle}" (K12 Ref: ${proof.paymentReference}) uploaded and mixed with the official Zedvevo jingle!`
+          : `"${songTitle}" (K12 Ref: ${proof.paymentReference}) uploaded and published!`,
+      });
+
+      // Reset for next release
+      setVerifiedSongProof(null);
+      setSongUploadId(newUploadSessionId('song'));
+      setSongTitle('');
+      setSongFeaturing('');
+      setSongProducer('');
+      setSongAlbumId('');
+      setSongAlbumName('');
+      setSongLyrics('');
+      setSongDescription('');
+      setAudioFile(null);
+      setCoverFile(null);
+      if (coverPreview) URL.revokeObjectURL(coverPreview);
+      setCoverPreview('');
+      setCopyrightOk(false);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Song processing failed.';
+      await createUploadRecord({
+        id: proof.uploadId,
+        uploadType: 'song',
+        title: songTitle.trim(),
+        status: 'failed',
+        paymentReference: proof.paymentReference,
+        errorMessage: msg,
+      }).catch(() => {});
+      await saveUploadProcessingJob({
+        id: `job_${proof.uploadId}`,
+        uploadId: proof.uploadId,
+        uploadType: 'song',
+        title: songTitle.trim(),
+        paymentReference: proof.paymentReference,
+        status: 'failed',
+        message: msg,
+      }).catch(() => {});
+      setMusicStatusMsg({
+        type: 'warning',
+        text: `K12 payment verified (Ref: ${proof.paymentReference}), but upload/mastering failed: ${msg}. Click "Retry Upload (K12 Already Paid)" below — you will NOT be charged again.`,
+      });
+    } finally {
+      setMusicSubmitting(false);
+      setMusicStepLabel('');
+    }
+  };
+
+  // Step 1 -> Step 2 Gate for Music Upload
+  const handleMusicUploadSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setMusicStatusMsg(null);
+    if (!songTitle.trim()) {
+      setMusicStatusMsg({ type: 'warning', text: 'Please enter a song title.' });
+      return;
+    }
+    if (!audioFile) {
+      setMusicStatusMsg({ type: 'warning', text: 'Please select an audio file (MP3, WAV, FLAC, M4A) from your device.' });
+      return;
+    }
+    if (!coverFile) {
+      setMusicStatusMsg({ type: 'warning', text: 'Please select cover artwork (JPG, PNG, WEBP) from your device.' });
+      return;
+    }
+    if (!copyrightOk) {
+      setMusicStatusMsg({ type: 'warning', text: 'You must confirm copyright ownership before proceeding to K12 payment.' });
+      return;
+    }
+
+    if (verifiedSongProof && verifiedSongProof.uploadId === songUploadId) {
+      await executeSongProcessingAndPublish(verifiedSongProof);
+      return;
+    }
+
+    setActiveCheckout({
+      uploadType: 'song',
+      uploadId: songUploadId,
+      title: songTitle.trim(),
+    });
+  };
+
+  // Step 4 Execution for Video Upload (uses verified K12 payment token; preserves proof on failure)
+  const executeVideoUploadAndPublish = async (proof: VerifiedUploadPaymentProof) => {
+    if (!videoFile) {
+      setVideoStatusMsg({ type: 'warning', text: 'Please select your video file before finalizing.' });
+      return;
+    }
+
+    setVideoSubmitting(true);
+    setVideoStatusMsg(null);
+    setPublishedVideoTarget(null);
+    setVideoProgress(5);
+
+    try {
+      await createUploadRecord({
+        id: proof.uploadId,
+        uploadType: 'video',
+        title: videoTitle.trim(),
+        status: 'processing',
+        paymentReference: proof.paymentReference,
+      }).catch(() => {});
+
+      if (videoSource === 'central_publish') {
+        let customThumbUrl: string | undefined;
+        if (thumbFile) {
+          const uploadedThumb = await uploadDeviceFile(thumbFile, (p) => setVideoProgress(Math.round(p * 0.15)));
+          customThumbUrl = uploadedThumb.url;
+        }
+        const dur = await readMediaDuration(videoFile, 'video');
+        const res = await uploadToCentralZedvevo({
+          file: videoFile,
+          title: videoTitle.trim(),
+          description: videoDescription,
+          privacyStatus,
+          category: videoCategory,
+          customThumbnailUrl: customThumbUrl,
+          duration: dur.formatted || undefined,
+          uploadAuthToken: proof.uploadAuthToken,
+          onProgress: (p) => setVideoProgress(15 + Math.round(p * 0.85)),
+        });
+
+        await saveUploadProcessingJob({
+          id: `job_${proof.uploadId}`,
+          uploadId: proof.uploadId,
+          uploadType: 'video',
+          title: res.title,
+          paymentReference: proof.paymentReference,
+          status: 'completed',
+          message: `Published to Official Zedvevo Videos (${res.youtubeId}).`,
+        }).catch(() => {});
+
+        await createUploadRecord({
+          id: proof.uploadId,
+          uploadType: 'video',
+          title: res.title,
+          status: 'published',
+          paymentReference: proof.paymentReference,
+          contentId: res.youtubeId,
+        }).catch(() => {});
+
+        setVideoProgress(100);
+        setPublishedVideoTarget({
+          youtubeId: res.youtubeId,
+          title: res.title,
+          description: videoDescription,
+          thumbnailUrl: customThumbUrl || res.thumbnailUrl,
+          channelTitle: 'Zedvevo Videos',
+          publishedAt: new Date().toISOString(),
+          duration: dur.formatted || '',
+          viewCount: 0,
+          likeCount: 0,
+          privacyStatus: res.privacyStatus,
+        });
+        setVideoStatusMsg({
+          type: 'success',
+          text: `"${res.title}" (K12 Ref: ${proof.paymentReference}) published to Official Zedvevo Videos!`,
+        });
+      } else if (videoSource === 'device' && thumbFile) {
+        const uploadedThumb = await uploadDeviceFile(thumbFile, (p) => setVideoProgress(Math.round(p * 0.25)));
+        const dur = await readMediaDuration(videoFile, 'video');
+        const uploadedVid = await uploadDeviceFile(videoFile, (p) => setVideoProgress(25 + Math.round(p * 0.65)));
+        const createdVidId = await uploadVideoRecord({
+          title: videoTitle.trim(),
+          thumbnailUrl: uploadedThumb.url,
+          videoUrl: uploadedVid.url,
+          sourceType: 'device',
+          category: videoCategory,
+          duration: dur.formatted || undefined,
+          description: videoDescription,
+        });
+        await consumeVideoPaymentProof(proof.uploadAuthToken);
+
+        await saveUploadProcessingJob({
+          id: `job_${proof.uploadId}`,
+          uploadId: proof.uploadId,
+          uploadType: 'video',
+          title: videoTitle.trim(),
+          paymentReference: proof.paymentReference,
+          status: 'completed',
+          message: 'Direct stream uploaded to Zedvevo Videos.',
+        }).catch(() => {});
+
+        await createUploadRecord({
+          id: proof.uploadId,
+          uploadType: 'video',
+          title: videoTitle.trim(),
+          status: 'published',
+          paymentReference: proof.paymentReference,
+          contentId: createdVidId,
+        }).catch(() => {});
+
+        setVideoProgress(100);
+        setVideoStatusMsg({
+          type: 'success',
+          text: `"${videoTitle}" (K12 Ref: ${proof.paymentReference}) is now live in Zedvevo Videos.`,
+        });
+      }
+
+      // Reset for next video
+      setVerifiedVideoProof(null);
+      setVideoUploadId(newUploadSessionId('video'));
+      setVideoTitle('');
+      setVideoDescription('');
+      setVideoFile(null);
+      setThumbFile(null);
+      if (thumbPreview) URL.revokeObjectURL(thumbPreview);
+      setThumbPreview('');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Video upload failed.';
+      await createUploadRecord({
+        id: proof.uploadId,
+        uploadType: 'video',
+        title: videoTitle.trim(),
+        status: 'failed',
+        paymentReference: proof.paymentReference,
+        errorMessage: msg,
+      }).catch(() => {});
+      await saveUploadProcessingJob({
+        id: `job_${proof.uploadId}`,
+        uploadId: proof.uploadId,
+        uploadType: 'video',
+        title: videoTitle.trim(),
+        paymentReference: proof.paymentReference,
+        status: 'failed',
+        message: msg,
+      }).catch(() => {});
+      setVideoStatusMsg({
+        type: 'warning',
+        text: `K12 payment verified (Ref: ${proof.paymentReference}), but video upload failed: ${msg}. Click "Retry Upload (K12 Already Paid)" below — you will NOT be charged again.`,
+      });
+    } finally {
+      setVideoSubmitting(false);
+    }
+  };
+
+  // Step 1 -> Step 2 Gate for Video Upload
+  const handleVideoUploadSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setVideoStatusMsg(null);
+    setPublishedVideoTarget(null);
+
+    if (!videoTitle.trim()) {
+      setVideoStatusMsg({ type: 'warning', text: 'Please enter a video title.' });
+      return;
+    }
+    if (!videoFile) {
+      setVideoStatusMsg({ type: 'warning', text: 'Please select an MP4, MOV, or WEBM video file from your device.' });
+      return;
+    }
+    if (videoSource === 'device' && !thumbFile) {
+      setVideoStatusMsg({ type: 'warning', text: 'Please select a thumbnail image from your device.' });
+      return;
+    }
+
+    if (verifiedVideoProof && verifiedVideoProof.uploadId === videoUploadId) {
+      await executeVideoUploadAndPublish(verifiedVideoProof);
+      return;
+    }
+
+    setActiveCheckout({
+      uploadType: 'video',
+      uploadId: videoUploadId,
+      title: videoTitle.trim(),
+    });
+  };
+
+  const handlePaymentVerified = (proof: VerifiedUploadPaymentProof) => {
+    setActiveCheckout(null);
+    if (proof.uploadId === songUploadId) {
+      setVerifiedSongProof(proof);
+      void executeSongProcessingAndPublish(proof);
+    } else if (proof.uploadId === videoUploadId) {
+      setVerifiedVideoProof(proof);
+      void executeVideoUploadAndPublish(proof);
+    }
+  };
+
+  const openEditTrackModal = (track: MusicTrack) => {
+    setEditingTrack(track);
+    setEditTitle(track.title);
+    setEditGenre(track.genre || 'Afro-Pop');
+    setEditFeaturing(track.featuring || '');
+    setEditProducer(track.producer || '');
+    setEditAlbumId(track.albumId || '');
+    setEditAlbumName(track.album || '');
+    setEditLyrics(track.lyrics || '');
+    setEditDescription(track.description || '');
+    setEditDownloadPermitted(track.downloadPermitted !== false);
+    setEditIsPublished(track.isPublished);
+    setEditCoverFile(null);
+  };
+
+  const handleSaveTrackEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingTrack) return;
+    setEditSaving(true);
+    try {
+      let nextCover = editingTrack.coverUrl;
+      if (editCoverFile) {
+        const uploaded = await uploadDeviceFile(editCoverFile);
+        nextCover = uploaded.url;
+      }
+      const chosenAlbum = myAlbums.find((a) => a.id === editAlbumId);
+      await updateTrackDetails(editingTrack.id, {
+        title: editTitle.trim() || editingTrack.title,
+        genre: editGenre,
+        featuring: editFeaturing.trim(),
+        producer: editProducer.trim(),
+        albumId: editAlbumId || undefined,
+        album: chosenAlbum?.title || editAlbumName.trim(),
+        coverUrl: nextCover,
+        lyrics: editLyrics,
+        description: editDescription,
+        downloadPermitted: editDownloadPermitted,
+        isPublished: editIsPublished,
+      });
+      setEditingTrack(null);
+    } finally {
+      setEditSaving(false);
+    }
+  };
+
+  const handleCreateAlbum = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAlbumMsg('');
+    if (!albumTitle.trim() || !albumCoverFile) {
+      setAlbumMsg('Please provide an album title and select cover artwork from your device.');
+      return;
+    }
+    setAlbumSubmitting(true);
+    try {
+      const uploadedCover = await uploadDeviceFile(albumCoverFile);
+      await createAlbum({
+        title: albumTitle.trim(),
+        coverUrl: uploadedCover.url,
+        genre: albumGenre,
+        releaseDate: albumReleaseDate,
+        description: albumDescription.trim(),
+        trackIds: albumSelectedTrackIds,
+        isPublished: true,
+      });
+      setAlbumTitle('');
+      setAlbumDescription('');
+      setAlbumCoverFile(null);
+      setAlbumSelectedTrackIds([]);
+      setAlbumMsg('Album published to Zedvevo!');
+    } catch (err) {
+      setAlbumMsg(err instanceof Error ? err.message : 'Failed to create album.');
+    } finally {
+      setAlbumSubmitting(false);
+    }
+  };
+
+  const handleCreatePlaylist = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!playlistTitle.trim()) return;
+    setPlaylistSubmitting(true);
+    try {
+      await createPlaylist({
+        title: playlistTitle.trim(),
+        description: playlistDesc.trim(),
+        trackIds: playlistSelectedTracks,
+        isPublic: playlistPublic,
+      });
+      setPlaylistTitle('');
+      setPlaylistDesc('');
+      setPlaylistSelectedTracks([]);
+      setAlbumMsg('Playlist created successfully!');
+    } catch (err) {
+      setAlbumMsg(err instanceof Error ? err.message : 'Failed to create playlist.');
+    } finally {
+      setPlaylistSubmitting(false);
+    }
+  };
+
+  const handleSaveProfile = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    setProfileSaving(true);
+    setProfileMsg('');
+    try {
+      let avatarUrl: string | undefined;
+      let coverUrl: string | undefined;
+      if (avatarFile) {
+        const res = await uploadDeviceFile(avatarFile);
+        avatarUrl = res.url;
+      }
+      if (coverProfileFile) {
+        const res = await uploadDeviceFile(coverProfileFile);
+        coverUrl = res.url;
+      }
+      const computedLocation = location.trim() || [city.trim(), country.trim()].filter(Boolean).join(', ');
+      await updateMyProfile({
+        displayName: displayName.trim() || currentProfile.displayName,
+        username: username.trim().replace(/^@/, ''),
+        bio: bio.trim(),
+        country: country.trim(),
+        city: city.trim(),
+        location: computedLocation,
+        genre: genre.trim(),
+        contactEmail: contactEmail.trim(),
+        contactPhone: contactPhone.trim(),
+        socialLinks: {
+          website: website.trim(),
+          instagram: instagram.trim(),
+          tiktok: tiktok.trim(),
+          facebook: facebook.trim(),
+        },
+        avatarUrl,
+        coverUrl,
+      });
+      setAvatarFile(null);
+      setCoverProfileFile(null);
+      setShowProfilePreview(false);
+      setProfileMsg('Profile saved and published.');
+    } catch (err) {
+      setProfileMsg(err instanceof Error ? err.message : 'Could not update profile.');
+    } finally {
+      setProfileSaving(false);
+    }
+  };
+
+  const handleSecureEmailChange = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newAuthEmail.trim()) return;
+    setEmailSaving(true);
+    setEmailMsg('');
+    try {
+      const msg = await changeUserEmailSecurely(newAuthEmail.trim(), currentPassword || undefined);
+      setEmailMsg(msg);
+      setNewAuthEmail('');
+      setCurrentPassword('');
+    } catch (err) {
+      setEmailMsg(err instanceof Error ? err.message : 'Could not send email verification.');
+    } finally {
+      setEmailSaving(false);
+    }
+  };
+
+  const handlePasswordReset = async () => {
+    if (!firebaseUser.email) return;
+    setResetMsg('');
+    try {
+      await sendPasswordReset(firebaseUser.email);
+      setResetMsg(`Password reset email sent to ${firebaseUser.email}.`);
+    } catch (err) {
+      setResetMsg(err instanceof Error ? err.message : 'Could not send password reset email.');
+    }
+  };
+
+  const renderWorkflowStepper = (
+    stepLabel1: string,
+    hasVerifiedPayment: boolean,
+    isProcessing: boolean,
+    isPublished: boolean
+  ) => {
+    const activeStep = isPublished ? 4 : isProcessing ? 4 : hasVerifiedPayment ? 3 : 1;
+    const steps = [
+      { n: 1, label: stepLabel1 },
+      { n: 2, label: 'Payment Checkout (K12)' },
+      { n: 3, label: 'Payment Verification' },
+      { n: 4, label: 'Complete Upload' },
+    ];
+    return (
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+        {steps.map((s) => {
+          const done = activeStep > s.n || (s.n === 3 && hasVerifiedPayment);
+          const current = activeStep === s.n;
+          return (
+            <div
+              key={s.n}
+              className={`rounded-xl px-3 py-2 border text-[11px] font-bold flex items-center gap-1.5 ${
+                done
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : current
+                    ? 'bg-[#EDF3FC] border-[#236BCE] text-[#071B3A]'
+                    : 'bg-[#F5F7FA] border-[#DCE6F2] text-[#5A6B82]'
+              }`}
+            >
+              <span className="w-4 h-4 rounded-full bg-white border border-current flex items-center justify-center text-[10px] shrink-0">
+                {done ? '✓' : s.n}
+              </span>
+              <span className="truncate">{s.label}</span>
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
+
+  const tabItems: Array<{ id: StudioTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+    { id: 'overview', label: 'Overview', icon: TrendingUp },
+    { id: 'upload_music', label: 'Upload Music', icon: Upload },
+    { id: 'upload_video', label: 'Upload Video', icon: Video },
+    { id: 'my_music', label: 'My Music', icon: Music },
+    { id: 'my_videos', label: 'My Videos', icon: Disc },
+    { id: 'followers', label: 'Followers', icon: Users },
+    { id: 'settings', label: 'Profile Settings', icon: Settings },
+    { id: 'upload_history', label: 'Upload History', icon: History },
+    { id: 'payment_history', label: 'Payment History', icon: Receipt },
+    { id: 'monetization', label: 'Monetization – Coming Soon', icon: Sparkles },
+  ];
+
+  const myUploadPayments = uploadPayments.filter((p) => p.userId === firebaseUser.uid);
+  const myUploadRecords = uploadRecords.filter((r) => r.userId === firebaseUser.uid);
+  const myProcessingJobs = uploadProcessingJobs.filter((j) => j.userId === firebaseUser.uid);
+
+  return (
+    <div className="max-w-7xl mx-auto px-4 py-6 space-y-6 pb-36">
+      {/* Navy Studio Banner */}
+      <div className="bg-gradient-to-br from-[#071B3A] via-[#102D52] to-[#0A2245] rounded-3xl p-6 md:p-8 text-white flex flex-col md:flex-row md:items-center justify-between gap-6 shadow-xl">
+        <div className="flex items-center gap-4">
+          {currentProfile.avatarUrl ? (
+            <img
+              src={currentProfile.avatarUrl}
+              alt={currentProfile.displayName}
+              referrerPolicy="no-referrer"
+              className="w-16 h-16 md:w-20 md:h-20 rounded-2xl object-cover ring-2 ring-[#236BCE]"
+            />
+          ) : (
+            <div className="w-16 h-16 md:w-20 md:h-20 rounded-2xl bg-[#236BCE] text-white font-extrabold text-2xl flex items-center justify-center">
+              {currentProfile.displayName.charAt(0).toUpperCase()}
+            </div>
+          )}
+          <div>
+            <span className="text-[11px] font-bold text-[#93C5FD]">
+              {isCreatorMode ? 'Zedvevo Creator Workspace' : 'Zedvevo Artist Studio'}
+            </span>
+            <div className="flex items-center gap-2 mt-0.5">
+              <h2 className="font-display text-xl md:text-2xl font-extrabold">{currentProfile.displayName}</h2>
+              {currentProfile.verified && <CheckCircle2 className="w-5 h-5 text-[#236BCE]" />}
+            </div>
+            <p className="text-xs text-blue-100/80 mt-0.5 capitalize">
+              Role: {currentProfile.role} ·{' '}
+              {currentProfile.location ||
+                [currentProfile.city, currentProfile.country].filter(Boolean).join(', ') ||
+                'Location not set'}
+            </p>
+            <div className="flex flex-wrap items-center gap-2 mt-3">
+              {(['listener', 'artist', 'creator'] as const).map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={() => updateMyAccountRole(r)}
+                  className={`px-3 py-1 rounded-xl text-[11px] font-bold capitalize transition-colors ${
+                    currentProfile.role === r
+                      ? 'bg-[#236BCE] text-white shadow-sm'
+                      : 'bg-white/10 text-blue-100 hover:bg-white/20'
+                  }`}
+                >
+                  {r} Mode
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setStudioTab('upload_music')}
+            className="bg-[#236BCE] hover:bg-[#1D5BB3] text-white font-bold px-4 py-2.5 rounded-xl text-xs shadow-md"
+          >
+            Upload Song · K12
+          </button>
+          <button
+            type="button"
+            onClick={() => setStudioTab('upload_video')}
+            className="bg-white/15 hover:bg-white/25 text-white font-bold px-4 py-2.5 rounded-xl text-xs"
+          >
+            Upload Video · K12
+          </button>
+        </div>
+      </div>
+
+      {/* Dashboard Navigation */}
+      <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+        {tabItems.map((tab) => {
+          const Icon = tab.icon;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setStudioTab(tab.id)}
+              className={`px-4 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap flex items-center gap-2 transition-colors ${
+                studioTab === tab.id
+                  ? 'bg-[#071B3A] text-white shadow-sm'
+                  : 'bg-white text-[#142238] border border-[#DCE6F2] hover:bg-[#F5F7FA]'
+              }`}
+            >
+              <Icon className="w-4 h-4" /> {tab.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* OVERVIEW */}
+      {studioTab === 'overview' && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
+            <div className="ios-card p-5">
+              <span className="text-xs text-[#5A6B82] font-semibold">Songs</span>
+              <h3 className="text-2xl font-extrabold text-[#071B3A] mt-1 tabular-nums">{myTracks.length}</h3>
+            </div>
+            <div className="ios-card p-5">
+              <span className="text-xs text-[#5A6B82] font-semibold">Jingle Branded</span>
+              <h3 className="text-2xl font-extrabold text-[#236BCE] mt-1 tabular-nums">{brandedCount}</h3>
+            </div>
+            <div className="ios-card p-5">
+              <span className="text-xs text-[#5A6B82] font-semibold">Videos</span>
+              <h3 className="text-2xl font-extrabold text-[#071B3A] mt-1 tabular-nums">{myVideos.length}</h3>
+            </div>
+            <div className="ios-card p-5">
+              <span className="text-xs text-[#5A6B82] font-semibold">Plays &amp; Views</span>
+              <h3 className="text-2xl font-extrabold text-[#071B3A] mt-1 tabular-nums">
+                {(totalPlays + totalVideoViews).toLocaleString()}
+              </h3>
+            </div>
+            <div className="ios-card p-5">
+              <span className="text-xs text-[#5A6B82] font-semibold">MP3 Downloads</span>
+              <h3 className="text-2xl font-extrabold text-[#102D52] mt-1 tabular-nums">
+                {totalDownloads.toLocaleString()}
+              </h3>
+            </div>
+            <div className="ios-card p-5">
+              <span className="text-xs text-[#5A6B82] font-semibold">Followers · Likes</span>
+              <h3 className="text-2xl font-extrabold text-[#236BCE] mt-1 tabular-nums">
+                {(currentProfile.followersCount || 0).toLocaleString()} · {totalLikes}
+              </h3>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="ios-card p-6 space-y-3">
+              <h3 className="font-display text-base font-extrabold text-[#071B3A] flex items-center gap-2">
+                <BarChart3 className="w-4 h-4 text-[#236BCE]" /> Track Performance Breakdown
+              </h3>
+              {myTracks.length === 0 ? (
+                <p className="text-xs text-[#5A6B82]">Upload a song to view streaming and download analytics.</p>
+              ) : (
+                <div className="divide-y divide-[#DCE6F2]">
+                  {myTracks.map((t) => (
+                    <div key={t.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
+                      <div className="min-w-0">
+                        <p className="font-bold text-[#071B3A] truncate">{t.title}</p>
+                        <p className="text-[#5A6B82]">
+                          {t.genre} · {t.jingleApplied ? 'Jingle Branded' : 'Pending Jingle'}
+                        </p>
+                      </div>
+                      <div className="text-right tabular-nums shrink-0">
+                        <p className="font-bold text-[#071B3A]">{t.plays.toLocaleString()} plays</p>
+                        <p className="text-[#5A6B82]">
+                          {t.downloads.toLocaleString()} dl · {t.likes} likes
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="ios-card p-6 space-y-3">
+              <h3 className="font-display text-base font-extrabold text-[#071B3A] flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-[#236BCE]" /> Recent Upload &amp; Mastering Activity
+              </h3>
+              {audioProcessingJobs.length === 0 && myProcessingJobs.length === 0 ? (
+                <p className="text-xs text-[#5A6B82]">No audio or upload processing jobs recorded yet.</p>
+              ) : (
+                <div className="divide-y divide-[#DCE6F2] max-h-64 overflow-y-auto">
+                  {myProcessingJobs.slice(0, 6).map((job) => (
+                    <div key={job.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
+                      <div className="min-w-0">
+                        <p className="font-bold text-[#071B3A] truncate">
+                          {job.title || job.uploadId} ({job.uploadType})
+                        </p>
+                        <p className="text-[11px] text-[#5A6B82] truncate">{job.message}</p>
+                      </div>
+                      <span
+                        className={`px-2.5 py-1 rounded-lg font-bold text-[11px] shrink-0 ${
+                          job.status === 'completed'
+                            ? 'bg-emerald-50 text-emerald-700'
+                            : job.status === 'failed'
+                              ? 'bg-red-50 text-red-700'
+                              : 'bg-[#EDF3FC] text-[#236BCE]'
+                        }`}
+                      >
+                        {job.status}
+                      </span>
+                    </div>
+                  ))}
+                  {audioProcessingJobs.slice(0, 6).map((job) => (
+                    <div key={job.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
+                      <div className="min-w-0">
+                        <p className="font-bold text-[#071B3A] truncate">{job.trackTitle}</p>
+                        <p className="text-[11px] text-[#5A6B82] truncate">{job.message}</p>
+                      </div>
+                      <span
+                        className={`px-2.5 py-1 rounded-lg font-bold text-[11px] shrink-0 ${
+                          job.status === 'completed'
+                            ? 'bg-emerald-50 text-emerald-700'
+                            : 'bg-amber-50 text-amber-700'
+                        }`}
+                      >
+                        {job.status === 'completed' ? 'Branded' : 'Pending'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* UPLOAD MUSIC (4-STEP K12 WORKFLOW) */}
+      {studioTab === 'upload_music' && (
+        <div className="ios-card p-6 md:p-8 max-w-2xl mx-auto space-y-5">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h3 className="font-display text-xl font-extrabold text-[#071B3A]">Upload Music From Device</h3>
+              <p className="text-xs text-[#5A6B82] mt-1">
+                Mandatory K12 ZMW Mobile Money upload fee per song release. Includes automatic Zedvevo MP3 jingle mastering.
+              </p>
+            </div>
+            <span className="bg-[#EDF3FC] border border-[#236BCE]/30 text-[#071B3A] font-extrabold text-xs px-3.5 py-1.5 rounded-xl">
+              Fee: K12 ZMW
+            </span>
+          </div>
+
+          {renderWorkflowStepper(
+            'Song Details',
+            Boolean(verifiedSongProof),
+            musicSubmitting,
+            musicStatusMsg?.type === 'success'
+          )}
+
+          {verifiedSongProof && (
+            <div className="rounded-2xl p-4 bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-3 text-xs text-emerald-900">
+              <div>
+                <p className="font-extrabold">K12 Payment Verified ({verifiedSongProof.paymentReference})</p>
+                <p className="text-[11px] mt-0.5">
+                  Your payment proof is locked to this upload session — click below to complete processing without paying again.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={musicSubmitting}
+                onClick={() => void executeSongProcessingAndPublish(verifiedSongProof)}
+                className="bg-[#071B3A] text-white font-bold px-4 py-2 rounded-xl text-xs"
+              >
+                {musicSubmitting ? 'Processing...' : 'Retry Upload (K12 Already Paid)'}
+              </button>
+            </div>
+          )}
+
+          <div className="rounded-2xl p-4 bg-[#EDF3FC] border border-[#236BCE]/25 flex items-start gap-3">
+            {jingleSettings.enabled && jingleSettings.jingleUrl ? (
+              <ShieldCheck className="w-5 h-5 text-[#236BCE] shrink-0 mt-0.5" />
+            ) : (
+              <Clock className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+            )}
+            <div className="text-xs text-[#142238]">
+              <p className="font-bold text-[#071B3A]">
+                {jingleSettings.enabled && jingleSettings.jingleUrl
+                  ? `Automatic Zedvevo Jingle Active (${jingleSettings.position === 'beginning' ? 'Intro' : 'Outro'})`
+                  : 'Official Jingle Pending Admin Setup'}
+              </p>
+              <p className="text-[#5A6B82] mt-0.5">
+                {jingleSettings.enabled && jingleSettings.jingleUrl
+                  ? `Zedvevo will mix "${jingleSettings.jingleName || 'Official Jingle'}" into your track before publishing.`
+                  : 'Your song will stream immediately and wait for admin jingle branding before MP3 downloads unlock.'}
+              </p>
+            </div>
+          </div>
+
+          <form onSubmit={handleMusicUploadSubmit} className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <label className="block bg-[#F5F7FA] border-2 border-dashed border-[#DCE6F2] hover:border-[#236BCE] rounded-2xl p-4 cursor-pointer text-center transition-colors">
+                <Music className="w-6 h-6 text-[#236BCE] mx-auto mb-1.5" />
+                <span className="text-xs font-bold text-[#071B3A] block truncate">
+                  {audioFile ? audioFile.name : 'Select Audio File (MP3/WAV/FLAC)'}
+                </span>
+                <span className="text-[11px] text-[#5A6B82]">
+                  {audioFile ? `${(audioFile.size / (1024 * 1024)).toFixed(2)} MB` : 'Max 100 MB from device'}
+                </span>
+                <input
+                  type="file"
+                  accept="audio/mpeg,audio/wav,audio/flac,audio/ogg,audio/mp4,.mp3,.wav,.flac,.m4a"
+                  onChange={(e) => setAudioFile(e.target.files?.[0] || null)}
+                  className="hidden"
+                />
+              </label>
+
+              <label className="block bg-[#F5F7FA] border-2 border-dashed border-[#DCE6F2] hover:border-[#236BCE] rounded-2xl p-4 cursor-pointer text-center transition-colors">
+                {coverPreview ? (
+                  <img src={coverPreview} alt="Cover preview" className="w-12 h-12 rounded-xl object-cover mx-auto mb-1.5" />
+                ) : (
+                  <Upload className="w-6 h-6 text-[#236BCE] mx-auto mb-1.5" />
+                )}
+                <span className="text-xs font-bold text-[#071B3A] block truncate">
+                  {coverFile ? coverFile.name : 'Select Cover Art (JPG/PNG/WEBP)'}
+                </span>
+                <span className="text-[11px] text-[#5A6B82]">Square artwork embedded into MP3</span>
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0] || null;
+                    setCoverFile(f);
+                    if (coverPreview) URL.revokeObjectURL(coverPreview);
+                    setCoverPreview(f ? URL.createObjectURL(f) : '');
+                  }}
+                  className="hidden"
+                />
+              </label>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-[#071B3A] mb-1">Song Title</label>
+              <input
+                type="text"
+                value={songTitle}
+                onChange={(e) => setSongTitle(e.target.value)}
+                placeholder="Enter song title"
+                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                required
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-bold text-[#071B3A] mb-1">Genre</label>
+                <select
+                  value={songGenre}
+                  onChange={(e) => setSongGenre(e.target.value)}
+                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                >
+                  <option value="Afro-Pop">Afro-Pop</option>
+                  <option value="Hip Hop">Hip Hop</option>
+                  <option value="Zed Beats">Zed Beats</option>
+                  <option value="Afro-Soul">Afro-Soul</option>
+                  <option value="Gospel">Gospel</option>
+                  <option value="Amapiano">Amapiano</option>
+                  <option value="R&B">R&amp;B</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#071B3A] mb-1">Featuring Artist (Optional)</label>
+                <input
+                  type="text"
+                  value={songFeaturing}
+                  onChange={(e) => setSongFeaturing(e.target.value)}
+                  placeholder="Optional featuring artist"
+                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-bold text-[#071B3A] mb-1">Producer (Optional)</label>
+                <input
+                  type="text"
+                  value={songProducer}
+                  onChange={(e) => setSongProducer(e.target.value)}
+                  placeholder="Producer name"
+                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#071B3A] mb-1">Attach to Album (Optional)</label>
+                {myAlbums.length > 0 ? (
+                  <select
+                    value={songAlbumId}
+                    onChange={(e) => setSongAlbumId(e.target.value)}
+                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                  >
+                    <option value="">Single Release (No Album)</option>
+                    {myAlbums.map((alb) => (
+                      <option key={alb.id} value={alb.id}>
+                        {alb.title}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    type="text"
+                    value={songAlbumName}
+                    onChange={(e) => setSongAlbumName(e.target.value)}
+                    placeholder="Single or EP title"
+                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                  />
+                )}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-[#071B3A] mb-1">Lyrics (Optional)</label>
+              <textarea
+                value={songLyrics}
+                onChange={(e) => setSongLyrics(e.target.value)}
+                placeholder="Paste lyrics..."
+                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm h-24 resize-none text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+              />
+            </div>
+
+            <div className="space-y-2 pt-1">
+              <label className="flex items-center gap-2 text-xs text-[#071B3A] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={publishNow}
+                  onChange={(e) => setPublishNow(e.target.checked)}
+                  className="accent-[#236BCE]"
+                />
+                Publish immediately to Music catalog (uncheck to save as Draft)
+              </label>
+
+              <label className="flex items-center gap-2 text-xs text-[#071B3A] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={downloadPermitted}
+                  onChange={(e) => setDownloadPermitted(e.target.checked)}
+                  className="accent-[#236BCE]"
+                />
+                Permit fans to download official Zedvevo branded MP3
+              </label>
+
+              <label className="flex items-start gap-2 text-xs text-[#071B3A] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={copyrightOk}
+                  onChange={(e) => setCopyrightOk(e.target.checked)}
+                  className="accent-[#236BCE] mt-0.5"
+                  required
+                />
+                <span>
+                  I confirm I hold the necessary rights and copyright permissions to distribute this audio and artwork on Zedvevo.
+                </span>
+              </label>
+            </div>
+
+            {musicSubmitting && (
+              <div className="space-y-1.5">
+                <div className="w-full bg-[#DCE6F2] rounded-full h-2 overflow-hidden">
+                  <div className="bg-[#236BCE] h-full transition-all" style={{ width: `${musicProgress}%` }} />
+                </div>
+                <p className="text-[11px] text-[#5A6B82] tabular-nums">
+                  {musicStepLabel || 'Processing...'} ({musicProgress}%)
+                </p>
+              </div>
+            )}
+
+            {musicStatusMsg && (
+              <div
+                className={`p-3 rounded-xl text-xs font-semibold ${
+                  musicStatusMsg.type === 'warning'
+                    ? 'bg-amber-50 border border-amber-200 text-amber-800'
+                    : 'bg-emerald-50 border border-emerald-200 text-emerald-800'
+                }`}
+              >
+                {musicStatusMsg.text}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={musicSubmitting}
+              className="w-full bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold py-3.5 rounded-2xl text-sm shadow-md transition-colors flex items-center justify-center gap-2"
+            >
+              <Lock className="w-4 h-4" />
+              {musicSubmitting
+                ? 'Processing & Branding Track...'
+                : verifiedSongProof
+                  ? 'Retry Upload (K12 Already Paid)'
+                  : 'Continue to K12 Mobile Money Payment'}
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* UPLOAD VIDEO (4-STEP K12 WORKFLOW) */}
+      {studioTab === 'upload_video' && (
+        <div className="space-y-6 max-w-3xl mx-auto">
+          <div className="ios-card p-6 md:p-8 space-y-5">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h3 className="font-display text-xl font-extrabold text-[#071B3A]">
+                  {isCreatorMode ? 'Creator Video Publishing Studio' : 'Upload & Publish Video'}
+                </h3>
+                <p className="text-xs text-[#5A6B82] mt-1">
+                  Mandatory K12 ZMW Mobile Money fee per video upload. Videos publish centrally to Official Zedvevo Videos.
+                </p>
+              </div>
+              <span className="bg-[#EDF3FC] border border-[#236BCE]/30 text-[#071B3A] font-extrabold text-xs px-3.5 py-1.5 rounded-xl">
+                Fee: K12 ZMW
+              </span>
+            </div>
+
+            {renderWorkflowStepper(
+              'Video Details',
+              Boolean(verifiedVideoProof),
+              videoSubmitting,
+              videoStatusMsg?.type === 'success'
+            )}
+
+            {verifiedVideoProof && (
+              <div className="rounded-2xl p-4 bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-3 text-xs text-emerald-900">
+                <div>
+                  <p className="font-extrabold">K12 Payment Verified ({verifiedVideoProof.paymentReference})</p>
+                  <p className="text-[11px] mt-0.5">
+                    Your K12 receipt is saved for this session — retry uploading without paying again.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={videoSubmitting}
+                  onClick={() => void executeVideoUploadAndPublish(verifiedVideoProof)}
+                  className="bg-[#071B3A] text-white font-bold px-4 py-2 rounded-xl text-xs"
+                >
+                  {videoSubmitting ? 'Publishing...' : 'Retry Upload (K12 Already Paid)'}
+                </button>
+              </div>
+            )}
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setVideoSource('central_publish')}
+                className={`px-4 py-2.5 rounded-xl text-xs font-bold ${
+                  videoSource === 'central_publish' ? 'bg-[#071B3A] text-white' : 'bg-[#F5F7FA] text-[#5A6B82]'
+                }`}
+              >
+                Publish to Official Zedvevo Videos
+              </button>
+              <button
+                type="button"
+                onClick={() => setVideoSource('device')}
+                className={`px-4 py-2.5 rounded-xl text-xs font-bold ${
+                  videoSource === 'device' ? 'bg-[#236BCE] text-white' : 'bg-[#F5F7FA] text-[#5A6B82]'
+                }`}
+              >
+                Upload Direct Device Stream
+              </button>
+            </div>
+
+            <form onSubmit={handleVideoUploadSubmit} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <label className="block bg-[#F5F7FA] border-2 border-dashed border-[#DCE6F2] hover:border-[#236BCE] rounded-2xl p-4 cursor-pointer text-center">
+                  <Video className="w-6 h-6 text-[#236BCE] mx-auto mb-1.5" />
+                  <span className="text-xs font-bold text-[#071B3A] block truncate">
+                    {videoFile ? videoFile.name : 'Select Video File (MP4 / MOV / WEBM)'}
+                  </span>
+                  <span className="text-[11px] text-[#5A6B82]">
+                    {videoFile ? `${(videoFile.size / (1024 * 1024)).toFixed(2)} MB` : 'Max 200 MB from device'}
+                  </span>
+                  <input
+                    type="file"
+                    accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm"
+                    onChange={(e) => setVideoFile(e.target.files?.[0] || null)}
+                    className="hidden"
+                  />
+                </label>
+
+                <label className="block bg-[#F5F7FA] border-2 border-dashed border-[#DCE6F2] hover:border-[#236BCE] rounded-2xl p-4 cursor-pointer text-center">
+                  {thumbPreview ? (
+                    <img
+                      src={thumbPreview}
+                      alt="Thumbnail preview"
+                      className="w-16 h-10 rounded-lg object-cover mx-auto mb-1.5"
+                    />
+                  ) : (
+                    <Upload className="w-6 h-6 text-[#236BCE] mx-auto mb-1.5" />
+                  )}
+                  <span className="text-xs font-bold text-[#071B3A] block truncate">
+                    {thumbFile
+                      ? thumbFile.name
+                      : videoSource === 'device'
+                        ? 'Select Thumbnail Image (Device)'
+                        : 'Custom Thumbnail (Optional)'}
+                  </span>
+                  <span className="text-[11px] text-[#5A6B82]">16:9 JPG/PNG/WEBP</span>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0] || null;
+                      setThumbFile(f);
+                      if (thumbPreview) URL.revokeObjectURL(thumbPreview);
+                      setThumbPreview(f ? URL.createObjectURL(f) : '');
+                    }}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-[#071B3A] mb-1">Video Title</label>
+                  <input
+                    type="text"
+                    value={videoTitle}
+                    onChange={(e) => setVideoTitle(e.target.value)}
+                    placeholder="Enter video title"
+                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#071B3A] mb-1">Category</label>
+                  <select
+                    value={videoCategory}
+                    onChange={(e) => setVideoCategory(e.target.value as typeof videoCategory)}
+                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                  >
+                    <option value="music">Music Video</option>
+                    <option value="live">Live Performance</option>
+                    <option value="interview">Interview</option>
+                    <option value="documentary">Documentary</option>
+                    <option value="short">Short Video</option>
+                  </select>
+                </div>
+              </div>
+
+              {videoSource === 'central_publish' && (
+                <div>
+                  <label className="block text-xs font-bold text-[#071B3A] mb-1">Visibility</label>
+                  <select
+                    value={privacyStatus}
+                    onChange={(e) => setPrivacyStatus(e.target.value as 'public' | 'unlisted' | 'private')}
+                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                  >
+                    <option value="public">Public (Live on Zedvevo Videos)</option>
+                    <option value="unlisted">Unlisted</option>
+                    <option value="private">Private Draft</option>
+                  </select>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-bold text-[#071B3A] mb-1">Description</label>
+                <textarea
+                  value={videoDescription}
+                  onChange={(e) => setVideoDescription(e.target.value)}
+                  placeholder="Describe this video..."
+                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm h-20 resize-none text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                />
+              </div>
+
+              {videoSubmitting && (
+                <div className="space-y-1">
+                  <div className="w-full bg-[#DCE6F2] rounded-full h-2 overflow-hidden">
+                    <div className="bg-[#236BCE] h-full transition-all" style={{ width: `${videoProgress}%` }} />
+                  </div>
+                  <p className="text-[11px] text-[#5A6B82] tabular-nums">
+                    {videoSource === 'central_publish'
+                      ? 'Publishing to Official Zedvevo Videos'
+                      : 'Uploading from device'}
+                    : {videoProgress}%
+                  </p>
+                </div>
+              )}
+
+              {videoStatusMsg && (
+                <div
+                  className={`p-3 rounded-xl space-y-2 text-xs font-semibold ${
+                    videoStatusMsg.type === 'warning'
+                      ? 'bg-amber-50 border border-amber-200 text-amber-800'
+                      : 'bg-emerald-50 border border-emerald-200 text-emerald-800'
+                  }`}
+                >
+                  <p>{videoStatusMsg.text}</p>
+                  {publishedVideoTarget && (
+                    <button
+                      type="button"
+                      onClick={() => openVideoInsideZedvevo({ kind: 'youtube', video: publishedVideoTarget })}
+                      className="inline-flex items-center gap-1.5 text-xs font-bold bg-[#071B3A] text-white px-4 py-2 rounded-xl hover:bg-[#102D52]"
+                    >
+                      <Play className="w-3.5 h-3.5 fill-current" /> Watch Inside Zedvevo Cinema
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={videoSubmitting}
+                className="w-full bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold py-3.5 rounded-2xl text-sm shadow-md transition-colors flex items-center justify-center gap-2"
+              >
+                <Lock className="w-4 h-4" />
+                {videoSubmitting
+                  ? 'Publishing Video...'
+                  : verifiedVideoProof
+                    ? 'Retry Upload (K12 Already Paid)'
+                    : 'Continue to K12 Mobile Money Payment'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MY MUSIC (SONGS + ALBUMS & PLAYLISTS) */}
+      {studioTab === 'my_music' && (
+        <div className="space-y-6">
+          <div className="ios-card p-6 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-display text-lg font-extrabold text-[#071B3A]">
+                My Uploaded Songs ({myTracks.length})
+              </h3>
+              <button
+                type="button"
+                onClick={() => setStudioTab('upload_music')}
+                className="bg-[#071B3A] text-white text-xs font-bold px-4 py-2 rounded-xl inline-flex items-center gap-1.5"
+              >
+                <Plus className="w-3.5 h-3.5" /> New Song (K12)
+              </button>
+            </div>
+
+            {myTracks.length === 0 ? (
+              <p className="text-xs text-[#5A6B82]">You have not uploaded any songs yet.</p>
+            ) : (
+              <div className="divide-y divide-[#DCE6F2]">
+                {myTracks.map((track) => (
+                  <div key={track.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <img src={track.coverUrl} alt={track.title} className="w-12 h-12 rounded-xl object-cover" />
+                      <div className="min-w-0">
+                        <p className="font-bold text-sm text-[#071B3A] truncate">{track.title}</p>
+                        <p className="text-xs text-[#5A6B82] tabular-nums flex flex-wrap items-center gap-1.5">
+                          <span>{track.genre}</span>
+                          <span>·</span>
+                          <span>{track.plays} plays</span>
+                          <span>·</span>
+                          <span>{track.isPublished ? 'Published' : 'Draft'}</span>
+                          <span>·</span>
+                          <span className={track.jingleApplied ? 'text-[#236BCE] font-semibold' : 'text-amber-700 font-semibold'}>
+                            {track.jingleApplied ? 'Jingle Applied' : 'Pending Jingle'}
+                          </span>
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => playTrack(track, myTracks)}
+                        className="px-3 py-1.5 rounded-xl bg-[#F5F7FA] hover:bg-[#EDF3FC] text-xs font-bold text-[#071B3A] inline-flex items-center gap-1"
+                      >
+                        <Play className="w-3.5 h-3.5" /> Play
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openEditTrackModal(track)}
+                        className="px-3 py-1.5 rounded-xl bg-[#EDF3FC] hover:bg-[#DCEAFE] text-xs font-bold text-[#102D52] inline-flex items-center gap-1"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" /> Edit
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {albumMsg && (
+            <div className="bg-[#EDF3FC] border border-[#236BCE]/30 text-[#071B3A] px-4 py-3 rounded-2xl text-xs font-semibold flex justify-between">
+              <span>{albumMsg}</span>
+              <button type="button" onClick={() => setAlbumMsg('')} className="text-[#236BCE] font-bold">
+                Dismiss
+              </button>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {/* Create Album */}
+            <form onSubmit={handleCreateAlbum} className="ios-card p-6 space-y-4">
+              <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
+                <Disc className="w-5 h-5 text-[#236BCE]" /> Create Album / EP
+              </h3>
+              <input
+                type="text"
+                required
+                value={albumTitle}
+                onChange={(e) => setAlbumTitle(e.target.value)}
+                placeholder="Album Title"
+                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238]"
+              />
+              <div className="grid grid-cols-2 gap-3">
+                <select
+                  value={albumGenre}
+                  onChange={(e) => setAlbumGenre(e.target.value)}
+                  className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2.5 text-sm text-[#142238]"
+                >
+                  <option value="Afro-Pop">Afro-Pop</option>
+                  <option value="Hip Hop">Hip Hop</option>
+                  <option value="Zed Beats">Zed Beats</option>
+                  <option value="Gospel">Gospel</option>
+                  <option value="Amapiano">Amapiano</option>
+                  <option value="Afro-Soul">Afro-Soul</option>
+                </select>
+                <input
+                  type="date"
+                  value={albumReleaseDate}
+                  onChange={(e) => setAlbumReleaseDate(e.target.value)}
+                  className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2.5 text-sm text-[#142238]"
+                />
+              </div>
+              <textarea
+                value={albumDescription}
+                onChange={(e) => setAlbumDescription(e.target.value)}
+                placeholder="Album story or credits..."
+                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2 text-sm h-20 resize-none text-[#142238]"
+              />
+              <label className="block bg-[#F5F7FA] border border-dashed border-[#DCE6F2] rounded-xl p-3 text-center text-xs font-bold text-[#071B3A] cursor-pointer">
+                {albumCoverFile ? albumCoverFile.name : 'Upload Album Cover Art (Device)'}
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  onChange={(e) => setAlbumCoverFile(e.target.files?.[0] || null)}
+                  className="hidden"
+                />
+              </label>
+
+              {myTracks.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-xs font-bold text-[#071B3A]">Include Uploaded Tracks</p>
+                  <div className="max-h-36 overflow-y-auto space-y-1 bg-[#F5F7FA] p-2.5 rounded-xl border border-[#DCE6F2]">
+                    {myTracks.map((t) => (
+                      <label key={t.id} className="flex items-center gap-2 text-xs text-[#142238] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={albumSelectedTrackIds.includes(t.id)}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setAlbumSelectedTrackIds((prev) => [...prev, t.id]);
+                            } else {
+                              setAlbumSelectedTrackIds((prev) => prev.filter((id) => id !== t.id));
+                            }
+                          }}
+                          className="accent-[#236BCE]"
+                        />
+                        <span className="truncate">{t.title}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={albumSubmitting}
+                className="w-full bg-[#071B3A] hover:bg-[#102D52] text-white font-bold py-2.5 rounded-xl text-xs"
+              >
+                {albumSubmitting ? 'Creating Album...' : 'Publish Album'}
+              </button>
+            </form>
+
+            {/* Create Playlist */}
+            <form onSubmit={handleCreatePlaylist} className="ios-card p-6 space-y-4">
+              <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
+                <ListMusic className="w-5 h-5 text-[#236BCE]" /> Create Artist Playlist
+              </h3>
+              <input
+                type="text"
+                required
+                value={playlistTitle}
+                onChange={(e) => setPlaylistTitle(e.target.value)}
+                placeholder="Playlist Name (e.g. Best of Lusaka)"
+                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238]"
+              />
+              <textarea
+                value={playlistDesc}
+                onChange={(e) => setPlaylistDesc(e.target.value)}
+                placeholder="Playlist description..."
+                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2 text-sm h-20 resize-none text-[#142238]"
+              />
+              <label className="flex items-center gap-2 text-xs font-semibold text-[#071B3A] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={playlistPublic}
+                  onChange={(e) => setPlaylistPublic(e.target.checked)}
+                  className="accent-[#236BCE]"
+                />
+                Public playlist (visible across Zedvevo Music)
+              </label>
+
+              {myTracks.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-xs font-bold text-[#071B3A]">Select Tracks</p>
+                  <div className="max-h-36 overflow-y-auto space-y-1 bg-[#F5F7FA] p-2.5 rounded-xl border border-[#DCE6F2]">
+                    {myTracks.map((t) => (
+                      <label key={t.id} className="flex items-center gap-2 text-xs text-[#142238] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={playlistSelectedTracks.includes(t.id)}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setPlaylistSelectedTracks((prev) => [...prev, t.id]);
+                            } else {
+                              setPlaylistSelectedTracks((prev) => prev.filter((id) => id !== t.id));
+                            }
+                          }}
+                          className="accent-[#236BCE]"
+                        />
+                        <span className="truncate">{t.title}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={playlistSubmitting}
+                className="w-full bg-[#236BCE] hover:bg-[#1D5BB3] text-white font-bold py-2.5 rounded-xl text-xs inline-flex items-center justify-center gap-1.5"
+              >
+                <Plus className="w-4 h-4" /> {playlistSubmitting ? 'Creating...' : 'Create Playlist'}
+              </button>
+            </form>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="ios-card p-6 space-y-3">
+              <h4 className="font-bold text-sm text-[#071B3A]">My Albums ({myAlbums.length})</h4>
+              {myAlbums.length === 0 ? (
+                <p className="text-xs text-[#5A6B82]">No albums published yet.</p>
+              ) : (
+                <div className="divide-y divide-[#DCE6F2]">
+                  {myAlbums.map((alb) => (
+                    <div key={alb.id} className="py-2.5 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <img src={alb.coverUrl} alt={alb.title} className="w-11 h-11 rounded-xl object-cover" />
+                        <div className="min-w-0">
+                          <p className="font-bold text-xs text-[#071B3A] truncate">{alb.title}</p>
+                          <p className="text-[11px] text-[#5A6B82]">
+                            {alb.trackIds.length} songs · {alb.releaseDate}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => deleteAlbum(alb.id)}
+                        className="p-2 text-[#5A6B82] hover:text-[#071B3A]"
+                        title="Delete Album"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="ios-card p-6 space-y-3">
+              <h4 className="font-bold text-sm text-[#071B3A]">My Playlists ({myPlaylists.length})</h4>
+              {myPlaylists.length === 0 ? (
+                <p className="text-xs text-[#5A6B82]">No playlists created yet.</p>
+              ) : (
+                <div className="divide-y divide-[#DCE6F2]">
+                  {myPlaylists.map((pl) => (
+                    <div key={pl.id} className="py-2.5 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="font-bold text-xs text-[#071B3A] truncate">{pl.title}</p>
+                        <p className="text-[11px] text-[#5A6B82]">
+                          {pl.trackIds.length} songs · {pl.isPublic ? 'Public' : 'Private'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => deletePlaylist(pl.id)}
+                        className="p-2 text-[#5A6B82] hover:text-[#071B3A]"
+                        title="Delete Playlist"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MY VIDEOS */}
+      {studioTab === 'my_videos' && (
+        <div className="space-y-6">
+          <div className="ios-card p-6 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-display text-lg font-extrabold text-[#071B3A]">
+                My Uploaded Videos ({myVideos.length})
+              </h3>
+              <button
+                type="button"
+                onClick={() => setStudioTab('upload_video')}
+                className="bg-[#071B3A] text-white text-xs font-bold px-4 py-2 rounded-xl inline-flex items-center gap-1.5"
+              >
+                <Plus className="w-3.5 h-3.5" /> New Video (K12)
+              </button>
+            </div>
+            {myVideos.length === 0 ? (
+              <p className="text-xs text-[#5A6B82]">No videos published yet.</p>
+            ) : (
+              <div className="divide-y divide-[#DCE6F2]">
+                {myVideos.map((v) => (
+                  <div key={v.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <img src={v.thumbnailUrl} alt={v.title} className="w-16 h-10 rounded-lg object-cover" />
+                      <div className="min-w-0">
+                        <p className="font-bold text-sm text-[#071B3A] truncate">{v.title}</p>
+                        <p className="text-xs text-[#5A6B82] tabular-nums">
+                          {v.category} · {v.views.toLocaleString()} views · Zedvevo Videos
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => openVideoInsideZedvevo({ kind: 'zedvevo', id: v.id })}
+                      className="px-3.5 py-1.5 rounded-xl bg-[#071B3A] text-white text-xs font-bold inline-flex items-center gap-1.5"
+                    >
+                      <Play className="w-3.5 h-3.5 fill-current" /> Watch in Zedvevo
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {(myUploadJobs.length > 0 || myUploadHistory.length > 0) && (
+            <div className="ios-card p-6 space-y-4">
+              <h4 className="font-display font-extrabold text-sm text-[#071B3A]">
+                Central @ZedvevoVideos Publishing Status
+              </h4>
+              {myUploadJobs.length > 0 && (
+                <div className="divide-y divide-[#DCE6F2]">
+                  {myUploadJobs.slice(0, 8).map((job) => (
+                    <div key={job.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
+                      <div className="min-w-0">
+                        <p className="font-bold text-[#071B3A] truncate">{job.title}</p>
+                        <p className="text-[11px] text-[#5A6B82] truncate">
+                          {job.status === 'failed'
+                            ? job.errorMessage || 'Queued for administrator retry'
+                            : job.status === 'completed'
+                              ? 'Published to Official Zedvevo Videos'
+                              : `Uploading (${job.progress}%)...`}
+                        </p>
+                      </div>
+                      <span
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold shrink-0 ${
+                          job.status === 'completed'
+                            ? 'bg-emerald-50 text-emerald-700'
+                            : job.status === 'failed'
+                              ? 'bg-amber-50 text-amber-800'
+                              : 'bg-[#EDF3FC] text-[#236BCE]'
+                        }`}
+                      >
+                        {job.status}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* FOLLOWERS TAB */}
+      {studioTab === 'followers' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="ios-card p-6 space-y-4">
+            <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
+              <Users className="w-5 h-5 text-[#236BCE]" /> Followers ({followersList.length})
+            </h3>
+            {loadingFollowers ? (
+              <p className="text-xs text-[#5A6B82]">Loading followers...</p>
+            ) : followersList.length === 0 ? (
+              <p className="text-xs text-[#5A6B82]">No followers yet. Share your music &amp; videos to grow your audience.</p>
+            ) : (
+              <div className="space-y-2.5">
+                {followersList.map((person) => {
+                  const isFollowing = followedArtistIds.has(person.uid);
+                  return (
+                    <div key={person.uid} className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#F5F7FA]">
+                      <div className="flex items-center gap-3 min-w-0">
+                        {person.avatarUrl ? (
+                          <img src={person.avatarUrl} alt={person.displayName} className="w-10 h-10 rounded-full object-cover shrink-0" />
+                        ) : (
+                          <div className="w-10 h-10 rounded-full bg-[#071B3A] text-white font-bold flex items-center justify-center shrink-0">
+                            {person.displayName.charAt(0).toUpperCase()}
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-[#071B3A] truncate">{person.displayName}</p>
+                          <p className="text-[11px] text-[#5A6B82] capitalize truncate">{person.role}</p>
+                        </div>
+                      </div>
+                      {person.uid !== currentProfile.uid && (
+                        <button
+                          type="button"
+                          onClick={() => void toggleFollowArtist(person.uid)}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 ${
+                            isFollowing ? 'bg-white border border-[#DCE6F2] text-[#071B3A]' : 'bg-[#071B3A] text-white'
+                          }`}
+                        >
+                          {isFollowing ? 'Unfollow' : 'Follow'}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="ios-card p-6 space-y-4">
+            <h3 className="font-display text-lg font-extrabold text-[#071B3A]">
+              Following ({followingList.length})
+            </h3>
+            {loadingFollowers ? (
+              <p className="text-xs text-[#5A6B82]">Loading following...</p>
+            ) : followingList.length === 0 ? (
+              <p className="text-xs text-[#5A6B82]">You are not following any artists yet.</p>
+            ) : (
+              <div className="space-y-2.5">
+                {followingList.map((person) => {
+                  const isFollowing = followedArtistIds.has(person.uid);
+                  return (
+                    <div key={person.uid} className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#F5F7FA]">
+                      <div className="flex items-center gap-3 min-w-0">
+                        {person.avatarUrl ? (
+                          <img src={person.avatarUrl} alt={person.displayName} className="w-10 h-10 rounded-full object-cover shrink-0" />
+                        ) : (
+                          <div className="w-10 h-10 rounded-full bg-[#071B3A] text-white font-bold flex items-center justify-center shrink-0">
+                            {person.displayName.charAt(0).toUpperCase()}
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-[#071B3A] truncate">{person.displayName}</p>
+                          <p className="text-[11px] text-[#5A6B82] capitalize truncate">{person.role}</p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void toggleFollowArtist(person.uid)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 ${
+                          isFollowing ? 'bg-white border border-[#DCE6F2] text-[#071B3A]' : 'bg-[#071B3A] text-white'
+                        }`}
+                      >
+                        {isFollowing ? 'Unfollow' : 'Follow'}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* PROFILE SETTINGS */}
+      {studioTab === 'settings' && (
+        <div className="max-w-2xl mx-auto space-y-6">
+          <div className="ios-card p-6 md:p-8 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-display text-xl font-extrabold text-[#071B3A]">Edit Artist / Creator Profile</h3>
+                <p className="text-xs text-[#5A6B82]">Preview your updated public profile before saving changes.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowProfilePreview(true)}
+                className="bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] font-bold text-xs px-4 py-2 rounded-xl inline-flex items-center gap-1.5"
+              >
+                <Eye className="w-3.5 h-3.5 text-[#236BCE]" /> Preview Profile
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveProfile} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <label className="block bg-[#F5F7FA] border border-dashed border-[#DCE6F2] rounded-2xl p-3 text-center cursor-pointer">
+                  <span className="text-xs font-bold text-[#071B3A] block truncate">
+                    {avatarFile ? avatarFile.name : 'Upload Avatar From Device'}
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0] || null;
+                      setAvatarFile(f);
+                      if (avatarPreview) URL.revokeObjectURL(avatarPreview);
+                      setAvatarPreview(f ? URL.createObjectURL(f) : '');
+                    }}
+                    className="hidden"
+                  />
+                </label>
+                <label className="block bg-[#F5F7FA] border border-dashed border-[#DCE6F2] rounded-2xl p-3 text-center cursor-pointer">
+                  <span className="text-xs font-bold text-[#071B3A] block truncate">
+                    {coverProfileFile ? coverProfileFile.name : 'Upload Cover Image From Device'}
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0] || null;
+                      setCoverProfileFile(f);
+                      if (coverProfilePreview) URL.revokeObjectURL(coverProfilePreview);
+                      setCoverProfilePreview(f ? URL.createObjectURL(f) : '');
+                    }}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-[#071B3A] mb-1">Artist / Display Name</label>
+                  <input
+                    type="text"
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238]"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#071B3A] mb-1">Username Handle</label>
+                  <input
+                    type="text"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    placeholder="e.g. yomapsmusic"
+                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-[#071B3A] mb-1">Country</label>
+                  <input
+                    type="text"
+                    value={country}
+                    onChange={(e) => setCountry(e.target.value)}
+                    placeholder="Zambia"
+                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#071B3A] mb-1">City</label>
+                  <input
+                    type="text"
+                    value={city}
+                    onChange={(e) => setCity(e.target.value)}
+                    placeholder="Lusaka"
+                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-[#071B3A] mb-1">Location Display</label>
+                  <input
+                    type="text"
+                    value={location}
+                    onChange={(e) => setLocation(e.target.value)}
+                    placeholder="e.g. Lusaka, Zambia"
+                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#071B3A] mb-1">Primary Genre / Category</label>
+                  <input
+                    type="text"
+                    value={genre}
+                    onChange={(e) => setGenre(e.target.value)}
+                    placeholder="e.g. Afro-Pop"
+                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-[#071B3A] mb-1">Booking Email (Public)</label>
+                  <input
+                    type="email"
+                    value={contactEmail}
+                    onChange={(e) => setContactEmail(e.target.value)}
+                    placeholder="bookings@artist.com"
+                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#071B3A] mb-1">Booking Phone (Public)</label>
+                  <input
+                    type="text"
+                    value={contactPhone}
+                    onChange={(e) => setContactPhone(e.target.value)}
+                    placeholder="+260..."
+                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-[#071B3A] mb-1">Biography</label>
+                <textarea
+                  value={bio}
+                  onChange={(e) => setBio(e.target.value)}
+                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm h-24 resize-none text-[#142238]"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <input
+                  type="text"
+                  value={website}
+                  onChange={(e) => setWebsite(e.target.value)}
+                  placeholder="Website URL"
+                  className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                />
+                <input
+                  type="text"
+                  value={instagram}
+                  onChange={(e) => setInstagram(e.target.value)}
+                  placeholder="Instagram"
+                  className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                />
+                <input
+                  type="text"
+                  value={tiktok}
+                  onChange={(e) => setTiktok(e.target.value)}
+                  placeholder="TikTok"
+                  className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                />
+                <input
+                  type="text"
+                  value={facebook}
+                  onChange={(e) => setFacebook(e.target.value)}
+                  placeholder="Facebook"
+                  className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                />
+              </div>
+
+              {profileMsg && <p className="text-xs font-semibold text-emerald-700">{profileMsg}</p>}
+
+              <button
+                type="submit"
+                disabled={profileSaving}
+                className="w-full bg-[#071B3A] hover:bg-[#102D52] text-white font-bold py-3 rounded-2xl text-xs"
+              >
+                {profileSaving ? 'Saving...' : 'Save Profile'}
+              </button>
+            </form>
+          </div>
+
+          <form onSubmit={handleSecureEmailChange} className="ios-card p-6 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="font-display font-extrabold text-base text-[#071B3A] flex items-center gap-2">
+                <ShieldCheck className="w-5 h-5 text-[#236BCE]" /> Account Sign-In Email &amp; Security
+              </h4>
+              {isPasswordProvider && (
+                <button
+                  type="button"
+                  onClick={() => void handlePasswordReset()}
+                  className="bg-[#EDF3FC] text-[#071B3A] font-bold px-3.5 py-2 rounded-xl text-xs inline-flex items-center gap-1.5"
+                >
+                  <KeyRound className="w-3.5 h-3.5 text-[#236BCE]" /> Send Password Reset Email
+                </button>
+              )}
+            </div>
+            <p className="text-xs text-[#5A6B82]">
+              Signed in as <strong className="text-[#071B3A]">{firebaseUser.email}</strong>.
+            </p>
+            {resetMsg && (
+              <p className="text-xs font-semibold text-[#071B3A] bg-[#EDF3FC] border border-[#236BCE]/30 rounded-xl px-4 py-2.5">
+                {resetMsg}
+              </p>
+            )}
+            {emailMsg && (
+              <p className="text-xs font-semibold text-[#071B3A] bg-[#EDF3FC] border border-[#236BCE]/30 rounded-xl px-4 py-2.5 flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-[#236BCE] shrink-0" /> {emailMsg}
+              </p>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="flex items-center gap-2 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3.5 py-2.5">
+                <Mail className="w-4 h-4 text-[#5A6B82]" />
+                <input
+                  type="email"
+                  required
+                  value={newAuthEmail}
+                  onChange={(e) => setNewAuthEmail(e.target.value)}
+                  placeholder="New verified email address..."
+                  className="w-full bg-transparent text-sm text-[#142238] focus:outline-none"
+                />
+              </div>
+              {isPasswordProvider && (
+                <div className="flex items-center gap-2 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3.5 py-2.5">
+                  <KeyRound className="w-4 h-4 text-[#5A6B82]" />
+                  <input
+                    type="password"
+                    required
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    placeholder="Current password..."
+                    className="w-full bg-transparent text-sm text-[#142238] focus:outline-none"
+                  />
+                </div>
+              )}
+            </div>
+            <button
+              type="submit"
+              disabled={emailSaving}
+              className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold px-5 py-2.5 rounded-xl text-xs"
+            >
+              {emailSaving ? 'Verifying...' : 'Update Sign-In Email'}
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* UPLOAD HISTORY */}
+      {studioTab === 'upload_history' && (
+        <div className="ios-card p-6 space-y-5">
+          <div>
+            <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
+              <History className="w-5 h-5 text-[#236BCE]" /> Upload History ({myUploadRecords.length})
+            </h3>
+            <p className="text-xs text-[#5A6B82] mt-0.5">
+              Track every song and video upload session, linked payment reference, and publishing result.
+            </p>
+          </div>
+
+          {myUploadRecords.length === 0 && myUploadHistory.length === 0 ? (
+            <p className="text-xs text-[#5A6B82]">No upload attempts recorded yet.</p>
+          ) : (
+            <div className="divide-y divide-[#DCE6F2]">
+              {myUploadRecords.map((rec) => (
+                <div key={rec.id} className="py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div className="min-w-0">
+                    <p className="font-bold text-[#071B3A] truncate">
+                      {rec.title} <span className="text-[#5A6B82] uppercase">({rec.uploadType})</span>
+                    </p>
+                    <p className="text-[11px] text-[#5A6B82]">
+                      {rec.paymentReference ? `Ref: ${rec.paymentReference}` : `Session: ${rec.id}`}
+                      {rec.errorMessage ? ` · ${rec.errorMessage}` : ''}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold text-[#071B3A]">K{rec.feeZmw}</span>
+                    <span
+                      className={`px-2.5 py-1 rounded-lg font-bold text-[11px] capitalize ${
+                        rec.status === 'published'
+                          ? 'bg-emerald-50 text-emerald-700'
+                          : rec.status === 'failed'
+                            ? 'bg-red-50 text-red-700'
+                            : 'bg-[#EDF3FC] text-[#236BCE]'
+                      }`}
+                    >
+                      {rec.status.replace('_', ' ')}
+                    </span>
+                  </div>
+                </div>
+              ))}
+              {myUploadHistory.map((item) => (
+                <div key={item.id} className="py-3 flex items-center justify-between gap-3 text-xs">
+                  <div className="min-w-0">
+                    <p className="font-bold text-[#071B3A] truncate">{item.title} (YouTube Central)</p>
+                    <p className="text-[11px] text-[#5A6B82]">{item.youtubeId || item.errorMessage || ''}</p>
+                  </div>
+                  <span
+                    className={`px-2.5 py-1 rounded-lg font-bold text-[11px] ${
+                      item.status === 'completed' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'
+                    }`}
+                  >
+                    {item.status === 'completed' ? 'Published' : 'Needs Retry'}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* PAYMENT HISTORY (K12 MOBILE MONEY RECEIPTS) */}
+      {studioTab === 'payment_history' && (
+        <div className="ios-card p-6 space-y-5">
+          <div>
+            <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
+              <Receipt className="w-5 h-5 text-[#236BCE]" /> K12 Mobile Money Payment History ({myUploadPayments.length})
+            </h3>
+            <p className="text-xs text-[#5A6B82] mt-0.5">
+              Verified Lipila Mobile Money upload fee receipts (K12 ZMW per song or video release).
+            </p>
+          </div>
+
+          {myUploadPayments.length === 0 ? (
+            <p className="text-xs text-[#5A6B82]">No Mobile Money upload payments recorded yet.</p>
+          ) : (
+            <div className="divide-y divide-[#DCE6F2]">
+              {myUploadPayments.map((pay) => {
+                const ts = toMillis(pay.verifiedAt || pay.updatedAt || pay.createdAt);
+                return (
+                  <div key={pay.id} className="py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div className="min-w-0">
+                      <p className="font-bold text-[#071B3A] truncate">
+                        {pay.title || `${pay.uploadType} upload`} · K{pay.amount} {pay.currency}
+                      </p>
+                      <p className="text-[11px] text-[#5A6B82]">
+                        {pay.paymentMethod} ({pay.phoneNumber}) · Ref: <span className="font-mono">{pay.paymentReference}</span>
+                        {ts > 0 ? ` · ${new Date(ts).toLocaleString()}` : ''}
+                      </p>
+                      {pay.statusMessage && <p className="text-[11px] text-[#5A6B82] mt-0.5">{pay.statusMessage}</p>}
+                    </div>
+                    <span
+                      className={`px-2.5 py-1 rounded-lg font-bold text-[11px] capitalize ${
+                        pay.status === 'paid'
+                          ? 'bg-emerald-50 text-emerald-700'
+                          : pay.status === 'insufficient_funds' || pay.status === 'failed' || pay.status === 'declined'
+                            ? 'bg-red-50 text-red-700'
+                            : 'bg-[#EDF3FC] text-[#236BCE]'
+                      }`}
+                    >
+                      {pay.status.replace('_', ' ')}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* MONETIZATION – COMING SOON */}
+      {studioTab === 'monetization' && (
+        <div className="ios-card p-8 md:p-12 max-w-2xl mx-auto text-center space-y-4">
+          <div className="w-16 h-16 rounded-3xl bg-[#EDF3FC] border border-[#236BCE]/25 text-[#236BCE] flex items-center justify-center mx-auto">
+            <Sparkles className="w-8 h-8" />
+          </div>
+          <p className="text-xs font-extrabold uppercase tracking-[0.2em] text-[#236BCE]">COMING SOON</p>
+          <h3 className="font-display text-2xl md:text-3xl font-extrabold text-[#071B3A]">
+            ARTIST MONETIZATION
+          </h3>
+          <p className="text-sm text-[#5A6B82] max-w-md mx-auto leading-relaxed">
+            We are preparing new monetization opportunities for Zedvevo artists. Stay connected. More opportunities are coming soon.
+          </p>
+        </div>
+      )}
+
+      {/* Lipila K12 Mobile Money Checkout Modal */}
+      {activeCheckout && (
+        <PaymentModal
+          uploadType={activeCheckout.uploadType}
+          uploadId={activeCheckout.uploadId}
+          title={activeCheckout.title}
+          onVerified={handlePaymentVerified}
+          onCancel={() => setActiveCheckout(null)}
+        />
+      )}
+
+      {/* Live Profile Preview Modal */}
+      {showProfilePreview && (
+        <div className="fixed inset-0 z-50 bg-[#071B3A]/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="ios-sheet max-w-lg w-full overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#DCE6F2]">
+              <h4 className="font-display font-bold text-sm text-[#071B3A]">Profile Preview</h4>
+              <button
+                type="button"
+                onClick={() => setShowProfilePreview(false)}
+                className="w-8 h-8 rounded-full bg-[#F5F7FA] flex items-center justify-center text-[#5A6B82]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div
+              className="h-32 bg-gradient-to-r from-[#071B3A] to-[#236BCE]"
+              style={
+                coverProfilePreview || currentProfile.coverUrl
+                  ? {
+                      backgroundImage: `url(${coverProfilePreview || currentProfile.coverUrl})`,
+                      backgroundSize: 'cover',
+                      backgroundPosition: 'center',
+                    }
+                  : undefined
+              }
+            />
+            <div className="px-6 pb-6 -mt-10 space-y-3">
+              <div className="flex items-end gap-3">
+                {avatarPreview || currentProfile.avatarUrl ? (
+                  <img
+                    src={avatarPreview || currentProfile.avatarUrl}
+                    alt={displayName}
+                    referrerPolicy="no-referrer"
+                    className="w-20 h-20 rounded-2xl object-cover ring-4 ring-white shadow-lg bg-white"
+                  />
+                ) : (
+                  <div className="w-20 h-20 rounded-2xl bg-[#071B3A] text-white font-bold text-2xl flex items-center justify-center ring-4 ring-white shadow-lg">
+                    {(displayName || 'Z').charAt(0).toUpperCase()}
+                  </div>
+                )}
+                <div className="pb-1">
+                  <h3 className="font-display font-extrabold text-lg text-[#071B3A]">
+                    {displayName || currentProfile.displayName}
+                  </h3>
+                  {username && <p className="text-xs font-semibold text-[#236BCE]">@{username.replace(/^@/, '')}</p>}
+                </div>
+              </div>
+
+              <div className="text-xs text-[#5A6B82] flex flex-wrap gap-3">
+                {genre && <span>{genre}</span>}
+                {(location || city || country) && <span>{location || [city, country].filter(Boolean).join(', ')}</span>}
+              </div>
+
+              <p className="text-xs text-[#142238] bg-[#F5F7FA] p-3.5 rounded-2xl">
+                {bio || 'No biography entered yet.'}
+              </p>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowProfilePreview(false)}
+                  className="px-4 py-2 rounded-xl bg-[#F5F7FA] text-[#071B3A] text-xs font-bold"
+                >
+                  Back to Edit
+                </button>
+                <button
+                  type="button"
+                  disabled={profileSaving}
+                  onClick={() => void handleSaveProfile()}
+                  className="px-5 py-2 rounded-xl bg-[#236BCE] text-white text-xs font-bold"
+                >
+                  {profileSaving ? 'Saving...' : 'Confirm & Save'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Song Modal */}
+      {editingTrack && (
+        <div className="fixed inset-0 z-50 bg-[#071B3A]/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveTrackEdit}
+            className="ios-sheet max-w-lg w-full p-6 space-y-4 shadow-2xl max-h-[85vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-[#236BCE]" /> Edit Release Details
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingTrack(null)}
+                className="text-xs font-bold text-[#5A6B82] hover:text-[#071B3A]"
+              >
+                Cancel
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-[#071B3A] mb-1">Title</label>
+              <input
+                type="text"
+                required
+                value={editTitle}
+                onChange={(e) => setEditTitle(e.target.value)}
+                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-[#071B3A] mb-1">Genre</label>
+                <input
+                  type="text"
+                  value={editGenre}
+                  onChange={(e) => setEditGenre(e.target.value)}
+                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#071B3A] mb-1">Featuring</label>
+                <input
+                  type="text"
+                  value={editFeaturing}
+                  onChange={(e) => setEditFeaturing(e.target.value)}
+                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-[#071B3A] mb-1">Producer</label>
+                <input
+                  type="text"
+                  value={editProducer}
+                  onChange={(e) => setEditProducer(e.target.value)}
+                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#071B3A] mb-1">Album</label>
+                {myAlbums.length > 0 ? (
+                  <select
+                    value={editAlbumId}
+                    onChange={(e) => setEditAlbumId(e.target.value)}
+                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
+                  >
+                    <option value="">None</option>
+                    {myAlbums.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.title}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    type="text"
+                    value={editAlbumName}
+                    onChange={(e) => setEditAlbumName(e.target.value)}
+                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
+                  />
+                )}
+              </div>
+            </div>
+
+            <label className="block bg-[#F5F7FA] border border-dashed border-[#DCE6F2] rounded-xl p-3 text-center text-xs font-bold text-[#071B3A] cursor-pointer">
+              {editCoverFile ? editCoverFile.name : 'Replace Cover Artwork (Optional)'}
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                onChange={(e) => setEditCoverFile(e.target.files?.[0] || null)}
+                className="hidden"
+              />
+            </label>
+
+            <div>
+              <label className="block text-xs font-bold text-[#071B3A] mb-1">Lyrics</label>
+              <textarea
+                value={editLyrics}
+                onChange={(e) => setEditLyrics(e.target.value)}
+                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm h-24 resize-none text-[#142238]"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="flex items-center gap-2 text-xs text-[#071B3A] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={editIsPublished}
+                  onChange={(e) => setEditIsPublished(e.target.checked)}
+                  className="accent-[#236BCE]"
+                />
+                Published in Zedvevo catalog
+              </label>
+              <label className="flex items-center gap-2 text-xs text-[#071B3A] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={editDownloadPermitted}
+                  onChange={(e) => setEditDownloadPermitted(e.target.checked)}
+                  className="accent-[#236BCE]"
+                />
+                Allow branded MP3 downloads
+              </label>
+            </div>
+
+            <button
+              type="submit"
+              disabled={editSaving}
+              className="w-full bg-[#071B3A] hover:bg-[#102D52] text-white font-bold py-3 rounded-xl text-xs"
+            >
+              {editSaving ? 'Saving Changes...' : 'Save Release Updates'}
+            </button>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+};

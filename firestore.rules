@@ -22,7 +22,7 @@ service cloud.firestore {
     function isAdmin() {
       return isVerifiedUser() && (
         exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        request.auth.token.email == 'aluyetaxizambia@gmail.com'
+        request.auth.token.email in ['songiezkuchalo@gmail.com', 'topkuchalo@gmail.com', 'aluyetaxizambia@gmail.com']
       );
     }
 
@@ -860,13 +860,22 @@ service cloud.firestore {
       allow update: if isValidId(userId)
         && isVerifiedUser()
         && isValidUserPrivate(incoming())
-        && incoming().uid == existing().uid
-        && incoming().createdAt == existing().createdAt
+        && incoming().uid == userId
         && incoming().updatedAt == request.time
         && (
           isAdmin() ||
           (
             isOwner(userId)
+            && !('isSubscribed' in existing())
+            && incoming().email == request.auth.token.email
+            && incoming().isSubscribed == false
+            && incoming().suspended == false
+            && incoming().createdAt == request.time
+          ) ||
+          (
+            isOwner(userId)
+            && incoming().uid == existing().uid
+            && incoming().createdAt == existing().createdAt
             && incoming().email == request.auth.token.email
             && incoming().isSubscribed == existing().isSubscribed
             && incoming().suspended == existing().suspended

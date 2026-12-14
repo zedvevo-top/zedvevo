@@ -1,0 +1,604 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Mic,
+  Play,
+  Pause,
+  Heart,
+  Share2,
+  ArrowLeft,
+  Clock,
+  Sparkles,
+  TrendingUp,
+  Headphones,
+  ListPlus,
+  Check,
+} from 'lucide-react';
+import { motion } from 'motion/react';
+import { useZedvevo } from '../../context/ZedvevoContext';
+import { PodcastEpisode, PodcastShow } from '../../types';
+import { AdSlot } from '../AdSlot';
+
+interface PodcastsViewProps {
+  selectedPodcastId: string | null;
+  onSelectPodcast: (id: string | null) => void;
+  setActiveTab: (tab: string) => void;
+}
+
+export const PodcastsView: React.FC<PodcastsViewProps> = ({
+  selectedPodcastId,
+  onSelectPodcast,
+}) => {
+  const {
+    podcasts,
+    podcastEpisodes,
+    recentEpisodeIds,
+    currentTrack,
+    isPlaying,
+    playPodcastEpisode,
+    togglePlay,
+    toggleLikeItem,
+    likedPodcastIds,
+    likedEpisodeIds,
+    addToQueue,
+    loadingCatalog,
+  } = useZedvevo();
+
+  const [selectedCategory, setSelectedCategory] = useState<string>('All');
+  const [shareFeedback, setShareFeedback] = useState<string>('');
+
+  const categories = useMemo(() => {
+    const set = new Set<string>(['All']);
+    podcasts.forEach((p) => {
+      if (p.category) set.add(p.category);
+    });
+    return Array.from(set);
+  }, [podcasts]);
+
+  const filteredShows = useMemo(() => {
+    if (selectedCategory === 'All') return podcasts;
+    return podcasts.filter((p) => p.category.toLowerCase() === selectedCategory.toLowerCase());
+  }, [podcasts, selectedCategory]);
+
+  const featuredPodcasts = useMemo(
+    () => filteredShows.filter((p) => p.featured).slice(0, 10),
+    [filteredShows]
+  );
+
+  const exclusivePodcasts = useMemo(
+    () => filteredShows.filter((p) => p.exclusive).slice(0, 10),
+    [filteredShows]
+  );
+
+  const trendingPodcasts = useMemo(
+    () => [...filteredShows].sort((a, b) => (b.plays || 0) - (a.plays || 0)).slice(0, 10),
+    [filteredShows]
+  );
+
+  const popularHosts = useMemo(() => {
+    const map = new Map<
+      string,
+      { hostName: string; hostAvatarUrl?: string; hostBio?: string; totalPlays: number; showCount: number; firstShowId: string }
+    >();
+    filteredShows.forEach((show) => {
+      const key = show.hostName.trim().toLowerCase();
+      const existing = map.get(key);
+      if (existing) {
+        existing.totalPlays += show.plays || 0;
+        existing.showCount += 1;
+      } else {
+        map.set(key, {
+          hostName: show.hostName,
+          hostAvatarUrl: show.hostAvatarUrl,
+          hostBio: show.hostBio,
+          totalPlays: show.plays || 0,
+          showCount: 1,
+          firstShowId: show.id,
+        });
+      }
+    });
+    return Array.from(map.values()).sort((a, b) => b.totalPlays - a.totalPlays).slice(0, 10);
+  }, [filteredShows]);
+
+  const filteredEpisodes = useMemo(() => {
+    if (selectedCategory === 'All') return podcastEpisodes;
+    return podcastEpisodes.filter((ep) => ep.category.toLowerCase() === selectedCategory.toLowerCase());
+  }, [podcastEpisodes, selectedCategory]);
+
+  const latestEpisodes = useMemo(() => filteredEpisodes.slice(0, 12), [filteredEpisodes]);
+
+  const recommendedEpisodes = useMemo(
+    () =>
+      [...filteredEpisodes]
+        .sort((a, b) => (b.featured ? 1 : 0) - (a.featured ? 1 : 0) || (b.likes || 0) - (a.likes || 0))
+        .slice(0, 8),
+    [filteredEpisodes]
+  );
+
+  const recentEpisodes = useMemo(
+    () =>
+      recentEpisodeIds
+        .map((id) => podcastEpisodes.find((ep) => ep.id === id))
+        .filter((ep): ep is PodcastEpisode => Boolean(ep))
+        .slice(0, 10),
+    [recentEpisodeIds, podcastEpisodes]
+  );
+
+  const selectedShow: PodcastShow | null = useMemo(
+    () => (selectedPodcastId ? podcasts.find((p) => p.id === selectedPodcastId) || null : null),
+    [podcasts, selectedPodcastId]
+  );
+
+  const selectedShowEpisodes = useMemo(() => {
+    if (!selectedShow) return [];
+    return podcastEpisodes
+      .filter((ep) => ep.podcastId === selectedShow.id)
+      .sort((a, b) => (b.episodeNumber || 0) - (a.episodeNumber || 0));
+  }, [podcastEpisodes, selectedShow]);
+
+  const handleShare = async (title: string, text: string) => {
+    try {
+      const shareData = { title, text, url: window.location.href };
+      if (navigator.share) {
+        await navigator.share(shareData);
+      } else if (navigator.clipboard) {
+        await navigator.clipboard.writeText(`${title} — ${window.location.href}`);
+      }
+      setShareFeedback('Link ready to share');
+      setTimeout(() => setShareFeedback(''), 2500);
+    } catch {
+      // Ignore cancelled share sheet
+    }
+  };
+
+  const renderShowCard = (show: PodcastShow) => {
+    const liked = likedPodcastIds.has(show.id);
+    return (
+      <motion.div
+        key={show.id}
+        whileHover={{ y: -2 }}
+        className="ios-card p-3 w-48 sm:w-52 shrink-0 flex flex-col justify-between group"
+      >
+        <button
+          type="button"
+          onClick={() => onSelectPodcast(show.id)}
+          className="text-left focus:outline-none"
+        >
+          <div className="relative rounded-2xl overflow-hidden aspect-square mb-3 bg-[#EDF3FC]">
+            <img
+              src={show.coverUrl}
+              alt={show.title}
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+            />
+            {show.exclusive && (
+              <span className="absolute top-2 left-2 bg-[#071B3A]/85 text-white text-[10px] font-bold px-2 py-0.5 rounded-lg">
+                Exclusive
+              </span>
+            )}
+          </div>
+          <h3 className="font-bold text-sm text-[#071B3A] truncate">{show.title}</h3>
+          <p className="text-xs text-[#5A6B82] truncate mt-0.5">Hosted by {show.hostName}</p>
+        </button>
+
+        <div className="flex items-center justify-between pt-2.5 mt-2 border-t border-[#EFF4FA]">
+          <span className="text-[11px] font-semibold text-[#236BCE] truncate">{show.category}</span>
+          <button
+            type="button"
+            aria-label={liked ? 'Unlike podcast' : 'Like podcast'}
+            onClick={() =>
+              void toggleLikeItem('podcast', show.id, {
+                title: show.title,
+                subtitle: show.hostName,
+                imageUrl: show.coverUrl,
+              })
+            }
+            className={`min-h-[34px] min-w-[34px] rounded-xl flex items-center justify-center transition-colors ${
+              liked ? 'text-[#236BCE] bg-[#EDF3FC]' : 'text-[#5A6B82] hover:bg-[#F5F7FA]'
+            }`}
+          >
+            <Heart className={`w-4 h-4 ${liked ? 'fill-current' : ''}`} />
+          </button>
+        </div>
+      </motion.div>
+    );
+  };
+
+  const renderEpisodeRow = (ep: PodcastEpisode, queueSource: PodcastEpisode[]) => {
+    const isCurrent = currentTrack?.id === ep.id;
+    const isEpPlaying = isCurrent && isPlaying;
+    const liked = likedEpisodeIds.has(ep.id);
+
+    return (
+      <div
+        key={ep.id}
+        className={`ios-card p-3.5 sm:p-4 flex items-center gap-3.5 transition-colors ${
+          isCurrent ? 'ring-2 ring-[#236BCE]/35 bg-[#F8FBFF]' : ''
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => (isCurrent ? togglePlay() : playPodcastEpisode(ep, queueSource))}
+          className="relative w-14 h-14 sm:w-16 sm:h-16 rounded-2xl overflow-hidden shrink-0 bg-[#EDF3FC] group"
+        >
+          <img src={ep.coverUrl} alt={ep.title} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+          <div className="absolute inset-0 bg-[#071B3A]/45 flex items-center justify-center opacity-90 group-hover:opacity-100 transition-opacity">
+            {isEpPlaying ? (
+              <Pause className="w-5 h-5 text-white fill-current" />
+            ) : (
+              <Play className="w-5 h-5 text-white fill-current ml-0.5" />
+            )}
+          </div>
+        </button>
+
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2 text-[11px] font-semibold text-[#236BCE]">
+            <button
+              type="button"
+              onClick={() => onSelectPodcast(ep.podcastId)}
+              className="hover:underline truncate"
+            >
+              {ep.podcastTitle}
+            </button>
+            <span className="text-[#94A3B8]">·</span>
+            <span className="text-[#5A6B82] tabular-nums shrink-0">Ep. {ep.episodeNumber}</span>
+          </div>
+          <h4 className="font-bold text-sm text-[#071B3A] truncate mt-0.5">{ep.title}</h4>
+          {ep.description && <p className="text-xs text-[#5A6B82] line-clamp-1 mt-0.5">{ep.description}</p>}
+          <div className="flex items-center gap-3 text-[11px] text-[#5A6B82] mt-1 tabular-nums">
+            <span className="flex items-center gap-1">
+              <Clock className="w-3 h-3" /> {ep.duration}
+            </span>
+            <span>{ep.plays.toLocaleString()} plays</span>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            aria-label="Queue episode"
+            title="Add to queue"
+            onClick={() =>
+              addToQueue({
+                id: ep.id,
+                title: ep.title,
+                artistId: ep.podcastId,
+                artistName: ep.hostName,
+                album: ep.podcastTitle,
+                genre: ep.category,
+                duration: ep.duration,
+                durationSec: ep.durationSec,
+                coverUrl: ep.coverUrl,
+                audioUrl: ep.audioUrl,
+                description: ep.description,
+                releaseDate: '',
+                plays: ep.plays,
+                likes: ep.likes,
+                downloads: 0,
+                isPublished: ep.isPublished,
+                isPaidPublish: true,
+                copyrightConfirmed: true,
+                mediaKind: 'podcast_episode',
+                podcastId: ep.podcastId,
+                podcastTitle: ep.podcastTitle,
+              })
+            }
+            className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-[#5A6B82] hover:bg-[#F5F7FA] hover:text-[#071B3A]"
+          >
+            <ListPlus className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            aria-label={liked ? 'Unlike episode' : 'Like episode'}
+            onClick={() =>
+              void toggleLikeItem('podcast_episode', ep.id, {
+                title: ep.title,
+                subtitle: ep.podcastTitle,
+                imageUrl: ep.coverUrl,
+              })
+            }
+            className={`min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center transition-colors ${
+              liked ? 'text-[#236BCE] bg-[#EDF3FC]' : 'text-[#5A6B82] hover:bg-[#F5F7FA]'
+            }`}
+          >
+            <Heart className={`w-4 h-4 ${liked ? 'fill-current' : ''}`} />
+          </button>
+          <button
+            type="button"
+            aria-label="Share episode"
+            onClick={() => void handleShare(ep.title, `Listen to ${ep.title} on Podcast by Zedvevo`)}
+            className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-[#5A6B82] hover:bg-[#F5F7FA] hover:text-[#071B3A]"
+          >
+            <Share2 className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  if (selectedShow) {
+    const showLiked = likedPodcastIds.has(selectedShow.id);
+    return (
+      <div className="max-w-6xl mx-auto px-4 pt-5 pb-36 space-y-6">
+        <div className="flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => onSelectPodcast(null)}
+            className="min-h-[44px] px-4 rounded-2xl bg-white border border-[#DCE6F2] text-[#071B3A] text-xs font-bold inline-flex items-center gap-2 hover:bg-[#F5F7FA] shadow-xs"
+          >
+            <ArrowLeft className="w-4 h-4" /> All Podcasts
+          </button>
+          {shareFeedback && (
+            <span className="text-xs font-semibold text-[#236BCE] flex items-center gap-1">
+              <Check className="w-3.5 h-3.5" /> {shareFeedback}
+            </span>
+          )}
+        </div>
+
+        <section className="glass-dark-navy rounded-[28px] p-6 sm:p-8 text-white flex flex-col md:flex-row gap-6 items-center md:items-end">
+          <img
+            src={selectedShow.coverUrl}
+            alt={selectedShow.title}
+            referrerPolicy="no-referrer"
+            className="w-44 h-44 sm:w-52 sm:h-52 rounded-3xl object-cover shadow-2xl ring-2 ring-white/20 shrink-0"
+          />
+          <div className="flex-1 min-w-0 text-center md:text-left">
+            <span className="text-xs font-bold uppercase tracking-wider text-[#8FB8FF]">
+              Podcast by Zedvevo · {selectedShow.category}
+            </span>
+            <h1 className="font-display text-2xl sm:text-4xl font-extrabold mt-1">{selectedShow.title}</h1>
+            <p className="text-sm text-blue-100/90 mt-2 max-w-2xl">{selectedShow.description || 'Original stories, culture, and industry conversations.'}</p>
+
+            <div className="flex items-center justify-center md:justify-start gap-3 mt-4">
+              {selectedShow.hostAvatarUrl && (
+                <img
+                  src={selectedShow.hostAvatarUrl}
+                  alt={selectedShow.hostName}
+                  referrerPolicy="no-referrer"
+                  className="w-8 h-8 rounded-full object-cover ring-1 ring-white/30"
+                />
+              )}
+              <div className="text-xs text-blue-100">
+                <span className="font-bold text-white">Host: {selectedShow.hostName}</span>
+                {selectedShow.hostBio && <span className="text-blue-200/80"> · {selectedShow.hostBio}</span>}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-center md:justify-start gap-2.5 mt-5">
+              {selectedShowEpisodes.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => playPodcastEpisode(selectedShowEpisodes[0], selectedShowEpisodes)}
+                  className="min-h-[44px] px-5 rounded-2xl bg-[#236BCE] hover:bg-[#1D5BB3] text-white text-xs font-bold inline-flex items-center gap-2 shadow-lg"
+                >
+                  <Play className="w-4 h-4 fill-current" /> Play Latest Episode
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() =>
+                  void toggleLikeItem('podcast', selectedShow.id, {
+                    title: selectedShow.title,
+                    subtitle: selectedShow.hostName,
+                    imageUrl: selectedShow.coverUrl,
+                  })
+                }
+                className={`min-h-[44px] px-4 rounded-2xl text-xs font-bold inline-flex items-center gap-1.5 border transition-colors ${
+                  showLiked
+                    ? 'bg-white text-[#071B3A] border-white'
+                    : 'bg-white/10 text-white border-white/20 hover:bg-white/20'
+                }`}
+              >
+                <Heart className={`w-4 h-4 ${showLiked ? 'fill-current text-[#236BCE]' : ''}`} />
+                {showLiked ? 'Liked Show' : 'Like Show'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleShare(selectedShow.title, `Listen to ${selectedShow.title} on Zedvevo`)}
+                className="min-h-[44px] px-4 rounded-2xl bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs font-bold inline-flex items-center gap-1.5"
+              >
+                <Share2 className="w-4 h-4" /> Share Show
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <section className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="font-display font-extrabold text-lg text-[#071B3A]">
+              Episodes ({selectedShowEpisodes.length})
+            </h2>
+          </div>
+
+          {selectedShowEpisodes.length === 0 ? (
+            <div className="ios-card p-10 text-center text-sm text-[#5A6B82]">
+              No published episodes on this show yet. Check back soon.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {selectedShowEpisodes.map((ep) => renderEpisodeRow(ep, selectedShowEpisodes))}
+            </div>
+          )}
+        </section>
+
+        <AdSlot placement="podcasts" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="max-w-7xl mx-auto px-4 pt-5 pb-36 space-y-8">
+      {/* Hero Banner */}
+      <section className="glass-dark-navy rounded-[28px] p-6 sm:p-8 text-white relative overflow-hidden">
+        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
+          <div className="space-y-2 max-w-2xl">
+            <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#8FB8FF]">
+              <Mic className="w-4 h-4" /> Podcast by Zedvevo
+            </div>
+            <h1 className="font-display text-2xl sm:text-4xl font-extrabold leading-tight">
+              African Voices, Culture &amp; Creator Conversations
+            </h1>
+            <p className="text-sm text-blue-100/85">
+              Stream original shows, artist interviews, music talk, business, and faith podcasts with speed control and seamless background playback.
+            </p>
+          </div>
+          {latestEpisodes[0] && (
+            <button
+              type="button"
+              onClick={() => playPodcastEpisode(latestEpisodes[0], latestEpisodes)}
+              className="min-h-[48px] px-6 rounded-2xl bg-[#236BCE] hover:bg-[#1D5BB3] text-white text-sm font-bold inline-flex items-center gap-2 shadow-xl shrink-0 self-start md:self-center"
+            >
+              <Headphones className="w-4 h-4" /> Listen to Latest Episode
+            </button>
+          )}
+        </div>
+      </section>
+
+      {shareFeedback && (
+        <div className="ios-card px-4 py-2.5 text-xs font-bold text-[#236BCE] inline-flex items-center gap-2">
+          <Check className="w-4 h-4" /> {shareFeedback}
+        </div>
+      )}
+
+      {/* Categories */}
+      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+        {categories.map((cat) => (
+          <button
+            key={cat}
+            type="button"
+            onClick={() => setSelectedCategory(cat)}
+            className={`min-h-[40px] px-4 rounded-2xl text-xs font-bold whitespace-nowrap transition-colors ${
+              selectedCategory === cat
+                ? 'bg-[#071B3A] text-white shadow-sm'
+                : 'bg-white text-[#142238] border border-[#DCE6F2] hover:bg-[#EDF3FC]'
+            }`}
+          >
+            {cat}
+          </button>
+        ))}
+      </div>
+
+      {loadingCatalog ? (
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+          {[1, 2, 3, 4].map((n) => (
+            <div key={n} className="h-56 rounded-[22px] ios-skeleton" />
+          ))}
+        </div>
+      ) : podcasts.length === 0 && podcastEpisodes.length === 0 ? (
+        <div className="ios-card p-12 text-center space-y-2">
+          <Mic className="w-10 h-10 text-[#236BCE] mx-auto" />
+          <h3 className="font-display font-bold text-lg text-[#071B3A]">Podcasts Coming Live</h3>
+          <p className="text-sm text-[#5A6B82] max-w-md mx-auto">
+            Authorized Zedvevo administrators can publish shows and episodes from the Admin Control Panel under Podcasts by Zedvevo.
+          </p>
+        </div>
+      ) : (
+        <>
+          {/* Featured Podcasts */}
+          {featuredPodcasts.length > 0 && (
+            <section className="space-y-3">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-[#236BCE]" />
+                <h2 className="font-display font-extrabold text-lg sm:text-xl text-[#071B3A]">Featured Podcasts</h2>
+              </div>
+              <div className="flex gap-4 overflow-x-auto no-scrollbar pb-2">
+                {featuredPodcasts.map(renderShowCard)}
+              </div>
+            </section>
+          )}
+
+          {/* Latest Episodes */}
+          {latestEpisodes.length > 0 && (
+            <section className="space-y-3">
+              <h2 className="font-display font-extrabold text-lg sm:text-xl text-[#071B3A]">Latest Episodes</h2>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                {latestEpisodes.slice(0, 8).map((ep) => renderEpisodeRow(ep, latestEpisodes))}
+              </div>
+            </section>
+          )}
+
+          <AdSlot placement="podcasts" />
+          <AdSlot placement="podcasts_between_collections" />
+
+          {/* Trending Podcasts */}
+          {trendingPodcasts.length > 0 && (
+            <section className="space-y-3">
+              <div className="flex items-center gap-2">
+                <TrendingUp className="w-4 h-4 text-[#236BCE]" />
+                <h2 className="font-display font-extrabold text-lg sm:text-xl text-[#071B3A]">Trending Podcasts</h2>
+              </div>
+              <div className="flex gap-4 overflow-x-auto no-scrollbar pb-2">
+                {trendingPodcasts.map(renderShowCard)}
+              </div>
+            </section>
+          )}
+
+          {/* Popular Hosts */}
+          {popularHosts.length > 0 && (
+            <section className="space-y-3">
+              <h2 className="font-display font-extrabold text-lg sm:text-xl text-[#071B3A]">Popular Hosts</h2>
+              <div className="flex gap-4 overflow-x-auto no-scrollbar pb-2">
+                {popularHosts.map((host) => (
+                  <button
+                    key={host.hostName}
+                    type="button"
+                    onClick={() => onSelectPodcast(host.firstShowId)}
+                    className="ios-card p-4 w-48 shrink-0 text-center hover:shadow-md transition-shadow"
+                  >
+                    {host.hostAvatarUrl ? (
+                      <img
+                        src={host.hostAvatarUrl}
+                        alt={host.hostName}
+                        referrerPolicy="no-referrer"
+                        className="w-16 h-16 rounded-full object-cover mx-auto ring-2 ring-[#236BCE]/25"
+                      />
+                    ) : (
+                      <div className="w-16 h-16 rounded-full bg-[#071B3A] text-white font-bold text-lg flex items-center justify-center mx-auto">
+                        {host.hostName.charAt(0).toUpperCase()}
+                      </div>
+                    )}
+                    <h4 className="font-bold text-sm text-[#071B3A] truncate mt-3">{host.hostName}</h4>
+                    <p className="text-xs text-[#5A6B82] mt-0.5 tabular-nums">
+                      {host.showCount} {host.showCount === 1 ? 'show' : 'shows'} · {host.totalPlays.toLocaleString()} plays
+                    </p>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* Recently Played Episodes */}
+          {recentEpisodes.length > 0 && (
+            <section className="space-y-3">
+              <h2 className="font-display font-extrabold text-lg sm:text-xl text-[#071B3A]">Recently Played Episodes</h2>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                {recentEpisodes.map((ep) => renderEpisodeRow(ep, recentEpisodes))}
+              </div>
+            </section>
+          )}
+
+          {/* Recommended Episodes */}
+          {recommendedEpisodes.length > 0 && (
+            <section className="space-y-3">
+              <h2 className="font-display font-extrabold text-lg sm:text-xl text-[#071B3A]">Recommended Episodes</h2>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                {recommendedEpisodes.map((ep) => renderEpisodeRow(ep, recommendedEpisodes))}
+              </div>
+            </section>
+          )}
+
+          {/* Exclusive Zedvevo Podcasts */}
+          {exclusivePodcasts.length > 0 && (
+            <section className="space-y-3">
+              <h2 className="font-display font-extrabold text-lg sm:text-xl text-[#071B3A]">
+                Exclusive Zedvevo Podcasts
+              </h2>
+              <div className="flex gap-4 overflow-x-auto no-scrollbar pb-2">
+                {exclusivePodcasts.map(renderShowCard)}
+              </div>
+            </section>
+          )}
+        </>
+      )}
+    </div>
+  );
+};
