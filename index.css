@@ -1,0 +1,111 @@
+@import "tailwindcss";
+
+:root {
+  --brand-primary: #071B3A;
+  --brand-secondary: #102D52;
+  --brand-accent: #236BCE;
+  --brand-bg: #F5F7FA;
+  --brand-card: #FFFFFF;
+  --brand-text: #142238;
+  --brand-muted: #5A6B82;
+  --brand-border: #E2E9F3;
+}
+
+@layer base {
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'DM Sans', system-ui, sans-serif;
+    background-color: var(--brand-bg);
+    color: var(--brand-text);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    letter-spacing: -0.02em;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.glass-navy {
+  background: rgba(255, 255, 255, 0.84);
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  border: 1px solid rgba(16, 45, 82, 0.08);
+  box-shadow: 0 10px 30px -12px rgba(7, 27, 58, 0.12);
+}
+
+.glass-dark-navy {
+  background: linear-gradient(145deg, rgba(7, 27, 58, 0.96), rgba(16, 45, 82, 0.94));
+  backdrop-filter: blur(24px) saturate(150%);
+  -webkit-backdrop-filter: blur(24px) saturate(150%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 22px 48px -16px rgba(7, 27, 58, 0.45);
+}
+
+.ios-card {
+  background: #FFFFFF;
+  border-radius: 22px;
+  border: 1px solid rgba(20, 34, 56, 0.07);
+  box-shadow: 0 8px 24px -10px rgba(7, 27, 58, 0.08), 0 1px 3px rgba(7, 27, 58, 0.04);
+}
+
+.ios-sheet {
+  background: rgba(255, 255, 255, 0.95);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  border-radius: 28px;
+  border: 1px solid rgba(16, 45, 82, 0.09);
+  box-shadow: 0 24px 54px -18px rgba(7, 27, 58, 0.24);
+}
+
+.card-3d {
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.card-3d:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 16px 32px -12px rgba(7, 27, 58, 0.14);
+}
+
+@keyframes ios-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.ios-skeleton {
+  background: linear-gradient(90deg, #E8EEF7 25%, #F5F7FA 50%, #E8EEF7 75%);
+  background-size: 200% 100%;
+  animation: ios-shimmer 1.4s ease-in-out infinite;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card-3d {
+    transition: none;
+  }
+  .card-3d:hover {
+    transform: none;
+  }
+  .ios-skeleton {
+    animation: none;
+  }
+}

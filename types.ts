@@ -1,0 +1,675 @@
+export type AccountRole = 'listener' | 'artist' | 'creator';
+export type UserRole = AccountRole | 'admin';
+
+export interface HomepageSectionConfig {
+  id: string;
+  title: string;
+  enabled: boolean;
+}
+
+export interface SocialLinks {
+  website?: string;
+  instagram?: string;
+  facebook?: string;
+  tiktok?: string;
+  twitter?: string;
+  spotify?: string;
+}
+
+export interface PublicProfile {
+  uid: string;
+  displayName: string;
+  username?: string;
+  role: AccountRole;
+  avatarUrl?: string;
+  coverUrl?: string;
+  bio?: string;
+  location?: string;
+  country?: string;
+  city?: string;
+  genre?: string;
+  contactEmail?: string;
+  contactPhone?: string;
+  socialLinks?: SocialLinks;
+  verified: boolean;
+  featured?: boolean;
+  followersCount: number;
+  followingCount: number;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface ArtistProfile {
+  uid: string;
+  artistName: string;
+  genre: string;
+  country: string;
+  city: string;
+  bio?: string;
+  avatarUrl?: string;
+  verified: boolean;
+  followersCount: number;
+  followingCount: number;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface UserPrivate {
+  uid: string;
+  email: string;
+  displayName: string;
+  role: AccountRole;
+  isSubscribed: boolean;
+  subscriptionExpiry?: string;
+  suspended: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface MusicTrack {
+  id: string;
+  title: string;
+  artistId: string;
+  artistName: string;
+  featuring?: string;
+  producer?: string;
+  album?: string;
+  albumId?: string;
+  genre: string;
+  duration: string;
+  durationSec: number;
+  coverUrl: string;
+  audioUrl: string;
+  originalAudioUrl?: string;
+  brandedAudioUrl?: string;
+  jingleApplied?: boolean;
+  jingleStatus?: 'completed' | 'pending_jingle' | 'none';
+  downloadPermitted?: boolean;
+  featured?: boolean;
+  editorsPick?: boolean;
+  exclusive?: boolean;
+  lyrics?: string;
+  description?: string;
+  releaseDate: string;
+  plays: number;
+  likes: number;
+  downloads: number;
+  isPublished: boolean;
+  isPaidPublish: boolean;
+  copyrightConfirmed: boolean;
+  mediaKind?: 'track' | 'podcast_episode';
+  podcastId?: string;
+  podcastTitle?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface AlbumItem {
+  id: string;
+  title: string;
+  artistId: string;
+  artistName: string;
+  coverUrl: string;
+  genre: string;
+  releaseDate: string;
+  description?: string;
+  trackIds: string[];
+  likes?: number;
+  featured?: boolean;
+  isPublished: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface PlaylistItem {
+  id: string;
+  title: string;
+  ownerId: string;
+  ownerName: string;
+  coverUrl?: string;
+  description?: string;
+  trackIds: string[];
+  isPublic: boolean;
+  isEditorial?: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface PodcastShow {
+  id: string;
+  title: string;
+  hostName: string;
+  hostBio?: string;
+  hostAvatarUrl?: string;
+  description?: string;
+  coverUrl: string;
+  category: string;
+  featured?: boolean;
+  exclusive?: boolean;
+  isPublished: boolean;
+  scheduledAt?: string;
+  likes: number;
+  plays: number;
+  episodesCount: number;
+  createdBy: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface PodcastEpisode {
+  id: string;
+  podcastId: string;
+  podcastTitle: string;
+  hostName: string;
+  title: string;
+  description?: string;
+  audioUrl: string;
+  coverUrl: string;
+  duration: string;
+  durationSec: number;
+  category: string;
+  episodeNumber: number;
+  featured?: boolean;
+  exclusive?: boolean;
+  isPublished: boolean;
+  scheduledAt?: string;
+  plays: number;
+  likes: number;
+  createdBy: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface WeeklyTopSongEntry {
+  id: string;
+  periodId: string;
+  weekStart: string;
+  weekEnd: string;
+  rank: number;
+  trackId: string;
+  title: string;
+  artistId: string;
+  artistName: string;
+  coverUrl: string;
+  weeklyStreams: number;
+  totalStreams: number;
+  weeklyLikes: number;
+  uniqueListeners: number;
+  score: number;
+  featured?: boolean;
+  isOverride?: boolean;
+  updatedAt?: unknown;
+}
+
+export interface YouTubeUploadJob {
+  id: string;
+  artistId: string;
+  artistName: string;
+  title: string;
+  description?: string;
+  privacyStatus?: 'public' | 'unlisted' | 'private';
+  category?: 'music' | 'interview' | 'documentary' | 'short' | 'live';
+  channelHandle?: string;
+  youtubeId?: string;
+  thumbnailUrl?: string;
+  fileHash?: string;
+  retryFileUrl?: string;
+  status: 'uploading' | 'completed' | 'failed';
+  progress: number;
+  errorMessage?: string;
+  publishedAt?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface YouTubeUploadHistoryEntry {
+  id: string;
+  jobId: string;
+  artistId: string;
+  artistName: string;
+  title: string;
+  youtubeId?: string;
+  channelHandle?: string;
+  fileHash?: string;
+  status: 'completed' | 'failed';
+  errorMessage?: string;
+  publishedAt?: string;
+  createdAt?: unknown;
+}
+
+export type LikeTargetType = 'song' | 'album' | 'video' | 'podcast' | 'podcast_episode' | 'feed';
+
+export interface UnifiedLike {
+  id: string;
+  targetType: LikeTargetType;
+  targetId: string;
+  userId: string;
+  title?: string;
+  subtitle?: string;
+  imageUrl?: string;
+  createdAt?: unknown;
+}
+
+export type AdvertisementPlacement =
+  | 'homepage_hero'
+  | 'home_above'
+  | 'home_between_sections'
+  | 'home_below_featured'
+  | 'home_between_collections'
+  | 'music'
+  | 'music_between_albums'
+  | 'music_discovery'
+  | 'videos'
+  | 'videos_between_collections'
+  | 'videos_discovery'
+  | 'podcasts'
+  | 'podcasts_between_collections'
+  | 'artists_discovery'
+  | 'artist_profile'
+  | 'search'
+  | 'search_between_groups'
+  | 'library'
+  | 'between_collections'
+  | 'promotional_banner';
+
+export type AdvertisementFormat =
+  | 'banner'
+  | 'display'
+  | 'responsive'
+  | 'native'
+  | 'video'
+  | 'interstitial'
+  | 'promotional_banner'
+  | 'sponsored_content'
+  | 'custom_html'
+  | 'ad_network_script';
+
+export type DeviceTargeting = 'all' | 'mobile' | 'desktop';
+
+export interface AdvertisementItem {
+  id: string;
+  title: string;
+  description?: string;
+  provider: 'Direct' | 'Adsterra' | 'Google AdSense';
+  mediaType: 'image' | 'video' | 'html' | 'script';
+  adFormat?: AdvertisementFormat;
+  adCode?: string;
+  imageUrl?: string;
+  videoUrl?: string;
+  targetUrl?: string;
+  placement: AdvertisementPlacement;
+  targetSections?: string[];
+  priority?: number;
+  deviceTargeting?: DeviceTargeting;
+  startDate?: string;
+  endDate?: string;
+  frequencyHours?: number;
+  maxImpressionsPerSession?: number;
+  impressions: number;
+  clicks: number;
+  active: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface AdvertisementAnalyticEvent {
+  id: string;
+  adId: string;
+  adTitle?: string;
+  placement: string;
+  eventType: 'impression' | 'click';
+  userId: string;
+  createdAt?: unknown;
+}
+
+export interface JingleSettings {
+  enabled: boolean;
+  jingleUrl: string;
+  jingleName?: string;
+  position: 'beginning' | 'end';
+  offsetSec: number;
+  volume: number;
+  updatedAt?: unknown;
+  updatedBy?: string;
+}
+
+export interface AudioProcessingJob {
+  id: string;
+  trackId: string;
+  trackTitle: string;
+  artistId: string;
+  artistName: string;
+  originalAudioUrl: string;
+  brandedAudioUrl?: string;
+  jingleUrl?: string;
+  status: 'completed' | 'pending_jingle' | 'failed';
+  message?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface DownloadRecord {
+  id: string;
+  userId: string;
+  trackId: string;
+  trackTitle: string;
+  artistName: string;
+  audioUrl: string;
+  createdAt?: unknown;
+}
+
+export interface StreamingHistoryEntry {
+  id: string;
+  userId: string;
+  trackId: string;
+  mediaKind?: 'track' | 'podcast_episode';
+  title: string;
+  artistName: string;
+  coverUrl: string;
+  playedAt?: unknown;
+}
+
+export interface WatchHistoryEntry {
+  id: string;
+  userId: string;
+  videoId: string;
+  youtubeId?: string;
+  title: string;
+  artistName: string;
+  thumbnailUrl: string;
+  watchedAt?: unknown;
+}
+
+export interface VideoBookmark {
+  videoId: string;
+  userId: string;
+  youtubeId?: string;
+  title?: string;
+  artistName?: string;
+  thumbnailUrl?: string;
+  createdAt?: unknown;
+}
+
+export interface AdminLog {
+  id: string;
+  adminId: string;
+  adminEmail: string;
+  action: string;
+  targetType: string;
+  targetId?: string;
+  details?: string;
+  createdAt?: unknown;
+}
+
+export interface VideoItem {
+  id: string;
+  title: string;
+  artistId: string;
+  artistName: string;
+  channelName?: string;
+  thumbnailUrl: string;
+  videoUrl?: string;
+  youtubeId?: string;
+  sourceType: 'device' | 'youtube';
+  category: 'music' | 'interview' | 'documentary' | 'short' | 'live';
+  duration?: string;
+  description?: string;
+  releaseDate: string;
+  views: number;
+  likes: number;
+  commentsCount: number;
+  featured?: boolean;
+  recommended?: boolean;
+  isPublished: boolean;
+  fileHash?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface FeedPost {
+  id: string;
+  userId: string;
+  userName: string;
+  userAvatar?: string;
+  userRole: UserRole;
+  content: string;
+  mediaUrl?: string;
+  mediaType: 'none' | 'image' | 'video' | 'track';
+  trackId?: string;
+  likes: number;
+  commentsCount: number;
+  reposts: number;
+  isSponsored: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface FeedComment {
+  id: string;
+  postId: string;
+  userId: string;
+  userName: string;
+  userAvatar?: string;
+  content: string;
+  createdAt?: unknown;
+}
+
+export interface AdCampaign {
+  id: string;
+  title: string;
+  provider: 'Adsterra' | 'Google AdSense' | 'Direct';
+  placement:
+    | 'homepage_hero'
+    | 'music_banner'
+    | 'video_banner'
+    | 'feed_sponsored'
+    | AdvertisementPlacement;
+  imageUrl?: string;
+  targetUrl?: string;
+  impressions: number;
+  clicks: number;
+  active: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface HeroBanner {
+  id: string;
+  title: string;
+  subtitle?: string;
+  badge?: string;
+  imageUrl: string;
+  targetTab: 'home' | 'music' | 'videos' | 'podcasts' | 'feed';
+  active: boolean;
+  createdAt?: unknown;
+}
+
+export type MobileMoneyNetwork = 'MTN Mobile Money' | 'Airtel Money' | 'Zamtel Money';
+
+export interface UploadRecord {
+  id: string;
+  userId: string;
+  uploadType: 'song' | 'video';
+  title: string;
+  status: 'draft' | 'awaiting_payment' | 'paid' | 'processing' | 'published' | 'failed';
+  feeZmw: 12;
+  paymentReference?: string;
+  contentId?: string;
+  errorMessage?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface UploadPayment {
+  id: string;
+  paymentReference: string;
+  providerTransactionId?: string;
+  userId: string;
+  userEmail?: string;
+  uploadId: string;
+  uploadType: 'song' | 'video';
+  title?: string;
+  amount: 12;
+  currency: 'ZMW';
+  paymentMethod: MobileMoneyNetwork;
+  phoneNumber: string;
+  status: 'pending' | 'paid' | 'insufficient_funds' | 'declined' | 'cancelled' | 'timeout' | 'failed';
+  statusMessage?: string;
+  uploadAuthProof?: string;
+  verifiedAt?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface LipilaTransactionRecord {
+  paymentReference: string;
+  uploadId: string;
+  userId: string;
+  userEmail?: string;
+  uploadType: 'song' | 'video';
+  amount: number;
+  currency: 'ZMW';
+  network: MobileMoneyNetwork;
+  phoneNumber: string;
+  status: 'initiated' | 'pending' | 'paid' | 'failed' | 'insufficient_funds' | 'cancelled';
+  providerTransactionId?: string;
+  merchantAccount?: string;
+  merchantInstructions?: string;
+  failureCode?: string;
+  failureReason?: string;
+  consumedByMedia?: boolean;
+  mediaProcessingFailed?: boolean;
+  mediaError?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  verifiedAt?: string;
+  webhookEvents?: Array<{
+    eventId: string;
+    receivedAt: string;
+    status: string;
+    providerTransactionId?: string;
+  }>;
+}
+
+export interface UploadProcessingJob {
+  id: string;
+  userId: string;
+  uploadId: string;
+  uploadType: 'song' | 'video';
+  title?: string;
+  paymentReference?: string;
+  status: 'queued' | 'processing' | 'completed' | 'failed';
+  message?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface PaymentRecord {
+  id: string;
+  userId: string;
+  type: 'subscription' | 'song_publish' | 'video_publish';
+  trackId?: string;
+  amount: number;
+  currency: string;
+  method: string;
+  accountRef: string;
+  gatewayRef?: string;
+  status: 'pending' | 'verified' | 'failed' | 'refunded';
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface WithdrawalRequest {
+  id: string;
+  artistId: string;
+  artistName: string;
+  amount: number;
+  currency: string;
+  method: 'MTN Mobile Money' | 'Airtel Money' | 'Zamtel Kwacha' | 'Bank Transfer';
+  accountDetails: string;
+  status: 'pending' | 'processing' | 'paid' | 'rejected';
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface NotificationItem {
+  id: string;
+  userId: string;
+  title: string;
+  message: string;
+  type: 'follow' | 'like' | 'comment' | 'release' | 'payment' | 'withdrawal' | 'podcast' | 'video_upload';
+  read: boolean;
+  createdAt?: unknown;
+}
+
+export interface OfficialYouTubeStatus {
+  connected: boolean;
+  channelVerified: boolean;
+  channelId?: string;
+  channelHandle: string;
+  channelTitle?: string;
+  avatarUrl?: string;
+  subscriberCount?: number;
+  videoCount?: number;
+  verifiedAt?: string;
+  connectedByEmail?: string;
+}
+
+export interface AdminSettings {
+  songPublishFeeZmw: number;
+  annualPlanFeeZmw: number;
+  platformCommissionPct: number;
+  adsterraPopunderUrl?: string;
+  appName?: string;
+  appDescription?: string;
+  logoUrl?: string;
+  faviconUrl?: string;
+  heroBannerUrl?: string;
+  backgroundImageUrl?: string;
+  primaryColor?: string;
+  secondaryColor?: string;
+  accentColor?: string;
+  announcementText?: string;
+  homepageSections?: HomepageSectionConfig[];
+  navLabels?: Record<string, string>;
+  officialYouTubeStatus?: OfficialYouTubeStatus;
+  updatedAt?: unknown;
+}
+
+export interface SocialConnection {
+  userId: string;
+  platform: 'Facebook' | 'TikTok' | 'Spotify' | 'Boomplay' | 'YouTube';
+  accountName?: string;
+  status: 'not_configured' | 'pending_approval' | 'connected' | 'disconnected';
+  publishingSupported: boolean;
+  updatedAt?: unknown;
+}
+
+export interface IntegrationStatus {
+  lipila: { configured: boolean; provider: string };
+  youtube: { oauthClientConfigured: boolean; apiKeyConfigured: boolean };
+  officialYouTube?: {
+    connected: boolean;
+    channelVerified: boolean;
+    channelHandle: string;
+    channelTitle: string;
+  };
+  facebook: { configured: boolean };
+  tiktok: { configured: boolean };
+  spotify: { configured: boolean; note?: string };
+  boomplay: { configured: boolean };
+  adsterra: { configured: boolean };
+}
+
+export interface YouTubeChannelVideo {
+  youtubeId: string;
+  title: string;
+  description: string;
+  thumbnailUrl: string;
+  channelTitle: string;
+  publishedAt: string;
+  duration: string;
+  viewCount: number;
+  likeCount: number;
+  privacyStatus: string;
+}
