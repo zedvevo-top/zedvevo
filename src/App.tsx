@@ -19,12 +19,18 @@ import { ProfileView } from './components/views/ProfileView';
 import { SearchView } from './components/SearchView';
 
 function ZedvevoAppContent() {
-  const { adminSettings, isAdmin } = useZedvevo();
+  const { adminSettings, isAdmin, sharedRouteTab, sharedRoutePostId, clearSharedRoute } = useZedvevo();
   const [activeTab, setActiveTab] = useState<string>('home');
   const [selectedArtistId, setSelectedArtistId] = useState<string | null>(null);
   const [selectedAlbumId, setSelectedAlbumId] = useState<string | null>(null);
   const [selectedPodcastId, setSelectedPodcastId] = useState<string | null>(null);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
+
+  useEffect(() => {
+    if (sharedRouteTab) {
+      setActiveTab(sharedRouteTab);
+    }
+  }, [sharedRouteTab]);
 
   useEffect(() => {
     if (activeTab === 'admin_dashboard' && !isAdmin) {
@@ -104,7 +110,13 @@ function ZedvevoAppContent() {
             onSelectPodcast={handleSelectPodcast}
           />
         )}
-        {activeTab === 'feed' && <FeedView onSelectArtist={handleSelectArtist} />}
+        {activeTab === 'feed' && (
+          <FeedView
+            onSelectArtist={handleSelectArtist}
+            highlightedPostId={sharedRoutePostId}
+            onClearHighlight={clearSharedRoute}
+          />
+        )}
         {activeTab === 'artist_dashboard' && <ArtistDashboard setActiveTab={setActiveTab} />}
         {activeTab === 'admin_dashboard' && isAdmin && <AdminDashboard />}
         {activeTab === 'profile' && <ProfileView setActiveTab={setActiveTab} />}

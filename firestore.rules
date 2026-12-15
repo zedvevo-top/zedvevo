@@ -52,12 +52,13 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'uid', 'displayName', 'username', 'role', 'avatarUrl', 'coverUrl', 'bio',
           'location', 'country', 'city', 'genre', 'contactEmail', 'contactPhone', 'socialLinks',
-          'verified', 'featured', 'followersCount', 'followingCount', 'createdAt', 'updatedAt'
+          'verified', 'featured', 'followersCount', 'followingCount',
+          'managedArtistIds', 'managedByLabelId', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
         && (!('username' in data) || (data.username is string && data.username.size() <= 60))
-        && data.role in ['listener', 'artist', 'creator']
+        && data.role in ['listener', 'artist', 'creator', 'label', 'influencer']
         && (!('avatarUrl' in data) || isValidUrlOrEmpty(data.avatarUrl))
         && (!('coverUrl' in data) || isValidUrlOrEmpty(data.coverUrl))
         && (!('bio' in data) || (data.bio is string && data.bio.size() <= 1000))
@@ -72,6 +73,8 @@ service cloud.firestore {
         && (!('featured' in data) || data.featured is bool)
         && data.followersCount is int && data.followersCount >= 0
         && data.followingCount is int && data.followingCount >= 0
+        && (!('managedArtistIds' in data) || (data.managedArtistIds is list && data.managedArtistIds.size() <= 100))
+        && (!('managedByLabelId' in data) || (data.managedByLabelId is string && data.managedByLabelId.size() <= 128))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -102,7 +105,7 @@ service cloud.firestore {
         && isValidId(data.uid)
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
-        && data.role in ['listener', 'artist', 'creator']
+        && data.role in ['listener', 'artist', 'creator', 'label', 'influencer']
         && data.isSubscribed is bool
         && (!('subscriptionExpiry' in data) || (data.subscriptionExpiry is string && data.subscriptionExpiry.size() <= 40))
         && data.suspended is bool
@@ -122,8 +125,9 @@ service cloud.firestore {
 
     function isValidMusicTrack(data) {
       return data.keys().hasAll(['id', 'title', 'artistId', 'artistName', 'genre', 'duration', 'durationSec', 'coverUrl', 'audioUrl', 'releaseDate', 'plays', 'likes', 'downloads', 'isPublished', 'isPaidPublish', 'copyrightConfirmed', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'title', 'artistId', 'artistName', 'featuring', 'producer', 'album', 'albumId', 'genre', 'duration', 'durationSec', 'coverUrl', 'audioUrl', 'originalAudioUrl', 'brandedAudioUrl', 'jingleApplied', 'jingleStatus', 'downloadPermitted', 'featured', 'editorsPick', 'exclusive', 'lyrics', 'description', 'releaseDate', 'plays', 'likes', 'downloads', 'isPublished', 'isPaidPublish', 'copyrightConfirmed', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'slug', 'title', 'artistId', 'artistName', 'featuring', 'producer', 'album', 'albumId', 'genre', 'duration', 'durationSec', 'coverUrl', 'audioUrl', 'originalAudioUrl', 'brandedAudioUrl', 'jingleApplied', 'jingleStatus', 'downloadPermitted', 'featured', 'editorsPick', 'exclusive', 'lyrics', 'description', 'releaseDate', 'plays', 'likes', 'downloads', 'isPublished', 'isPaidPublish', 'copyrightConfirmed', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
+        && (!('slug' in data) || (data.slug is string && data.slug.size() <= 200))
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
         && isValidId(data.artistId)
         && data.artistName is string && data.artistName.size() >= 1 && data.artistName.size() <= 120
@@ -603,8 +607,9 @@ service cloud.firestore {
 
     function isValidVideoItem(data) {
       return data.keys().hasAll(['id', 'title', 'artistId', 'artistName', 'thumbnailUrl', 'sourceType', 'category', 'releaseDate', 'views', 'likes', 'commentsCount', 'isPublished', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'title', 'artistId', 'artistName', 'channelName', 'thumbnailUrl', 'videoUrl', 'youtubeId', 'sourceType', 'category', 'duration', 'description', 'releaseDate', 'views', 'likes', 'commentsCount', 'featured', 'recommended', 'isPublished', 'fileHash', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'slug', 'title', 'artistId', 'artistName', 'channelName', 'thumbnailUrl', 'videoUrl', 'youtubeId', 'sourceType', 'category', 'duration', 'description', 'releaseDate', 'views', 'likes', 'commentsCount', 'featured', 'recommended', 'isPublished', 'fileHash', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
+        && (!('slug' in data) || (data.slug is string && data.slug.size() <= 200))
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
         && isValidId(data.artistId)
         && data.artistName is string && data.artistName.size() >= 1 && data.artistName.size() <= 120
@@ -630,12 +635,13 @@ service cloud.firestore {
 
     function isValidFeedPost(data) {
       return data.keys().hasAll(['id', 'userId', 'userName', 'userRole', 'content', 'mediaType', 'likes', 'commentsCount', 'reposts', 'isSponsored', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'userId', 'userName', 'userAvatar', 'userRole', 'content', 'mediaUrl', 'mediaType', 'trackId', 'likes', 'commentsCount', 'reposts', 'isSponsored', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'slug', 'userId', 'userName', 'userAvatar', 'userRole', 'content', 'mediaUrl', 'mediaType', 'trackId', 'likes', 'commentsCount', 'reposts', 'isSponsored', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
+        && (!('slug' in data) || (data.slug is string && data.slug.size() <= 200))
         && isValidId(data.userId)
         && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 120
         && (!('userAvatar' in data) || isValidUrlOrEmpty(data.userAvatar))
-        && data.userRole in ['listener', 'artist', 'creator', 'admin']
+        && data.userRole in ['listener', 'artist', 'creator', 'label', 'influencer', 'admin']
         && data.content is string && data.content.size() >= 1 && data.content.size() <= 2000
         && (!('mediaUrl' in data) || isValidUrlOrEmpty(data.mediaUrl))
         && data.mediaType in ['none', 'image', 'video', 'track']
@@ -650,7 +656,7 @@ service cloud.firestore {
 
     function isValidFeedComment(data) {
       return data.keys().hasAll(['id', 'postId', 'userId', 'userName', 'content', 'createdAt'])
-        && data.keys().hasOnly(['id', 'postId', 'userId', 'userName', 'userAvatar', 'content', 'createdAt'])
+        && data.keys().hasOnly(['id', 'postId', 'userId', 'userName', 'userAvatar', 'content', 'parentCommentId', 'replyToUserName', 'createdAt'])
         && isValidId(data.id)
         && isValidId(data.postId)
         && isValidId(data.userId)
@@ -658,7 +664,51 @@ service cloud.firestore {
         && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 120
         && (!('userAvatar' in data) || isValidUrlOrEmpty(data.userAvatar))
         && data.content is string && data.content.size() >= 1 && data.content.size() <= 1000
+        && (!('parentCommentId' in data) || (data.parentCommentId is string && data.parentCommentId.size() <= 128))
+        && (!('replyToUserName' in data) || (data.replyToUserName is string && data.replyToUserName.size() <= 120))
         && data.createdAt is timestamp;
+    }
+
+    function isValidVideoComment(data) {
+      return data.keys().hasAll(['id', 'videoId', 'userId', 'userName', 'content', 'createdAt'])
+        && data.keys().hasOnly(['id', 'videoId', 'userId', 'userName', 'userAvatar', 'content', 'parentCommentId', 'replyToUserName', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.videoId)
+        && isValidId(data.userId)
+        && data.userId == request.auth.uid
+        && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 120
+        && (!('userAvatar' in data) || isValidUrlOrEmpty(data.userAvatar))
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 1000
+        && (!('parentCommentId' in data) || (data.parentCommentId is string && data.parentCommentId.size() <= 128))
+        && (!('replyToUserName' in data) || (data.replyToUserName is string && data.replyToUserName.size() <= 120))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSavedPost(data) {
+      return data.keys().hasAll(['id', 'postId', 'userId', 'createdAt'])
+        && data.keys().hasOnly(['id', 'postId', 'userId', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.postId)
+        && isValidId(data.userId)
+        && data.userId == request.auth.uid
+        && data.createdAt is timestamp;
+    }
+
+    function isValidContentReport(data) {
+      return data.keys().hasAll(['id', 'targetType', 'targetId', 'reporterId', 'reporterName', 'reason', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'targetType', 'targetId', 'targetTitle', 'reporterId', 'reporterName', 'reason', 'details', 'status', 'moderatorNotes', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.targetType in ['video', 'post', 'song', 'user', 'comment']
+        && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128
+        && (!('targetTitle' in data) || (data.targetTitle is string && data.targetTitle.size() <= 200))
+        && isValidId(data.reporterId)
+        && data.reporterName is string && data.reporterName.size() >= 1 && data.reporterName.size() <= 120
+        && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 120
+        && (!('details' in data) || (data.details is string && data.details.size() <= 1000))
+        && data.status in ['open', 'reviewing', 'resolved', 'dismissed']
+        && (!('moderatorNotes' in data) || (data.moderatorNotes is string && data.moderatorNotes.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     function isValidAdCampaign(data) {
@@ -729,7 +779,7 @@ service cloud.firestore {
         && isValidId(data.userId)
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
         && data.message is string && data.message.size() >= 1 && data.message.size() <= 500
-        && data.type in ['follow', 'like', 'comment', 'release', 'payment', 'withdrawal', 'podcast', 'video_upload']
+        && data.type in ['follow', 'like', 'comment', 'reply', 'share', 'release', 'payment', 'withdrawal', 'podcast', 'video_upload', 'system']
         && data.read is bool
         && data.createdAt is timestamp;
     }
@@ -740,7 +790,7 @@ service cloud.firestore {
           'songPublishFeeZmw', 'annualPlanFeeZmw', 'platformCommissionPct', 'adsterraPopunderUrl',
           'appName', 'appDescription', 'logoUrl', 'faviconUrl', 'heroBannerUrl', 'backgroundImageUrl',
           'primaryColor', 'secondaryColor', 'accentColor', 'announcementText', 'homepageSections', 'navLabels',
-          'officialYouTubeStatus', 'updatedAt'
+          'officialYouTubeStatus', 'autoPublishYouTube', 'lipilaEnabled', 'updatedAt'
         ])
         && (data.songPublishFeeZmw is int || data.songPublishFeeZmw is float) && data.songPublishFeeZmw >= 0
         && (data.annualPlanFeeZmw is int || data.annualPlanFeeZmw is float) && data.annualPlanFeeZmw >= 0
@@ -759,6 +809,8 @@ service cloud.firestore {
         && (!('homepageSections' in data) || (data.homepageSections is list && data.homepageSections.size() <= 25))
         && (!('navLabels' in data) || data.navLabels is map)
         && (!('officialYouTubeStatus' in data) || data.officialYouTubeStatus is map)
+        && (!('autoPublishYouTube' in data) || data.autoPublishYouTube is bool)
+        && (!('lipilaEnabled' in data) || data.lipilaEnabled is bool)
         && data.updatedAt is timestamp;
     }
 
@@ -790,7 +842,7 @@ service cloud.firestore {
     // Public profiles (no PII)
     match /publicProfiles/{userId} {
       allow get: if isValidId(userId);
-      allow list: if resource.data.role in ['listener', 'artist', 'creator'];
+      allow list: if resource.data.role in ['listener', 'artist', 'creator', 'label', 'influencer'];
       allow create: if isValidId(userId)
         && isVerifiedUser()
         && isOwner(userId)
@@ -817,7 +869,8 @@ service cloud.firestore {
             && (!('featured' in incoming()) || ('featured' in existing() && incoming().featured == existing().featured))
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'displayName', 'username', 'role', 'avatarUrl', 'coverUrl', 'bio',
-              'location', 'country', 'city', 'genre', 'contactEmail', 'contactPhone', 'socialLinks', 'updatedAt'
+              'location', 'country', 'city', 'genre', 'contactEmail', 'contactPhone',
+              'socialLinks', 'managedArtistIds', 'managedByLabelId', 'updatedAt'
             ])
           ) ||
           (
@@ -932,7 +985,7 @@ service cloud.firestore {
             && incoming().likes == existing().likes
             && incoming().downloads == existing().downloads
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'title', 'featuring', 'producer', 'album', 'albumId', 'genre', 'coverUrl',
+              'slug', 'title', 'featuring', 'producer', 'album', 'albumId', 'genre', 'coverUrl',
               'audioUrl', 'originalAudioUrl', 'brandedAudioUrl', 'jingleApplied', 'jingleStatus',
               'downloadPermitted', 'lyrics', 'description', 'isPublished', 'updatedAt'
             ])
@@ -1358,7 +1411,7 @@ service cloud.firestore {
             existing().artistId == request.auth.uid
             && incoming().views == existing().views
             && incoming().likes == existing().likes
-            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'thumbnailUrl', 'category', 'description', 'channelName', 'isPublished', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['slug', 'title', 'thumbnailUrl', 'category', 'description', 'channelName', 'isPublished', 'updatedAt'])
           ) ||
           (
             incoming().diff(existing()).affectedKeys().hasOnly(['views', 'updatedAt'])
@@ -1370,9 +1423,26 @@ service cloud.firestore {
               incoming().likes == existing().likes + 1 ||
               (existing().likes > 0 && incoming().likes == existing().likes - 1)
             )
+          ) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount', 'updatedAt'])
+            && incoming().commentsCount == existing().commentsCount + 1
           )
         );
       allow delete: if isValidId(videoId) && isVerifiedUser() && (existing().artistId == request.auth.uid || isAdmin());
+
+      match /comments/{commentId} {
+        allow get: if isValidId(videoId) && isValidId(commentId);
+        allow list: if resource.data.videoId == videoId;
+        allow create: if isValidId(videoId)
+          && isValidId(commentId)
+          && isVerifiedUser()
+          && isValidVideoComment(incoming())
+          && incoming().id == commentId
+          && incoming().videoId == videoId
+          && incoming().createdAt == request.time;
+        allow delete: if isValidId(videoId) && isValidId(commentId) && isVerifiedUser() && (existing().userId == request.auth.uid || isAdmin());
+      }
     }
 
     // Feed Posts & Comments
@@ -1401,7 +1471,7 @@ service cloud.firestore {
           isAdmin() ||
           (
             existing().userId == request.auth.uid
-            && incoming().diff(existing()).affectedKeys().hasOnly(['content', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['slug', 'content', 'updatedAt'])
           ) ||
           (
             incoming().diff(existing()).affectedKeys().hasOnly(['likes', 'updatedAt'])
@@ -1413,6 +1483,10 @@ service cloud.firestore {
           (
             incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount', 'updatedAt'])
             && incoming().commentsCount == existing().commentsCount + 1
+          ) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['reposts', 'updatedAt'])
+            && incoming().reposts == existing().reposts + 1
           )
         );
       allow delete: if isValidId(postId) && isVerifiedUser() && (existing().userId == request.auth.uid || isAdmin());
@@ -1516,7 +1590,7 @@ service cloud.firestore {
         && (
           incoming().userId == request.auth.uid ||
           isAdmin() ||
-          (incoming().type in ['follow', 'like'] && exists(/databases/$(database)/documents/publicProfiles/$(incoming().userId)))
+          (incoming().type in ['follow', 'like', 'comment', 'reply', 'share'] && exists(/databases/$(database)/documents/publicProfiles/$(incoming().userId)))
         )
         && incoming().read == false
         && incoming().createdAt == request.time;
@@ -1757,6 +1831,41 @@ service cloud.firestore {
         && connId == (request.auth.uid + '_' + incoming().platform)
         && incoming().updatedAt == request.time;
       allow delete: if isValidId(connId) && (isOwner(existing().userId) || isAdmin());
+    }
+
+    // Saved Feed Posts
+    match /savedPosts/{saveId} {
+      allow get: if isValidId(saveId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(saveId)
+        && isVerifiedUser()
+        && isValidSavedPost(incoming())
+        && incoming().id == saveId
+        && saveId == (incoming().postId + '_' + request.auth.uid)
+        && incoming().createdAt == request.time;
+      allow delete: if isValidId(saveId) && isVerifiedUser() && (existing().userId == request.auth.uid || isAdmin());
+    }
+
+    // Content Moderation Reports
+    match /reports/{reportId} {
+      allow get: if isValidId(reportId) && isSignedIn() && (existing().reporterId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.reporterId == request.auth.uid || isAdmin());
+      allow create: if isValidId(reportId)
+        && isVerifiedUser()
+        && isValidContentReport(incoming())
+        && incoming().id == reportId
+        && incoming().reporterId == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(reportId)
+        && isAdmin()
+        && isValidContentReport(incoming())
+        && incoming().id == existing().id
+        && incoming().reporterId == existing().reporterId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(reportId) && isAdmin();
     }
   }
 }

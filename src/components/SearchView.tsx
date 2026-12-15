@@ -51,6 +51,8 @@ export const SearchView: React.FC<SearchViewProps> = ({
   const [filter, setFilter] = useState<
     'all' | 'tracks' | 'podcasts' | 'artists' | 'albums' | 'videos' | 'creators' | 'playlists' | 'genres'
   >('all');
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
+  const shouldShowAll = (group: string) => filter !== 'all' || Boolean(q) || Boolean(expandedGroups[group]);
 
   const q = query.trim().toLowerCase();
 
@@ -203,11 +205,22 @@ export const SearchView: React.FC<SearchViewProps> = ({
           {(filter === 'all' || filter === 'podcasts') &&
             (matchingPodcastShows.length > 0 || matchingPodcastEpisodes.length > 0) && (
               <div>
-                <h3 className="text-xs font-bold text-[#5A6B82] mb-3 flex items-center gap-1.5">
-                  <Mic className="w-4 h-4 text-[#236BCE]" /> Podcasts ({matchingPodcastShows.length + matchingPodcastEpisodes.length})
-                </h3>
+                <div className="flex items-center justify-between gap-2 mb-3">
+                  <h3 className="text-xs font-bold text-[#5A6B82] flex items-center gap-1.5">
+                    <Mic className="w-4 h-4 text-[#236BCE]" /> Podcasts ({matchingPodcastShows.length + matchingPodcastEpisodes.length})
+                  </h3>
+                  {!shouldShowAll('podcasts') && (matchingPodcastShows.length > 6 || matchingPodcastEpisodes.length > 6) && (
+                    <button
+                      type="button"
+                      onClick={() => setExpandedGroups((p) => ({ ...p, podcasts: true }))}
+                      className="text-xs font-bold text-[#236BCE] hover:underline"
+                    >
+                      Show All
+                    </button>
+                  )}
+                </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {matchingPodcastShows.slice(0, 6).map((show) => (
+                  {(shouldShowAll('podcasts') ? matchingPodcastShows : matchingPodcastShows.slice(0, 6)).map((show) => (
                     <button
                       key={show.id}
                       type="button"
@@ -228,7 +241,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                       </div>
                     </button>
                   ))}
-                  {matchingPodcastEpisodes.slice(0, 6).map((ep) => (
+                  {(shouldShowAll('podcasts') ? matchingPodcastEpisodes : matchingPodcastEpisodes.slice(0, 6)).map((ep) => (
                     <button
                       key={ep.id}
                       type="button"
@@ -277,14 +290,25 @@ export const SearchView: React.FC<SearchViewProps> = ({
           {/* Artists */}
           {(filter === 'all' || filter === 'artists') && (
             <div>
-              <h3 className="text-xs font-bold text-[#5A6B82] mb-3 flex items-center gap-1.5">
-                <User className="w-4 h-4 text-[#236BCE]" /> Artists ({matchingArtists.length})
-              </h3>
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <h3 className="text-xs font-bold text-[#5A6B82] flex items-center gap-1.5">
+                  <User className="w-4 h-4 text-[#236BCE]" /> Artists ({matchingArtists.length})
+                </h3>
+                {!shouldShowAll('artists') && matchingArtists.length > 9 && (
+                  <button
+                    type="button"
+                    onClick={() => setExpandedGroups((p) => ({ ...p, artists: true }))}
+                    className="text-xs font-bold text-[#236BCE] hover:underline"
+                  >
+                    Show All ({matchingArtists.length})
+                  </button>
+                )}
+              </div>
               {matchingArtists.length === 0 ? (
                 <p className="text-xs text-[#5A6B82]">No matching artists found.</p>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-                  {matchingArtists.slice(0, 9).map((artist) => (
+                  {(shouldShowAll('artists') ? matchingArtists : matchingArtists.slice(0, 9)).map((artist) => (
                     <button
                       key={artist.uid}
                       type="button"
@@ -328,14 +352,25 @@ export const SearchView: React.FC<SearchViewProps> = ({
           {/* Creators */}
           {(filter === 'all' || filter === 'creators') && (
             <div>
-              <h3 className="text-xs font-bold text-[#5A6B82] mb-3 flex items-center gap-1.5">
-                <Video className="w-4 h-4 text-[#236BCE]" /> Creators ({matchingCreators.length})
-              </h3>
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <h3 className="text-xs font-bold text-[#5A6B82] flex items-center gap-1.5">
+                  <Video className="w-4 h-4 text-[#236BCE]" /> Creators ({matchingCreators.length})
+                </h3>
+                {!shouldShowAll('creators') && matchingCreators.length > 9 && (
+                  <button
+                    type="button"
+                    onClick={() => setExpandedGroups((p) => ({ ...p, creators: true }))}
+                    className="text-xs font-bold text-[#236BCE] hover:underline"
+                  >
+                    Show All ({matchingCreators.length})
+                  </button>
+                )}
+              </div>
               {matchingCreators.length === 0 ? (
                 <p className="text-xs text-[#5A6B82]">No matching creators found.</p>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-                  {matchingCreators.slice(0, 9).map((creator) => (
+                  {(shouldShowAll('creators') ? matchingCreators : matchingCreators.slice(0, 9)).map((creator) => (
                     <button
                       key={creator.uid}
                       type="button"
@@ -377,14 +412,25 @@ export const SearchView: React.FC<SearchViewProps> = ({
           {/* Songs */}
           {(filter === 'all' || filter === 'tracks') && (
             <div>
-              <h3 className="text-xs font-bold text-[#5A6B82] mb-3 flex items-center gap-1.5">
-                <Music className="w-4 h-4 text-[#236BCE]" /> Songs ({matchingTracks.length})
-              </h3>
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <h3 className="text-xs font-bold text-[#5A6B82] flex items-center gap-1.5">
+                  <Music className="w-4 h-4 text-[#236BCE]" /> Songs ({matchingTracks.length})
+                </h3>
+                {!shouldShowAll('tracks') && matchingTracks.length > 12 && (
+                  <button
+                    type="button"
+                    onClick={() => setExpandedGroups((p) => ({ ...p, tracks: true }))}
+                    className="text-xs font-bold text-[#236BCE] hover:underline"
+                  >
+                    Show All ({matchingTracks.length})
+                  </button>
+                )}
+              </div>
               {matchingTracks.length === 0 ? (
                 <p className="text-xs text-[#5A6B82]">No matching songs found.</p>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                  {matchingTracks.slice(0, 12).map((track) => (
+                  {(shouldShowAll('tracks') ? matchingTracks : matchingTracks.slice(0, 12)).map((track) => (
                     <button
                       key={track.id}
                       type="button"
@@ -417,14 +463,25 @@ export const SearchView: React.FC<SearchViewProps> = ({
           {/* Albums */}
           {(filter === 'all' || filter === 'albums') && (
             <div>
-              <h3 className="text-xs font-bold text-[#5A6B82] mb-3 flex items-center gap-1.5">
-                <Disc className="w-4 h-4 text-[#236BCE]" /> Albums ({matchingAlbums.length})
-              </h3>
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <h3 className="text-xs font-bold text-[#5A6B82] flex items-center gap-1.5">
+                  <Disc className="w-4 h-4 text-[#236BCE]" /> Albums ({matchingAlbums.length})
+                </h3>
+                {!shouldShowAll('albums') && matchingAlbums.length > 9 && (
+                  <button
+                    type="button"
+                    onClick={() => setExpandedGroups((p) => ({ ...p, albums: true }))}
+                    className="text-xs font-bold text-[#236BCE] hover:underline"
+                  >
+                    Show All ({matchingAlbums.length})
+                  </button>
+                )}
+              </div>
               {matchingAlbums.length === 0 ? (
                 <p className="text-xs text-[#5A6B82]">No matching albums found.</p>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-                  {matchingAlbums.slice(0, 9).map((album) => (
+                  {(shouldShowAll('albums') ? matchingAlbums : matchingAlbums.slice(0, 9)).map((album) => (
                     <button
                       key={album.id}
                       type="button"
@@ -457,14 +514,25 @@ export const SearchView: React.FC<SearchViewProps> = ({
           {/* Playlists */}
           {(filter === 'all' || filter === 'playlists') && (
             <div>
-              <h3 className="text-xs font-bold text-[#5A6B82] mb-3 flex items-center gap-1.5">
-                <ListMusic className="w-4 h-4 text-[#236BCE]" /> Playlists ({matchingPlaylists.length})
-              </h3>
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <h3 className="text-xs font-bold text-[#5A6B82] flex items-center gap-1.5">
+                  <ListMusic className="w-4 h-4 text-[#236BCE]" /> Playlists ({matchingPlaylists.length})
+                </h3>
+                {!shouldShowAll('playlists') && matchingPlaylists.length > 9 && (
+                  <button
+                    type="button"
+                    onClick={() => setExpandedGroups((p) => ({ ...p, playlists: true }))}
+                    className="text-xs font-bold text-[#236BCE] hover:underline"
+                  >
+                    Show All ({matchingPlaylists.length})
+                  </button>
+                )}
+              </div>
               {matchingPlaylists.length === 0 ? (
                 <p className="text-xs text-[#5A6B82]">No matching playlists found.</p>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-                  {matchingPlaylists.slice(0, 9).map((pl) => (
+                  {(shouldShowAll('playlists') ? matchingPlaylists : matchingPlaylists.slice(0, 9)).map((pl) => (
                     <button
                       key={pl.id}
                       type="button"
@@ -502,17 +570,28 @@ export const SearchView: React.FC<SearchViewProps> = ({
                 <h3 className="text-xs font-bold text-[#5A6B82] flex items-center gap-1.5">
                   <Video className="w-4 h-4 text-[#236BCE]" /> Videos ({matchingVideos.length + matchingStreamVideos.length})
                 </h3>
-                {query.trim().length > 1 && (
-                  <button
-                    type="button"
-                    disabled={loadingYouTubeDiscover}
-                    onClick={() => void searchYouTubeDiscover(query.trim())}
-                    className="text-xs font-bold text-[#236BCE] hover:underline inline-flex items-center gap-1"
-                  >
-                    <Search className="w-3.5 h-3.5" />
-                    {loadingYouTubeDiscover ? 'Searching Videos...' : `Search Videos for "${query.trim()}"`}
-                  </button>
-                )}
+                <div className="flex items-center gap-3">
+                  {!shouldShowAll('videos') && (matchingVideos.length > 12 || matchingStreamVideos.length > 12) && (
+                    <button
+                      type="button"
+                      onClick={() => setExpandedGroups((p) => ({ ...p, videos: true }))}
+                      className="text-xs font-bold text-[#236BCE] hover:underline"
+                    >
+                      Show All ({matchingVideos.length + matchingStreamVideos.length})
+                    </button>
+                  )}
+                  {query.trim().length > 1 && (
+                    <button
+                      type="button"
+                      disabled={loadingYouTubeDiscover}
+                      onClick={() => void searchYouTubeDiscover(query.trim())}
+                      className="text-xs font-bold text-[#236BCE] hover:underline inline-flex items-center gap-1"
+                    >
+                      <Search className="w-3.5 h-3.5" />
+                      {loadingYouTubeDiscover ? 'Searching Videos...' : `Search Videos for "${query.trim()}"`}
+                    </button>
+                  )}
+                </div>
               </div>
 
               {matchingVideos.length === 0 && matchingStreamVideos.length === 0 ? (
@@ -521,7 +600,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                 </p>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {matchingVideos.slice(0, 6).map((video) => (
+                  {(shouldShowAll('videos') ? matchingVideos : matchingVideos.slice(0, 12)).map((video) => (
                     <button
                       key={video.id}
                       type="button"
@@ -547,7 +626,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                     </button>
                   ))}
 
-                  {matchingStreamVideos.slice(0, 8).map((vid) => (
+                  {(shouldShowAll('videos') ? matchingStreamVideos : matchingStreamVideos.slice(0, 12)).map((vid) => (
                     <button
                       key={vid.youtubeId}
                       type="button"

@@ -29,6 +29,14 @@ import {
   Edit3,
   Search,
   Eye,
+  Flag,
+  MessageSquare,
+  HardDrive,
+  Send,
+  Key,
+  Copy,
+  Wifi,
+  AlertTriangle,
 } from 'lucide-react';
 import { useZedvevo, DEFAULT_HOMEPAGE_SECTIONS, toMillis } from '../../context/ZedvevoContext';
 import {
@@ -37,6 +45,12 @@ import {
   readMediaDuration,
   fetchAdminLipilaLedger,
   adminReconcileLipilaReference,
+  fetchAdminLipilaConfig,
+  saveAdminLipilaConfig,
+  testAdminLipilaConnection,
+  fetchAdminYouTubeConfig,
+  saveAdminYouTubeConfig,
+  fetchAdminStorageStats,
 } from '../../services/uploadService';
 import { SandboxedAdCodeFrame } from '../AdSlot';
 import {
@@ -44,10 +58,15 @@ import {
   AdvertisementFormat,
   AdvertisementItem,
   AdvertisementPlacement,
+  ContentReport,
   DeviceTargeting,
+  FeedComment,
   HomepageSectionConfig,
+  LipilaAdminConfig,
   MusicTrack,
   PodcastShow,
+  ServerStorageStats,
+  VideoComment,
   WeeklyTopSongEntry,
 } from '../../types';
 
@@ -70,6 +89,7 @@ export const AdminDashboard: React.FC = () => {
     officialYouTubeStatus,
     youtubeUploadJobs,
     youtubeUploadHistory,
+    reports,
     advertisements,
     adAnalyticsEvents,
     heroBanners,
@@ -83,11 +103,17 @@ export const AdminDashboard: React.FC = () => {
     adminDisconnectOfficialYouTube,
     adminRetryYouTubeJob,
     fetchOfficialChannelVideos,
+    fetchPostComments,
+    fetchVideoComments,
     adminSetTrackFlags,
     adminSetVideoFlags,
     adminSetAlbumFeatured,
     adminSetPlaylistEditorial,
     adminDeleteContent,
+    adminResolveReport,
+    adminDeleteFeedComment,
+    adminDeleteVideoComment,
+    adminBroadcastNotification,
     adminVerifyArtist,
     adminSetProfileFeatured,
     adminSetUserSuspended,
@@ -121,6 +147,7 @@ export const AdminDashboard: React.FC = () => {
     | 'homepage'
     | 'jingle'
     | 'content'
+    | 'reports'
     | 'users'
     | 'finance'
     | 'logs'
@@ -131,6 +158,48 @@ export const AdminDashboard: React.FC = () => {
   const [ytConnecting, setYtConnecting] = useState(false);
   const [ytSyncing, setYtSyncing] = useState(false);
   const [retryingJobId, setRetryingJobId] = useState<string | null>(null);
+  const [ytAutoPublish, setYtAutoPublish] = useState(true);
+  const [ytConfigSaving, setYtConfigSaving] = useState(false);
+
+  // Server Storage Stats & Broadcast Notification state
+  const [storageStats, setStorageStats] = useState<ServerStorageStats | null>(null);
+  const [storageLoading, setStorageLoading] = useState(false);
+  const [broadcastTitle, setBroadcastTitle] = useState('');
+  const [broadcastMessage, setBroadcastMessage] = useState('');
+  const [broadcastTargetUid, setBroadcastTargetUid] = useState('');
+  const [broadcastSending, setBroadcastSending] = useState(false);
+
+  // Reports & Comment Moderation state
+  const [reportFilter, setReportFilter] = useState<'all' | ContentReport['status']>('open');
+  const [reportNotes, setReportNotes] = useState<Record<string, string>>({});
+  const [expandedPostCommentsId, setExpandedPostCommentsId] = useState<string | null>(null);
+  const [postCommentsMap, setPostCommentsMap] = useState<Record<string, FeedComment[]>>({});
+  const [expandedVideoCommentsId, setExpandedVideoCommentsId] = useState<string | null>(null);
+  const [videoCommentsMap, setVideoCommentsMap] = useState<Record<string, VideoComment[]>>({});
+  const [userSearch, setUserSearch] = useState('');
+
+  // Lipila Admin Gateway Config state (keys write-only & masked)
+  const [lipilaConfig, setLipilaConfig] = useState<LipilaAdminConfig | null>(null);
+  const [lipilaEnabled, setLipilaEnabled] = useState(true);
+  const [lipilaApiUrl, setLipilaApiUrl] = useState('');
+  const [lipilaWebhookUrl, setLipilaWebhookUrl] = useState('');
+  const [lipilaMerchantChatId, setLipilaMerchantChatId] = useState('');
+  const [lipilaMerchantId, setLipilaMerchantId] = useState('');
+  const [lipilaCurrency, setLipilaCurrency] = useState('ZMW');
+  const [lipilaVerificationMode, setLipilaVerificationMode] =
+    useState<LipilaAdminConfig['verificationMode']>('gateway_and_webhook');
+  const [lipilaApiKeyInput, setLipilaApiKeyInput] = useState('');
+  const [lipilaApiSecretInput, setLipilaApiSecretInput] = useState('');
+  const [lipilaWebhookSecretInput, setLipilaWebhookSecretInput] = useState('');
+  const [lipilaSaving, setLipilaSaving] = useState(false);
+  const [lipilaTesting, setLipilaTesting] = useState(false);
+  const [lipilaTestResult, setLipilaTestResult] = useState<{
+    ok: boolean;
+    reachable: boolean;
+    authenticated: boolean;
+    message: string;
+    endpoint?: string;
+  } | null>(null);
 
   // Podcast Management state
   const [podTitle, setPodTitle] = useState('');
@@ -277,7 +346,7 @@ export const AdminDashboard: React.FC = () => {
   const [popunderUrl, setPopunderUrl] = useState(adminSettings.adsterraPopunderUrl || '');
 
   // Content Sub-tab
-  const [contentSub, setContentSub] = useState<'tracks' | 'albums' | 'playlists' | 'videos'>('tracks');
+  const [contentSub, setContentSub] = useState<'tracks' | 'albums' | 'playlists' | 'videos' | 'feed'>('tracks');
 
   useEffect(() => {
     setAppName(adminSettings.appName || 'Zedvevo');
@@ -335,9 +404,47 @@ export const AdminDashboard: React.FC = () => {
     }
   };
 
+  const loadStorageStats = async () => {
+    if (!isAdmin) return;
+    setStorageLoading(true);
+    try {
+      const stats = (await fetchAdminStorageStats()) as ServerStorageStats;
+      setStorageStats(stats);
+    } catch {
+      // ignore non-critical storage fetch failures
+    } finally {
+      setStorageLoading(false);
+    }
+  };
+
+  const loadLipilaGatewayConfig = async () => {
+    if (!isAdmin) return;
+    try {
+      const cfg = (await fetchAdminLipilaConfig()) as LipilaAdminConfig;
+      setLipilaConfig(cfg);
+      setLipilaEnabled(Boolean(cfg.enabled));
+      setLipilaApiUrl(cfg.apiUrl || '');
+      setLipilaWebhookUrl(cfg.webhookUrl || '');
+      setLipilaMerchantChatId(cfg.merchantChatId || '');
+      setLipilaMerchantId(cfg.merchantId || '');
+      setLipilaCurrency(cfg.currency || 'ZMW');
+      setLipilaVerificationMode(cfg.verificationMode || 'gateway_and_webhook');
+    } catch {
+      // handled gracefully in UI
+    }
+  };
+
   useEffect(() => {
-    if (tab === 'finance' && isAdmin) {
+    if (!isAdmin) return;
+    if (tab === 'overview') {
+      void loadStorageStats();
+    } else if (tab === 'youtube_central') {
+      void fetchAdminYouTubeConfig()
+        .then((res) => setYtAutoPublish(Boolean(res.autoPublishEnabled)))
+        .catch(() => {});
+    } else if (tab === 'finance') {
       void loadLipilaLedger();
+      void loadLipilaGatewayConfig();
     }
   }, [tab, isAdmin]);
 
@@ -381,7 +488,7 @@ export const AdminDashboard: React.FC = () => {
   const handleSyncOfficialYT = async () => {
     setYtSyncing(true);
     try {
-      const vids = await fetchOfficialChannelVideos();
+      const vids = await fetchOfficialChannelVideos(true);
       setStatusMessage(`Synced ${vids.length} videos from Official Zedvevo Videos.`);
     } catch (err) {
       setStatusMessage(err instanceof Error ? err.message : 'Channel video sync failed.');
@@ -389,6 +496,100 @@ export const AdminDashboard: React.FC = () => {
       setYtSyncing(false);
     }
   };
+
+  const handleToggleAutoPublishYT = async () => {
+    setYtConfigSaving(true);
+    try {
+      const nextVal = !ytAutoPublish;
+      const res = await saveAdminYouTubeConfig(nextVal);
+      setYtAutoPublish(Boolean(res.autoPublishEnabled));
+      setStatusMessage(
+        res.autoPublishEnabled
+          ? 'Automatic YouTube publishing to @ZedvevoVideos is now ENABLED.'
+          : 'Automatic YouTube publishing is now PAUSED (videos will still save locally on Zedvevo).'
+      );
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : 'Failed to update YouTube auto-publish setting.');
+    } finally {
+      setYtConfigSaving(false);
+    }
+  };
+
+  const formatBytes = (bytes: number) => {
+    if (!bytes || bytes <= 0) return '0 B';
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  };
+
+  const handleSendBroadcast = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!broadcastTitle.trim() || !broadcastMessage.trim()) return;
+    setBroadcastSending(true);
+    try {
+      await adminBroadcastNotification(
+        broadcastTitle.trim(),
+        broadcastMessage.trim(),
+        broadcastTargetUid || undefined
+      );
+      setBroadcastTitle('');
+      setBroadcastMessage('');
+      setStatusMessage(
+        broadcastTargetUid
+          ? 'Direct notification delivered to selected user.'
+          : 'Platform-wide notification broadcast sent to members.'
+      );
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : 'Failed to send notification.');
+    } finally {
+      setBroadcastSending(false);
+    }
+  };
+
+  const handleSaveLipilaConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLipilaSaving(true);
+    try {
+      const saved = (await saveAdminLipilaConfig({
+        enabled: lipilaEnabled,
+        apiUrl: lipilaApiUrl.trim(),
+        webhookUrl: lipilaWebhookUrl.trim(),
+        merchantChatId: lipilaMerchantChatId.trim(),
+        merchantId: lipilaMerchantId.trim(),
+        currency: lipilaCurrency.trim() || 'ZMW',
+        verificationMode: lipilaVerificationMode,
+        apiKey: lipilaApiKeyInput.trim() || undefined,
+        apiSecret: lipilaApiSecretInput.trim() || undefined,
+        webhookSecret: lipilaWebhookSecretInput.trim() || undefined,
+      })) as LipilaAdminConfig;
+      setLipilaConfig(saved);
+      setLipilaApiKeyInput('');
+      setLipilaApiSecretInput('');
+      setLipilaWebhookSecretInput('');
+      setStatusMessage('Lipila payment gateway settings encrypted and saved securely on server.');
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : 'Failed to save Lipila settings.');
+    } finally {
+      setLipilaSaving(false);
+    }
+  };
+
+  const handleTestLipila = async () => {
+    setLipilaTesting(true);
+    setLipilaTestResult(null);
+    try {
+      const result = await testAdminLipilaConnection();
+      setLipilaTestResult(result);
+      setStatusMessage(result.message);
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : 'Lipila connection test failed.');
+    } finally {
+      setLipilaTesting(false);
+    }
+  };
+
+  const openReportsCount = reports.filter((r) => r.status === 'open' || r.status === 'reviewing').length;
 
   const handleRetryJob = async (job: typeof youtubeUploadJobs[number]) => {
     setRetryingJobId(job.id);
@@ -779,14 +980,15 @@ export const AdminDashboard: React.FC = () => {
   const navTabs = [
     { id: 'overview', label: 'Overview', icon: Shield },
     { id: 'youtube_central', label: 'Official YouTube', icon: Video },
+    { id: 'reports', label: openReportsCount > 0 ? `Reports (${openReportsCount})` : 'Moderation & Reports', icon: Flag },
     { id: 'podcasts', label: 'Podcasts', icon: Podcast },
     { id: 'top5', label: 'Weekly Top 5', icon: TrendingUp },
     { id: 'ads', label: 'Ads & Analytics', icon: Megaphone },
     { id: 'branding', label: 'Branding & Theme', icon: Palette },
     { id: 'homepage', label: 'Homepage & Banners', icon: Layout },
     { id: 'jingle', label: 'Jingle & Audio Mixer', icon: Volume2 },
-    { id: 'content', label: 'Music, Albums & Videos', icon: Music },
-    { id: 'users', label: 'Users & Creators', icon: Users },
+    { id: 'content', label: 'Music, Videos & Feed', icon: Music },
+    { id: 'users', label: 'Users & Roles', icon: Users },
     { id: 'finance', label: 'Payments & Lipila', icon: DollarSign },
     { id: 'logs', label: 'Audit Logs', icon: History },
   ] as const;
@@ -832,31 +1034,159 @@ export const AdminDashboard: React.FC = () => {
 
       {/* OVERVIEW */}
       {tab === 'overview' && (
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          <div className="ios-card p-5">
-            <span className="text-xs text-[#5A6B82] font-semibold">Registered Profiles</span>
-            <h3 className="text-3xl font-extrabold text-[#071B3A] mt-1 tabular-nums">{profiles.length}</h3>
+        <div className="space-y-6">
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+            <div className="ios-card p-5">
+              <span className="text-xs text-[#5A6B82] font-semibold">Registered Profiles</span>
+              <h3 className="text-3xl font-extrabold text-[#071B3A] mt-1 tabular-nums">{profiles.length}</h3>
+            </div>
+            <div className="ios-card p-5">
+              <span className="text-xs text-[#5A6B82] font-semibold">Songs (Branded / Pending)</span>
+              <h3 className="text-3xl font-extrabold text-[#236BCE] mt-1 tabular-nums">
+                {masterTracks.length}{' '}
+                <span className="text-xs font-bold text-[#5A6B82]">
+                  ({brandedCount}/{pendingJingleCount})
+                </span>
+              </h3>
+            </div>
+            <div className="ios-card p-5">
+              <span className="text-xs text-[#5A6B82] font-semibold">Podcasts &amp; Episodes</span>
+              <h3 className="text-3xl font-extrabold text-[#071B3A] mt-1 tabular-nums">
+                {allPodcastsAdmin.length} · {allEpisodesAdmin.length}
+              </h3>
+            </div>
+            <div className="ios-card p-5">
+              <span className="text-xs text-[#5A6B82] font-semibold">Videos &amp; Feed Posts</span>
+              <h3 className="text-3xl font-extrabold text-[#102D52] mt-1 tabular-nums">
+                {videos.length} · {feedPosts.length}
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => setTab('reports')}
+              className="ios-card p-5 text-left hover:border-[#236BCE] transition-colors"
+            >
+              <span className="text-xs text-[#5A6B82] font-semibold">Open Reports</span>
+              <h3 className={`text-3xl font-extrabold mt-1 tabular-nums ${openReportsCount > 0 ? 'text-amber-600' : 'text-emerald-700'}`}>
+                {openReportsCount}
+              </h3>
+            </button>
           </div>
-          <div className="ios-card p-5">
-            <span className="text-xs text-[#5A6B82] font-semibold">Songs (Branded / Pending)</span>
-            <h3 className="text-3xl font-extrabold text-[#236BCE] mt-1 tabular-nums">
-              {masterTracks.length}{' '}
-              <span className="text-xs font-bold text-[#5A6B82]">
-                ({brandedCount}/{pendingJingleCount})
-              </span>
-            </h3>
-          </div>
-          <div className="ios-card p-5">
-            <span className="text-xs text-[#5A6B82] font-semibold">Podcasts & Episodes</span>
-            <h3 className="text-3xl font-extrabold text-[#071B3A] mt-1 tabular-nums">
-              {allPodcastsAdmin.length} · {allEpisodesAdmin.length}
-            </h3>
-          </div>
-          <div className="ios-card p-5">
-            <span className="text-xs text-[#5A6B82] font-semibold">Videos & Feed Posts</span>
-            <h3 className="text-3xl font-extrabold text-[#102D52] mt-1 tabular-nums">
-              {videos.length} · {feedPosts.length}
-            </h3>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {/* Server Media Storage Monitor */}
+            <div className="ios-card p-6 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-display font-extrabold text-base text-[#071B3A] flex items-center gap-2">
+                    <HardDrive className="w-4 h-4 text-[#236BCE]" /> Server Media Storage Monitor
+                  </h3>
+                  <p className="text-xs text-[#5A6B82]">
+                    Live usage breakdown for audio, video, and artwork stored on the Zedvevo media volume.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={storageLoading}
+                  onClick={() => void loadStorageStats()}
+                  className="px-3 py-1.5 rounded-xl bg-[#EDF3FC] text-[#071B3A] text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 text-[#236BCE] ${storageLoading ? 'animate-spin' : ''}`} />
+                  Refresh
+                </button>
+              </div>
+
+              {storageStats ? (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-2xl p-3.5">
+                      <p className="text-[11px] font-bold text-[#5A6B82]">Total Media Size</p>
+                      <p className="text-xl font-extrabold text-[#071B3A] tabular-nums mt-0.5">
+                        {formatBytes(storageStats.totalBytes)}
+                      </p>
+                    </div>
+                    <div className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-2xl p-3.5">
+                      <p className="text-[11px] font-bold text-[#5A6B82]">Stored Files</p>
+                      <p className="text-xl font-extrabold text-[#236BCE] tabular-nums mt-0.5">
+                        {storageStats.totalFiles.toLocaleString()}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                    <div className="bg-white border border-[#DCE6F2] rounded-xl p-2.5">
+                      <p className="text-[10px] font-bold text-[#5A6B82]">Audio</p>
+                      <p className="font-bold text-[#071B3A] tabular-nums">{storageStats.audioCount} files</p>
+                      <p className="text-[11px] text-[#236BCE] font-semibold tabular-nums">{formatBytes(storageStats.audioBytes)}</p>
+                    </div>
+                    <div className="bg-white border border-[#DCE6F2] rounded-xl p-2.5">
+                      <p className="text-[10px] font-bold text-[#5A6B82]">Video</p>
+                      <p className="font-bold text-[#071B3A] tabular-nums">{storageStats.videoCount} files</p>
+                      <p className="text-[11px] text-[#236BCE] font-semibold tabular-nums">{formatBytes(storageStats.videoBytes)}</p>
+                    </div>
+                    <div className="bg-white border border-[#DCE6F2] rounded-xl p-2.5">
+                      <p className="text-[10px] font-bold text-[#5A6B82]">Images</p>
+                      <p className="font-bold text-[#071B3A] tabular-nums">{storageStats.imageCount} files</p>
+                      <p className="text-[11px] text-[#236BCE] font-semibold tabular-nums">{formatBytes(storageStats.imageBytes)}</p>
+                    </div>
+                    <div className="bg-white border border-[#DCE6F2] rounded-xl p-2.5">
+                      <p className="text-[10px] font-bold text-[#5A6B82]">Other</p>
+                      <p className="font-bold text-[#071B3A] tabular-nums">{storageStats.otherCount} files</p>
+                      <p className="text-[11px] text-[#236BCE] font-semibold tabular-nums">{formatBytes(storageStats.otherBytes)}</p>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-xs text-[#5A6B82]">
+                  {storageLoading ? 'Scanning media storage volume...' : 'Click Refresh to load storage statistics.'}
+                </p>
+              )}
+            </div>
+
+            {/* Broadcast Platform Notification */}
+            <form onSubmit={handleSendBroadcast} className="ios-card p-6 space-y-3">
+              <h3 className="font-display font-extrabold text-base text-[#071B3A] flex items-center gap-2">
+                <Send className="w-4 h-4 text-[#236BCE]" /> Send Platform Notification
+              </h3>
+              <p className="text-xs text-[#5A6B82]">
+                Deliver real-time notifications to all registered Zedvevo accounts or target a specific member.
+              </p>
+              <select
+                value={broadcastTargetUid}
+                onChange={(e) => setBroadcastTargetUid(e.target.value)}
+                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-semibold text-[#142238]"
+              >
+                <option value="">Broadcast to All Members ({profiles.length} accounts)</option>
+                {profiles.slice(0, 100).map((p) => (
+                  <option key={p.uid} value={p.uid}>
+                    {p.displayName} ({p.role})
+                  </option>
+                ))}
+              </select>
+              <input
+                type="text"
+                required
+                value={broadcastTitle}
+                onChange={(e) => setBroadcastTitle(e.target.value)}
+                placeholder="Notification headline..."
+                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
+              />
+              <textarea
+                required
+                rows={3}
+                value={broadcastMessage}
+                onChange={(e) => setBroadcastMessage(e.target.value)}
+                placeholder="Write announcement or creator update..."
+                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238] resize-none"
+              />
+              <button
+                type="submit"
+                disabled={broadcastSending}
+                className="w-full bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold py-2.5 rounded-xl text-xs inline-flex items-center justify-center gap-1.5"
+              >
+                <Send className="w-3.5 h-3.5" />
+                {broadcastSending ? 'Sending...' : broadcastTargetUid ? 'Send Direct Notification' : 'Broadcast Notification'}
+              </button>
+            </form>
           </div>
         </div>
       )}
@@ -917,17 +1247,29 @@ export const AdminDashboard: React.FC = () => {
                 <RefreshCw className={`w-3.5 h-3.5 ${ytSyncing ? 'animate-spin' : ''}`} />
                 {ytSyncing ? 'Syncing...' : 'Sync Videos'}
               </button>
-              {officialYouTubeStatus?.connected && (
                 <button
                   type="button"
-                  onClick={() => adminDisconnectOfficialYouTube().then(() => setStatusMessage('Official YouTube disconnected.'))}
-                  className="bg-[#F5F7FA] text-[#5A6B82] hover:text-[#071B3A] font-bold px-4 py-2.5 rounded-xl text-xs border border-[#DCE6F2]"
+                  disabled={ytConfigSaving}
+                  onClick={handleToggleAutoPublishYT}
+                  className={`font-bold px-4 py-2.5 rounded-xl text-xs border transition-colors ${
+                    ytAutoPublish
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                      : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                  }`}
                 >
-                  Disconnect
+                  {ytConfigSaving ? 'Updating...' : ytAutoPublish ? 'Auto-Publish: ON' : 'Auto-Publish: OFF'}
                 </button>
-              )}
+                {officialYouTubeStatus?.connected && (
+                  <button
+                    type="button"
+                    onClick={() => adminDisconnectOfficialYouTube().then(() => setStatusMessage('Official YouTube disconnected.'))}
+                    className="bg-[#F5F7FA] text-[#5A6B82] hover:text-[#071B3A] font-bold px-4 py-2.5 rounded-xl text-xs border border-[#DCE6F2]"
+                  >
+                    Disconnect
+                  </button>
+                )}
+              </div>
             </div>
-          </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <div className="ios-card p-6 space-y-3">
@@ -2332,7 +2674,7 @@ export const AdminDashboard: React.FC = () => {
         </div>
       )}
 
-      {/* MUSIC, ALBUMS, PLAYLISTS & VIDEOS MODERATION */}
+      {/* MUSIC, ALBUMS, PLAYLISTS, VIDEOS & FEED MODERATION */}
       {tab === 'content' && (
         <div className="space-y-4">
           <div className="flex flex-wrap gap-2">
@@ -2342,6 +2684,7 @@ export const AdminDashboard: React.FC = () => {
                 { id: 'albums', label: `Albums (${albums.length})` },
                 { id: 'playlists', label: `Playlists (${playlists.length})` },
                 { id: 'videos', label: `Videos (${videos.length})` },
+                { id: 'feed', label: `Feed Posts (${feedPosts.length})` },
               ] as const
             ).map((s) => (
               <button
@@ -2465,99 +2808,380 @@ export const AdminDashboard: React.FC = () => {
 
           {contentSub === 'videos' && (
             <div className="ios-card p-6 space-y-2">
-              {videos.map((v) => (
-                <div key={v.id} className="py-3 flex flex-wrap items-center justify-between gap-3 border-b border-[#DCE6F2] last:border-0">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <img src={v.thumbnailUrl} alt={v.title} className="w-16 h-10 rounded-lg object-cover" />
-                    <div className="min-w-0">
-                      <p className="text-sm font-bold text-[#071B3A] truncate">{v.title}</p>
-                      <p className="text-xs text-[#5A6B82]">{v.artistName} · {v.views} views</p>
+              {videos.map((v) => {
+                const isExpanded = expandedVideoCommentsId === v.id;
+                const vComments = videoCommentsMap[v.id] || [];
+                return (
+                  <div key={v.id} className="py-3 border-b border-[#DCE6F2] last:border-0 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <img src={v.thumbnailUrl} alt={v.title} referrerPolicy="no-referrer" className="w-16 h-10 rounded-lg object-cover" />
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-[#071B3A] truncate">{v.title}</p>
+                          <p className="text-xs text-[#5A6B82]">{v.artistName} · {v.views} views · {v.commentsCount || 0} comments</p>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (isExpanded) {
+                              setExpandedVideoCommentsId(null);
+                              return;
+                            }
+                            setExpandedVideoCommentsId(v.id);
+                            const rows = await fetchVideoComments(v.id);
+                            setVideoCommentsMap((prev) => ({ ...prev, [v.id]: rows }));
+                          }}
+                          className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-[#EDF3FC] text-[#071B3A] inline-flex items-center gap-1"
+                        >
+                          <MessageSquare className="w-3 h-3" /> {isExpanded ? 'Hide Comments' : 'Comments'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => adminSetVideoFlags(v.id, { featured: !v.featured })}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${v.featured ? 'bg-[#236BCE] text-white' : 'bg-[#F5F7FA] text-[#071B3A]'}`}
+                        >
+                          Featured
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => adminSetVideoFlags(v.id, { recommended: !v.recommended })}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${v.recommended ? 'bg-[#071B3A] text-white' : 'bg-[#F5F7FA] text-[#071B3A]'}`}
+                        >
+                          Recommended
+                        </button>
+                        <button type="button" onClick={() => adminDeleteContent('videos', v.id)} className="p-1.5 text-[#5A6B82] hover:text-red-600" title="Delete Video">
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
+
+                    {isExpanded && (
+                      <div className="bg-[#F5F7FA] rounded-2xl p-3 space-y-2 border border-[#DCE6F2]">
+                        {vComments.length === 0 ? (
+                          <p className="text-xs text-[#5A6B82]">No comments on this video.</p>
+                        ) : (
+                          vComments.map((c) => (
+                            <div key={c.id} className="flex items-start justify-between gap-2 bg-white rounded-xl p-2.5 border border-[#DCE6F2]">
+                              <div className="min-w-0">
+                                <p className="text-[11px] font-bold text-[#071B3A]">{c.userName}</p>
+                                <p className="text-xs text-[#142238] break-words">{c.content}</p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await adminDeleteVideoComment(v.id, c.id);
+                                  setVideoCommentsMap((prev) => ({
+                                    ...prev,
+                                    [v.id]: (prev[v.id] || []).filter((item) => item.id !== c.id),
+                                  }));
+                                  setStatusMessage('Video comment removed.');
+                                }}
+                                className="p-1 text-[#5A6B82] hover:text-red-600 shrink-0"
+                                title="Delete Comment"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    )}
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => adminSetVideoFlags(v.id, { featured: !v.featured })}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${v.featured ? 'bg-[#236BCE] text-white' : 'bg-[#F5F7FA] text-[#071B3A]'}`}
-                    >
-                      Featured
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => adminSetVideoFlags(v.id, { recommended: !v.recommended })}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${v.recommended ? 'bg-[#071B3A] text-white' : 'bg-[#F5F7FA] text-[#071B3A]'}`}
-                    >
-                      Recommended
-                    </button>
-                    <button type="button" onClick={() => adminDeleteContent('videos', v.id)} className="p-1.5 text-[#5A6B82]">
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
+            </div>
+          )}
+
+          {contentSub === 'feed' && (
+            <div className="ios-card p-6 space-y-2">
+              {feedPosts.length === 0 ? (
+                <p className="text-xs text-[#5A6B82]">No community feed posts published yet.</p>
+              ) : (
+                feedPosts.map((post) => {
+                  const isExpanded = expandedPostCommentsId === post.id;
+                  const pComments = postCommentsMap[post.id] || [];
+                  return (
+                    <div key={post.id} className="py-3 border-b border-[#DCE6F2] last:border-0 space-y-2">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-bold text-[#071B3A]">
+                            {post.userName} · <span className="capitalize text-[#236BCE]">{post.userRole}</span>
+                          </p>
+                          <p className="text-sm text-[#142238] line-clamp-2 mt-0.5">{post.content || '(Media post)'}</p>
+                          <p className="text-[11px] text-[#5A6B82] mt-0.5 tabular-nums">
+                            {post.likes} likes · {post.commentsCount} comments · {post.mediaType}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (isExpanded) {
+                                setExpandedPostCommentsId(null);
+                                return;
+                              }
+                              setExpandedPostCommentsId(post.id);
+                              const rows = await fetchPostComments(post.id);
+                              setPostCommentsMap((prev) => ({ ...prev, [post.id]: rows }));
+                            }}
+                            className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-[#EDF3FC] text-[#071B3A] inline-flex items-center gap-1"
+                          >
+                            <MessageSquare className="w-3 h-3" /> {isExpanded ? 'Hide Comments' : 'Comments'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => adminDeleteContent('feedPosts', post.id).then(() => setStatusMessage('Feed post deleted.'))}
+                            className="p-1.5 text-[#5A6B82] hover:text-red-600"
+                            title="Delete Feed Post"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {isExpanded && (
+                        <div className="bg-[#F5F7FA] rounded-2xl p-3 space-y-2 border border-[#DCE6F2]">
+                          {pComments.length === 0 ? (
+                            <p className="text-xs text-[#5A6B82]">No comments on this post.</p>
+                          ) : (
+                            pComments.map((c) => (
+                              <div key={c.id} className="flex items-start justify-between gap-2 bg-white rounded-xl p-2.5 border border-[#DCE6F2]">
+                                <div className="min-w-0">
+                                  <p className="text-[11px] font-bold text-[#071B3A]">{c.userName}</p>
+                                  <p className="text-xs text-[#142238] break-words">{c.content}</p>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await adminDeleteFeedComment(post.id, c.id);
+                                    setPostCommentsMap((prev) => ({
+                                      ...prev,
+                                      [post.id]: (prev[post.id] || []).filter((item) => item.id !== c.id),
+                                    }));
+                                    setStatusMessage('Feed comment removed.');
+                                  }}
+                                  className="p-1 text-[#5A6B82] hover:text-red-600 shrink-0"
+                                  title="Delete Comment"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
             </div>
           )}
         </div>
       )}
 
-      {/* USERS, ARTISTS & CREATORS MANAGEMENT */}
-      {tab === 'users' && (
-        <div className="ios-card p-6 space-y-3">
-          <h3 className="font-bold text-base text-[#071B3A]">Registered Members, Artists & Creators ({profiles.length})</h3>
-          {profiles.map((p) => {
-            const priv = allUsers.find((u) => u.uid === p.uid);
-            return (
-              <div key={p.uid} className="flex flex-wrap items-center justify-between gap-3 py-3 border-b border-[#DCE6F2] last:border-0">
-                <div className="min-w-0">
-                  <p className="text-sm font-bold text-[#071B3A]">{p.displayName}</p>
-                  <p className="text-xs text-[#5A6B82]">
-                    {priv?.email || 'Public profile'} · {p.followersCount} followers
-                    {priv?.suspended ? ' · Suspended' : ''}
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <select
-                    value={p.role}
-                    onChange={(e) => adminSetUserRole(p.uid, e.target.value as AccountRole)}
-                    className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-2.5 py-1 text-xs font-bold text-[#071B3A]"
-                  >
-                    <option value="listener">Listener</option>
-                    <option value="artist">Artist</option>
-                    <option value="creator">Creator</option>
-                  </select>
-                  <button
-                    type="button"
-                    onClick={() => adminVerifyArtist(p.uid, !p.verified)}
-                    className={`px-3 py-1 rounded-xl text-xs font-bold inline-flex items-center gap-1 ${
-                      p.verified ? 'bg-emerald-50 text-emerald-700' : 'bg-[#F5F7FA] text-[#071B3A]'
-                    }`}
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5" /> {p.verified ? 'Verified' : 'Verify'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => adminSetProfileFeatured(p.uid, !p.featured)}
-                    className={`px-3 py-1 rounded-xl text-xs font-bold inline-flex items-center gap-1 ${
-                      p.featured ? 'bg-[#236BCE] text-white' : 'bg-[#F5F7FA] text-[#071B3A]'
-                    }`}
-                  >
-                    <Star className="w-3.5 h-3.5" /> {p.featured ? 'Featured' : 'Feature'}
-                  </button>
-                  {priv && (
-                    <button
-                      type="button"
-                      onClick={() => adminSetUserSuspended(p.uid, !priv.suspended)}
-                      className={`px-3 py-1 rounded-xl text-xs font-bold inline-flex items-center gap-1 ${
-                        priv.suspended ? 'bg-amber-100 text-amber-800' : 'bg-[#F5F7FA] text-[#5A6B82]'
+      {/* MODERATION & REPORTS QUEUE */}
+      {tab === 'reports' && (
+        <div className="ios-card p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="font-display font-extrabold text-base text-[#071B3A] flex items-center gap-2">
+                <Flag className="w-4 h-4 text-[#236BCE]" /> Content Reports &amp; Safety Moderation ({reports.length})
+              </h3>
+              <p className="text-xs text-[#5A6B82]">
+                Review community-reported songs, videos, posts, comments, or profiles and take immediate action.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {(['open', 'reviewing', 'resolved', 'dismissed', 'all'] as const).map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setReportFilter(st)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold capitalize ${
+                    reportFilter === st ? 'bg-[#071B3A] text-white' : 'bg-[#F5F7FA] text-[#5A6B82]'
+                  }`}
+                >
+                  {st}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="divide-y divide-[#DCE6F2]">
+            {reports
+              .filter((r) => reportFilter === 'all' || r.status === reportFilter)
+              .map((rep) => (
+                <div key={rep.id} className="py-4 space-y-2.5">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-[#071B3A]">
+                        [{rep.targetType.toUpperCase()}] {rep.targetTitle || rep.targetId}
+                      </p>
+                      <p className="text-xs text-[#5A6B82]">
+                        Reported by <strong className="text-[#071B3A]">{rep.reporterName}</strong> · Reason: <strong className="text-[#236BCE]">{rep.reason}</strong>
+                      </p>
+                      {rep.details && <p className="text-xs text-[#142238] mt-1">{rep.details}</p>}
+                    </div>
+                    <span
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold capitalize shrink-0 ${
+                        rep.status === 'resolved'
+                          ? 'bg-emerald-50 text-emerald-700'
+                          : rep.status === 'dismissed'
+                            ? 'bg-gray-100 text-[#5A6B82]'
+                            : rep.status === 'reviewing'
+                              ? 'bg-[#EDF3FC] text-[#236BCE]'
+                              : 'bg-amber-50 text-amber-800'
                       }`}
                     >
-                      <Ban className="w-3.5 h-3.5" /> {priv.suspended ? 'Unsuspend' : 'Suspend'}
+                      {rep.status}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      value={reportNotes[rep.id] ?? rep.moderatorNotes ?? ''}
+                      onChange={(e) => setReportNotes((prev) => ({ ...prev, [rep.id]: e.target.value }))}
+                      placeholder="Moderator note (optional)..."
+                      className="flex-1 min-w-[200px] bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-1.5 text-xs text-[#142238]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => adminResolveReport(rep.id, 'reviewing', reportNotes[rep.id]).then(() => setStatusMessage('Report marked reviewing.'))}
+                      className="px-3 py-1.5 rounded-xl bg-[#EDF3FC] text-[#071B3A] text-xs font-bold"
+                    >
+                      Reviewing
                     </button>
-                  )}
+                    <button
+                      type="button"
+                      onClick={() => adminResolveReport(rep.id, 'resolved', reportNotes[rep.id]).then(() => setStatusMessage('Report marked resolved.'))}
+                      className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold"
+                    >
+                      Resolve
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => adminResolveReport(rep.id, 'dismissed', reportNotes[rep.id]).then(() => setStatusMessage('Report dismissed.'))}
+                      className="px-3 py-1.5 rounded-xl bg-[#F5F7FA] text-[#5A6B82] text-xs font-bold border border-[#DCE6F2]"
+                    >
+                      Dismiss
+                    </button>
+                    {(rep.targetType === 'song' || rep.targetType === 'video' || rep.targetType === 'post') && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const col =
+                            rep.targetType === 'song'
+                              ? 'musicTracks'
+                              : rep.targetType === 'video'
+                                ? 'videos'
+                                : 'feedPosts';
+                          await adminDeleteContent(col, rep.targetId);
+                          await adminResolveReport(rep.id, 'resolved', reportNotes[rep.id] || 'Content removed by moderator');
+                          setStatusMessage(`Removed reported ${rep.targetType} and resolved report.`);
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-red-600 text-white text-xs font-bold inline-flex items-center gap-1"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" /> Remove Content
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
-            );
-          })}
+              ))}
+            {reports.filter((r) => reportFilter === 'all' || r.status === reportFilter).length === 0 && (
+              <p className="py-8 text-center text-xs text-[#5A6B82]">
+                No reports matching the selected filter.
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* USERS, ARTISTS & CREATORS MANAGEMENT */}
+      {tab === 'users' && (
+        <div className="ios-card p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h3 className="font-bold text-base text-[#071B3A]">Registered Members, Artists, Labels &amp; Creators ({profiles.length})</h3>
+            <div className="flex items-center gap-2 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-1.5 w-full sm:w-72">
+              <Search className="w-4 h-4 text-[#5A6B82]" />
+              <input
+                type="text"
+                value={userSearch}
+                onChange={(e) => setUserSearch(e.target.value)}
+                placeholder="Search name, email, or role..."
+                className="w-full bg-transparent text-xs text-[#142238] focus:outline-none"
+              />
+            </div>
+          </div>
+          {profiles
+            .filter((p) => {
+              const q = userSearch.trim().toLowerCase();
+              if (!q) return true;
+              const priv = allUsers.find((u) => u.uid === p.uid);
+              return (
+                p.displayName.toLowerCase().includes(q) ||
+                p.role.toLowerCase().includes(q) ||
+                (priv?.email || '').toLowerCase().includes(q)
+              );
+            })
+            .map((p) => {
+              const priv = allUsers.find((u) => u.uid === p.uid);
+              return (
+                <div key={p.uid} className="flex flex-wrap items-center justify-between gap-3 py-3 border-b border-[#DCE6F2] last:border-0">
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-[#071B3A]">{p.displayName}</p>
+                    <p className="text-xs text-[#5A6B82]">
+                      {priv?.email || 'Public profile'} · {p.followersCount} followers
+                      {priv?.suspended ? ' · Suspended' : ''}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      value={p.role}
+                      onChange={(e) => adminSetUserRole(p.uid, e.target.value as AccountRole)}
+                      className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-2.5 py-1.5 text-xs font-bold text-[#071B3A]"
+                    >
+                      <option value="listener">Music Listener / Fan</option>
+                      <option value="artist">Artist</option>
+                      <option value="creator">Content Creator</option>
+                      <option value="label">Record Label</option>
+                      <option value="influencer">Influencer</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => adminVerifyArtist(p.uid, !p.verified)}
+                      className={`px-3 py-1 rounded-xl text-xs font-bold inline-flex items-center gap-1 ${
+                        p.verified ? 'bg-emerald-50 text-emerald-700' : 'bg-[#F5F7FA] text-[#071B3A]'
+                      }`}
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" /> {p.verified ? 'Verified' : 'Verify'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => adminSetProfileFeatured(p.uid, !p.featured)}
+                      className={`px-3 py-1 rounded-xl text-xs font-bold inline-flex items-center gap-1 ${
+                        p.featured ? 'bg-[#236BCE] text-white' : 'bg-[#F5F7FA] text-[#071B3A]'
+                      }`}
+                    >
+                      <Star className="w-3.5 h-3.5" /> {p.featured ? 'Featured' : 'Feature'}
+                    </button>
+                    {priv && (
+                      <button
+                        type="button"
+                        onClick={() => adminSetUserSuspended(p.uid, !priv.suspended)}
+                        className={`px-3 py-1 rounded-xl text-xs font-bold inline-flex items-center gap-1 ${
+                          priv.suspended ? 'bg-amber-100 text-amber-800' : 'bg-[#F5F7FA] text-[#5A6B82]'
+                        }`}
+                      >
+                        <Ban className="w-3.5 h-3.5" /> {priv.suspended ? 'Unsuspend' : 'Suspend'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
         </div>
       )}
 
@@ -2629,6 +3253,7 @@ export const AdminDashboard: React.FC = () => {
                   { id: 'all', label: 'All' },
                   { id: 'paid', label: 'Paid' },
                   { id: 'pending', label: 'Pending' },
+                  { id: 'declined', label: 'Declined / Cancelled' },
                   { id: 'insufficient_funds', label: 'Insufficient Funds' },
                   { id: 'failed', label: 'Failed' },
                 ].map((f) => (
@@ -2657,7 +3282,13 @@ export const AdminDashboard: React.FC = () => {
                 <div className="divide-y divide-[#DCE6F2] max-h-96 overflow-y-auto border border-[#DCE6F2] rounded-2xl px-3">
                   {lipilaTransactions
                     .filter((tx) => {
-                      if (paymentStatusFilter !== 'all' && tx.status !== paymentStatusFilter) return false;
+                      if (paymentStatusFilter !== 'all') {
+                        if (paymentStatusFilter === 'declined') {
+                          if (!['declined', 'cancelled', 'timeout'].includes(tx.status)) return false;
+                        } else if (tx.status !== paymentStatusFilter) {
+                          return false;
+                        }
+                      }
                       const q = paymentSearch.trim().toLowerCase();
                       if (!q) return true;
                       return (
@@ -2730,7 +3361,13 @@ export const AdminDashboard: React.FC = () => {
                   <div className="divide-y divide-[#DCE6F2] max-h-56 overflow-y-auto border border-[#DCE6F2] rounded-2xl px-3">
                     {uploadPayments
                       .filter((p) => {
-                        if (paymentStatusFilter !== 'all' && p.status !== paymentStatusFilter) return false;
+                        if (paymentStatusFilter !== 'all') {
+                          if (paymentStatusFilter === 'declined') {
+                            if (!['declined', 'cancelled', 'timeout'].includes(p.status)) return false;
+                          } else if (p.status !== paymentStatusFilter) {
+                            return false;
+                          }
+                        }
                         const q = paymentSearch.trim().toLowerCase();
                         if (!q) return true;
                         return (
@@ -2791,33 +3428,234 @@ export const AdminDashboard: React.FC = () => {
             </div>
           </div>
 
-          <div className="ios-card p-6 max-w-xl space-y-4">
-            <h3 className="font-bold text-base text-[#071B3A]">Upload Fee &amp; Network Configuration</h3>
-            <p className="text-xs text-[#5A6B82]">
-              Song &amp; video upload fee is fixed at <strong className="text-[#071B3A]">K12 ZMW</strong> via Zambian Mobile Money (MTN, Airtel, Zamtel) processed through Lipila.
-            </p>
-            <div>
-              <label className="block text-xs font-bold text-[#071B3A] mb-1">Adsterra Pop-under Script URL</label>
-              <input
-                type="url"
-                value={popunderUrl}
-                onChange={(e) => setPopunderUrl(e.target.value)}
-                placeholder="https://..."
-                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
-              />
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {/* Encrypted Lipila Payment Gateway Configuration */}
+            <form onSubmit={handleSaveLipilaConfig} className="ios-card p-6 space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="font-display font-extrabold text-base text-[#071B3A] flex items-center gap-2">
+                    <Key className="w-4 h-4 text-[#236BCE]" /> Lipila Gateway Settings (Encrypted)
+                  </h3>
+                  <p className="text-xs text-[#5A6B82]">
+                    Configure live Lipila Mobile Money credentials. API keys &amp; secrets are AES-256-GCM encrypted on the server and never exposed to the browser.
+                  </p>
+                </div>
+                <label className="flex items-center gap-2 text-xs font-bold text-[#071B3A] shrink-0 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={lipilaEnabled}
+                    onChange={(e) => setLipilaEnabled(e.target.checked)}
+                    className="accent-[#236BCE]"
+                  />
+                  Gateway Enabled
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Lipila API Base URL</label>
+                  <input
+                    type="url"
+                    required
+                    value={lipilaApiUrl}
+                    onChange={(e) => setLipilaApiUrl(e.target.value)}
+                    placeholder="https://api.lipila.dev"
+                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Verification Mode</label>
+                  <select
+                    value={lipilaVerificationMode}
+                    onChange={(e) => setLipilaVerificationMode(e.target.value as LipilaAdminConfig['verificationMode'])}
+                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-semibold text-[#142238]"
+                  >
+                    <option value="gateway_and_webhook">Gateway Poll + Webhook</option>
+                    <option value="gateway_poll_only">Gateway Poll Only</option>
+                    <option value="strict_webhook">Strict Webhook Verification</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="text-[11px] font-bold text-[#071B3A]">Webhook Callback URL</label>
+                  {lipilaConfig?.callbackUrlRecommended && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLipilaWebhookUrl(lipilaConfig.callbackUrlRecommended || '');
+                        navigator.clipboard?.writeText(lipilaConfig.callbackUrlRecommended || '').catch(() => {});
+                        setStatusMessage('Copied recommended Lipila webhook callback URL.');
+                      }}
+                      className="text-[11px] font-bold text-[#236BCE] inline-flex items-center gap-1 hover:underline"
+                    >
+                      <Copy className="w-3 h-3" /> Use Recommended
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="url"
+                  value={lipilaWebhookUrl}
+                  onChange={(e) => setLipilaWebhookUrl(e.target.value)}
+                  placeholder={lipilaConfig?.callbackUrlRecommended || 'https://zedvevo.xyz/api/payments/lipila/webhook'}
+                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Merchant Chat ID</label>
+                  <input
+                    type="text"
+                    value={lipilaMerchantChatId}
+                    onChange={(e) => setLipilaMerchantChatId(e.target.value)}
+                    placeholder="Merchant Chat ID"
+                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Merchant ID</label>
+                  <input
+                    type="text"
+                    value={lipilaMerchantId}
+                    onChange={(e) => setLipilaMerchantId(e.target.value)}
+                    placeholder="Optional Merchant ID"
+                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Currency</label>
+                  <input
+                    type="text"
+                    value={lipilaCurrency}
+                    onChange={(e) => setLipilaCurrency(e.target.value)}
+                    placeholder="ZMW"
+                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold text-[#142238]"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-2.5 pt-1 border-t border-[#DCE6F2]">
+                <div>
+                  <div className="flex items-center justify-between text-[11px] mb-1">
+                    <span className="font-bold text-[#071B3A]">Lipila API Key</span>
+                    <span className={lipilaConfig?.hasApiKey ? 'text-emerald-700 font-bold' : 'text-amber-700 font-bold'}>
+                      {lipilaConfig?.hasApiKey ? `Saved (${lipilaConfig.apiKeyMasked})` : 'Not set'}
+                    </span>
+                  </div>
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    value={lipilaApiKeyInput}
+                    onChange={(e) => setLipilaApiKeyInput(e.target.value)}
+                    placeholder={lipilaConfig?.hasApiKey ? 'Leave blank to keep existing API key' : 'Enter Lipila API Key'}
+                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <div className="flex items-center justify-between text-[11px] mb-1">
+                      <span className="font-bold text-[#071B3A]">API Secret</span>
+                      <span className={lipilaConfig?.hasApiSecret ? 'text-emerald-700 font-bold' : 'text-[#5A6B82]'}>
+                        {lipilaConfig?.hasApiSecret ? 'Saved' : 'Optional'}
+                      </span>
+                    </div>
+                    <input
+                      type="password"
+                      autoComplete="new-password"
+                      value={lipilaApiSecretInput}
+                      onChange={(e) => setLipilaApiSecretInput(e.target.value)}
+                      placeholder={lipilaConfig?.hasApiSecret ? 'Leave blank to keep' : 'Enter API Secret'}
+                      className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between text-[11px] mb-1">
+                      <span className="font-bold text-[#071B3A]">Webhook Secret</span>
+                      <span className={lipilaConfig?.hasWebhookSecret ? 'text-emerald-700 font-bold' : 'text-[#5A6B82]'}>
+                        {lipilaConfig?.hasWebhookSecret ? 'Saved' : 'Optional'}
+                      </span>
+                    </div>
+                    <input
+                      type="password"
+                      autoComplete="new-password"
+                      value={lipilaWebhookSecretInput}
+                      onChange={(e) => setLipilaWebhookSecretInput(e.target.value)}
+                      placeholder={lipilaConfig?.hasWebhookSecret ? 'Leave blank to keep' : 'Enter Webhook Secret'}
+                      className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {lipilaTestResult && (
+                <div
+                  className={`rounded-xl p-3 text-xs border flex items-start gap-2 ${
+                    lipilaTestResult.ok && lipilaTestResult.authenticated
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      : 'bg-amber-50 text-amber-800 border-amber-200'
+                  }`}
+                >
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-bold">{lipilaTestResult.message}</p>
+                    {lipilaTestResult.endpoint && (
+                      <p className="text-[11px] opacity-80">Endpoint: {lipilaTestResult.endpoint}</p>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="submit"
+                  disabled={lipilaSaving}
+                  className="flex-1 bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold py-2.5 px-4 rounded-xl text-xs"
+                >
+                  {lipilaSaving ? 'Encrypting & Saving...' : 'Save Lipila Gateway Config'}
+                </button>
+                <button
+                  type="button"
+                  disabled={lipilaTesting}
+                  onClick={handleTestLipila}
+                  className="bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] font-bold py-2.5 px-4 rounded-xl text-xs inline-flex items-center gap-1.5"
+                >
+                  <Wifi className="w-3.5 h-3.5 text-[#236BCE]" />
+                  {lipilaTesting ? 'Testing...' : 'Test Connection'}
+                </button>
+              </div>
+            </form>
+
+            <div className="ios-card p-6 space-y-4 h-fit">
+              <h3 className="font-bold text-base text-[#071B3A]">Upload Fee &amp; Network Configuration</h3>
+              <p className="text-xs text-[#5A6B82]">
+                Song &amp; video upload fee is fixed at <strong className="text-[#071B3A]">K12 ZMW</strong> via Zambian Mobile Money (MTN, Airtel, Zamtel) processed through Lipila.
+              </p>
+              <div>
+                <label className="block text-xs font-bold text-[#071B3A] mb-1">Adsterra Pop-under Script URL</label>
+                <input
+                  type="url"
+                  value={popunderUrl}
+                  onChange={(e) => setPopunderUrl(e.target.value)}
+                  placeholder="https://..."
+                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  adminSaveSettings({
+                    songPublishFeeZmw: 12,
+                    adsterraPopunderUrl: popunderUrl,
+                  }).then(() => setStatusMessage('Upload fee and network settings saved.'))
+                }
+                className="w-full bg-[#071B3A] hover:bg-[#102D52] text-white font-bold py-3 rounded-xl text-xs"
+              >
+                Save Payment &amp; Network Settings
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() =>
-                adminSaveSettings({
-                  songPublishFeeZmw: 12,
-                  adsterraPopunderUrl: popunderUrl,
-                }).then(() => setStatusMessage('Upload fee and network settings saved.'))
-              }
-              className="w-full bg-[#071B3A] hover:bg-[#102D52] text-white font-bold py-3 rounded-xl text-xs"
-            >
-              Save Payment &amp; Network Settings
-            </button>
           </div>
         </div>
       )}

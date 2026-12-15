@@ -11,6 +11,9 @@ import {
   Upload,
   AlertCircle,
   ArrowLeft,
+  Video,
+  Building2,
+  Sparkles,
 } from 'lucide-react';
 import { useZedvevo } from '../context/ZedvevoContext';
 import { AccountRole } from '../types';
@@ -71,7 +74,8 @@ export const AuthModal: React.FC = () => {
 
   if (!isAuthModalOpen) return null;
 
-  const isArtistRole = role === 'artist' || role === 'creator';
+  const isCreatorOrProRole =
+    role === 'artist' || role === 'creator' || role === 'label' || role === 'influencer';
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -104,8 +108,8 @@ export const AuthModal: React.FC = () => {
       setErrorMsg('Passwords do not match.');
       return;
     }
-    if (isArtistRole && (!artistName.trim() || !genre.trim() || !country.trim() || !city.trim())) {
-      setErrorMsg('Please complete your Artist/Stage Name, Music Genre, Country, and City.');
+    if (isCreatorOrProRole && (!artistName.trim() || !genre.trim() || !country.trim() || !city.trim())) {
+      setErrorMsg('Please complete your Stage/Channel/Label Name, Genre/Niche, Country, and City.');
       return;
     }
 
@@ -370,38 +374,65 @@ export const AuthModal: React.FC = () => {
             {tab === 'register' && (
               <form onSubmit={handleRegister} className="space-y-3.5">
                 <div>
-                  <label className="block text-xs font-bold text-[#071B3A] mb-1.5">Choose Account Role</label>
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => setRole('listener')}
-                      className={`p-3 rounded-2xl border text-left transition-all flex items-center gap-2.5 ${
-                        role === 'listener'
-                          ? 'border-[#236BCE] bg-[#EDF3FC] text-[#071B3A]'
-                          : 'border-[#DCE6F2] bg-white text-[#5A6B82]'
-                      }`}
-                    >
-                      <Headphones className="w-4 h-4 text-[#236BCE] shrink-0" />
-                      <div>
-                        <p className="text-xs font-extrabold text-[#071B3A]">Listener</p>
-                        <p className="text-[10px] text-[#5A6B82]">Stream &amp; follow artists</p>
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setRole('artist')}
-                      className={`p-3 rounded-2xl border text-left transition-all flex items-center gap-2.5 ${
-                        isArtistRole
-                          ? 'border-[#236BCE] bg-[#EDF3FC] text-[#071B3A]'
-                          : 'border-[#DCE6F2] bg-white text-[#5A6B82]'
-                      }`}
-                    >
-                      <Crown className="w-4 h-4 text-[#236BCE] shrink-0" />
-                      <div>
-                        <p className="text-xs font-extrabold text-[#071B3A]">Artist / Creator</p>
-                        <p className="text-[10px] text-[#5A6B82]">Upload songs &amp; videos</p>
-                      </div>
-                    </button>
+                  <label className="block text-xs font-bold text-[#071B3A] mb-1.5">
+                    Select Account Type
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {(
+                      [
+                        {
+                          id: 'listener' as AccountRole,
+                          label: 'Music Listener / Fan',
+                          desc: 'Stream, follow, like & playlists',
+                          icon: Headphones,
+                        },
+                        {
+                          id: 'artist' as AccountRole,
+                          label: 'Artist',
+                          desc: 'Music releases & stream stats',
+                          icon: Crown,
+                        },
+                        {
+                          id: 'creator' as AccountRole,
+                          label: 'Content Creator',
+                          desc: 'Video & photo publishing tools',
+                          icon: Video,
+                        },
+                        {
+                          id: 'label' as AccountRole,
+                          label: 'Record Label',
+                          desc: 'Artist roster & label management',
+                          icon: Building2,
+                        },
+                        {
+                          id: 'influencer' as AccountRole,
+                          label: 'Influencer',
+                          desc: 'Social reels, promos & audience',
+                          icon: Sparkles,
+                        },
+                      ]
+                    ).map((opt) => {
+                      const Icon = opt.icon;
+                      const selected = role === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setRole(opt.id)}
+                          className={`p-3 rounded-2xl border text-left transition-all flex items-center gap-2.5 ${
+                            selected
+                              ? 'border-[#236BCE] bg-[#EDF3FC] text-[#071B3A] ring-1 ring-[#236BCE]/30'
+                              : 'border-[#DCE6F2] bg-white text-[#5A6B82] hover:border-[#236BCE]/40'
+                          }`}
+                        >
+                          <Icon className="w-4 h-4 text-[#236BCE] shrink-0" />
+                          <div className="min-w-0">
+                            <p className="text-xs font-extrabold text-[#071B3A] truncate">{opt.label}</p>
+                            <p className="text-[10px] text-[#5A6B82] truncate">{opt.desc}</p>
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -463,31 +494,46 @@ export const AuthModal: React.FC = () => {
                   </div>
                 </div>
 
-                {isArtistRole && (
+                {isCreatorOrProRole && (
                   <div className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-2xl p-4 space-y-3">
                     <p className="text-xs font-extrabold text-[#071B3A] flex items-center gap-1.5">
-                      <Crown className="w-3.5 h-3.5 text-[#236BCE]" /> Artist / Creator Profile Registration
+                      <Crown className="w-3.5 h-3.5 text-[#236BCE]" />{' '}
+                      {role === 'label'
+                        ? 'Record Label Profile Setup'
+                        : role === 'influencer'
+                          ? 'Influencer Profile Setup'
+                          : role === 'creator'
+                            ? 'Content Creator Profile Setup'
+                            : 'Artist Profile Setup'}
                     </p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
-                        <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Artist / Stage Name *</label>
+                        <label className="block text-[11px] font-bold text-[#071B3A] mb-1">
+                          {role === 'label'
+                            ? 'Record Label Name *'
+                            : role === 'influencer'
+                              ? 'Influencer / Brand Name *'
+                              : role === 'creator'
+                                ? 'Creator / Channel Name *'
+                                : 'Artist / Stage Name *'}
+                        </label>
                         <input
                           type="text"
-                          required={isArtistRole}
+                          required={isCreatorOrProRole}
                           value={artistName}
                           onChange={(e) => setArtistName(e.target.value)}
-                          placeholder="Stage name"
+                          placeholder={role === 'label' ? 'Label imprint name' : 'Public name'}
                           className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Music Genre *</label>
+                        <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Primary Genre / Niche *</label>
                         <input
                           type="text"
-                          required={isArtistRole}
+                          required={isCreatorOrProRole}
                           value={genre}
                           onChange={(e) => setGenre(e.target.value)}
-                          placeholder="Afropop, Hip-Hop, Gospel..."
+                          placeholder="Afropop, Hip-Hop, Comedy, Lifestyle..."
                           className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
                         />
                       </div>
@@ -495,7 +541,7 @@ export const AuthModal: React.FC = () => {
                         <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Country *</label>
                         <input
                           type="text"
-                          required={isArtistRole}
+                          required={isCreatorOrProRole}
                           value={country}
                           onChange={(e) => setCountry(e.target.value)}
                           placeholder="Zambia"
@@ -506,7 +552,7 @@ export const AuthModal: React.FC = () => {
                         <label className="block text-[11px] font-bold text-[#071B3A] mb-1">City *</label>
                         <input
                           type="text"
-                          required={isArtistRole}
+                          required={isCreatorOrProRole}
                           value={city}
                           onChange={(e) => setCity(e.target.value)}
                           placeholder="Lusaka, Kitwe, Ndola..."

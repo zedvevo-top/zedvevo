@@ -1,9 +1,0 @@
-{
-  "name": "Zedvevo",
-  "short_name": "Zedvevo",
-  "description": "Music streaming, video streaming, artist management, and creator platform.",
-  "start_url": "/",
-  "display": "standalone",
-  "background_color": "#F2F6FC",
-  "theme_color": "#071B3A"
-}

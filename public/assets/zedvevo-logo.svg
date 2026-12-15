@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 36" fill="none">
+  <rect x="1" y="1" width="34" height="34" rx="10" fill="#071B3A" stroke="#236BCE" stroke-width="1.5"/>
+  <path d="M13 10.5v15l12-7.5-12-7.5z" fill="#FFFFFF"/>
+  <text x="43" y="24" font-family="Plus Jakarta Sans, system-ui, -apple-system, sans-serif" font-weight="800" font-size="18" fill="#FFFFFF" letter-spacing="-0.4">ZED<tspan fill="#60A5FA">VEVO</tspan></text>
+</svg>

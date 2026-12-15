@@ -13,6 +13,12 @@ import {
   RefreshCw,
   AlertCircle,
   X,
+  Music,
+  Video,
+  Disc,
+  ListMusic,
+  MessageSquare,
+  Play,
 } from 'lucide-react';
 import { useZedvevo } from '../../context/ZedvevoContext';
 import { uploadDeviceFile } from '../../services/uploadService';
@@ -39,10 +45,23 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
     fetchProfileFollowing,
     toggleFollowArtist,
     followedArtistIds,
+    feedPosts,
+    savedPostIds,
+    myTracks,
+    myAlbums,
+    myPlaylists,
+    myVideos,
+    playTrack,
+    openVideoInPlayer,
   } = useZedvevo();
 
+  const [contentTab, setContentTab] = useState<'songs' | 'videos' | 'albums' | 'playlists' | 'posts'>('songs');
+
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [avatarPct, setAvatarPct] = useState(0);
   const [uploadingCover, setUploadingCover] = useState(false);
+  const [coverPct, setCoverPct] = useState(0);
+  const [switchingRole, setSwitchingRole] = useState(false);
 
   const [displayName, setDisplayName] = useState('');
   const [username, setUsername] = useState('');
@@ -174,13 +193,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setUploadingAvatar(true);
+    setAvatarPct(5);
     try {
-      const uploaded = await uploadDeviceFile(file);
+      const uploaded = await uploadDeviceFile(file, (pct) => setAvatarPct(pct));
       setPreviewAvatarUrl(uploaded.url);
       await updateMyProfile({ avatarUrl: uploaded.url });
       setProfileMsg('Profile photo updated.');
     } finally {
       setUploadingAvatar(false);
+      setAvatarPct(0);
     }
   };
 
@@ -188,13 +209,29 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setUploadingCover(true);
+    setCoverPct(5);
     try {
-      const uploaded = await uploadDeviceFile(file);
+      const uploaded = await uploadDeviceFile(file, (pct) => setCoverPct(pct));
       setPreviewCoverUrl(uploaded.url);
       await updateMyProfile({ coverUrl: uploaded.url });
       setProfileMsg('Cover banner updated.');
     } finally {
       setUploadingCover(false);
+      setCoverPct(0);
+    }
+  };
+
+  const handleRoleSwitch = async (nextRole: 'listener' | 'artist' | 'creator' | 'label' | 'influencer') => {
+    if (nextRole === currentProfile.role) return;
+    setSwitchingRole(true);
+    setProfileMsg('');
+    try {
+      await updateMyAccountRole(nextRole);
+      setProfileMsg(`Account switched to ${nextRole.toUpperCase()} — all existing content and followers remain intact.`);
+    } catch (err) {
+      setProfileMsg(err instanceof Error ? err.message : 'Unable to switch role.');
+    } finally {
+      setSwitchingRole(false);
     }
   };
 
@@ -277,8 +314,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
               : undefined
           }
         >
-          <label className="absolute bottom-3 right-3 bg-white/90 hover:bg-white text-[#071B3A] text-[11px] font-bold px-3 py-1.5 rounded-xl cursor-pointer shadow">
-            {uploadingCover ? 'Uploading Cover...' : 'Change Cover'}
+          <label className="absolute bottom-3 right-3 bg-white/90 hover:bg-white text-[#071B3A] text-[11px] font-bold px-3 py-1.5 rounded-xl cursor-pointer shadow tabular-nums">
+            {uploadingCover ? `Uploading ${coverPct}%...` : 'Change Cover'}
             <input type="file" accept="image/jpeg,image/png,image/webp" onChange={handleCoverChange} className="hidden" />
           </label>
         </div>
@@ -297,8 +334,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
                 {currentProfile.displayName.charAt(0).toUpperCase()}
               </div>
             )}
-            <label className="mt-2 block text-[11px] font-bold text-[#236BCE] cursor-pointer hover:underline">
-              {uploadingAvatar ? 'Uploading...' : 'Change Photo'}
+            <label className="mt-2 block text-[11px] font-bold text-[#236BCE] cursor-pointer hover:underline tabular-nums">
+              {uploadingAvatar ? `Uploading ${avatarPct}%...` : 'Change Photo'}
               <input type="file" accept="image/jpeg,image/png,image/webp" onChange={handleAvatarChange} className="hidden" />
             </label>
           </div>
@@ -328,19 +365,35 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
                 {(currentProfile.followingCount || 0).toLocaleString()} Following
               </button>
             </div>
-            <div className="mt-3 flex flex-wrap items-center justify-center sm:justify-start gap-2">
-              {(['listener', 'artist', 'creator'] as const).map((r) => (
-                <button
-                  key={r}
-                  type="button"
-                  onClick={() => updateMyAccountRole(r)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold capitalize transition-colors ${
-                    currentProfile.role === r ? 'bg-[#071B3A] text-white' : 'bg-[#F5F7FA] text-[#5A6B82] hover:text-[#071B3A]'
-                  }`}
-                >
-                  {r}
-                </button>
-              ))}
+            <div className="mt-3 space-y-1.5">
+              <div className="flex flex-wrap items-center justify-center sm:justify-start gap-1.5">
+                {(
+                  [
+                    { id: 'listener', label: 'Listener / Fan' },
+                    { id: 'artist', label: 'Artist' },
+                    { id: 'creator', label: 'Content Creator' },
+                    { id: 'label', label: 'Record Label' },
+                    { id: 'influencer', label: 'Influencer' },
+                  ] as const
+                ).map((r) => (
+                  <button
+                    key={r.id}
+                    type="button"
+                    disabled={switchingRole}
+                    onClick={() => void handleRoleSwitch(r.id)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors ${
+                      currentProfile.role === r.id
+                        ? 'bg-[#071B3A] text-white'
+                        : 'bg-[#F5F7FA] text-[#5A6B82] hover:text-[#071B3A]'
+                    }`}
+                  >
+                    {r.label}
+                  </button>
+                ))}
+              </div>
+              <p className="text-[11px] text-[#5A6B82]">
+                Switch roles anytime without losing existing music, videos, posts, or followers.
+              </p>
             </div>
           </div>
         </div>
@@ -350,22 +403,263 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
       <div className="ios-card p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h3 className="font-bold text-sm text-[#071B3A]">
-            {currentProfile.role === 'artist' || currentProfile.role === 'creator'
-              ? 'Artist & Creator Publishing Studio'
-              : 'Upload Music & Videos on Zedvevo'}
+            {currentProfile.role === 'label'
+              ? 'Record Label Roster & Studio'
+              : currentProfile.role === 'artist' || currentProfile.role === 'creator' || currentProfile.role === 'influencer'
+                ? 'Artist & Creator Publishing Studio'
+                : 'Upload Music, Videos & Social Reels'}
           </h3>
           <p className="text-xs text-[#5A6B82] mt-0.5">
-            Upload songs with automatic Zedvevo audio jingle branding or music videos for K12 ZMW per upload via Mobile Money.
+            {currentProfile.role === 'label'
+              ? 'Manage your signed artists, publish music & videos, and track streaming performance.'
+              : 'Upload songs with automatic Zedvevo audio jingle branding or music videos for K12 ZMW per upload via Mobile Money.'}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setActiveTab('artist_dashboard')}
-          className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold px-5 py-2.5 rounded-xl text-xs inline-flex items-center gap-1.5 shrink-0"
-        >
-          <Upload className="w-3.5 h-3.5" /> Open Artist Studio
-        </button>
+        <div className="flex flex-wrap gap-2 shrink-0">
+          {savedPostIds.size > 0 && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('feed')}
+              className="bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] font-bold px-4 py-2.5 rounded-xl text-xs tabular-nums"
+            >
+              Saved Posts ({feedPosts.filter((p) => savedPostIds.has(p.id)).length})
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setActiveTab('artist_dashboard')}
+            className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold px-5 py-2.5 rounded-xl text-xs inline-flex items-center gap-1.5"
+          >
+            <Upload className="w-3.5 h-3.5" /> Open Studio
+          </button>
+        </div>
       </div>
+
+      {/* My Uploaded Content Hub */}
+      {(() => {
+        const myPosts = feedPosts.filter((p) => p.userId === currentProfile.uid);
+        const totalUploads =
+          myTracks.length + myVideos.length + myAlbums.length + myPlaylists.length + myPosts.length;
+        return (
+          <div className="ios-card p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E8EEF6] pb-3">
+              <div>
+                <h3 className="font-display font-extrabold text-base text-[#071B3A]">
+                  My Uploaded Content ({totalUploads})
+                </h3>
+                <p className="text-xs text-[#5A6B82]">
+                  All music tracks, videos, albums, playlists, and community posts published from your account.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveTab('artist_dashboard')}
+                className="text-xs font-bold text-[#236BCE] hover:underline"
+              >
+                Manage in Studio
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+              {(
+                [
+                  { id: 'songs', label: `Songs (${myTracks.length})`, icon: <Music className="w-3.5 h-3.5" /> },
+                  { id: 'videos', label: `Videos (${myVideos.length})`, icon: <Video className="w-3.5 h-3.5" /> },
+                  { id: 'albums', label: `Albums (${myAlbums.length})`, icon: <Disc className="w-3.5 h-3.5" /> },
+                  { id: 'playlists', label: `Playlists (${myPlaylists.length})`, icon: <ListMusic className="w-3.5 h-3.5" /> },
+                  { id: 'posts', label: `Posts (${myPosts.length})`, icon: <MessageSquare className="w-3.5 h-3.5" /> },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setContentTab(tab.id)}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap inline-flex items-center gap-1.5 transition-colors ${
+                    contentTab === tab.id
+                      ? 'bg-[#071B3A] text-white'
+                      : 'bg-[#F5F7FA] text-[#5A6B82] hover:text-[#071B3A]'
+                  }`}
+                >
+                  {tab.icon} {tab.label}
+                </button>
+              ))}
+            </div>
+
+            {contentTab === 'songs' && (
+              myTracks.length === 0 ? (
+                <p className="text-xs text-[#5A6B82]">No songs uploaded yet.</p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {myTracks.map((track) => (
+                    <div
+                      key={track.id}
+                      className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#F5F7FA]"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <img
+                          src={track.coverUrl}
+                          alt={track.title}
+                          referrerPolicy="no-referrer"
+                          className="w-11 h-11 rounded-xl object-cover shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-[#071B3A] truncate">{track.title}</p>
+                          <p className="text-[11px] text-[#5A6B82] truncate tabular-nums">
+                            {track.genre} · {track.plays.toLocaleString()} plays ·{' '}
+                            {track.isPublished ? 'Published' : 'Draft'}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => playTrack(track, myTracks)}
+                        className="px-3 py-1.5 rounded-xl bg-[#071B3A] hover:bg-[#102D52] text-white text-xs font-bold inline-flex items-center gap-1 shrink-0"
+                      >
+                        <Play className="w-3 h-3 fill-current" /> Play
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )
+            )}
+
+            {contentTab === 'videos' && (
+              myVideos.length === 0 ? (
+                <p className="text-xs text-[#5A6B82]">No videos uploaded yet.</p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {myVideos.map((vid) => (
+                    <div
+                      key={vid.id}
+                      className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#F5F7FA]"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <img
+                          src={vid.thumbnailUrl}
+                          alt={vid.title}
+                          referrerPolicy="no-referrer"
+                          className="w-16 h-10 rounded-xl object-cover shrink-0 bg-[#071B3A]"
+                        />
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-[#071B3A] truncate">{vid.title}</p>
+                          <p className="text-[11px] text-[#5A6B82] truncate tabular-nums">
+                            {vid.category} · {vid.views.toLocaleString()} views
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          openVideoInPlayer({ kind: 'zedvevo', id: vid.id });
+                          setActiveTab('videos');
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-[#236BCE] hover:bg-[#1D5BB3] text-white text-xs font-bold inline-flex items-center gap-1 shrink-0"
+                      >
+                        <Play className="w-3 h-3 fill-current" /> Watch
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )
+            )}
+
+            {contentTab === 'albums' && (
+              myAlbums.length === 0 ? (
+                <p className="text-xs text-[#5A6B82]">No albums published yet.</p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {myAlbums.map((alb) => (
+                    <div
+                      key={alb.id}
+                      className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#F5F7FA]"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <img
+                          src={alb.coverUrl}
+                          alt={alb.title}
+                          referrerPolicy="no-referrer"
+                          className="w-11 h-11 rounded-xl object-cover shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-[#071B3A] truncate">{alb.title}</p>
+                          <p className="text-[11px] text-[#5A6B82] truncate tabular-nums">
+                            {alb.trackIds.length} songs · {alb.genre}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('music')}
+                        className="px-3 py-1.5 rounded-xl bg-white border border-[#DCE6F2] text-[#071B3A] text-xs font-bold shrink-0"
+                      >
+                        View
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )
+            )}
+
+            {contentTab === 'playlists' && (
+              myPlaylists.length === 0 ? (
+                <p className="text-xs text-[#5A6B82]">No playlists created yet.</p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {myPlaylists.map((pl) => (
+                    <div
+                      key={pl.id}
+                      className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#F5F7FA]"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-[#071B3A] truncate">{pl.title}</p>
+                        <p className="text-[11px] text-[#5A6B82] truncate tabular-nums">
+                          {pl.trackIds.length} tracks · {pl.isPublic ? 'Public' : 'Private'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('library')}
+                        className="px-3 py-1.5 rounded-xl bg-white border border-[#DCE6F2] text-[#071B3A] text-xs font-bold shrink-0"
+                      >
+                        Open
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )
+            )}
+
+            {contentTab === 'posts' && (
+              myPosts.length === 0 ? (
+                <p className="text-xs text-[#5A6B82]">No community feed posts published yet.</p>
+              ) : (
+                <div className="space-y-2.5">
+                  {myPosts.map((post) => (
+                    <div
+                      key={post.id}
+                      className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#F5F7FA]"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-medium text-[#071B3A] line-clamp-2">{post.content}</p>
+                        <p className="text-[11px] text-[#5A6B82] mt-0.5 tabular-nums">
+                          {post.likes} likes · {post.commentsCount} comments · {post.reposts || 0} shares
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('feed')}
+                        className="px-3 py-1.5 rounded-xl bg-white border border-[#DCE6F2] text-[#071B3A] text-xs font-bold shrink-0"
+                      >
+                        Feed
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )
+            )}
+          </div>
+        );
+      })()}
 
       {/* Profile Editing with Live Preview */}
       <form onSubmit={handleSaveProfile} className="ios-card p-6 space-y-4">

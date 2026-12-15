@@ -37,6 +37,10 @@ const DATA_DIR = path.resolve(process.cwd(), '.zedvevo-data');
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const LEDGER_FILE = path.resolve(DATA_DIR, 'lipila-ledger.json');
 const SIGNING_KEY_FILE = path.resolve(DATA_DIR, 'signing.key');
+const LIPILA_CONFIG_FILE = path.resolve(DATA_DIR, 'lipila-config.enc.json');
+const YT_SETTINGS_FILE = path.resolve(DATA_DIR, 'youtube-settings.json');
+const SHARE_META_FILE = path.resolve(DATA_DIR, 'share-meta.json');
+const PUBLIC_SHARE_BASE_URL = (process.env.PUBLIC_SHARE_BASE_URL || 'https://zedvevo.xyz').replace(/\/$/, '');
 
 function getUploadSigningSecret(): string {
   const fromEnv =
@@ -56,6 +60,208 @@ function getUploadSigningSecret(): string {
 }
 
 const UPLOAD_SIGNING_SECRET = getUploadSigningSecret();
+const CONFIG_AES_KEY = crypto.createHash('sha256').update(`zedvevo-cfg:${UPLOAD_SIGNING_SECRET}`).digest();
+
+function encryptConfigJson(payload: unknown): string {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', CONFIG_AES_KEY, iv);
+  const plain = Buffer.from(JSON.stringify(payload), 'utf8');
+  const encrypted = Buffer.concat([cipher.update(plain), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return JSON.stringify({
+    v: 1,
+    iv: iv.toString('base64'),
+    tag: tag.toString('base64'),
+    data: encrypted.toString('base64'),
+  });
+}
+
+function decryptConfigJson<T>(rawText: string): T | null {
+  try {
+    const parsed = JSON.parse(rawText) as { v?: number; iv?: string; tag?: string; data?: string };
+    if (!parsed?.iv || !parsed?.tag || !parsed?.data) return null;
+    const decipher = crypto.createDecipheriv('aes-256-gcm', CONFIG_AES_KEY, Buffer.from(parsed.iv, 'base64'));
+    decipher.setAuthTag(Buffer.from(parsed.tag, 'base64'));
+    const dec = Buffer.concat([decipher.update(Buffer.from(parsed.data, 'base64')), decipher.final()]);
+    return JSON.parse(dec.toString('utf8')) as T;
+  } catch {
+    return null;
+  }
+}
+
+interface StoredLipilaAdminConfig {
+  enabled?: boolean;
+  apiUrl?: string;
+  apiKey?: string;
+  apiSecret?: string;
+  webhookSecret?: string;
+  webhookUrl?: string;
+  merchantId?: string;
+  merchantChatId?: string;
+  currency?: string;
+  verificationMode?: 'strict_status_and_webhook' | 'status_only' | 'webhook_and_status';
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+interface EffectiveLipilaConfig {
+  enabled: boolean;
+  apiUrl: string;
+  apiKey: string;
+  apiSecret: string;
+  webhookSecret: string;
+  webhookUrl: string;
+  merchantId: string;
+  merchantChatId: string;
+  currency: string;
+  verificationMode: 'strict_status_and_webhook' | 'status_only' | 'webhook_and_status';
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+function readStoredLipilaConfig(): StoredLipilaAdminConfig {
+  try {
+    if (!fs.existsSync(LIPILA_CONFIG_FILE)) return {};
+    const dec = decryptConfigJson<StoredLipilaAdminConfig>(fs.readFileSync(LIPILA_CONFIG_FILE, 'utf8'));
+    return dec && typeof dec === 'object' ? dec : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeStoredLipilaConfig(cfg: StoredLipilaAdminConfig) {
+  const tmpFile = `${LIPILA_CONFIG_FILE}.tmp`;
+  fs.writeFileSync(tmpFile, encryptConfigJson(cfg), { mode: 0o600 });
+  fs.renameSync(tmpFile, LIPILA_CONFIG_FILE);
+}
+
+function getEffectiveLipilaConfig(): EffectiveLipilaConfig {
+  const stored = readStoredLipilaConfig();
+  return {
+    enabled: typeof stored.enabled === 'boolean' ? stored.enabled : true,
+    apiUrl: (stored.apiUrl || process.env.LIPILA_BASE_URL || 'https://lipila-prod.herokuapp.com/api/v1').replace(/\/$/, ''),
+    apiKey: stored.apiKey || process.env.LIPILA_API_KEY || '',
+    apiSecret: stored.apiSecret || process.env.LIPILA_API_SECRET || '',
+    webhookSecret: stored.webhookSecret || process.env.LIPILA_WEBHOOK_SECRET || '',
+    webhookUrl: stored.webhookUrl || '',
+    merchantId: stored.merchantId || process.env.LIPILA_MERCHANT_ID || '',
+    merchantChatId: stored.merchantChatId || process.env.LIPILA_MERCHANT_CHAT_ID || '',
+    currency: (stored.currency || 'ZMW').toUpperCase(),
+    verificationMode: stored.verificationMode || 'strict_status_and_webhook',
+    updatedAt: stored.updatedAt,
+    updatedBy: stored.updatedBy,
+  };
+}
+
+interface YouTubePublishingFlags {
+  autoPublishYouTube: boolean;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+function readYouTubePublishingFlags(): YouTubePublishingFlags {
+  try {
+    if (!fs.existsSync(YT_SETTINGS_FILE)) return { autoPublishYouTube: true };
+    const raw = JSON.parse(fs.readFileSync(YT_SETTINGS_FILE, 'utf8')) as Partial<YouTubePublishingFlags>;
+    return {
+      autoPublishYouTube: typeof raw.autoPublishYouTube === 'boolean' ? raw.autoPublishYouTube : true,
+      updatedAt: raw.updatedAt,
+      updatedBy: raw.updatedBy,
+    };
+  } catch {
+    return { autoPublishYouTube: true };
+  }
+}
+
+function writeYouTubePublishingFlags(flags: YouTubePublishingFlags) {
+  const tmp = `${YT_SETTINGS_FILE}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(flags, null, 2), { mode: 0o600 });
+  fs.renameSync(tmp, YT_SETTINGS_FILE);
+}
+
+interface ShareMetaRecord {
+  type: 'video' | 'post' | 'song';
+  id: string;
+  slug: string;
+  title: string;
+  description: string;
+  creatorName: string;
+  thumbnailUrl: string;
+  views?: number;
+  plays?: number;
+  likes?: number;
+  youtubeId?: string;
+  updatedAt: string;
+}
+
+function slugifySharePart(text: string): string {
+  const cleaned = text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64);
+  return cleaned || 'release';
+}
+
+function readShareMetaStore(): Record<string, ShareMetaRecord> {
+  try {
+    if (!fs.existsSync(SHARE_META_FILE)) return {};
+    const parsed = JSON.parse(fs.readFileSync(SHARE_META_FILE, 'utf8')) as Record<string, ShareMetaRecord>;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeShareMetaStore(store: Record<string, ShareMetaRecord>) {
+  const keys = Object.keys(store);
+  if (keys.length > 2000) {
+    const trimmed: Record<string, ShareMetaRecord> = {};
+    for (const k of keys.slice(-1500)) {
+      trimmed[k] = store[k];
+    }
+    store = trimmed;
+  }
+  const tmp = `${SHARE_META_FILE}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(store, null, 2), { mode: 0o600 });
+  fs.renameSync(tmp, SHARE_META_FILE);
+}
+
+function escapeHtmlAttr(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function createRateLimiter(options: { windowMs: number; max: number; label: string }) {
+  const buckets = new Map<string, number[]>();
+  return (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    const key = `${options.label}:${req.uid || req.ip || 'anon'}`;
+    const now = Date.now();
+    const cutoff = now - options.windowMs;
+    const list = (buckets.get(key) || []).filter((ts) => ts > cutoff);
+    if (list.length >= options.max) {
+      res.status(429).json({
+        error: `Too many ${options.label} requests. Please wait a moment and try again.`,
+      });
+      return;
+    }
+    list.push(now);
+    buckets.set(key, list);
+    if (buckets.size > 4000) {
+      const oldestKey = buckets.keys().next().value;
+      if (oldestKey) buckets.delete(oldestKey);
+    }
+    next();
+  };
+}
+
+const paymentRateLimiter = createRateLimiter({ windowMs: 60_000, max: 25, label: 'payment' });
+const uploadRateLimiter = createRateLimiter({ windowMs: 60_000, max: 20, label: 'upload' });
+const adminRateLimiter = createRateLimiter({ windowMs: 60_000, max: 45, label: 'admin configuration' });
+const shareRateLimiter = createRateLimiter({ windowMs: 60_000, max: 60, label: 'share metadata' });
 
 type LipilaPaymentStatus =
   | 'pending'
@@ -569,7 +775,9 @@ async function startServer() {
   app.get('/api/integrations/status', async (req: AuthenticatedRequest, res: Response) => {
     await extractOptionalAuth(req);
     const isAdminCaller = isAdminEmail(req.userEmail);
-    const lipilaConfigured = Boolean(process.env.LIPILA_API_KEY && process.env.LIPILA_API_SECRET);
+    const lipilaCfg = getEffectiveLipilaConfig();
+    const lipilaConfigured = Boolean(lipilaCfg.enabled && lipilaCfg.apiKey && lipilaCfg.apiSecret);
+    const ytFlags = readYouTubePublishingFlags();
 
     if (!isAdminCaller) {
       res.json({
@@ -580,6 +788,7 @@ async function startServer() {
         youtube: {
           oauthClientConfigured: false,
           apiKeyConfigured: false,
+          autoPublishEnabled: ytFlags.autoPublishYouTube,
         },
         officialYouTube: {
           connected: Boolean(officialYouTubeSession?.accessToken),
@@ -604,6 +813,7 @@ async function startServer() {
       youtube: {
         oauthClientConfigured: Boolean(firebaseOAuthClientId || process.env.YOUTUBE_OAUTH_CLIENT_ID),
         apiKeyConfigured: Boolean(process.env.YOUTUBE_API_KEY),
+        autoPublishEnabled: ytFlags.autoPublishYouTube,
       },
       officialYouTube: {
         connected: Boolean(officialYouTubeSession?.accessToken),
@@ -630,8 +840,8 @@ async function startServer() {
     });
   });
 
-  // Device Media Upload Endpoint (Audio, Video, Artwork, Avatar)
-  app.post('/api/upload', requireFirebaseAuth, (req: AuthenticatedRequest, res: Response) => {
+  // Device Media Upload Endpoint (Audio, Video, Artwork, Avatar, Photos)
+  app.post('/api/upload', requireFirebaseAuth, uploadRateLimiter, (req: AuthenticatedRequest, res: Response) => {
     upload.single('file')(req, res, (err: unknown) => {
       if (err) {
         const message = err instanceof Error ? err.message : 'File upload rejected.';
@@ -939,9 +1149,10 @@ async function startServer() {
     message: string;
     raw: unknown;
   }> {
-    const apiKey = process.env.LIPILA_API_KEY || '';
-    const apiSecret = process.env.LIPILA_API_SECRET || '';
-    const baseUrl = (process.env.LIPILA_BASE_URL || 'https://lipila-prod.herokuapp.com/api/v1').replace(/\/$/, '');
+    const lipilaCfg = getEffectiveLipilaConfig();
+    const apiKey = lipilaCfg.apiKey;
+    const apiSecret = lipilaCfg.apiSecret;
+    const baseUrl = lipilaCfg.apiUrl;
 
     const candidates = [
       `${baseUrl}/collections/status/${encodeURIComponent(referenceId)}`,
@@ -975,7 +1186,7 @@ async function startServer() {
             payloadObj.transactionId || payloadObj.externalId || payloadObj.id || payloadObj.referenceId || ''
           );
           const verifiedAmount = Number(payloadObj.amount ?? UPLOAD_FEE_ZMW);
-          const verifiedCurrency = String(payloadObj.currency || 'ZMW').toUpperCase();
+          const verifiedCurrency = String(payloadObj.currency || lipilaCfg.currency || 'ZMW').toUpperCase();
           return {
             ok: true,
             httpStatus: res.status,
@@ -1001,17 +1212,26 @@ async function startServer() {
       status: 'pending',
       providerTransactionId: '',
       amount: 0,
-      currency: 'ZMW',
+      currency: lipilaCfg.currency || 'ZMW',
       message: String(lastData?.message || 'Unable to verify payment status with Lipila at this moment.'),
       raw: lastData,
     };
   }
 
   // Real Lipila.io K12 Mobile Money Payment Initiation (No fake/simulated success!)
-  app.post('/api/payments/lipila/initiate', requireFirebaseAuth, async (req: AuthenticatedRequest, res: Response) => {
-    const apiKey = process.env.LIPILA_API_KEY;
-    const apiSecret = process.env.LIPILA_API_SECRET;
-    const baseUrl = (process.env.LIPILA_BASE_URL || 'https://lipila-prod.herokuapp.com/api/v1').replace(/\/$/, '');
+  app.post('/api/payments/lipila/initiate', requireFirebaseAuth, paymentRateLimiter, async (req: AuthenticatedRequest, res: Response) => {
+    const lipilaCfg = getEffectiveLipilaConfig();
+    if (!lipilaCfg.enabled) {
+      res.status(503).json({
+        configured: false,
+        error: 'Lipila Mobile Money payments are currently disabled by platform administration.',
+      });
+      return;
+    }
+
+    const apiKey = lipilaCfg.apiKey;
+    const apiSecret = lipilaCfg.apiSecret;
+    const baseUrl = lipilaCfg.apiUrl;
 
     const { uploadType, uploadId, phoneNumber, method, narration } = req.body || {};
     if (uploadType !== 'song' && uploadType !== 'video') {
@@ -1066,14 +1286,14 @@ async function startServer() {
       res.status(503).json({
         configured: false,
         error:
-          'Lipila.io live credentials (LIPILA_API_KEY and LIPILA_API_SECRET) are not configured on the server. Mobile Money checkout cannot start until credentials are added in Secrets.',
+          'Lipila.io live credentials are not configured yet. Administrators can configure Lipila API credentials in Admin Settings or server Secrets.',
       });
       return;
     }
 
     const paymentReference = `ZED-${uploadType.toUpperCase()}-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
     const appUrl = (process.env.APP_URL || '').replace(/\/$/, '');
-    const callbackUrl = appUrl ? `${appUrl}/api/payments/lipila/webhook` : undefined;
+    const callbackUrl = lipilaCfg.webhookUrl || (appUrl ? `${appUrl}/api/payments/lipila/webhook` : undefined);
     const nowIso = new Date().toISOString();
 
     try {
@@ -1085,13 +1305,14 @@ async function startServer() {
           'x-api-secret': apiSecret,
         },
         body: JSON.stringify({
-          currency: 'ZMW',
+          currency: lipilaCfg.currency || 'ZMW',
           amount: UPLOAD_FEE_ZMW,
           accountNumber: normalizedPhone,
           paymentType: mapMethodToLipilaType(method),
           referenceId: paymentReference,
           ...(callbackUrl ? { callbackUrl } : {}),
-          ...(process.env.LIPILA_MERCHANT_ID ? { merchantId: process.env.LIPILA_MERCHANT_ID } : {}),
+          ...(lipilaCfg.merchantId ? { merchantId: lipilaCfg.merchantId } : {}),
+          ...(lipilaCfg.merchantChatId ? { merchantChatId: lipilaCfg.merchantChatId } : {}),
           narration:
             typeof narration === 'string' && narration.trim()
               ? narration.trim().slice(0, 120)
@@ -1103,7 +1324,7 @@ async function startServer() {
       const gatewayMsg = String(inner?.message || data?.message || '');
       const providerTxId = String(inner?.transactionId || inner?.externalId || inner?.id || '');
       const merchantAccount = String(
-        inner?.merchantAccount || inner?.tillNumber || inner?.merchantCode || process.env.LIPILA_MERCHANT_ID || ''
+        inner?.merchantAccount || inner?.tillNumber || inner?.merchantCode || lipilaCfg.merchantId || ''
       );
       const merchantInstructions = String(
         inner?.instructions || inner?.ussdPrompt || inner?.message || 'Approve the Mobile Money prompt on your handset.'
@@ -1230,9 +1451,8 @@ async function startServer() {
       return;
     }
 
-    const apiKey = process.env.LIPILA_API_KEY;
-    const apiSecret = process.env.LIPILA_API_SECRET;
-    if (!apiKey || !apiSecret) {
+    const lipilaCfg = getEffectiveLipilaConfig();
+    if (!lipilaCfg.apiKey || !lipilaCfg.apiSecret) {
       res.status(503).json({ error: 'Lipila.io live credentials are not configured on the server.' });
       return;
     }
@@ -1344,7 +1564,8 @@ async function startServer() {
 
   // Lipila.io Server Webhook Handler (Idempotent + Re-verifies via Lipila Status API)
   app.post('/api/payments/lipila/webhook', async (req: Request, res: Response) => {
-    const webhookSecret = process.env.LIPILA_WEBHOOK_SECRET;
+    const lipilaCfg = getEffectiveLipilaConfig();
+    const webhookSecret = lipilaCfg.webhookSecret;
     if (webhookSecret) {
       const provided =
         String(req.headers['x-webhook-secret'] || req.headers['x-lipila-signature'] || '').trim();
@@ -1387,9 +1608,7 @@ async function startServer() {
     if (referenceId && ledger.transactions[referenceId]) {
       const tx = ledger.transactions[referenceId];
       if (tx.status !== 'paid') {
-        const apiKey = process.env.LIPILA_API_KEY;
-        const apiSecret = process.env.LIPILA_API_SECRET;
-        if (apiKey && apiSecret) {
+        if (lipilaCfg.apiKey && lipilaCfg.apiSecret) {
           const gw = await queryLipilaGatewayTransaction(referenceId);
           const nowIso = new Date().toISOString();
           if (gw.ok && gw.status === 'paid' && gw.currency === 'ZMW' && gw.amount >= UPLOAD_FEE_ZMW && gw.providerTransactionId) {
@@ -1423,6 +1642,222 @@ async function startServer() {
     res.json({ received: true });
   });
 
+  // Admin-Only Lipila Configuration (Never returns raw secrets to client JavaScript)
+  app.get('/api/admin/lipila/config', requireFirebaseAuth, adminRateLimiter, (req: AuthenticatedRequest, res: Response) => {
+    if (!isAdminEmail(req.userEmail)) {
+      res.status(403).json({ error: 'Only verified administrators can inspect Lipila gateway settings.' });
+      return;
+    }
+    const cfg = getEffectiveLipilaConfig();
+    const origin = `${req.protocol}://${req.get('host') || 'zedvevo.xyz'}`;
+    res.json({
+      enabled: cfg.enabled,
+      apiUrl: cfg.apiUrl,
+      merchantId: cfg.merchantId,
+      merchantChatId: cfg.merchantChatId,
+      currency: cfg.currency,
+      verificationMode: cfg.verificationMode,
+      webhookUrl: cfg.webhookUrl || `${origin}/api/payments/lipila/webhook`,
+      defaultWebhookUrl: `${origin}/api/payments/lipila/webhook`,
+      apiKeyConfigured: Boolean(cfg.apiKey),
+      apiSecretConfigured: Boolean(cfg.apiSecret),
+      webhookSecretConfigured: Boolean(cfg.webhookSecret),
+      updatedAt: cfg.updatedAt || '',
+      updatedBy: cfg.updatedBy || '',
+    });
+  });
+
+  app.post('/api/admin/lipila/config', requireFirebaseAuth, adminRateLimiter, (req: AuthenticatedRequest, res: Response) => {
+    if (!isAdminEmail(req.userEmail)) {
+      res.status(403).json({ error: 'Only verified administrators can update Lipila gateway settings.' });
+      return;
+    }
+    const existing = readStoredLipilaConfig();
+    const body = (req.body || {}) as Record<string, unknown>;
+
+    const apiUrlRaw = typeof body.apiUrl === 'string' ? body.apiUrl.trim() : '';
+    if (apiUrlRaw) {
+      try {
+        const parsed = new URL(apiUrlRaw);
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+          res.status(400).json({ error: 'Lipila API URL must use https:// or http://.' });
+          return;
+        }
+      } catch {
+        res.status(400).json({ error: 'Enter a valid Lipila API URL.' });
+        return;
+      }
+    }
+
+    const webhookUrlRaw = typeof body.webhookUrl === 'string' ? body.webhookUrl.trim() : '';
+    if (webhookUrlRaw) {
+      try {
+        const parsed = new URL(webhookUrlRaw);
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+          res.status(400).json({ error: 'Webhook URL must use https:// or http://.' });
+          return;
+        }
+      } catch {
+        res.status(400).json({ error: 'Enter a valid Webhook URL.' });
+        return;
+      }
+    }
+
+    const nextCfg: StoredLipilaAdminConfig = {
+      enabled: typeof body.enabled === 'boolean' ? body.enabled : existing.enabled ?? true,
+      apiUrl: apiUrlRaw ? apiUrlRaw.replace(/\/$/, '') : existing.apiUrl,
+      apiKey:
+        typeof body.apiKey === 'string' && body.apiKey.trim()
+          ? body.apiKey.trim()
+          : body.clearApiKey === true
+          ? ''
+          : existing.apiKey,
+      apiSecret:
+        typeof body.apiSecret === 'string' && body.apiSecret.trim()
+          ? body.apiSecret.trim()
+          : body.clearApiSecret === true
+          ? ''
+          : existing.apiSecret,
+      webhookSecret:
+        typeof body.webhookSecret === 'string' && body.webhookSecret.trim()
+          ? body.webhookSecret.trim()
+          : body.clearWebhookSecret === true
+          ? ''
+          : existing.webhookSecret,
+      webhookUrl: typeof body.webhookUrl === 'string' ? webhookUrlRaw : existing.webhookUrl,
+      merchantId: typeof body.merchantId === 'string' ? body.merchantId.trim().slice(0, 120) : existing.merchantId,
+      merchantChatId: typeof body.merchantChatId === 'string' ? body.merchantChatId.trim().slice(0, 120) : existing.merchantChatId,
+      currency:
+        typeof body.currency === 'string' && /^[A-Za-z]{3}$/.test(body.currency.trim())
+          ? body.currency.trim().toUpperCase()
+          : existing.currency || 'ZMW',
+      verificationMode:
+        body.verificationMode === 'status_only' ||
+        body.verificationMode === 'webhook_and_status' ||
+        body.verificationMode === 'strict_status_and_webhook'
+          ? body.verificationMode
+          : existing.verificationMode || 'strict_status_and_webhook',
+      updatedAt: new Date().toISOString(),
+      updatedBy: req.userEmail || 'admin',
+    };
+
+    writeStoredLipilaConfig(nextCfg);
+    const effective = getEffectiveLipilaConfig();
+    const origin = `${req.protocol}://${req.get('host') || 'zedvevo.xyz'}`;
+    res.json({
+      saved: true,
+      enabled: effective.enabled,
+      apiUrl: effective.apiUrl,
+      merchantId: effective.merchantId,
+      merchantChatId: effective.merchantChatId,
+      currency: effective.currency,
+      verificationMode: effective.verificationMode,
+      webhookUrl: effective.webhookUrl || `${origin}/api/payments/lipila/webhook`,
+      defaultWebhookUrl: `${origin}/api/payments/lipila/webhook`,
+      apiKeyConfigured: Boolean(effective.apiKey),
+      apiSecretConfigured: Boolean(effective.apiSecret),
+      webhookSecretConfigured: Boolean(effective.webhookSecret),
+      updatedAt: effective.updatedAt || '',
+      updatedBy: effective.updatedBy || '',
+    });
+  });
+
+  app.post('/api/admin/lipila/test', requireFirebaseAuth, adminRateLimiter, async (req: AuthenticatedRequest, res: Response) => {
+    if (!isAdminEmail(req.userEmail)) {
+      res.status(403).json({ error: 'Only verified administrators can run Lipila connection tests.' });
+      return;
+    }
+    const cfg = getEffectiveLipilaConfig();
+    if (!cfg.apiKey || !cfg.apiSecret) {
+      res.status(400).json({
+        ok: false,
+        reachable: false,
+        authenticated: false,
+        message: 'Lipila API Key and API Secret are required before testing connectivity.',
+      });
+      return;
+    }
+    try {
+      const testRes = await fetch(`${cfg.apiUrl}/collections/status/ZED-HEALTH-TEST`, {
+        method: 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': cfg.apiKey,
+          'x-api-secret': cfg.apiSecret,
+        },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (testRes.status === 401 || testRes.status === 403) {
+        res.json({
+          ok: false,
+          reachable: true,
+          authenticated: false,
+          httpStatus: testRes.status,
+          message: `Connected to ${cfg.apiUrl}, but Lipila rejected the API key or secret (HTTP ${testRes.status}).`,
+        });
+        return;
+      }
+      res.json({
+        ok: testRes.status === 200 || testRes.status === 404 || testRes.status === 400,
+        reachable: true,
+        authenticated: testRes.status === 200 || testRes.status === 404 || testRes.status === 400,
+        httpStatus: testRes.status,
+        message:
+          testRes.status === 200 || testRes.status === 404
+            ? `Successfully reached Lipila gateway (${cfg.apiUrl}) and verified credentials.`
+            : `Lipila responded with HTTP ${testRes.status}. Verify API URL and gateway permissions.`,
+      });
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        reachable: false,
+        authenticated: false,
+        message: err instanceof Error ? `Network failure reaching Lipila: ${err.message}` : 'Unable to reach Lipila API URL.',
+      });
+    }
+  });
+
+  // Admin-Only Server Storage Monitoring
+  app.get('/api/admin/storage-stats', requireFirebaseAuth, adminRateLimiter, async (req: AuthenticatedRequest, res: Response) => {
+    if (!isAdminEmail(req.userEmail)) {
+      res.status(403).json({ error: 'Only verified administrators can view server storage usage.' });
+      return;
+    }
+    try {
+      const entries = await fs.promises.readdir(UPLOADS_DIR, { withFileTypes: true });
+      let totalBytes = 0;
+      let audioFiles = 0;
+      let videoFiles = 0;
+      let imageFiles = 0;
+      let retryQueuedFiles = 0;
+      let totalFiles = 0;
+
+      for (const entry of entries) {
+        if (!entry.isFile()) continue;
+        totalFiles += 1;
+        const fullPath = path.join(UPLOADS_DIR, entry.name);
+        const stat = await fs.promises.stat(fullPath).catch(() => null);
+        if (stat) totalBytes += stat.size;
+        const ext = path.extname(entry.name).toLowerCase();
+        if (entry.name.startsWith('yt_retry_')) retryQueuedFiles += 1;
+        if (['.mp3', '.wav', '.flac', '.ogg', '.m4a', '.aac'].includes(ext)) audioFiles += 1;
+        else if (['.mp4', '.mov', '.webm'].includes(ext)) videoFiles += 1;
+        else if (['.jpg', '.jpeg', '.png', '.webp'].includes(ext)) imageFiles += 1;
+      }
+
+      res.json({
+        totalFiles,
+        totalBytes,
+        audioFiles,
+        videoFiles,
+        imageFiles,
+        retryQueuedFiles,
+      });
+    } catch {
+      res.status(500).json({ error: 'Failed to inspect server storage directory.' });
+    }
+  });
+
   // Admin-Only Lipila Ledger & Webhook Reconciliation
   app.get('/api/payments/lipila/ledger', requireFirebaseAuth, (req: AuthenticatedRequest, res: Response) => {
     if (!isAdminEmail(req.userEmail)) {
@@ -1439,7 +1874,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/payments/lipila/reconcile/:referenceId', requireFirebaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/payments/lipila/reconcile/:referenceId', requireFirebaseAuth, paymentRateLimiter, async (req: AuthenticatedRequest, res: Response) => {
     if (!isAdminEmail(req.userEmail)) {
       res.status(403).json({ error: 'Only verified administrators can reconcile Lipila payments.' });
       return;
@@ -1451,7 +1886,8 @@ async function startServer() {
       res.status(404).json({ error: 'Transaction reference not found in server ledger.' });
       return;
     }
-    if (!process.env.LIPILA_API_KEY || !process.env.LIPILA_API_SECRET) {
+    const lipilaCfg = getEffectiveLipilaConfig();
+    if (!lipilaCfg.apiKey || !lipilaCfg.apiSecret) {
       res.status(503).json({ error: 'Lipila.io server credentials are required to reconcile with the gateway.' });
       return;
     }
@@ -1587,12 +2023,12 @@ async function startServer() {
     privacyStatus: string;
   }
 
-  function collectVideoRenderers(node: unknown, out: DiscoveredYouTubeVideo[], seen: Set<string>) {
-    if (!node || typeof node !== 'object' || out.length >= 24) return;
+  function collectVideoRenderers(node: unknown, out: DiscoveredYouTubeVideo[], seen: Set<string>, maxItems = 60) {
+    if (!node || typeof node !== 'object' || out.length >= maxItems) return;
     if (Array.isArray(node)) {
       for (const item of node) {
-        collectVideoRenderers(item, out, seen);
-        if (out.length >= 24) break;
+        collectVideoRenderers(item, out, seen, maxItems);
+        if (out.length >= maxItems) break;
       }
       return;
     }
@@ -1650,8 +2086,8 @@ async function startServer() {
 
     for (const val of Object.values(record)) {
       if (val && typeof val === 'object') {
-        collectVideoRenderers(val, out, seen);
-        if (out.length >= 24) break;
+        collectVideoRenderers(val, out, seen, maxItems);
+        if (out.length >= maxItems) break;
       }
     }
   }
@@ -1664,7 +2100,7 @@ async function startServer() {
     const searchQuery = (rawQ || 'Zambian music video official').slice(0, 100);
     const cacheKey = searchQuery.toLowerCase();
     const cached = ytDiscoverCache.get(cacheKey);
-    if (cached && cached.expiresAt > Date.now() && cached.videos.length > 0) {
+    if (cached && cached.expiresAt > Date.now() && cached.videos.length > 0 && req.query.refresh !== 'true') {
       res.json({ query: searchQuery, source: 'cache', videos: cached.videos });
       return;
     }
@@ -1680,7 +2116,7 @@ async function startServer() {
         searchUrl.searchParams.set('part', 'snippet');
         searchUrl.searchParams.set('type', 'video');
         searchUrl.searchParams.set('videoEmbeddable', 'true');
-        searchUrl.searchParams.set('maxResults', '24');
+        searchUrl.searchParams.set('maxResults', '40');
         searchUrl.searchParams.set('q', searchQuery);
         if (!ytToken && apiKey) {
           searchUrl.searchParams.set('key', apiKey);
@@ -1794,9 +2230,11 @@ async function startServer() {
     await extractOptionalAuth(req);
     const token = await refreshOfficialTokenIfNeeded();
     const isAdminCaller = isAdminEmail(req.userEmail);
+    const ytFlags = readYouTubePublishingFlags();
     res.json({
       connected: Boolean(token && officialYouTubeSession?.channelId),
       channelVerified: Boolean(officialYouTubeSession?.channelId),
+      autoPublishYouTube: ytFlags.autoPublishYouTube,
       channelId: isAdminCaller ? officialYouTubeSession?.channelId || '' : '',
       channelHandle: isAdminCaller ? `@${OFFICIAL_YT_HANDLE_BARE}` : '',
       channelTitle: officialYouTubeSession?.channelTitle || 'Zedvevo Videos',
@@ -1806,6 +2244,33 @@ async function startServer() {
       verifiedAt: isAdminCaller ? officialYouTubeSession?.verifiedAt || '' : '',
       connectedByEmail: isAdminCaller ? officialYouTubeSession?.connectedByEmail || '' : '',
     });
+  });
+
+  // Admin-Only YouTube Auto-Publishing Config
+  app.get('/api/admin/youtube/config', requireFirebaseAuth, adminRateLimiter, (req: AuthenticatedRequest, res: Response) => {
+    if (!isAdminEmail(req.userEmail)) {
+      res.status(403).json({ error: 'Only verified administrators can read YouTube publishing settings.' });
+      return;
+    }
+    res.json(readYouTubePublishingFlags());
+  });
+
+  app.post('/api/admin/youtube/config', requireFirebaseAuth, adminRateLimiter, (req: AuthenticatedRequest, res: Response) => {
+    if (!isAdminEmail(req.userEmail)) {
+      res.status(403).json({ error: 'Only verified administrators can update YouTube publishing settings.' });
+      return;
+    }
+    const current = readYouTubePublishingFlags();
+    const next: YouTubePublishingFlags = {
+      autoPublishYouTube:
+        typeof req.body?.autoPublishYouTube === 'boolean'
+          ? req.body.autoPublishYouTube
+          : current.autoPublishYouTube,
+      updatedAt: new Date().toISOString(),
+      updatedBy: req.userEmail || 'admin',
+    };
+    writeYouTubePublishingFlags(next);
+    res.json(next);
   });
 
   // Admin-Only Authorization of Official @ZedvevoVideos Channel
@@ -1852,14 +2317,15 @@ async function startServer() {
     res.json({ connected: false, channelVerified: false });
   });
 
-  // Fetch Real Videos Specifically from Official https://www.youtube.com/@ZedvevoVideos Channel
+  // Fetch ALL Real Videos Specifically from Official https://www.youtube.com/@ZedvevoVideos Channel
   const officialVideosCache: { expiresAt: number; videos: DiscoveredYouTubeVideo[] } = {
     expiresAt: 0,
     videos: [],
   };
 
-  app.get('/api/youtube/official/videos', async (_req: Request, res: Response) => {
-    if (officialVideosCache.expiresAt > Date.now() && officialVideosCache.videos.length > 0) {
+  app.get('/api/youtube/official/videos', async (req: Request, res: Response) => {
+    const forceRefresh = req.query.refresh === 'true';
+    if (!forceRefresh && officialVideosCache.expiresAt > Date.now() && officialVideosCache.videos.length > 0) {
       res.json({
         channelHandle: `@${OFFICIAL_YT_HANDLE_BARE}`,
         source: 'cache',
@@ -1893,69 +2359,87 @@ async function startServer() {
       }
 
       if ((token || apiKey) && uploadsPlaylistId) {
-        const playlistUrl = new URL('https://www.googleapis.com/youtube/v3/playlistItems');
-        playlistUrl.searchParams.set('part', 'snippet,contentDetails');
-        playlistUrl.searchParams.set('playlistId', uploadsPlaylistId);
-        playlistUrl.searchParams.set('maxResults', '30');
-        if (!token && apiKey) playlistUrl.searchParams.set('key', apiKey);
+        const collectedIds: string[] = [];
+        const seenIds = new Set<string>();
+        let pageToken = '';
+        for (let page = 0; page < 15; page++) {
+          const playlistUrl = new URL('https://www.googleapis.com/youtube/v3/playlistItems');
+          playlistUrl.searchParams.set('part', 'snippet,contentDetails');
+          playlistUrl.searchParams.set('playlistId', uploadsPlaylistId);
+          playlistUrl.searchParams.set('maxResults', '50');
+          if (pageToken) playlistUrl.searchParams.set('pageToken', pageToken);
+          if (!token && apiKey) playlistUrl.searchParams.set('key', apiKey);
 
-        const plRes = await fetch(playlistUrl.toString(), { headers: authHeaders });
-        if (plRes.ok) {
+          const plRes = await fetch(playlistUrl.toString(), { headers: authHeaders });
+          if (!plRes.ok) break;
           const plData = await plRes.json();
-          const videoIds = (Array.isArray(plData?.items) ? plData.items : [])
-            .map((it: { contentDetails?: { videoId?: string } }) => it.contentDetails?.videoId)
-            .filter((id: unknown): id is string => typeof id === 'string' && /^[a-zA-Z0-9_-]{11}$/.test(id));
+          const items = Array.isArray(plData?.items) ? plData.items : [];
+          for (const it of items as Array<{ contentDetails?: { videoId?: string } }>) {
+            const vid = it.contentDetails?.videoId;
+            if (typeof vid === 'string' && /^[a-zA-Z0-9_-]{11}$/.test(vid) && !seenIds.has(vid)) {
+              seenIds.add(vid);
+              collectedIds.push(vid);
+            }
+          }
+          pageToken = typeof plData?.nextPageToken === 'string' ? plData.nextPageToken : '';
+          if (!pageToken || collectedIds.length >= 500) break;
+        }
 
-          if (videoIds.length > 0) {
+        if (collectedIds.length > 0) {
+          const formattedAll: DiscoveredYouTubeVideo[] = [];
+          for (let offset = 0; offset < collectedIds.length; offset += 50) {
+            const batchIds = collectedIds.slice(offset, offset + 50);
             const vidsUrl = new URL('https://www.googleapis.com/youtube/v3/videos');
             vidsUrl.searchParams.set('part', 'snippet,contentDetails,statistics,status');
-            vidsUrl.searchParams.set('id', videoIds.join(','));
+            vidsUrl.searchParams.set('id', batchIds.join(','));
             if (!token && apiKey) vidsUrl.searchParams.set('key', apiKey);
 
             const vidsRes = await fetch(vidsUrl.toString(), { headers: authHeaders });
-            if (vidsRes.ok) {
-              const vidsData = await vidsRes.json();
-              const formatted: DiscoveredYouTubeVideo[] = (Array.isArray(vidsData?.items) ? vidsData.items : []).map(
-                (v: {
-                  id: string;
-                  snippet?: {
-                    title?: string;
-                    description?: string;
-                    channelTitle?: string;
-                    publishedAt?: string;
-                    thumbnails?: Record<string, { url?: string }>;
-                  };
-                  contentDetails?: { duration?: string };
-                  statistics?: { viewCount?: string; likeCount?: string };
-                  status?: { privacyStatus?: string };
-                }) => ({
-                  youtubeId: v.id,
-                  title: v.snippet?.title || 'Zedvevo Video',
-                  description: v.snippet?.description || '',
-                  thumbnailUrl:
-                    v.snippet?.thumbnails?.maxres?.url ||
-                    v.snippet?.thumbnails?.high?.url ||
-                    v.snippet?.thumbnails?.medium?.url ||
-                    v.snippet?.thumbnails?.default?.url ||
-                    `https://i.ytimg.com/vi/${v.id}/hqdefault.jpg`,
-                  channelTitle: v.snippet?.channelTitle || channelTitle,
-                  publishedAt: (v.snippet?.publishedAt || '').split('T')[0],
-                  duration: formatIsoDuration(v.contentDetails?.duration),
-                  viewCount: Number(v.statistics?.viewCount || 0),
-                  likeCount: Number(v.statistics?.likeCount || 0),
-                  privacyStatus: v.status?.privacyStatus || 'public',
-                })
-              );
+            if (!vidsRes.ok) continue;
+            const vidsData = await vidsRes.json();
+            const batchFormatted: DiscoveredYouTubeVideo[] = (Array.isArray(vidsData?.items) ? vidsData.items : []).map(
+              (v: {
+                id: string;
+                snippet?: {
+                  title?: string;
+                  description?: string;
+                  channelTitle?: string;
+                  publishedAt?: string;
+                  thumbnails?: Record<string, { url?: string }>;
+                };
+                contentDetails?: { duration?: string };
+                statistics?: { viewCount?: string; likeCount?: string };
+                status?: { privacyStatus?: string };
+              }) => ({
+                youtubeId: v.id,
+                title: v.snippet?.title || 'Zedvevo Video',
+                description: v.snippet?.description || '',
+                thumbnailUrl:
+                  v.snippet?.thumbnails?.maxres?.url ||
+                  v.snippet?.thumbnails?.high?.url ||
+                  v.snippet?.thumbnails?.medium?.url ||
+                  v.snippet?.thumbnails?.default?.url ||
+                  `https://i.ytimg.com/vi/${v.id}/hqdefault.jpg`,
+                channelTitle: v.snippet?.channelTitle || channelTitle,
+                publishedAt: (v.snippet?.publishedAt || '').split('T')[0],
+                duration: formatIsoDuration(v.contentDetails?.duration),
+                viewCount: Number(v.statistics?.viewCount || 0),
+                likeCount: Number(v.statistics?.likeCount || 0),
+                privacyStatus: v.status?.privacyStatus || 'public',
+              })
+            );
+            formattedAll.push(...batchFormatted);
+          }
 
-              officialVideosCache.expiresAt = Date.now() + 3 * 60 * 1000;
-              officialVideosCache.videos = formatted;
-              res.json({
-                channelHandle: `@${OFFICIAL_YT_HANDLE_BARE}`,
-                source: 'youtube_api_v3',
-                videos: formatted,
-              });
-              return;
-            }
+          if (formattedAll.length > 0) {
+            officialVideosCache.expiresAt = Date.now() + 3 * 60 * 1000;
+            officialVideosCache.videos = formattedAll;
+            res.json({
+              channelHandle: `@${OFFICIAL_YT_HANDLE_BARE}`,
+              source: 'youtube_api_v3',
+              videos: formattedAll,
+            });
+            return;
           }
         }
       }
@@ -1973,7 +2457,7 @@ async function startServer() {
         const initialData = extractYtInitialData(html);
         const discovered: DiscoveredYouTubeVideo[] = [];
         if (initialData) {
-          collectVideoRenderers(initialData, discovered, new Set<string>());
+          collectVideoRenderers(initialData, discovered, new Set<string>(), 250);
         }
         officialVideosCache.expiresAt = Date.now() + 3 * 60 * 1000;
         officialVideosCache.videos = discovered;
@@ -2062,9 +2546,18 @@ async function startServer() {
     storage,
     limits: {
       fileSize: 200 * 1024 * 1024, // 200MB max
-      files: 1,
+      files: 2,
     },
     fileFilter: (_req, file, cb) => {
+      if (file.fieldname === 'thumbnail') {
+        const allowedImages = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+        if (!allowedImages.includes(file.mimetype)) {
+          cb(new Error('Thumbnail must be JPG, PNG, or WEBP.'));
+          return;
+        }
+        cb(null, true);
+        return;
+      }
       const allowedVideos = ['video/mp4', 'video/quicktime', 'video/webm'];
       if (!allowedVideos.includes(file.mimetype)) {
         cb(new Error(`Unsupported video format (${file.mimetype}). Allowed formats: MP4, MOV, WEBM.`));
@@ -2081,6 +2574,9 @@ async function startServer() {
     title: string;
     description: string;
     privacyStatus: 'public' | 'unlisted' | 'private';
+    tags?: string[];
+    thumbnailPath?: string | null;
+    thumbnailMimeType?: string;
     ytToken: string;
   }): Promise<{
     ok: boolean;
@@ -2113,6 +2609,7 @@ async function startServer() {
             title: params.title.slice(0, 100),
             description: params.description.slice(0, 4500),
             categoryId: '10',
+            ...(params.tags && params.tags.length > 0 ? { tags: params.tags.slice(0, 15) } : {}),
           },
           status: {
             privacyStatus: params.privacyStatus,
@@ -2159,7 +2656,36 @@ async function startServer() {
       };
     }
 
+    // Attempt optional custom thumbnail upload if supplied
+    let uploadedThumbUrl = '';
+    if (params.thumbnailPath && fs.existsSync(params.thumbnailPath)) {
+      try {
+        const thumbBytes = await fs.promises.readFile(params.thumbnailPath);
+        const thumbMime = params.thumbnailMimeType || 'image/jpeg';
+        const thumbRes = await fetch(
+          `https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=${encodeURIComponent(ytVideo.id)}&uploadType=media`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${params.ytToken}`,
+              'Content-Type': thumbMime,
+              'Content-Length': String(thumbBytes.length),
+            },
+            body: thumbBytes,
+          }
+        );
+        if (thumbRes.ok) {
+          const thumbData = await thumbRes.json().catch(() => ({}));
+          const item = Array.isArray(thumbData?.items) ? thumbData.items[0] : null;
+          uploadedThumbUrl = item?.maxres?.url || item?.high?.url || item?.medium?.url || '';
+        }
+      } catch {
+        // Non-fatal: keep default YouTube thumbnail if channel lacks custom-thumb permission
+      }
+    }
+
     const thumbnailUrl =
+      uploadedThumbUrl ||
       ytVideo.snippet?.thumbnails?.maxres?.url ||
       ytVideo.snippet?.thumbnails?.high?.url ||
       ytVideo.snippet?.thumbnails?.medium?.url ||
@@ -2184,27 +2710,36 @@ async function startServer() {
     };
   }
 
-  app.post('/api/youtube/central-upload', requireFirebaseAuth, (req: AuthenticatedRequest, res: Response) => {
-    centralVideoUpload.single('file')(req, res, async (err: unknown) => {
+  app.post('/api/youtube/central-upload', requireFirebaseAuth, uploadRateLimiter, (req: AuthenticatedRequest, res: Response) => {
+    centralVideoUpload.fields([
+      { name: 'file', maxCount: 1 },
+      { name: 'thumbnail', maxCount: 1 },
+    ])(req, res, async (err: unknown) => {
       if (err) {
         const message = err instanceof Error ? err.message : 'Video file rejected.';
         res.status(400).json({ error: message });
         return;
       }
-      if (!req.file) {
+      const filesMap = (req.files || {}) as Record<string, Express.Multer.File[]>;
+      const videoFile = filesMap.file?.[0];
+      const thumbFile = filesMap.thumbnail?.[0];
+      if (!videoFile) {
         res.status(400).json({ error: 'Please select a video file from your device.' });
         return;
       }
 
-      const resolvedPath = path.resolve(UPLOADS_DIR, req.file.filename);
+      const resolvedPath = path.resolve(UPLOADS_DIR, videoFile.filename);
       if (!resolvedPath.startsWith(UPLOADS_DIR + path.sep)) {
         res.status(400).json({ error: 'Invalid upload destination.' });
         return;
       }
 
+      const uploadedThumbPath = thumbFile ? path.resolve(UPLOADS_DIR, thumbFile.filename) : resolveUploadUrlPath(req.body?.thumbnailUrl);
+
       let preserveForRetry = false;
       let verifiedPaymentRef: string | null = null;
       try {
+        const ytFlags = readYouTubePublishingFlags();
         const isAdminDirect = req.body?.adminDirect === 'true' && isAdminEmail(req.userEmail);
         if (!isAdminDirect) {
           const proofCheck = verifyUploadAuthToken(req.body?.uploadAuthToken, req.uid || '', 'video');
@@ -2228,7 +2763,6 @@ async function startServer() {
           return;
         }
 
-        // Compute SHA-256 hash to prevent duplicate video uploads
         const fileBytes = await fs.promises.readFile(resolvedPath);
         const fileHash = crypto.createHash('sha256').update(fileBytes).digest('hex');
 
@@ -2250,9 +2784,22 @@ async function startServer() {
           return;
         }
 
+        if (!ytFlags.autoPublishYouTube && !isAdminDirect) {
+          const retryName = `yt_retry_${videoFile.filename}`;
+          const retryPath = path.resolve(UPLOADS_DIR, retryName);
+          await fs.promises.rename(resolvedPath, retryPath);
+          preserveForRetry = true;
+          res.status(503).json({
+            error: 'Automatic YouTube publishing is currently paused by administration. Saved locally for manual publishing.',
+            retryFileUrl: `/uploads/${retryName}`,
+            fileHash,
+          });
+          return;
+        }
+
         const ytToken = await refreshOfficialTokenIfNeeded();
         if (!ytToken || !officialYouTubeSession?.channelId) {
-          const retryName = `yt_retry_${req.file.filename}`;
+          const retryName = `yt_retry_${videoFile.filename}`;
           const retryPath = path.resolve(UPLOADS_DIR, retryName);
           await fs.promises.rename(resolvedPath, retryPath);
           preserveForRetry = true;
@@ -2276,16 +2823,18 @@ async function startServer() {
 
         const result = await executeResumableUploadToOfficialChannel({
           filePath: resolvedPath,
-          mimeType: req.file.mimetype,
-          fileSize: req.file.size,
+          mimeType: videoFile.mimetype,
+          fileSize: videoFile.size,
           title,
           description,
           privacyStatus,
+          thumbnailPath: uploadedThumbPath,
+          thumbnailMimeType: thumbFile?.mimetype,
           ytToken,
         });
 
         if (!result.ok || !result.video) {
-          const retryName = `yt_retry_${req.file.filename}`;
+          const retryName = `yt_retry_${videoFile.filename}`;
           const retryPath = path.resolve(UPLOADS_DIR, retryName);
           await fs.promises.rename(resolvedPath, retryPath);
           preserveForRetry = true;
@@ -2338,6 +2887,10 @@ async function startServer() {
         if (!preserveForRetry) {
           fs.promises.unlink(resolvedPath).catch(() => {});
         }
+        if (thumbFile) {
+          const thumbResolved = path.resolve(UPLOADS_DIR, thumbFile.filename);
+          fs.promises.unlink(thumbResolved).catch(() => {});
+        }
       }
     });
   });
@@ -2349,7 +2902,7 @@ async function startServer() {
       return;
     }
 
-    const { retryFileUrl, title, description, privacyStatus, fileHash } = req.body || {};
+    const { retryFileUrl, title, description, privacyStatus, fileHash, thumbnailUrl } = req.body || {};
     const resolved = resolveUploadUrlPath(retryFileUrl);
     if (!resolved || !path.basename(resolved).startsWith('yt_retry_')) {
       res.status(404).json({ error: 'Queued retry video file was not found on the server.' });
@@ -2376,6 +2929,7 @@ async function startServer() {
         title: typeof title === 'string' && title.trim() ? title.trim() : 'Zedvevo Video',
         description: typeof description === 'string' ? description.trim() : '',
         privacyStatus: safePrivacy,
+        thumbnailPath: resolveUploadUrlPath(thumbnailUrl),
         ytToken,
       });
 
@@ -2394,15 +2948,246 @@ async function startServer() {
     }
   });
 
-  // Vite dev middleware or production static build
-  if (process.env.NODE_ENV !== 'production') {
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
+  // Public Share Metadata Registry (Strictly Public/Published Items Only)
+  app.post('/api/share/register', requireFirebaseAuth, shareRateLimiter, (req: AuthenticatedRequest, res: Response) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const type = body.type === 'video' || body.type === 'post' || body.type === 'song' ? body.type : null;
+    const id = typeof body.id === 'string' ? body.id.trim().slice(0, 128) : '';
+    if (!type || !id) {
+      res.status(400).json({ error: 'Valid share type and content ID are required.' });
+      return;
+    }
+
+    const store = readShareMetaStore();
+    if (body.isPublished === false) {
+      for (const key of Object.keys(store)) {
+        if (store[key].type === type && store[key].id === id) {
+          delete store[key];
+        }
+      }
+      writeShareMetaStore(store);
+      res.json({ ok: true, removed: true });
+      return;
+    }
+
+    const title = typeof body.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 180) : 'Zedvevo Release';
+    const rawSlug = typeof body.slug === 'string' && body.slug.trim() ? body.slug.trim() : `${slugifySharePart(title)}-${id.slice(0, 8)}`;
+    const slug = slugifySharePart(rawSlug);
+    const description =
+      typeof body.description === 'string' && body.description.trim()
+        ? body.description.trim().slice(0, 280)
+        : `Stream & share ${title} on Zedvevo.`;
+    const creatorName =
+      typeof body.creatorName === 'string' && body.creatorName.trim() ? body.creatorName.trim().slice(0, 120) : 'Zedvevo Creator';
+    const rawThumb = typeof body.thumbnailUrl === 'string' ? body.thumbnailUrl.trim().slice(0, 2048) : '';
+    const thumbnailUrl =
+      rawThumb.startsWith('https://') || rawThumb.startsWith('http://') || rawThumb.startsWith('/uploads/') || rawThumb.startsWith('/assets/')
+        ? rawThumb
+        : '';
+
+    const record: ShareMetaRecord = {
+      type,
+      id,
+      slug,
+      title,
+      description,
+      creatorName,
+      thumbnailUrl,
+      views: typeof body.views === 'number' && Number.isFinite(body.views) ? body.views : undefined,
+      plays: typeof body.plays === 'number' && Number.isFinite(body.plays) ? body.plays : undefined,
+      likes: typeof body.likes === 'number' && Number.isFinite(body.likes) ? body.likes : undefined,
+      youtubeId: typeof body.youtubeId === 'string' ? body.youtubeId.trim().slice(0, 32) : undefined,
+      updatedAt: new Date().toISOString(),
+    };
+
+    store[`${type}:${slug}`] = record;
+    store[`id:${type}:${id}`] = record;
+    writeShareMetaStore(store);
+
+    res.json({
+      ok: true,
+      slug,
+      canonicalUrl: `${PUBLIC_SHARE_BASE_URL}/${type}/${slug}`,
     });
-    app.use(vite.middlewares);
+  });
+
+  async function resolvePublicShareMeta(type: 'video' | 'post' | 'song', key: string): Promise<ShareMetaRecord | null> {
+    const clean = key.trim();
+    if (!clean) return null;
+    const store = readShareMetaStore();
+    const bySlug = store[`${type}:${slugifySharePart(clean)}`] || store[`${type}:${clean}`];
+    if (bySlug) return bySlug;
+    const byId = store[`id:${type}:${clean}`];
+    if (byId) return byId;
+
+    // Live YouTube oEmbed fallback for YouTube video IDs or slugs ending with an 11-char YT ID
+    if (type === 'video') {
+      const ytMatch = clean.match(/([a-zA-Z0-9_-]{11})$/);
+      const ytId = /^[a-zA-Z0-9_-]{11}$/.test(clean) ? clean : ytMatch?.[1];
+      if (ytId) {
+        const cachedOfficial = officialVideosCache.videos.find((v) => v.youtubeId === ytId);
+        if (cachedOfficial) {
+          return {
+            type: 'video',
+            id: ytId,
+            slug: clean,
+            title: cachedOfficial.title,
+            description: cachedOfficial.description || `Watch ${cachedOfficial.title} on Zedvevo Videos.`,
+            creatorName: cachedOfficial.channelTitle || 'Zedvevo Videos',
+            thumbnailUrl: cachedOfficial.thumbnailUrl,
+            views: cachedOfficial.viewCount,
+            likes: cachedOfficial.likeCount,
+            youtubeId: ytId,
+            updatedAt: new Date().toISOString(),
+          };
+        }
+        try {
+          const oembedRes = await fetch(
+            `https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${ytId}`)}&format=json`,
+            { signal: AbortSignal.timeout(3500) }
+          );
+          if (oembedRes.ok) {
+            const oembed = (await oembedRes.json()) as { title?: string; author_name?: string; thumbnail_url?: string };
+            return {
+              type: 'video',
+              id: ytId,
+              slug: clean,
+              title: oembed.title || 'Zedvevo Video',
+              description: `Watch ${oembed.title || 'this release'} by ${oembed.author_name || 'Zedvevo'} on Zedvevo.`,
+              creatorName: oembed.author_name || 'Zedvevo Videos',
+              thumbnailUrl: oembed.thumbnail_url || `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`,
+              youtubeId: ytId,
+              updatedAt: new Date().toISOString(),
+            };
+          }
+        } catch {
+          // Ignore timeout
+        }
+      }
+    }
+    return null;
+  }
+
+  app.get('/api/share/meta', async (req: Request, res: Response) => {
+    const type = req.query.type === 'video' || req.query.type === 'post' || req.query.type === 'song' ? req.query.type : null;
+    const key = typeof req.query.key === 'string' ? req.query.key : '';
+    if (!type || !key) {
+      res.status(400).json({ error: 'Share type and slug/id key required.' });
+      return;
+    }
+    const meta = await resolvePublicShareMeta(type, key);
+    if (!meta) {
+      res.status(404).json({ error: 'Public share metadata not found.' });
+      return;
+    }
+    res.json(meta);
+  });
+
+  function buildShareHtmlTags(meta: ShareMetaRecord, origin: string, canonicalPath: string): string {
+    const statText =
+      typeof meta.views === 'number'
+        ? `${meta.views.toLocaleString()} views`
+        : typeof meta.plays === 'number'
+        ? `${meta.plays.toLocaleString()} plays`
+        : 'Official Zedvevo release';
+    const fullTitle = `${meta.title} · ${meta.creatorName} | Zedvevo`;
+    const fullDesc = `${meta.description} (${statText})`.slice(0, 280);
+    const absImage = meta.thumbnailUrl
+      ? meta.thumbnailUrl.startsWith('http')
+        ? meta.thumbnailUrl
+        : `${origin}${meta.thumbnailUrl.startsWith('/') ? '' : '/'}${meta.thumbnailUrl}`
+      : `${origin}/assets/zedvevo-logo.svg`;
+    const canonicalUrl = `${PUBLIC_SHARE_BASE_URL}${canonicalPath}`;
+    return [
+      `<title>${escapeHtmlAttr(fullTitle)}</title>`,
+      `<meta name="description" content="${escapeHtmlAttr(fullDesc)}" />`,
+      `<meta property="og:title" content="${escapeHtmlAttr(fullTitle)}" />`,
+      `<meta property="og:description" content="${escapeHtmlAttr(fullDesc)}" />`,
+      `<meta property="og:type" content="${meta.type === 'video' ? 'video.other' : meta.type === 'song' ? 'music.song' : 'article'}" />`,
+      `<meta property="og:url" content="${escapeHtmlAttr(canonicalUrl)}" />`,
+      `<meta property="og:site_name" content="Zedvevo" />`,
+      `<meta property="og:image" content="${escapeHtmlAttr(absImage)}" />`,
+      `<meta name="twitter:card" content="summary_large_image" />`,
+      `<meta name="twitter:title" content="${escapeHtmlAttr(fullTitle)}" />`,
+      `<meta name="twitter:description" content="${escapeHtmlAttr(fullDesc)}" />`,
+      `<meta name="twitter:image" content="${escapeHtmlAttr(absImage)}" />`,
+    ].join('\n    ');
+  }
+
+  function injectOgMetaIntoHtml(html: string, tags: string): string {
+    const stripped = html
+      .replace(/<title>[\s\S]*?<\/title>/i, '')
+      .replace(/<meta\s+(?:name|property)=["'](?:description|og:[^"']+|twitter:[^"']+)["'][^>]*>\s*/gi, '');
+    return stripped.replace('</head>', `    ${tags}\n  </head>`);
+  }
+
+  // Vite dev middleware or production static build with SSR Open Graph & Twitter card injection
+  const isProd = process.env.NODE_ENV === 'production';
+  const distDir = path.resolve(process.cwd(), 'dist');
+  const viteServer = !isProd
+    ? await createViteServer({
+        server: { middlewareMode: true },
+        appType: 'spa',
+      })
+    : null;
+
+  app.get(['/video/:slug', '/post/:slug', '/song/:slug', '/'], async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      let shareType: 'video' | 'post' | 'song' | null = null;
+      let shareKey = '';
+      let canonicalPath = req.path;
+
+      if (req.path.startsWith('/video/')) {
+        shareType = 'video';
+        shareKey = String(req.params.slug || '');
+      } else if (req.path.startsWith('/post/')) {
+        shareType = 'post';
+        shareKey = String(req.params.slug || '');
+      } else if (req.path.startsWith('/song/')) {
+        shareType = 'song';
+        shareKey = String(req.params.slug || '');
+      } else if (typeof req.query.shareVideo === 'string' && req.query.shareVideo.trim()) {
+        shareType = 'video';
+        shareKey = req.query.shareVideo.trim();
+        canonicalPath = `/video/${encodeURIComponent(shareKey)}`;
+      } else if (typeof req.query.sharePost === 'string' && req.query.sharePost.trim()) {
+        shareType = 'post';
+        shareKey = req.query.sharePost.trim();
+        canonicalPath = `/post/${encodeURIComponent(shareKey)}`;
+      } else if (typeof req.query.shareSong === 'string' && req.query.shareSong.trim()) {
+        shareType = 'song';
+        shareKey = req.query.shareSong.trim();
+        canonicalPath = `/song/${encodeURIComponent(shareKey)}`;
+      }
+
+      if (!shareType || !shareKey) {
+        next();
+        return;
+      }
+
+      const meta = await resolvePublicShareMeta(shareType, shareKey);
+      if (!meta) {
+        next();
+        return;
+      }
+
+      const htmlPath = isProd ? path.join(distDir, 'index.html') : path.resolve(process.cwd(), 'index.html');
+      let template = await fs.promises.readFile(htmlPath, 'utf8');
+      if (viteServer) {
+        template = await viteServer.transformIndexHtml(req.originalUrl, template);
+      }
+      const origin = `${req.protocol}://${req.get('host') || 'zedvevo.xyz'}`;
+      const tags = buildShareHtmlTags(meta, origin, canonicalPath);
+      const output = injectOgMetaIntoHtml(template, tags);
+      res.status(200).set({ 'Content-Type': 'text/html' }).end(output);
+    } catch {
+      next();
+    }
+  });
+
+  if (viteServer) {
+    app.use(viteServer.middlewares);
   } else {
-    const distDir = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distDir));
     app.get(/.*/, (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));

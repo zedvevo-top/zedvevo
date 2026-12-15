@@ -17,10 +17,12 @@ import {
   Globe,
   ListMusic,
   X,
+  Building2,
 } from 'lucide-react';
 import { useZedvevo } from '../../context/ZedvevoContext';
 import { PublicProfile } from '../../types';
 import { AdSlot } from '../AdSlot';
+import { ZedvevoWatermark } from '../ZedvevoWatermark';
 
 interface ArtistsViewProps {
   selectedArtistId: string | null;
@@ -55,7 +57,7 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
     firebaseUser,
   } = useZedvevo();
 
-  const [roleFilter, setRoleFilter] = useState<'all' | 'artist' | 'creator'>('all');
+  const [roleFilter, setRoleFilter] = useState<'all' | 'artist' | 'creator' | 'label' | 'influencer'>('all');
   const [profileSectionTab, setProfileSectionTab] = useState<'popular' | 'songs' | 'albums' | 'videos' | 'playlists'>('popular');
   const [downloadNote, setDownloadNote] = useState('');
   const [socialListModal, setSocialListModal] = useState<{
@@ -69,7 +71,11 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
   }, [selectedArtistId]);
 
   const talent = profiles
-    .filter((p) => (p.role === 'artist' || p.role === 'creator') && (roleFilter === 'all' || p.role === roleFilter))
+    .filter(
+      (p) =>
+        (p.role === 'artist' || p.role === 'creator' || p.role === 'label' || p.role === 'influencer') &&
+        (roleFilter === 'all' || p.role === roleFilter)
+    )
     .sort((a, b) => Number(Boolean(b.featured)) - Number(Boolean(a.featured)) || b.followersCount - a.followersCount);
 
   const selectedProfile = selectedArtistId ? profiles.find((p) => p.uid === selectedArtistId) || null : null;
@@ -260,6 +266,45 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
           </div>
         )}
 
+        {selectedProfile.role === 'label' && (selectedProfile.managedArtistIds?.length || 0) > 0 && (
+          <div className="ios-card p-5 space-y-3">
+            <h3 className="font-display text-base font-extrabold text-[#071B3A] flex items-center gap-2">
+              <Building2 className="w-4 h-4 text-[#236BCE]" /> Signed Label Roster ({selectedProfile.managedArtistIds?.length})
+            </h3>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              {profiles
+                .filter((p) => selectedProfile.managedArtistIds?.includes(p.uid))
+                .map((rosterArtist) => (
+                  <button
+                    key={rosterArtist.uid}
+                    type="button"
+                    onClick={() => onSelectArtist(rosterArtist.uid)}
+                    className="flex items-center gap-2.5 p-2.5 rounded-2xl bg-[#F5F7FA] hover:bg-[#EDF3FC] text-left"
+                  >
+                    {rosterArtist.avatarUrl ? (
+                      <img
+                        src={rosterArtist.avatarUrl}
+                        alt={rosterArtist.displayName}
+                        referrerPolicy="no-referrer"
+                        className="w-10 h-10 rounded-full object-cover shrink-0"
+                      />
+                    ) : (
+                      <div className="w-10 h-10 rounded-full bg-[#071B3A] text-white font-bold flex items-center justify-center shrink-0">
+                        {rosterArtist.displayName.charAt(0).toUpperCase()}
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-[#071B3A] truncate">{rosterArtist.displayName}</p>
+                      <p className="text-[10px] text-[#5A6B82] tabular-nums">
+                        {rosterArtist.followersCount.toLocaleString()} followers
+                      </p>
+                    </div>
+                  </button>
+                ))}
+            </div>
+          </div>
+        )}
+
         <AdSlot placement="artist_profile" />
 
         {/* Artist Profile Tabs */}
@@ -434,13 +479,14 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
                     }}
                     className="text-left ios-card overflow-hidden card-3d"
                   >
-                    <div className="aspect-video bg-[#071B3A]">
+                    <div className="relative aspect-video bg-[#071B3A]">
                       <img
                         src={vid.thumbnailUrl}
                         alt={vid.title}
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover"
                       />
+                      <ZedvevoWatermark position="top-left" size="xs" />
                     </div>
                     <div className="p-3.5">
                       <h4 className="font-bold text-sm text-[#071B3A] line-clamp-1">{vid.title}</h4>
@@ -580,19 +626,21 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-1.5 bg-white p-1 rounded-2xl border border-[#DCE6F2] w-max">
+        <div className="flex items-center gap-1.5 bg-white p-1 rounded-2xl border border-[#DCE6F2] overflow-x-auto max-w-full">
           {(
             [
               { id: 'all', label: 'All Talent' },
               { id: 'artist', label: 'Artists' },
               { id: 'creator', label: 'Creators' },
+              { id: 'label', label: 'Record Labels' },
+              { id: 'influencer', label: 'Influencers' },
             ] as const
           ).map((tab) => (
             <button
               key={tab.id}
               type="button"
               onClick={() => setRoleFilter(tab.id)}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-colors ${
                 roleFilter === tab.id ? 'bg-[#071B3A] text-white' : 'text-[#5A6B82] hover:text-[#071B3A]'
               }`}
             >
@@ -652,10 +700,26 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
                     <span className="truncate">{person.displayName}</span>
                     {person.verified && <CheckCircle2 className="w-3.5 h-3.5 text-[#236BCE] shrink-0" />}
                   </h4>
-                  <p className="text-[11px] text-[#236BCE] font-semibold capitalize flex items-center gap-1 mt-0.5">
-                    {person.role === 'artist' ? <Crown className="w-3 h-3" /> : <Video className="w-3 h-3" />}
-                    {person.role}
-                    {person.genre ? ` · ${person.genre}` : ''}
+                  <p className="text-[11px] text-[#236BCE] font-semibold flex items-center gap-1 mt-0.5">
+                    {person.role === 'artist' ? (
+                      <Crown className="w-3 h-3 shrink-0" />
+                    ) : person.role === 'label' ? (
+                      <Building2 className="w-3 h-3 shrink-0" />
+                    ) : person.role === 'influencer' ? (
+                      <Sparkles className="w-3 h-3 shrink-0" />
+                    ) : (
+                      <Video className="w-3 h-3 shrink-0" />
+                    )}
+                    <span className="truncate">
+                      {person.role === 'label'
+                        ? 'Record Label'
+                        : person.role === 'influencer'
+                          ? 'Influencer'
+                          : person.role === 'creator'
+                            ? 'Creator'
+                            : 'Artist'}
+                      {person.genre ? ` · ${person.genre}` : ''}
+                    </span>
                   </p>
                   <p className="text-[11px] text-[#5A6B82] mt-1 tabular-nums">
                     {person.followersCount.toLocaleString()} followers · {songCount} songs · {videoCount} videos

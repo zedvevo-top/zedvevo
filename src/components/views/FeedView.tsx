@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   MessageSquare,
   Heart,
@@ -7,29 +7,72 @@ import {
   CheckCircle2,
   X,
   Play,
+  Pause,
+  Share2,
+  Bookmark,
+  Flag,
+  UserPlus,
+  UserCheck,
+  RefreshCw,
+  CornerDownRight,
 } from 'lucide-react';
 import { useZedvevo } from '../../context/ZedvevoContext';
 import { uploadDeviceFile } from '../../services/uploadService';
-import { FeedComment } from '../../types';
+import { FeedComment, UserRole } from '../../types';
 import { AdSlot } from '../AdSlot';
+import { ZedvevoWatermark } from '../ZedvevoWatermark';
 
 interface FeedViewProps {
   onSelectArtist?: (uid: string) => void;
+  highlightedPostId?: string | null;
+  onClearHighlight?: () => void;
 }
 
-export const FeedView: React.FC<FeedViewProps> = ({ onSelectArtist }) => {
+const ROLE_LABELS: Record<UserRole, string> = {
+  artist: 'Artist',
+  creator: 'Content Creator',
+  listener: 'Music Listener',
+  label: 'Record Label',
+  influencer: 'Influencer',
+  admin: 'Admin',
+};
+
+function formatClock(sec: number): string {
+  if (!Number.isFinite(sec) || sec < 0) return '0:00';
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${m}:${s < 10 ? '0' : ''}${s}`;
+}
+
+export const FeedView: React.FC<FeedViewProps> = ({
+  onSelectArtist,
+  highlightedPostId,
+  onClearHighlight,
+}) => {
   const {
     feedPosts,
     likedFeedIds,
+    savedPostIds,
+    followedArtistIds,
     firebaseUser,
     currentProfile,
     openAuthModal,
     createFeedPost,
     likePost,
+    toggleSavePost,
+    toggleFollowArtist,
     fetchPostComments,
     addPostComment,
+    shareContent,
+    submitContentReport,
     tracks,
     playTrack,
+    currentTrack,
+    isPlaying,
+    currentTime,
+    duration,
+    seekTo,
+    togglePlay,
   } = useZedvevo();
 
   const [newContent, setNewContent] = useState('');
@@ -38,17 +81,48 @@ export const FeedView: React.FC<FeedViewProps> = ({ onSelectArtist }) => {
   const [mediaPreview, setMediaPreview] = useState('');
   const [mediaCategory, setMediaCategory] = useState<'image' | 'video' | 'none'>('none');
   const [uploadProgress, setUploadProgress] = useState(0);
-  const [submitting, setSubmitting] = useState(false);
+  const [uploadStatus, setUploadStatus] = useState<'idle' | 'uploading' | 'processing' | 'success' | 'failed'>('idle');
   const [errorMsg, setErrorMsg] = useState('');
+  const [toastMsg, setToastMsg] = useState('');
 
+  const [feedFilter, setFeedFilter] = useState<'all' | 'following' | 'music' | 'media' | 'saved'>('all');
   const [openCommentsPostId, setOpenCommentsPostId] = useState<string | null>(null);
   const [commentsByPost, setCommentsByPost] = useState<Record<string, FeedComment[]>>({});
   const [commentInput, setCommentInput] = useState('');
+  const [replyingTo, setReplyingTo] = useState<{
+    postId: string;
+    commentId: string;
+    userName: string;
+    userId: string;
+  } | null>(null);
+
+  const [reportTarget, setReportTarget] = useState<{ id: string; title: string } | null>(null);
+  const [reportReason, setReportReason] = useState('Inappropriate or harmful content');
+  const [reportDetails, setReportDetails] = useState('');
+  const [reportSubmitting, setReportSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!highlightedPostId) return;
+    setFeedFilter('all');
+    const timer = setTimeout(() => {
+      const el = document.getElementById(`feed-post-${highlightedPostId}`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [highlightedPostId]);
+
+  const showToast = (msg: string) => {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg((prev) => (prev === msg ? '' : prev)), 3500);
+  };
 
   const handleFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setErrorMsg('');
+    setUploadStatus('idle');
     if (file.type.startsWith('video/')) {
       setMediaCategory('video');
     } else if (file.type.startsWith('image/')) {
@@ -68,45 +142,53 @@ export const FeedView: React.FC<FeedViewProps> = ({ onSelectArtist }) => {
     setMediaPreview('');
     setMediaCategory('none');
     setUploadProgress(0);
+    setUploadStatus('idle');
   };
 
-  const handlePostSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const publishFeed = async () => {
     if (!firebaseUser) {
       openAuthModal('login');
       return;
     }
-    if (!newContent.trim()) return;
+    if (!newContent.trim() && !mediaFile && !selectedTrackId) return;
     setErrorMsg('');
-    setSubmitting(true);
+    setUploadStatus(mediaFile ? 'uploading' : 'processing');
+    setUploadProgress(mediaFile ? 5 : 50);
 
     try {
       let mediaUrl: string | undefined;
       let mediaType: 'none' | 'image' | 'video' | 'track' = 'none';
 
       if (mediaFile && mediaCategory !== 'none') {
-        const uploaded = await uploadDeviceFile(mediaFile, setUploadProgress);
+        const uploaded = await uploadDeviceFile(mediaFile, (pct) => setUploadProgress(pct));
         mediaUrl = uploaded.url;
         mediaType = mediaCategory;
       } else if (selectedTrackId) {
         mediaType = 'track';
       }
 
+      setUploadStatus('processing');
       await createFeedPost({
-        content: newContent,
+        content: newContent.trim() || (selectedTrackId ? 'Listening on Zedvevo' : 'Shared media'),
         mediaUrl,
         mediaType,
         trackId: selectedTrackId || undefined,
       });
 
+      setUploadStatus('success');
       setNewContent('');
       setSelectedTrackId('');
       clearMedia();
+      showToast('Post published to Zedvevo Community.');
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to publish post.');
-    } finally {
-      setSubmitting(false);
+      setUploadStatus('failed');
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to publish post. You can retry without losing your text.');
     }
+  };
+
+  const handlePostSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await publishFeed();
   };
 
   const toggleComments = async (postId: string) => {
@@ -125,22 +207,93 @@ export const FeedView: React.FC<FeedViewProps> = ({ onSelectArtist }) => {
       return;
     }
     if (!commentInput.trim()) return;
-    await addPostComment(postId, commentInput);
+    const replyMeta =
+      replyingTo && replyingTo.postId === postId
+        ? {
+            parentCommentId: replyingTo.commentId,
+            replyToUserName: replyingTo.userName,
+            replyToUserId: replyingTo.userId,
+          }
+        : undefined;
+    await addPostComment(postId, commentInput, replyMeta);
     setCommentInput('');
+    setReplyingTo(null);
     const loaded = await fetchPostComments(postId);
     setCommentsByPost((prev) => ({ ...prev, [postId]: loaded }));
   };
 
+  const handleSubmitReport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reportTarget) return;
+    setReportSubmitting(true);
+    try {
+      await submitContentReport({
+        targetType: 'post',
+        targetId: reportTarget.id,
+        targetTitle: reportTarget.title,
+        reason: reportReason,
+        details: reportDetails,
+      });
+      setReportTarget(null);
+      setReportDetails('');
+      showToast('Report submitted to Zedvevo moderation.');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to submit report.');
+    } finally {
+      setReportSubmitting(false);
+    }
+  };
+
+  const filteredPosts = useMemo(() => {
+    if (feedFilter === 'following') {
+      return feedPosts.filter((p) => followedArtistIds.has(p.userId) || p.userId === firebaseUser?.uid);
+    }
+    if (feedFilter === 'music') {
+      return feedPosts.filter((p) => Boolean(p.trackId) || p.mediaType === 'track');
+    }
+    if (feedFilter === 'media') {
+      return feedPosts.filter((p) => p.mediaType === 'image' || p.mediaType === 'video');
+    }
+    if (feedFilter === 'saved') {
+      return feedPosts.filter((p) => savedPostIds.has(p.id));
+    }
+    return feedPosts;
+  }, [feedPosts, feedFilter, followedArtistIds, firebaseUser?.uid, savedPostIds]);
+
+  const submitting = uploadStatus === 'uploading' || uploadStatus === 'processing';
+
   return (
     <div className="max-w-3xl mx-auto px-4 py-6 space-y-6 pb-36">
-      <div>
-        <h2 className="font-display text-2xl md:text-3xl font-extrabold text-[#071B3A] flex items-center gap-2">
-          <MessageSquare className="w-7 h-7 text-[#236BCE]" /> Zedvevo Community Feed
-        </h2>
-        <p className="text-sm text-[#5A6B82] mt-1">
-          Share updates, upload photos or short videos from your device, and connect with artists and creators.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div>
+          <h2 className="font-display text-2xl md:text-3xl font-extrabold text-[#071B3A] flex items-center gap-2">
+            <MessageSquare className="w-7 h-7 text-[#236BCE]" /> Zedvevo Community Feed
+          </h2>
+          <p className="text-sm text-[#5A6B82] mt-1">
+            Share music reels, photos, and videos, follow creators, and stream tracks directly in the feed.
+          </p>
+        </div>
       </div>
+
+      {toastMsg && (
+        <div className="bg-[#EDF3FC] border border-[#236BCE]/30 text-[#071B3A] rounded-2xl px-4 py-3 text-xs font-semibold flex items-center justify-between">
+          <span>{toastMsg}</span>
+          <button type="button" onClick={() => setToastMsg('')} className="text-[#236BCE] font-bold">
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {highlightedPostId && (
+        <div className="bg-[#071B3A] text-white rounded-2xl px-4 py-3 text-xs font-semibold flex items-center justify-between">
+          <span>Viewing shared post link</span>
+          {onClearHighlight && (
+            <button type="button" onClick={onClearHighlight} className="text-[#8FB8FF] hover:text-white font-bold">
+              Clear
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Create Post Box */}
       <div className="ios-card p-5">
@@ -162,7 +315,7 @@ export const FeedView: React.FC<FeedViewProps> = ({ onSelectArtist }) => {
               <textarea
                 value={newContent}
                 onChange={(e) => setNewContent(e.target.value)}
-                placeholder={`Share an update, ${currentProfile.displayName}...`}
+                placeholder={`Share a song, photo, or update, ${currentProfile.displayName}...`}
                 className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-2xl p-3 text-sm text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE] resize-none h-24"
               />
             </div>
@@ -174,28 +327,48 @@ export const FeedView: React.FC<FeedViewProps> = ({ onSelectArtist }) => {
                 ) : (
                   <img src={mediaPreview} alt="Device attachment" className="w-full max-h-64 object-cover" />
                 )}
+                <ZedvevoWatermark position="bottom-left" size="xs" />
                 <button
                   type="button"
                   onClick={clearMedia}
                   aria-label="Remove media"
-                  className="absolute top-2 right-2 w-8 h-8 rounded-full bg-[#071B3A]/80 text-white flex items-center justify-center"
+                  className="absolute top-2 right-2 w-8 h-8 rounded-full bg-[#071B3A]/85 text-white flex items-center justify-center"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
             )}
 
-            {submitting && uploadProgress > 0 && uploadProgress < 100 && (
-              <div className="w-full bg-[#DCE6F2] rounded-full h-1.5 overflow-hidden">
-                <div className="bg-[#236BCE] h-full transition-all" style={{ width: `${uploadProgress}%` }} />
+            {(uploadStatus === 'uploading' || uploadStatus === 'processing') && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] font-bold text-[#071B3A]">
+                  <span>{uploadStatus === 'uploading' ? 'Uploading media...' : 'Publishing post...'}</span>
+                  <span className="tabular-nums">{uploadProgress}%</span>
+                </div>
+                <div className="w-full bg-[#DCE6F2] rounded-full h-2 overflow-hidden">
+                  <div className="bg-[#236BCE] h-full transition-all" style={{ width: `${uploadProgress}%` }} />
+                </div>
               </div>
             )}
 
-            {errorMsg && <p className="text-xs font-semibold text-amber-700">{errorMsg}</p>}
+            {errorMsg && (
+              <div className="flex items-center justify-between gap-2 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 text-xs text-amber-800">
+                <span className="font-semibold">{errorMsg}</span>
+                {uploadStatus === 'failed' && (
+                  <button
+                    type="button"
+                    onClick={() => void publishFeed()}
+                    className="inline-flex items-center gap-1 font-bold text-[#071B3A] underline shrink-0"
+                  >
+                    <RefreshCw className="w-3 h-3" /> Retry
+                  </button>
+                )}
+              </div>
+            )}
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#DCE6F2]">
               <div className="flex flex-wrap items-center gap-2">
-                <label className="cursor-pointer bg-[#F5F7FA] hover:bg-[#EDF3FC] text-[#071B3A] text-xs font-semibold px-3 py-2 rounded-xl inline-flex items-center gap-1.5 border border-[#DCE6F2]">
+                <label className="cursor-pointer bg-[#F5F7FA] hover:bg-[#EDF3FC] text-[#071B3A] text-xs font-semibold px-3 py-2 rounded-xl inline-flex items-center gap-1.5 border border-[#DCE6F2] min-h-[40px]">
                   <ImageIcon className="w-3.5 h-3.5 text-[#236BCE]" /> Photo / Video
                   <input
                     type="file"
@@ -212,7 +385,7 @@ export const FeedView: React.FC<FeedViewProps> = ({ onSelectArtist }) => {
                       setSelectedTrackId(e.target.value);
                       if (e.target.value) clearMedia();
                     }}
-                    className="bg-[#F5F7FA] text-xs font-semibold text-[#071B3A] rounded-xl px-3 py-2 border border-[#DCE6F2] focus:outline-none"
+                    className="bg-[#F5F7FA] text-xs font-semibold text-[#071B3A] rounded-xl px-3 py-2 border border-[#DCE6F2] focus:outline-none min-h-[40px] max-w-[200px]"
                   >
                     <option value="">Attach Song</option>
                     {tracks.map((t) => (
@@ -226,8 +399,8 @@ export const FeedView: React.FC<FeedViewProps> = ({ onSelectArtist }) => {
 
               <button
                 type="submit"
-                disabled={submitting || !newContent.trim()}
-                className="bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-50 text-white font-bold px-5 py-2 rounded-xl text-xs flex items-center gap-1.5 transition-colors"
+                disabled={submitting || (!newContent.trim() && !mediaFile && !selectedTrackId)}
+                className="bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-50 text-white font-bold px-5 py-2.5 rounded-xl text-xs flex items-center gap-1.5 transition-colors min-h-[40px]"
               >
                 <Send className="w-3.5 h-3.5" /> {submitting ? 'Publishing...' : 'Post'}
               </button>
@@ -239,7 +412,7 @@ export const FeedView: React.FC<FeedViewProps> = ({ onSelectArtist }) => {
             <button
               type="button"
               onClick={() => openAuthModal('login')}
-              className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold text-xs px-4 py-2 rounded-xl shrink-0"
+              className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold text-xs px-4 py-2.5 rounded-xl shrink-0"
             >
               Sign In
             </button>
@@ -247,138 +420,453 @@ export const FeedView: React.FC<FeedViewProps> = ({ onSelectArtist }) => {
         )}
       </div>
 
+      {/* Feed Filter Tabs */}
+      <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+        {(
+          [
+            { id: 'all', label: `All (${feedPosts.length})` },
+            { id: 'following', label: 'Following' },
+            { id: 'music', label: 'Music Reels' },
+            { id: 'media', label: 'Photos & Videos' },
+            { id: 'saved', label: `Saved (${savedPostIds.size})` },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setFeedFilter(tab.id)}
+            className={`px-4 py-2 rounded-2xl text-xs font-bold whitespace-nowrap transition-colors min-h-[40px] ${
+              feedFilter === tab.id
+                ? 'bg-[#071B3A] text-white'
+                : 'bg-white text-[#5A6B82] hover:text-[#071B3A] border border-[#DCE6F2]'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
       <AdSlot placement="between_collections" sectionId="feed" />
 
       {/* Posts */}
-      {feedPosts.length === 0 ? (
+      {filteredPosts.length === 0 ? (
         <div className="ios-card p-8 text-center space-y-1">
-          <p className="text-sm font-bold text-[#071B3A]">No community posts yet</p>
-          <p className="text-xs text-[#5A6B82]">Be the first to share a post or upload a photo/video from your device.</p>
+          <p className="text-sm font-bold text-[#071B3A]">
+            {feedFilter === 'saved'
+              ? 'No saved posts yet'
+              : feedFilter === 'following'
+                ? 'No posts from accounts you follow yet'
+                : 'No community posts yet'}
+          </p>
+          <p className="text-xs text-[#5A6B82]">
+            {feedFilter === 'saved'
+              ? 'Tap Bookmark on any post to keep it in your Saved tab.'
+              : 'Follow creators or share a post, photo, or song above.'}
+          </p>
         </div>
       ) : (
         <div className="space-y-4">
-          {feedPosts.map((post) => {
+          {filteredPosts.map((post) => {
             const attachedTrack = tracks.find((t) => t.id === post.trackId);
             const comments = commentsByPost[post.id] || [];
             const liked = likedFeedIds.has(post.id);
+            const saved = savedPostIds.has(post.id);
+            const isFollowingAuthor = followedArtistIds.has(post.userId);
+            const isOwnPost = firebaseUser?.uid === post.userId;
+            const isTrackActive = attachedTrack ? currentTrack?.id === attachedTrack.id : false;
+            const trackProgressPct =
+              isTrackActive && duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
+
+            const topComments = comments.filter((c) => !c.parentCommentId);
+            const repliesByParent = new Map<string, FeedComment[]>();
+            comments
+              .filter((c) => Boolean(c.parentCommentId))
+              .forEach((reply) => {
+                const pid = reply.parentCommentId!;
+                repliesByParent.set(pid, [...(repliesByParent.get(pid) || []), reply]);
+              });
 
             return (
-              <div key={post.id} className="ios-card p-5 card-3d space-y-3.5">
-                <div className="flex items-center justify-between">
+              <div
+                id={`feed-post-${post.id}`}
+                key={post.id}
+                className={`ios-card p-5 card-3d space-y-3.5 transition-all ${
+                  highlightedPostId === post.id ? 'ring-2 ring-[#236BCE]' : ''
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
                   <button
                     type="button"
                     onClick={() => onSelectArtist && onSelectArtist(post.userId)}
-                    className="flex items-center gap-3 text-left"
+                    className="flex items-center gap-3 text-left min-w-0"
                   >
                     {post.userAvatar ? (
                       <img
                         src={post.userAvatar}
                         alt={post.userName}
                         referrerPolicy="no-referrer"
-                        className="w-10 h-10 rounded-full object-cover"
+                        className="w-10 h-10 rounded-full object-cover shrink-0"
                       />
                     ) : (
-                      <div className="w-10 h-10 rounded-full bg-[#071B3A] text-white font-bold flex items-center justify-center">
+                      <div className="w-10 h-10 rounded-full bg-[#071B3A] text-white font-bold flex items-center justify-center shrink-0">
                         {post.userName.charAt(0).toUpperCase()}
                       </div>
                     )}
-                    <div>
-                      <h4 className="font-bold text-sm text-[#071B3A] hover:text-[#236BCE] flex items-center gap-1">
-                        {post.userName}
-                        {(post.userRole === 'artist' || post.userRole === 'creator') && (
-                          <CheckCircle2 className="w-3.5 h-3.5 text-[#236BCE]" />
+                    <div className="min-w-0">
+                      <h4 className="font-bold text-sm text-[#071B3A] hover:text-[#236BCE] flex items-center gap-1 truncate">
+                        <span className="truncate">{post.userName}</span>
+                        {(['artist', 'creator', 'label', 'influencer'].includes(post.userRole)) && (
+                          <CheckCircle2 className="w-3.5 h-3.5 text-[#236BCE] shrink-0" />
                         )}
                       </h4>
-                      <p className="text-[11px] text-[#5A6B82] capitalize">{post.userRole}</p>
+                      <p className="text-[11px] text-[#5A6B82]">
+                        {ROLE_LABELS[post.userRole] || post.userRole}
+                        {post.isSponsored ? ' · Sponsored' : ''}
+                      </p>
                     </div>
                   </button>
-                  {post.isSponsored && <span className="text-[11px] font-bold text-[#236BCE]">Sponsored</span>}
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {!isOwnPost && (
+                      <button
+                        type="button"
+                        onClick={() => void toggleFollowArtist(post.userId)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1 transition-colors min-h-[36px] ${
+                          isFollowingAuthor
+                            ? 'bg-[#EDF3FC] text-[#071B3A] hover:bg-[#DCEAFE]'
+                            : 'bg-[#071B3A] text-white hover:bg-[#102D52]'
+                        }`}
+                      >
+                        {isFollowingAuthor ? (
+                          <>
+                            <UserCheck className="w-3.5 h-3.5" /> Unfollow
+                          </>
+                        ) : (
+                          <>
+                            <UserPlus className="w-3.5 h-3.5" /> Follow
+                          </>
+                        )}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setReportTarget({
+                          id: post.id,
+                          title: `${post.userName}: ${post.content.slice(0, 60)}`,
+                        })
+                      }
+                      aria-label="Report post"
+                      title="Report post"
+                      className="min-w-[36px] min-h-[36px] rounded-xl text-[#5A6B82] hover:text-amber-700 hover:bg-[#F5F7FA] flex items-center justify-center"
+                    >
+                      <Flag className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
 
-                <p className="text-sm text-[#142238] leading-relaxed whitespace-pre-line">{post.content}</p>
+                {post.content && (
+                  <p className="text-sm text-[#142238] leading-relaxed whitespace-pre-line">{post.content}</p>
+                )}
 
                 {post.mediaUrl && post.mediaType === 'image' && (
-                  <div className="rounded-2xl overflow-hidden bg-[#F5F7FA]">
+                  <div className="relative rounded-2xl overflow-hidden bg-[#F5F7FA]">
                     <img src={post.mediaUrl} alt="Post attachment" referrerPolicy="no-referrer" className="w-full max-h-96 object-cover" />
+                    <ZedvevoWatermark position="top-right" size="sm" />
                   </div>
                 )}
 
                 {post.mediaUrl && post.mediaType === 'video' && (
-                  <div className="rounded-2xl overflow-hidden bg-[#071B3A]">
+                  <div className="relative rounded-2xl overflow-hidden bg-[#071B3A]">
                     <video src={post.mediaUrl} controls playsInline className="w-full max-h-96 object-contain" />
+                    <ZedvevoWatermark position="top-left" size="sm" />
                   </div>
                 )}
 
+                {/* Inline Feed Music Player (synced with global MusicPlayer) */}
                 {attachedTrack && (
-                  <button
-                    type="button"
-                    onClick={() => playTrack(attachedTrack, tracks)}
-                    className="w-full text-left bg-[#F5F7FA] hover:bg-[#EDF3FC] border border-[#DCE6F2] rounded-2xl p-3 flex items-center gap-3 transition-colors"
-                  >
-                    <img
-                      src={attachedTrack.coverUrl}
-                      alt={attachedTrack.title}
-                      referrerPolicy="no-referrer"
-                      className="w-12 h-12 rounded-xl object-cover"
-                    />
-                    <div className="flex-1 min-w-0">
-                      <h5 className="font-bold text-xs text-[#071B3A] truncate">{attachedTrack.title}</h5>
-                      <p className="text-[11px] text-[#5A6B82] truncate">
-                        {attachedTrack.artistName} · {attachedTrack.genre}
-                      </p>
+                  <div className="bg-gradient-to-br from-[#071B3A] to-[#102D52] text-white rounded-2xl p-3.5 space-y-2.5 shadow-md">
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isTrackActive) {
+                            togglePlay();
+                          } else {
+                            playTrack(attachedTrack, tracks);
+                          }
+                        }}
+                        className="relative w-14 h-14 rounded-xl overflow-hidden shrink-0 bg-[#041126]"
+                      >
+                        <img
+                          src={attachedTrack.coverUrl}
+                          alt={attachedTrack.title}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                        <ZedvevoWatermark position="bottom-left" size="xs" />
+                        <span className="absolute inset-0 bg-black/30 flex items-center justify-center">
+                          {isTrackActive && isPlaying ? (
+                            <Pause className="w-5 h-5 text-white fill-current" />
+                          ) : (
+                            <Play className="w-5 h-5 text-white fill-current ml-0.5" />
+                          )}
+                        </span>
+                      </button>
+
+                      <div className="flex-1 min-w-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isTrackActive) togglePlay();
+                            else playTrack(attachedTrack, tracks);
+                          }}
+                          className="font-bold text-sm text-white hover:text-[#8FB8FF] truncate block w-full text-left"
+                        >
+                          {attachedTrack.title}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onSelectArtist && onSelectArtist(attachedTrack.artistId)}
+                          className="text-xs text-blue-200 hover:underline truncate block text-left"
+                        >
+                          {attachedTrack.artistName} · {attachedTrack.genre}
+                        </button>
+                        <p className="text-[11px] text-blue-200/75 tabular-nums mt-0.5">
+                          {attachedTrack.plays.toLocaleString()} plays · {attachedTrack.likes.toLocaleString()} likes
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const res = await shareContent({
+                              type: 'song',
+                              id: attachedTrack.id,
+                              slug: attachedTrack.slug,
+                              title: attachedTrack.title,
+                              description: `${attachedTrack.artistName} on Zedvevo`,
+                              imageUrl: attachedTrack.coverUrl,
+                              authorName: attachedTrack.artistName,
+                              targetUserId: attachedTrack.artistId,
+                            });
+                            showToast(res.method === 'clipboard' ? `Song link copied: ${res.url}` : 'Song shared!');
+                          } catch {
+                            // user cancelled share
+                          }
+                        }}
+                        aria-label="Share song"
+                        className="min-w-[38px] min-h-[38px] rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center shrink-0"
+                      >
+                        <Share2 className="w-4 h-4" />
+                      </button>
                     </div>
-                    <Play className="w-5 h-5 text-[#236BCE] shrink-0 fill-current" />
-                  </button>
+
+                    {isTrackActive && (
+                      <div className="space-y-1">
+                        <div
+                          role="slider"
+                          aria-label="Track playback progress"
+                          aria-valuemin={0}
+                          aria-valuemax={duration || 100}
+                          aria-valuenow={currentTime}
+                          tabIndex={0}
+                          onClick={(e) => {
+                            if (!duration) return;
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                            seekTo(pct * duration);
+                          }}
+                          className="w-full h-2 bg-white/20 rounded-full overflow-hidden cursor-pointer"
+                        >
+                          <div className="h-full bg-[#236BCE]" style={{ width: `${trackProgressPct}%` }} />
+                        </div>
+                        <div className="flex justify-between text-[10px] text-blue-200/80 tabular-nums">
+                          <span>{formatClock(currentTime)}</span>
+                          <span>{formatClock(duration) || attachedTrack.duration}</span>
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 )}
 
-                <div className="flex items-center gap-6 pt-2 border-t border-[#DCE6F2] text-xs font-semibold text-[#5A6B82]">
+                {/* Engagement Bar */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#DCE6F2] text-xs font-semibold text-[#5A6B82]">
+                  <div className="flex items-center gap-4 sm:gap-6">
+                    <button
+                      type="button"
+                      onClick={() => void likePost(post.id)}
+                      className={`min-h-[36px] flex items-center gap-1.5 transition-colors ${
+                        liked ? 'text-[#236BCE] font-bold' : 'hover:text-[#236BCE]'
+                      }`}
+                    >
+                      <Heart className={`w-4 h-4 text-[#236BCE] ${liked ? 'fill-current' : ''}`} />
+                      <span className="tabular-nums">{post.likes}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void toggleComments(post.id)}
+                      className="min-h-[36px] flex items-center gap-1.5 hover:text-[#071B3A] transition-colors"
+                    >
+                      <MessageSquare className="w-4 h-4" />
+                      <span className="tabular-nums">{post.commentsCount}</span>
+                      <span className="hidden sm:inline">Comments</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const res = await shareContent({
+                            type: 'post',
+                            id: post.id,
+                            slug: post.slug,
+                            title: `${post.userName} on Zedvevo`,
+                            description: post.content.slice(0, 140),
+                            imageUrl: post.mediaType === 'image' ? post.mediaUrl : attachedTrack?.coverUrl || post.userAvatar,
+                            authorName: post.userName,
+                            targetUserId: post.userId,
+                          });
+                          showToast(res.method === 'clipboard' ? `Post link copied: ${res.url}` : 'Post shared!');
+                        } catch {
+                          // ignore cancel
+                        }
+                      }}
+                      className="min-h-[36px] flex items-center gap-1.5 hover:text-[#236BCE] transition-colors"
+                    >
+                      <Share2 className="w-4 h-4" />
+                      <span className="tabular-nums">{post.reposts || 0}</span>
+                      <span className="hidden sm:inline">Share</span>
+                    </button>
+                  </div>
+
                   <button
                     type="button"
-                    onClick={() => void likePost(post.id)}
-                    className={`flex items-center gap-1.5 transition-colors ${
-                      liked ? 'text-[#236BCE] font-bold' : 'hover:text-[#236BCE]'
+                    onClick={() => void toggleSavePost(post.id)}
+                    className={`min-h-[36px] flex items-center gap-1 px-2.5 rounded-xl transition-colors ${
+                      saved ? 'text-[#236BCE] bg-[#EDF3FC] font-bold' : 'hover:text-[#071B3A]'
                     }`}
                   >
-                    <Heart className={`w-4 h-4 text-[#236BCE] ${liked ? 'fill-current' : ''}`} />
-                    <span className="tabular-nums">{post.likes}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => toggleComments(post.id)}
-                    className="flex items-center gap-1.5 hover:text-[#071B3A] transition-colors"
-                  >
-                    <MessageSquare className="w-4 h-4" /> <span className="tabular-nums">{post.commentsCount}</span> Comments
+                    <Bookmark className={`w-4 h-4 ${saved ? 'fill-current' : ''}`} />
+                    <span>{saved ? 'Saved' : 'Save'}</span>
                   </button>
                 </div>
 
+                {/* Comments & Nested Replies */}
                 {openCommentsPostId === post.id && (
                   <div className="pt-3 border-t border-[#DCE6F2] space-y-3">
+                    {replyingTo && replyingTo.postId === post.id && (
+                      <div className="flex items-center justify-between bg-[#EDF3FC] text-[#071B3A] text-xs px-3 py-1.5 rounded-xl">
+                        <span>
+                          Replying to <strong>@{replyingTo.userName}</strong>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setReplyingTo(null)}
+                          className="text-[#236BCE] font-bold"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    )}
                     <div className="flex gap-2">
                       <input
                         type="text"
                         value={commentInput}
                         onChange={(e) => setCommentInput(e.target.value)}
-                        placeholder="Write a comment..."
-                        className="flex-1 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            void handleAddComment(post.id);
+                          }
+                        }}
+                        placeholder={
+                          replyingTo && replyingTo.postId === post.id
+                            ? `Reply to @${replyingTo.userName}...`
+                            : 'Write a comment...'
+                        }
+                        className="flex-1 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-[#236BCE] min-h-[40px]"
                       />
                       <button
                         type="button"
-                        onClick={() => handleAddComment(post.id)}
-                        className="bg-[#071B3A] text-white text-xs font-bold px-4 py-2 rounded-xl"
+                        onClick={() => void handleAddComment(post.id)}
+                        className="bg-[#071B3A] text-white text-xs font-bold px-4 py-2 rounded-xl min-h-[40px]"
                       >
-                        Reply
+                        {replyingTo && replyingTo.postId === post.id ? 'Send Reply' : 'Comment'}
                       </button>
                     </div>
                     {comments.length === 0 ? (
-                      <p className="text-xs text-[#5A6B82]">No comments yet.</p>
+                      <p className="text-xs text-[#5A6B82]">No comments yet. Start the conversation.</p>
                     ) : (
-                      <div className="space-y-2">
-                        {comments.map((c) => (
-                          <div key={c.id} className="bg-[#F5F7FA] rounded-xl px-3 py-2">
-                            <p className="text-xs font-bold text-[#071B3A]">{c.userName}</p>
-                            <p className="text-xs text-[#5A6B82] mt-0.5">{c.content}</p>
-                          </div>
-                        ))}
+                      <div className="space-y-2.5">
+                        {topComments.map((c) => {
+                          const replies = repliesByParent.get(c.id) || [];
+                          return (
+                            <div key={c.id} className="space-y-1.5">
+                              <div className="bg-[#F5F7FA] rounded-xl px-3 py-2">
+                                <div className="flex items-center justify-between gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => onSelectArtist && onSelectArtist(c.userId)}
+                                    className="text-xs font-bold text-[#071B3A] hover:text-[#236BCE]"
+                                  >
+                                    {c.userName}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setReplyingTo({
+                                        postId: post.id,
+                                        commentId: c.id,
+                                        userName: c.userName,
+                                        userId: c.userId,
+                                      })
+                                    }
+                                    className="text-[11px] font-bold text-[#236BCE] hover:underline"
+                                  >
+                                    Reply
+                                  </button>
+                                </div>
+                                <p className="text-xs text-[#142238] mt-0.5">{c.content}</p>
+                              </div>
+
+                              {replies.length > 0 && (
+                                <div className="pl-5 space-y-1.5 border-l-2 border-[#DCE6F2] ml-2">
+                                  {replies.map((r) => (
+                                    <div key={r.id} className="bg-[#F5F7FA] rounded-xl px-3 py-2">
+                                      <div className="flex items-center justify-between gap-2">
+                                        <p className="text-xs font-bold text-[#071B3A] flex items-center gap-1">
+                                          <CornerDownRight className="w-3 h-3 text-[#236BCE]" />
+                                          {r.userName}
+                                          {r.replyToUserName && (
+                                            <span className="text-[11px] font-normal text-[#5A6B82]">
+                                              to @{r.replyToUserName}
+                                            </span>
+                                          )}
+                                        </p>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setReplyingTo({
+                                              postId: post.id,
+                                              commentId: c.id,
+                                              userName: r.userName,
+                                              userId: r.userId,
+                                            })
+                                          }
+                                          className="text-[11px] font-bold text-[#236BCE] hover:underline"
+                                        >
+                                          Reply
+                                        </button>
+                                      </div>
+                                      <p className="text-xs text-[#142238] mt-0.5">{r.content}</p>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
                       </div>
                     )}
                   </div>
@@ -386,6 +874,57 @@ export const FeedView: React.FC<FeedViewProps> = ({ onSelectArtist }) => {
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* Report Post Modal */}
+      {reportTarget && (
+        <div className="fixed inset-0 z-50 bg-[#071B3A]/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <form onSubmit={handleSubmitReport} className="ios-sheet max-w-md w-full p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-base text-[#071B3A] flex items-center gap-2">
+                <Flag className="w-4 h-4 text-amber-600" /> Report Post
+              </h3>
+              <button
+                type="button"
+                onClick={() => setReportTarget(null)}
+                className="text-xs font-bold text-[#5A6B82]"
+              >
+                Cancel
+              </button>
+            </div>
+            <p className="text-xs text-[#5A6B82] line-clamp-2">{reportTarget.title}</p>
+            <div>
+              <label className="text-xs font-bold text-[#071B3A] block mb-1">Reason</label>
+              <select
+                value={reportReason}
+                onChange={(e) => setReportReason(e.target.value)}
+                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#071B3A]"
+              >
+                <option value="Inappropriate or harmful content">Inappropriate or harmful content</option>
+                <option value="Copyright infringement">Copyright infringement</option>
+                <option value="Spam or misleading link">Spam or misleading link</option>
+                <option value="Harassment or hate speech">Harassment or hate speech</option>
+              </select>
+            </div>
+            <div>
+              <label className="text-xs font-bold text-[#071B3A] block mb-1">Additional details (optional)</label>
+              <textarea
+                value={reportDetails}
+                onChange={(e) => setReportDetails(e.target.value)}
+                rows={3}
+                placeholder="Describe the issue..."
+                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#071B3A]"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={reportSubmitting}
+              className="w-full bg-[#071B3A] hover:bg-[#102D52] text-white font-bold py-2.5 rounded-xl text-xs"
+            >
+              {reportSubmitting ? 'Submitting...' : 'Submit Report'}
+            </button>
+          </form>
         </div>
       )}
     </div>

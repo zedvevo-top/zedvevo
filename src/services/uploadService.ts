@@ -103,6 +103,7 @@ export interface OfficialYouTubeStatusResponse {
   videoCount: number;
   verifiedAt: string;
   connectedByEmail: string;
+  autoPublishEnabled?: boolean;
 }
 
 export async function fetchOfficialYouTubeStatus(): Promise<OfficialYouTubeStatusResponse> {
@@ -154,12 +155,13 @@ export async function disconnectOfficialYouTube(): Promise<void> {
   }
 }
 
-export async function fetchOfficialZedvevoVideos() {
-  const res = await fetch('/api/youtube/official/videos');
+export async function fetchOfficialZedvevoVideos(refresh = false) {
+  const res = await fetch(`/api/youtube/official/videos${refresh ? '?refresh=true' : ''}`);
   const data = await res.json().catch(() => ({}));
   return {
     videos: Array.isArray(data.videos) ? data.videos : [],
     source: data.source || 'official_channel',
+    totalCount: typeof data.totalCount === 'number' ? data.totalCount : Array.isArray(data.videos) ? data.videos.length : 0,
   };
 }
 
@@ -191,8 +193,11 @@ export class CentralUploadError extends Error {
 
 export async function uploadVideoToOfficialZedvevo(params: {
   file: File;
+  thumbnailFile?: File | null;
+  thumbnailUrl?: string;
   title: string;
   description: string;
+  category?: string;
   privacyStatus: 'public' | 'unlisted' | 'private';
   existingHashes?: string[];
   uploadAuthToken?: string;
@@ -209,6 +214,15 @@ export async function uploadVideoToOfficialZedvevo(params: {
     const xhr = new XMLHttpRequest();
     const formData = new FormData();
     formData.append('file', params.file);
+    if (params.thumbnailFile) {
+      formData.append('thumbnail', params.thumbnailFile);
+    }
+    if (params.thumbnailUrl) {
+      formData.append('thumbnailUrl', params.thumbnailUrl);
+    }
+    if (params.category) {
+      formData.append('category', params.category);
+    }
     formData.append('title', params.title);
     formData.append('description', params.description);
     formData.append('privacyStatus', params.privacyStatus);
@@ -261,6 +275,7 @@ export async function uploadVideoToOfficialZedvevo(params: {
 
 export async function retryOfficialYouTubeUpload(params: {
   retryFileUrl: string;
+  thumbnailUrl?: string;
   title: string;
   description: string;
   privacyStatus: 'public' | 'unlisted' | 'private';
@@ -500,4 +515,133 @@ export async function adminReconcileLipilaReference(referenceId: string) {
   }
   return data;
 }
+
+export async function fetchAdminLipilaConfig() {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Administrator authentication required.');
+  const token = await user.getIdToken();
+  const res = await fetch('/api/admin/lipila/config', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to load Lipila gateway configuration.');
+  return data;
+}
+
+export async function saveAdminLipilaConfig(payload: {
+  enabled: boolean;
+  apiUrl: string;
+  apiKey?: string;
+  apiSecret?: string;
+  webhookSecret?: string;
+  webhookUrl?: string;
+  merchantChatId?: string;
+  merchantId?: string;
+  currency?: string;
+  verificationMode?: 'gateway_and_webhook' | 'gateway_poll_only' | 'strict_webhook';
+}) {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Administrator authentication required.');
+  const token = await user.getIdToken();
+  const res = await fetch('/api/admin/lipila/config', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to save Lipila gateway configuration.');
+  return data;
+}
+
+export async function testAdminLipilaConnection() {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Administrator authentication required.');
+  const token = await user.getIdToken();
+  const res = await fetch('/api/admin/lipila/test', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Lipila connection test failed.');
+  return data as { ok: boolean; reachable: boolean; authenticated: boolean; message: string; endpoint?: string };
+}
+
+export async function fetchAdminYouTubeConfig() {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Administrator authentication required.');
+  const token = await user.getIdToken();
+  const res = await fetch('/api/admin/youtube/config', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to load YouTube publishing configuration.');
+  return data as { autoPublishEnabled: boolean; updatedAt?: string };
+}
+
+export async function saveAdminYouTubeConfig(autoPublishEnabled: boolean) {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Administrator authentication required.');
+  const token = await user.getIdToken();
+  const res = await fetch('/api/admin/youtube/config', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ autoPublishEnabled }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to update YouTube auto-publish setting.');
+  return data as { ok: boolean; autoPublishEnabled: boolean; updatedAt?: string };
+}
+
+export async function fetchAdminStorageStats() {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Administrator authentication required.');
+  const token = await user.getIdToken();
+  const res = await fetch('/api/admin/storage-stats', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to read server storage statistics.');
+  return data;
+}
+
+export async function registerShareMetadata(payload: {
+  type: 'video' | 'post' | 'song';
+  id: string;
+  slug?: string;
+  title: string;
+  description?: string;
+  imageUrl?: string;
+  authorName?: string;
+  youtubeId?: string;
+  isPublished?: boolean;
+}) {
+  try {
+    const user = auth.currentUser;
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (user) {
+      headers.Authorization = `Bearer ${await user.getIdToken()}`;
+    }
+    const res = await fetch('/api/share/register', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    });
+    return await res.json().catch(() => ({}));
+  } catch {
+    return null;
+  }
+}
+
+export async function resolveShareMetadata(type: 'video' | 'post' | 'song', slugOrId: string) {
+  const res = await fetch(`/api/share/meta?type=${encodeURIComponent(type)}&slug=${encodeURIComponent(slugOrId)}`);
+  if (!res.ok) return null;
+  return await res.json().catch(() => null);
+}
+
 

@@ -29,6 +29,9 @@ import {
   UserPlus,
   KeyRound,
   Lock,
+  Building2,
+  Image as ImageIcon,
+  Send,
 } from 'lucide-react';
 import { useZedvevo, toMillis } from '../../context/ZedvevoContext';
 import {
@@ -37,7 +40,7 @@ import {
   processTrackJingle,
   consumeVideoPaymentProof,
 } from '../../services/uploadService';
-import { MusicTrack, PublicProfile, YouTubeChannelVideo } from '../../types';
+import { AccountRole, MusicTrack, PublicProfile, YouTubeChannelVideo } from '../../types';
 import { PaymentModal, VerifiedUploadPaymentProof } from '../PaymentModal';
 
 interface ArtistDashboardProps {
@@ -48,6 +51,8 @@ type StudioTab =
   | 'overview'
   | 'upload_music'
   | 'upload_video'
+  | 'creator_posts'
+  | 'label_roster'
   | 'my_music'
   | 'my_videos'
   | 'followers'
@@ -65,9 +70,13 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
     firebaseUser,
     needsEmailVerification,
     currentProfile,
+    profiles,
+    tracks,
+    feedPosts,
     myTracks,
     myAlbums,
     myPlaylists,
+    myVideos: contextMyVideos,
     videos,
     audioProcessingJobs,
     youtubeUploadJobs,
@@ -97,12 +106,21 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
     uploadToCentralZedvevo,
     createUploadRecord,
     saveUploadProcessingJob,
+    createFeedPost,
+    labelAddManagedArtist,
+    labelRemoveManagedArtist,
     openVideoInPlayer,
     playTrack,
   } = useZedvevo();
 
   const [studioTab, setStudioTab] = useState<StudioTab>(
-    currentProfile?.role === 'creator' ? 'upload_video' : 'overview'
+    currentProfile?.role === 'creator'
+      ? 'upload_video'
+      : currentProfile?.role === 'label'
+        ? 'label_roster'
+        : currentProfile?.role === 'influencer'
+          ? 'creator_posts'
+          : 'overview'
   );
 
   // Payment Checkout Modal state
@@ -177,6 +195,9 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
   const [thumbPreview, setThumbPreview] = useState('');
   const [privacyStatus, setPrivacyStatus] = useState<'public' | 'unlisted' | 'private'>('public');
   const [publishedVideoTarget, setPublishedVideoTarget] = useState<YouTubeChannelVideo | null>(null);
+  const [publishedDirectVideoId, setPublishedDirectVideoId] = useState<string | null>(null);
+  const [showAllFeedPosts, setShowAllFeedPosts] = useState(false);
+  const [showAllUploadJobs, setShowAllUploadJobs] = useState(false);
   const [videoProgress, setVideoProgress] = useState(0);
   const [videoSubmitting, setVideoSubmitting] = useState(false);
   const [videoStatusMsg, setVideoStatusMsg] = useState<{ type: 'success' | 'warning'; text: string } | null>(null);
@@ -214,6 +235,20 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
   const [emailSaving, setEmailSaving] = useState(false);
   const [emailMsg, setEmailMsg] = useState('');
   const [resetMsg, setResetMsg] = useState('');
+
+  // Creator Photo / Post Quick Publisher
+  const [postCaption, setPostCaption] = useState('');
+  const [postMediaFile, setPostMediaFile] = useState<File | null>(null);
+  const [postMediaPreview, setPostMediaPreview] = useState('');
+  const [postTrackId, setPostTrackId] = useState('');
+  const [postUploadPct, setPostUploadPct] = useState(0);
+  const [postSubmitting, setPostSubmitting] = useState(false);
+  const [postMsg, setPostMsg] = useState('');
+
+  // Record Label Roster Search
+  const [rosterSearch, setRosterSearch] = useState('');
+  const [rosterBusyUid, setRosterBusyUid] = useState<string | null>(null);
+  const [rosterMsg, setRosterMsg] = useState('');
 
   useEffect(() => {
     if (currentProfile) {
@@ -316,7 +351,11 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
 
   const isPasswordProvider = firebaseUser.providerData.some((p) => p.providerId === 'password');
   const isCreatorMode = currentProfile.role === 'creator';
-  const myVideos = videos.filter((v) => v.artistId === firebaseUser.uid);
+  const myVideos = Array.from(
+    new Map(
+      [...contextMyVideos, ...videos.filter((v) => v.artistId === firebaseUser.uid)].map((v) => [v.id, v])
+    ).values()
+  ).sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
   const myUploadJobs = youtubeUploadJobs.filter((j) => j.artistId === firebaseUser.uid);
   const myUploadHistory = youtubeUploadHistory.filter((h) => h.artistId === firebaseUser.uid);
   const totalPlays = myTracks.reduce((acc, t) => acc + t.plays, 0);
@@ -520,6 +559,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
     setVideoSubmitting(true);
     setVideoStatusMsg(null);
     setPublishedVideoTarget(null);
+    setPublishedDirectVideoId(null);
     setVideoProgress(5);
 
     try {
@@ -540,6 +580,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
         const dur = await readMediaDuration(videoFile, 'video');
         const res = await uploadToCentralZedvevo({
           file: videoFile,
+          thumbnailFile: thumbFile,
           title: videoTitle.trim(),
           description: videoDescription,
           privacyStatus,
@@ -557,7 +598,9 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
           title: res.title,
           paymentReference: proof.paymentReference,
           status: 'completed',
-          message: `Published to Official Zedvevo Videos (${res.youtubeId}).`,
+          message: res.publishedAsDirectStream
+            ? 'Live on Zedvevo Videos (queued for @ZedvevoVideos YouTube sync).'
+            : `Published to Official Zedvevo Videos (${res.youtubeId}).`,
         }).catch(() => {});
 
         await createUploadRecord({
@@ -566,26 +609,34 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
           title: res.title,
           status: 'published',
           paymentReference: proof.paymentReference,
-          contentId: res.youtubeId,
+          contentId: res.videoId || res.youtubeId,
         }).catch(() => {});
 
         setVideoProgress(100);
-        setPublishedVideoTarget({
-          youtubeId: res.youtubeId,
-          title: res.title,
-          description: videoDescription,
-          thumbnailUrl: customThumbUrl || res.thumbnailUrl,
-          channelTitle: 'Zedvevo Videos',
-          publishedAt: new Date().toISOString(),
-          duration: dur.formatted || '',
-          viewCount: 0,
-          likeCount: 0,
-          privacyStatus: res.privacyStatus,
-        });
-        setVideoStatusMsg({
-          type: 'success',
-          text: `"${res.title}" (K12 Ref: ${proof.paymentReference}) published to Official Zedvevo Videos!`,
-        });
+        if (res.publishedAsDirectStream && res.videoId) {
+          setPublishedDirectVideoId(res.videoId);
+          setVideoStatusMsg({
+            type: 'success',
+            text: `"${res.title}" (K12 Ref: ${proof.paymentReference}) is now live in Zedvevo Videos and queued for @ZedvevoVideos YouTube sync!`,
+          });
+        } else {
+          setPublishedVideoTarget({
+            youtubeId: res.youtubeId,
+            title: res.title,
+            description: videoDescription,
+            thumbnailUrl: customThumbUrl || res.thumbnailUrl,
+            channelTitle: 'Zedvevo Videos',
+            publishedAt: new Date().toISOString(),
+            duration: dur.formatted || '',
+            viewCount: 0,
+            likeCount: 0,
+            privacyStatus: res.privacyStatus,
+          });
+          setVideoStatusMsg({
+            type: 'success',
+            text: `"${res.title}" (K12 Ref: ${proof.paymentReference}) published to Official Zedvevo Videos!`,
+          });
+        }
       } else if (videoSource === 'device' && thumbFile) {
         const uploadedThumb = await uploadDeviceFile(thumbFile, (p) => setVideoProgress(Math.round(p * 0.25)));
         const dur = await readMediaDuration(videoFile, 'video');
@@ -918,10 +969,50 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
     );
   };
 
+  const handlePublishStudioPost = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!postCaption.trim() && !postMediaFile && !postTrackId) return;
+    setPostSubmitting(true);
+    setPostMsg('');
+    setPostUploadPct(postMediaFile ? 10 : 50);
+    try {
+      let mediaUrl: string | undefined;
+      let mediaType: 'none' | 'image' | 'video' | 'track' = 'none';
+      if (postMediaFile) {
+        const up = await uploadDeviceFile(postMediaFile, setPostUploadPct);
+        mediaUrl = up.url;
+        mediaType = postMediaFile.type.startsWith('video/') ? 'video' : 'image';
+      } else if (postTrackId) {
+        mediaType = 'track';
+      }
+      await createFeedPost({
+        content: postCaption.trim() || 'New update on Zedvevo',
+        mediaUrl,
+        mediaType,
+        trackId: postTrackId || undefined,
+      });
+      setPostCaption('');
+      setPostTrackId('');
+      setPostMediaFile(null);
+      if (postMediaPreview) URL.revokeObjectURL(postMediaPreview);
+      setPostMediaPreview('');
+      setPostMsg('Published to Zedvevo Community Feed!');
+    } catch (err) {
+      setPostMsg(err instanceof Error ? err.message : 'Failed to publish post.');
+    } finally {
+      setPostSubmitting(false);
+      setPostUploadPct(0);
+    }
+  };
+
   const tabItems: Array<{ id: StudioTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { id: 'overview', label: 'Overview', icon: TrendingUp },
     { id: 'upload_music', label: 'Upload Music', icon: Upload },
     { id: 'upload_video', label: 'Upload Video', icon: Video },
+    { id: 'creator_posts', label: 'Photos & Posts', icon: ImageIcon },
+    ...(currentProfile.role === 'label'
+      ? [{ id: 'label_roster' as StudioTab, label: 'Label Roster', icon: Building2 }]
+      : []),
     { id: 'my_music', label: 'My Music', icon: Music },
     { id: 'my_videos', label: 'My Videos', icon: Disc },
     { id: 'followers', label: 'Followers', icon: Users },
@@ -934,6 +1025,18 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
   const myUploadPayments = uploadPayments.filter((p) => p.userId === firebaseUser.uid);
   const myUploadRecords = uploadRecords.filter((r) => r.userId === firebaseUser.uid);
   const myProcessingJobs = uploadProcessingJobs.filter((j) => j.userId === firebaseUser.uid);
+
+  const managedIds = currentProfile.managedArtistIds || [];
+  const managedArtists = profiles.filter((p) => managedIds.includes(p.uid));
+  const candidateArtists = profiles.filter(
+    (p) =>
+      p.uid !== currentProfile.uid &&
+      !managedIds.includes(p.uid) &&
+      (p.role === 'artist' || p.role === 'creator') &&
+      (!rosterSearch.trim() ||
+        p.displayName.toLowerCase().includes(rosterSearch.toLowerCase()) ||
+        (p.genre || '').toLowerCase().includes(rosterSearch.toLowerCase()))
+  );
 
   return (
     <div className="max-w-7xl mx-auto px-4 py-6 space-y-6 pb-36">
@@ -954,7 +1057,13 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
           )}
           <div>
             <span className="text-[11px] font-bold text-[#93C5FD]">
-              {isCreatorMode ? 'Zedvevo Creator Workspace' : 'Zedvevo Artist Studio'}
+              {currentProfile.role === 'label'
+                ? 'Zedvevo Record Label Workspace'
+                : currentProfile.role === 'influencer'
+                  ? 'Zedvevo Influencer Studio'
+                  : isCreatorMode
+                    ? 'Zedvevo Creator Workspace'
+                    : 'Zedvevo Artist Studio'}
             </span>
             <div className="flex items-center gap-2 mt-0.5">
               <h2 className="font-display text-xl md:text-2xl font-extrabold">{currentProfile.displayName}</h2>
@@ -966,19 +1075,27 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                 [currentProfile.city, currentProfile.country].filter(Boolean).join(', ') ||
                 'Location not set'}
             </p>
-            <div className="flex flex-wrap items-center gap-2 mt-3">
-              {(['listener', 'artist', 'creator'] as const).map((r) => (
+            <div className="flex flex-wrap items-center gap-1.5 mt-3">
+              {(
+                [
+                  { id: 'listener', label: 'Listener' },
+                  { id: 'artist', label: 'Artist' },
+                  { id: 'creator', label: 'Creator' },
+                  { id: 'label', label: 'Record Label' },
+                  { id: 'influencer', label: 'Influencer' },
+                ] as Array<{ id: AccountRole; label: string }>
+              ).map((r) => (
                 <button
-                  key={r}
+                  key={r.id}
                   type="button"
-                  onClick={() => updateMyAccountRole(r)}
-                  className={`px-3 py-1 rounded-xl text-[11px] font-bold capitalize transition-colors ${
-                    currentProfile.role === r
+                  onClick={() => void updateMyAccountRole(r.id)}
+                  className={`px-3 py-1 rounded-xl text-[11px] font-bold transition-colors ${
+                    currentProfile.role === r.id
                       ? 'bg-[#236BCE] text-white shadow-sm'
                       : 'bg-white/10 text-blue-100 hover:bg-white/20'
                   }`}
                 >
-                  {r} Mode
+                  {r.label}
                 </button>
               ))}
             </div>
@@ -1608,6 +1725,15 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                       <Play className="w-3.5 h-3.5 fill-current" /> Watch Inside Zedvevo Cinema
                     </button>
                   )}
+                  {!publishedVideoTarget && publishedDirectVideoId && (
+                    <button
+                      type="button"
+                      onClick={() => openVideoInsideZedvevo({ kind: 'zedvevo', id: publishedDirectVideoId })}
+                      className="inline-flex items-center gap-1.5 text-xs font-bold bg-[#071B3A] text-white px-4 py-2 rounded-xl hover:bg-[#102D52]"
+                    >
+                      <Play className="w-3.5 h-3.5 fill-current" /> Watch Inside Zedvevo Cinema
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -1624,6 +1750,237 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                     : 'Continue to K12 Mobile Money Payment'}
               </button>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* CREATOR PHOTOS & SOCIAL POSTS */}
+      {studioTab === 'creator_posts' && (
+        <div className="max-w-2xl mx-auto space-y-6">
+          <form onSubmit={handlePublishStudioPost} className="ios-card p-6 md:p-8 space-y-4">
+            <div>
+              <h3 className="font-display text-xl font-extrabold text-[#071B3A] flex items-center gap-2">
+                <ImageIcon className="w-5 h-5 text-[#236BCE]" /> Publish Photo, Short Video or Music Reel
+              </h3>
+              <p className="text-xs text-[#5A6B82] mt-1">
+                Post photos, promotional videos, or featured tracks directly to the Zedvevo Community Feed.
+              </p>
+            </div>
+
+            <textarea
+              value={postCaption}
+              onChange={(e) => setPostCaption(e.target.value)}
+              rows={3}
+              placeholder="Write your caption, announcement, or behind-the-scenes story..."
+              className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-2xl p-3.5 text-sm text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+            />
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="block bg-[#F5F7FA] border border-dashed border-[#DCE6F2] hover:border-[#236BCE] rounded-2xl p-4 text-center cursor-pointer">
+                <ImageIcon className="w-5 h-5 text-[#236BCE] mx-auto mb-1" />
+                <span className="text-xs font-bold text-[#071B3A] block truncate">
+                  {postMediaFile ? postMediaFile.name : 'Select Photo or Video'}
+                </span>
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0] || null;
+                    setPostMediaFile(f);
+                    if (postMediaPreview) URL.revokeObjectURL(postMediaPreview);
+                    setPostMediaPreview(f ? URL.createObjectURL(f) : '');
+                    if (f) setPostTrackId('');
+                  }}
+                  className="hidden"
+                />
+              </label>
+
+              <select
+                value={postTrackId}
+                onChange={(e) => {
+                  setPostTrackId(e.target.value);
+                  if (e.target.value) {
+                    setPostMediaFile(null);
+                    if (postMediaPreview) URL.revokeObjectURL(postMediaPreview);
+                    setPostMediaPreview('');
+                  }
+                }}
+                className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-2xl px-3.5 py-2.5 text-xs font-semibold text-[#071B3A]"
+              >
+                <option value="">Attach Song (Optional)</option>
+                {tracks.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.title} — {t.artistName}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {postMediaPreview && (
+              <div className="relative rounded-2xl overflow-hidden border border-[#DCE6F2] bg-[#071B3A]/5">
+                {postMediaFile?.type.startsWith('video/') ? (
+                  <video src={postMediaPreview} controls className="w-full max-h-64 object-contain bg-black" />
+                ) : (
+                  <img src={postMediaPreview} alt="Preview" className="w-full max-h-64 object-cover" />
+                )}
+              </div>
+            )}
+
+            {postSubmitting && postUploadPct > 0 && (
+              <div className="space-y-1">
+                <div className="w-full h-2 bg-[#DCE6F2] rounded-full overflow-hidden">
+                  <div className="h-full bg-[#236BCE]" style={{ width: `${postUploadPct}%` }} />
+                </div>
+                <p className="text-[11px] text-[#5A6B82] tabular-nums">Uploading media ({postUploadPct}%)...</p>
+              </div>
+            )}
+
+            {postMsg && (
+              <p className="text-xs font-semibold text-[#071B3A] bg-[#EDF3FC] border border-[#236BCE]/30 rounded-xl px-4 py-2.5">
+                {postMsg}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={postSubmitting || (!postCaption.trim() && !postMediaFile && !postTrackId)}
+              className="w-full bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-50 text-white font-bold py-3 rounded-2xl text-xs inline-flex items-center justify-center gap-2"
+            >
+              <Send className="w-4 h-4" /> {postSubmitting ? 'Publishing...' : 'Publish to Community Feed'}
+            </button>
+          </form>
+
+          <div className="ios-card p-6 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h4 className="font-bold text-sm text-[#071B3A]">
+                My Feed Posts ({feedPosts.filter((p) => p.userId === firebaseUser.uid).length})
+              </h4>
+              {feedPosts.filter((p) => p.userId === firebaseUser.uid).length > 8 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllFeedPosts((prev) => !prev)}
+                  className="text-xs font-bold text-[#236BCE] hover:underline"
+                >
+                  {showAllFeedPosts ? 'Show Less' : 'Show All'}
+                </button>
+              )}
+            </div>
+            {(showAllFeedPosts
+              ? feedPosts.filter((p) => p.userId === firebaseUser.uid)
+              : feedPosts.filter((p) => p.userId === firebaseUser.uid).slice(0, 8)
+            ).map((p) => (
+              <div key={p.id} className="p-3 rounded-xl bg-[#F5F7FA] text-xs space-y-1">
+                <p className="text-[#071B3A] font-medium line-clamp-2">{p.content}</p>
+                <p className="text-[11px] text-[#5A6B82] tabular-nums">
+                  {p.likes} likes · {p.commentsCount} comments · {p.reposts || 0} shares
+                </p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* RECORD LABEL ARTIST ROSTER */}
+      {studioTab === 'label_roster' && (
+        <div className="space-y-6">
+          {rosterMsg && (
+            <div className="bg-[#EDF3FC] border border-[#236BCE]/30 text-[#071B3A] px-4 py-2.5 rounded-xl text-xs font-semibold">
+              {rosterMsg}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="ios-card p-6 space-y-4">
+              <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
+                <Building2 className="w-5 h-5 text-[#236BCE]" /> Signed Label Roster ({managedArtists.length})
+              </h3>
+              {managedArtists.length === 0 ? (
+                <p className="text-xs text-[#5A6B82]">
+                  No artists on your roster yet. Add artists from the directory on the right.
+                </p>
+              ) : (
+                <div className="space-y-2.5">
+                  {managedArtists.map((artist) => {
+                    const aTracks = tracks.filter((t) => t.artistId === artist.uid);
+                    const aStreams = aTracks.reduce((sum, t) => sum + t.plays, 0);
+                    return (
+                      <div key={artist.uid} className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#F5F7FA]">
+                        <div className="flex items-center gap-3 min-w-0">
+                          {artist.avatarUrl ? (
+                            <img src={artist.avatarUrl} alt={artist.displayName} className="w-10 h-10 rounded-full object-cover shrink-0" />
+                          ) : (
+                            <div className="w-10 h-10 rounded-full bg-[#071B3A] text-white font-bold flex items-center justify-center shrink-0">
+                              {artist.displayName.charAt(0).toUpperCase()}
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <p className="text-sm font-bold text-[#071B3A] truncate">{artist.displayName}</p>
+                            <p className="text-[11px] text-[#5A6B82] tabular-nums truncate">
+                              {aTracks.length} songs · {aStreams.toLocaleString()} streams · {artist.followersCount.toLocaleString()} followers
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={rosterBusyUid === artist.uid}
+                          onClick={async () => {
+                            setRosterBusyUid(artist.uid);
+                            try {
+                              await labelRemoveManagedArtist(artist.uid);
+                              setRosterMsg(`Removed ${artist.displayName} from label roster.`);
+                            } finally {
+                              setRosterBusyUid(null);
+                            }
+                          }}
+                          className="px-3 py-1.5 rounded-xl bg-white border border-[#DCE6F2] text-xs font-bold text-[#5A6B82] hover:text-red-600 shrink-0"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="ios-card p-6 space-y-4">
+              <h3 className="font-display text-lg font-extrabold text-[#071B3A]">Add Artists to Roster</h3>
+              <input
+                type="text"
+                value={rosterSearch}
+                onChange={(e) => setRosterSearch(e.target.value)}
+                placeholder="Search artists by name or genre..."
+                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3.5 py-2.5 text-xs text-[#071B3A]"
+              />
+              <div className="space-y-2 max-h-80 overflow-y-auto">
+                {candidateArtists.slice(0, 20).map((artist) => (
+                  <div key={artist.uid} className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#F5F7FA]">
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-[#071B3A] truncate">{artist.displayName}</p>
+                      <p className="text-[11px] text-[#5A6B82] truncate capitalize">
+                        {artist.role} · {artist.genre || 'Music'} · {artist.followersCount.toLocaleString()} followers
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={rosterBusyUid === artist.uid}
+                      onClick={async () => {
+                        setRosterBusyUid(artist.uid);
+                        try {
+                          await labelAddManagedArtist(artist.uid);
+                          setRosterMsg(`Added ${artist.displayName} to your label roster.`);
+                        } finally {
+                          setRosterBusyUid(null);
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-[#071B3A] hover:bg-[#102D52] text-white text-xs font-bold shrink-0"
+                    >
+                      + Sign Artist
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
         </div>
       )}
@@ -1956,12 +2313,23 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
 
           {(myUploadJobs.length > 0 || myUploadHistory.length > 0) && (
             <div className="ios-card p-6 space-y-4">
-              <h4 className="font-display font-extrabold text-sm text-[#071B3A]">
-                Central @ZedvevoVideos Publishing Status
-              </h4>
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="font-display font-extrabold text-sm text-[#071B3A]">
+                  Central @ZedvevoVideos Publishing Status ({myUploadJobs.length})
+                </h4>
+                {myUploadJobs.length > 8 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllUploadJobs((prev) => !prev)}
+                    className="text-xs font-bold text-[#236BCE] hover:underline"
+                  >
+                    {showAllUploadJobs ? 'Show Less' : 'Show All'}
+                  </button>
+                )}
+              </div>
               {myUploadJobs.length > 0 && (
                 <div className="divide-y divide-[#DCE6F2]">
-                  {myUploadJobs.slice(0, 8).map((job) => (
+                  {(showAllUploadJobs ? myUploadJobs : myUploadJobs.slice(0, 8)).map((job) => (
                     <div key={job.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
                       <div className="min-w-0">
                         <p className="font-bold text-[#071B3A] truncate">{job.title}</p>

@@ -64,6 +64,9 @@ import {
   VideoItem,
   FeedPost,
   FeedComment,
+  VideoComment,
+  SavedPost,
+  ContentReport,
   AdCampaign,
   HeroBanner,
   PaymentRecord,
@@ -90,6 +93,8 @@ import {
   processTrackJingle,
   getBrandedDownloadUrl,
   uploadDeviceFile,
+  registerShareMetadata,
+  resolveShareMetadata,
   JingleProcessingResult,
 } from '../services/uploadService';
 
@@ -105,6 +110,21 @@ function cleanObject<T extends Record<string, unknown>>(obj: T): Record<string, 
 
 function makeId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function makeContentSlug(title: string, id: string): string {
+  const base = (title || 'item')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 56);
+  const suffix = id.replace(/[^a-zA-Z0-9]/g, '').slice(-6) || Date.now().toString(36);
+  return `${base || 'zedvevo'}-${suffix}`;
+}
+
+export function buildPublicShareUrl(type: 'video' | 'post' | 'song', slugOrId: string): string {
+  const base = 'https://zedvevo.xyz';
+  return `${base}/${type}/${encodeURIComponent(slugOrId)}`;
 }
 
 export function toMillis(ts: unknown): number {
@@ -222,6 +242,7 @@ interface ZedvevoContextType {
   playlists: PlaylistItem[];
   myPlaylists: PlaylistItem[];
   videos: VideoItem[];
+  myVideos: VideoItem[];
   feedPosts: FeedPost[];
 
   // Podcasts by Zedvevo
@@ -265,9 +286,16 @@ interface ZedvevoContextType {
   savedVideoIds: Set<string>;
   likedVideoBookmarks: VideoBookmark[];
   savedVideoBookmarks: VideoBookmark[];
+  savedPostIds: Set<string>;
+  reports: ContentReport[];
   adminLogs: AdminLog[];
   downloadProgress: Record<string, number>;
   recentTrackIds: string[];
+
+  // Deep-link route target from /video/:slug, /post/:slug, /song/:slug
+  sharedRoutePostId: string | null;
+  sharedRouteTab: 'feed' | 'music' | 'videos' | null;
+  clearSharedRoute: () => void;
 
   // Public video discovery / cinema player
   youtubeDiscoverVideos: YouTubeChannelVideo[];
@@ -420,7 +448,38 @@ interface ZedvevoContextType {
     isSponsored?: boolean;
   }) => Promise<void>;
   fetchPostComments: (postId: string) => Promise<FeedComment[]>;
-  addPostComment: (postId: string, content: string) => Promise<void>;
+  addPostComment: (
+    postId: string,
+    content: string,
+    replyTo?: { parentCommentId?: string; replyToUserName?: string; replyToUserId?: string }
+  ) => Promise<void>;
+  toggleSavePost: (postId: string) => Promise<void>;
+  fetchVideoComments: (videoId: string) => Promise<VideoComment[]>;
+  addVideoComment: (
+    videoId: string,
+    content: string,
+    replyTo?: { parentCommentId?: string; replyToUserName?: string; replyToUserId?: string }
+  ) => Promise<void>;
+  shareContent: (params: {
+    type: 'video' | 'post' | 'song';
+    id: string;
+    slug?: string;
+    title: string;
+    description?: string;
+    imageUrl?: string;
+    authorName?: string;
+    youtubeId?: string;
+    targetUserId?: string;
+  }) => Promise<{ url: string; method: 'native' | 'clipboard' }>;
+  submitContentReport: (params: {
+    targetType: ContentReport['targetType'];
+    targetId: string;
+    targetTitle?: string;
+    reason: string;
+    details?: string;
+  }) => Promise<void>;
+  labelAddManagedArtist: (artistUid: string) => Promise<void>;
+  labelRemoveManagedArtist: (artistUid: string) => Promise<void>;
 
   toggleFollowArtist: (artistId: string) => Promise<void>;
   fetchProfileFollowers: (uid: string) => Promise<PublicProfile[]>;
@@ -495,7 +554,7 @@ interface ZedvevoContextType {
     accountDetails: string
   ) => Promise<void>;
   refreshOfficialYouTubeStatus: () => Promise<OfficialYouTubeStatus>;
-  fetchOfficialChannelVideos: () => Promise<YouTubeChannelVideo[]>;
+  fetchOfficialChannelVideos: (refresh?: boolean) => Promise<YouTubeChannelVideo[]>;
   searchYouTubeDiscover: (queryText?: string) => Promise<YouTubeChannelVideo[]>;
   openVideoInPlayer: (target: { kind: 'zedvevo'; id: string } | { kind: 'youtube'; video: YouTubeChannelVideo } | null) => void;
   clearSelectedPlayVideo: () => void;
@@ -510,6 +569,7 @@ interface ZedvevoContextType {
   }>;
   uploadToCentralZedvevo: (params: {
     file: File;
+    thumbnailFile?: File | null;
     title: string;
     description: string;
     privacyStatus: 'public' | 'unlisted' | 'private';
@@ -518,8 +578,18 @@ interface ZedvevoContextType {
     duration?: string;
     uploadAuthToken?: string;
     onProgress?: (percent: number) => void;
-  }) => Promise<{ youtubeId: string; title: string; thumbnailUrl: string; privacyStatus: string }>;
+  }) => Promise<{
+    youtubeId: string;
+    videoId?: string;
+    videoUrl?: string;
+    title: string;
+    thumbnailUrl: string;
+    privacyStatus: string;
+    publishedAsDirectStream?: boolean;
+    youtubePendingNote?: string;
+  }>;
   markNotificationRead: (id: string) => Promise<void>;
+  markAllNotificationsRead: () => Promise<void>;
 
   // Ad Impression & Click Telemetry
   recordAdImpression: (ad: AdvertisementItem) => Promise<void>;
@@ -546,6 +616,10 @@ interface ZedvevoContextType {
   adminSetProfileFeatured: (uid: string, featured: boolean) => Promise<void>;
   adminSetUserSuspended: (uid: string, suspended: boolean) => Promise<void>;
   adminSetUserRole: (uid: string, role: AccountRole) => Promise<void>;
+  adminResolveReport: (reportId: string, status: ContentReport['status'], moderatorNotes?: string) => Promise<void>;
+  adminDeleteFeedComment: (postId: string, commentId: string) => Promise<void>;
+  adminDeleteVideoComment: (videoId: string, commentId: string) => Promise<void>;
+  adminBroadcastNotification: (title: string, message: string, targetUserId?: string) => Promise<void>;
   adminSaveJingleSettings: (settings: Partial<JingleSettings>) => Promise<void>;
   adminReprocessTrackJingle: (track: MusicTrack, overrideSettings?: Partial<JingleSettings>) => Promise<JingleProcessingResult>;
   adminCreateHeroBanner: (data: {
@@ -645,14 +719,15 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [profiles, setProfiles] = useState<PublicProfile[]>([]);
   const [artistProfiles, setArtistProfiles] = useState<ArtistProfile[]>([]);
   const [allUsers, setAllUsers] = useState<UserPrivate[]>([]);
-  const [tracks, setTracks] = useState<MusicTrack[]>([]);
+  const [rawPublicTracks, setRawPublicTracks] = useState<MusicTrack[]>([]);
   const [myTracks, setMyTracks] = useState<MusicTrack[]>([]);
   const [allTracksAdmin, setAllTracksAdmin] = useState<MusicTrack[]>([]);
-  const [albums, setAlbums] = useState<AlbumItem[]>([]);
+  const [rawPublicAlbums, setRawPublicAlbums] = useState<AlbumItem[]>([]);
   const [myAlbums, setMyAlbums] = useState<AlbumItem[]>([]);
-  const [playlists, setPlaylists] = useState<PlaylistItem[]>([]);
+  const [rawPublicPlaylists, setRawPublicPlaylists] = useState<PlaylistItem[]>([]);
   const [myPlaylists, setMyPlaylists] = useState<PlaylistItem[]>([]);
-  const [videos, setVideos] = useState<VideoItem[]>([]);
+  const [rawPublicVideos, setRawPublicVideos] = useState<VideoItem[]>([]);
+  const [myVideos, setMyVideos] = useState<VideoItem[]>([]);
   const [feedPosts, setFeedPosts] = useState<FeedPost[]>([]);
 
   const [rawPodcasts, setRawPodcasts] = useState<PodcastShow[]>([]);
@@ -683,6 +758,10 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [watchHistory, setWatchHistory] = useState<WatchHistoryEntry[]>([]);
   const [likedVideoBookmarks, setLikedVideoBookmarks] = useState<VideoBookmark[]>([]);
   const [savedVideoBookmarks, setSavedVideoBookmarks] = useState<VideoBookmark[]>([]);
+  const [savedPostIds, setSavedPostIds] = useState<Set<string>>(new Set());
+  const [reports, setReports] = useState<ContentReport[]>([]);
+  const [sharedRoutePostId, setSharedRoutePostId] = useState<string | null>(null);
+  const [sharedRouteTab, setSharedRouteTab] = useState<'feed' | 'music' | 'videos' | null>(null);
   const [adminLogs, setAdminLogs] = useState<AdminLog[]>([]);
   const [downloadProgress, setDownloadProgress] = useState<Record<string, number>>({});
   const [recentTrackIds, setRecentTrackIds] = useState<string[]>(() => {
@@ -740,6 +819,16 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const followPendingRef = useRef<Set<string>>(new Set());
   const likePendingRef = useRef<Set<string>>(new Set());
   const adImpressionRecordedSessionRef = useRef<Set<string>>(new Set());
+  const handledDeepLinkRef = useRef(false);
+  const playedTrackCooldownRef = useRef<Record<string, number>>(
+    (() => {
+      try {
+        return JSON.parse(localStorage.getItem('zedvevo_play_cooldown') || '{}') as Record<string, number>;
+      } catch {
+        return {};
+      }
+    })()
+  );
 
   useEffect(() => {
     queueRef.current = queue;
@@ -783,10 +872,10 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return status;
   };
 
-  const fetchOfficialChannelVideos = async (): Promise<YouTubeChannelVideo[]> => {
+  const fetchOfficialChannelVideos = async (refresh = false): Promise<YouTubeChannelVideo[]> => {
     setLoadingOfficialVideos(true);
     try {
-      const res = await fetchOfficialZedvevoVideos();
+      const res = await fetchOfficialZedvevoVideos(refresh);
       const vids = Array.isArray(res.videos) ? (res.videos as YouTubeChannelVideo[]) : [];
       setOfficialZedvevoVideos(vids);
       return vids;
@@ -874,14 +963,14 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         typeof existingData.suspended !== 'boolean' ||
         !existingData.displayName ||
         !existingData.role ||
-        !['listener', 'artist', 'creator'].includes(existingData.role);
+        !['listener', 'artist', 'creator', 'label', 'influencer'].includes(existingData.role);
       if (isLegacyShape) {
         await setDoc(userDocRef, {
           uid: user.uid,
           email: user.email || existingData.email || '',
           displayName: existingData.displayName || displayName,
           role:
-            existingData.role && ['listener', 'artist', 'creator'].includes(existingData.role)
+            existingData.role && ['listener', 'artist', 'creator', 'label', 'influencer'].includes(existingData.role)
               ? existingData.role
               : role,
           isSubscribed: false,
@@ -923,7 +1012,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       );
     }
 
-    if (draft && (draft.role === 'artist' || draft.role === 'creator')) {
+    if (draft && (draft.role === 'artist' || draft.role === 'creator' || draft.role === 'label' || draft.role === 'influencer')) {
       const artistDocRef = doc(db, 'artist_profiles', user.uid);
       const artistSnap = await getDoc(artistDocRef).catch(() => null);
       if (!artistSnap?.exists()) {
@@ -1018,6 +1107,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setMyTracks([]);
         setMyAlbums([]);
         setMyPlaylists([]);
+        setMyVideos([]);
         setAllUsers([]);
         setAllTracksAdmin([]);
         setAudioProcessingJobs([]);
@@ -1026,6 +1116,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setWatchHistory([]);
         setLikedVideoBookmarks([]);
         setSavedVideoBookmarks([]);
+        setSavedPostIds(new Set());
+        setReports([]);
         setYoutubeUploadJobs([]);
         setYoutubeUploadHistory([]);
         setAdAnalyticsEvents([]);
@@ -1062,7 +1154,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'publicProfiles'), where('role', 'in', ['listener', 'artist', 'creator']), limit(80)),
+        query(collection(db, 'publicProfiles'), where('role', 'in', ['listener', 'artist', 'creator', 'label', 'influencer']), limit(300)),
         (snap) => setProfiles(snap.docs.map((d) => d.data() as PublicProfile)),
         (err) => handleFirestoreError(err, OperationType.LIST, 'publicProfiles')
       )
@@ -1070,7 +1162,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'artist_profiles'), where('followersCount', '>=', 0), limit(80)),
+        query(collection(db, 'artist_profiles'), where('followersCount', '>=', 0), limit(200)),
         (snap) => setArtistProfiles(snap.docs.map((d) => d.data() as ArtistProfile)),
         () => {}
       )
@@ -1078,9 +1170,12 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'musicTracks'), where('isPublished', '==', true), limit(80)),
+        query(collection(db, 'musicTracks'), where('isPublished', '==', true), limit(350)),
         (snap) => {
-          setTracks(snap.docs.map((d) => d.data() as MusicTrack));
+          const list = snap.docs
+            .map((d) => d.data() as MusicTrack)
+            .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+          setRawPublicTracks(list);
           setLoadingCatalog(false);
         },
         (err) => {
@@ -1092,31 +1187,46 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'albums'), where('isPublished', '==', true), limit(50)),
-        (snap) => setAlbums(snap.docs.map((d) => d.data() as AlbumItem)),
+        query(collection(db, 'albums'), where('isPublished', '==', true), limit(200)),
+        (snap) => {
+          const list = snap.docs
+            .map((d) => d.data() as AlbumItem)
+            .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+          setRawPublicAlbums(list);
+        },
         (err) => handleFirestoreError(err, OperationType.LIST, 'albums')
       )
     );
 
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'playlists'), where('isPublic', '==', true), limit(50)),
-        (snap) => setPlaylists(snap.docs.map((d) => d.data() as PlaylistItem)),
+        query(collection(db, 'playlists'), where('isPublic', '==', true), limit(200)),
+        (snap) => {
+          const list = snap.docs
+            .map((d) => d.data() as PlaylistItem)
+            .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+          setRawPublicPlaylists(list);
+        },
         (err) => handleFirestoreError(err, OperationType.LIST, 'playlists')
       )
     );
 
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'videos'), where('isPublished', '==', true), limit(60)),
-        (snap) => setVideos(snap.docs.map((d) => d.data() as VideoItem)),
+        query(collection(db, 'videos'), where('isPublished', '==', true), limit(300)),
+        (snap) => {
+          const list = snap.docs
+            .map((d) => d.data() as VideoItem)
+            .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+          setRawPublicVideos(list);
+        },
         (err) => handleFirestoreError(err, OperationType.LIST, 'videos')
       )
     );
 
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'feedPosts'), where('isSponsored', 'in', [true, false]), limit(40)),
+        query(collection(db, 'feedPosts'), where('isSponsored', 'in', [true, false]), limit(200)),
         (snap) => {
           const list = snap.docs
             .map((d) => d.data() as FeedPost)
@@ -1157,57 +1267,162 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
   }, []);
 
-  // Handle shared video slug on app mount
+  // Merge user-owned published uploads with public queries and enforce newest-first order
+  const tracks = useMemo(() => {
+    const map = new Map<string, MusicTrack>();
+    rawPublicTracks.forEach((t) => map.set(t.id, t));
+    myTracks.filter((t) => t.isPublished).forEach((t) => map.set(t.id, t));
+    return Array.from(map.values()).sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+  }, [rawPublicTracks, myTracks]);
+
+  const albums = useMemo(() => {
+    const map = new Map<string, AlbumItem>();
+    rawPublicAlbums.forEach((a) => map.set(a.id, a));
+    myAlbums.filter((a) => a.isPublished).forEach((a) => map.set(a.id, a));
+    return Array.from(map.values()).sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+  }, [rawPublicAlbums, myAlbums]);
+
+  const playlists = useMemo(() => {
+    const map = new Map<string, PlaylistItem>();
+    rawPublicPlaylists.forEach((p) => map.set(p.id, p));
+    myPlaylists.filter((p) => p.isPublic).forEach((p) => map.set(p.id, p));
+    return Array.from(map.values()).sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+  }, [rawPublicPlaylists, myPlaylists]);
+
+  const videos = useMemo(() => {
+    const map = new Map<string, VideoItem>();
+    rawPublicVideos.forEach((v) => map.set(v.id, v));
+    myVideos.filter((v) => v.isPublished).forEach((v) => map.set(v.id, v));
+    return Array.from(map.values()).sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+  }, [rawPublicVideos, myVideos]);
+
+  // Handle shared video / post / song slug or query parameter on app mount
+  const clearSharedRoute = () => {
+    setSharedRoutePostId(null);
+    setSharedRouteTab(null);
+  };
+
   useEffect(() => {
+    if (handledDeepLinkRef.current) return;
+    if (loadingCatalog) return;
     try {
       const params = new URLSearchParams(window.location.search);
-      const shareVideoId = params.get('shareVideo') || window.location.pathname.match(/\/share\/video\/([a-zA-Z0-9_\-]+)/)?.[1];
-      if (shareVideoId) {
-        setTimeout(() => {
-          setSelectedPlayVideo({
-            kind: 'youtube',
-            video: {
-              youtubeId: shareVideoId,
-              title: 'Zedvevo Shared Video',
-              description: 'Official video shared on Zedvevo',
-              channelTitle: 'Zedvevo Videos',
-              thumbnailUrl: `https://img.youtube.com/vi/${shareVideoId}/hqdefault.jpg`,
-              duration: '3:45',
-              viewCount: 1500,
-              likeCount: 0,
-              publishedAt: 'Recently',
-              privacyStatus: 'public',
-            },
+      const path = window.location.pathname || '/';
+      const videoMatch = path.match(/^\/(?:share\/)?video\/([^/?#]+)/);
+      const postMatch = path.match(/^\/(?:share\/)?post\/([^/?#]+)/);
+      const songMatch = path.match(/^\/(?:share\/)?song\/([^/?#]+)/);
+
+      const videoSlugOrId = params.get('shareVideo') || (videoMatch ? decodeURIComponent(videoMatch[1]) : '');
+      const postSlugOrId = params.get('sharePost') || (postMatch ? decodeURIComponent(postMatch[1]) : '');
+      const songSlugOrId = params.get('shareSong') || (songMatch ? decodeURIComponent(songMatch[1]) : '');
+
+      if (!videoSlugOrId && !postSlugOrId && !songSlugOrId) {
+        handledDeepLinkRef.current = true;
+        return;
+      }
+
+      handledDeepLinkRef.current = true;
+
+      if (videoSlugOrId) {
+        setSharedRouteTab('videos');
+        const matchedZed = videos.find(
+          (v) => v.slug === videoSlugOrId || v.id === videoSlugOrId || v.youtubeId === videoSlugOrId
+        );
+        if (matchedZed) {
+          openVideoInPlayer({ kind: 'zedvevo', id: matchedZed.id });
+          return;
+        }
+        const matchedYt = [...officialZedvevoVideos, ...youtubeDiscoverVideos].find(
+          (v) => v.youtubeId === videoSlugOrId
+        );
+        if (matchedYt) {
+          openVideoInPlayer({ kind: 'youtube', video: matchedYt });
+          return;
+        }
+        void resolveShareMetadata('video', videoSlugOrId).then((meta) => {
+          const ytId = meta?.youtubeId || (/^[a-zA-Z0-9_-]{11}$/.test(videoSlugOrId) ? videoSlugOrId : '');
+          if (meta?.id && videos.some((v) => v.id === meta.id)) {
+            openVideoInPlayer({ kind: 'zedvevo', id: meta.id });
+          } else if (ytId) {
+            openVideoInPlayer({
+              kind: 'youtube',
+              video: {
+                youtubeId: ytId,
+                title: meta?.title || 'Zedvevo Shared Video',
+                description: meta?.description || 'Shared from Zedvevo',
+                channelTitle: meta?.authorName || 'Zedvevo Videos',
+                thumbnailUrl: meta?.imageUrl || `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`,
+                duration: '0:00',
+                viewCount: 0,
+                likeCount: 0,
+                publishedAt: 'Recently',
+                privacyStatus: 'public',
+              },
+            });
+          }
+        });
+      } else if (postSlugOrId) {
+        setSharedRouteTab('feed');
+        const matchedPost = feedPosts.find((p) => p.slug === postSlugOrId || p.id === postSlugOrId);
+        if (matchedPost) {
+          setSharedRoutePostId(matchedPost.id);
+        } else {
+          void resolveShareMetadata('post', postSlugOrId).then((meta) => {
+            if (meta?.id) setSharedRoutePostId(meta.id);
+            else setSharedRoutePostId(postSlugOrId);
           });
-        }, 700);
+        }
+      } else if (songSlugOrId) {
+        setSharedRouteTab('music');
+        const matchedTrack = tracks.find((t) => t.slug === songSlugOrId || t.id === songSlugOrId);
+        if (matchedTrack) {
+          playTrack(matchedTrack, tracks);
+        } else {
+          void resolveShareMetadata('song', songSlugOrId).then((meta) => {
+            if (meta?.id) {
+              const found = tracks.find((t) => t.id === meta.id);
+              if (found) playTrack(found, tracks);
+            }
+          });
+        }
       }
     } catch {
-      // Ignore
+      handledDeepLinkRef.current = true;
     }
-  }, []);
+  }, [loadingCatalog, videos.length, tracks.length, feedPosts.length, officialZedvevoVideos.length]);
 
   // Role-aware Podcasts, Hero Banners, Advertisements listeners
   useEffect(() => {
     const unsubs: Array<() => void> = [];
 
     const podcastsQ = isAdmin
-      ? query(collection(db, 'podcasts'), limit(50))
-      : query(collection(db, 'podcasts'), where('isPublished', '==', true), limit(50));
+      ? query(collection(db, 'podcasts'), limit(200))
+      : query(collection(db, 'podcasts'), where('isPublished', '==', true), limit(200));
     unsubs.push(
       onSnapshot(
         podcastsQ,
-        (snap) => setRawPodcasts(snap.docs.map((d) => d.data() as PodcastShow)),
+        (snap) => {
+          const list = snap.docs
+            .map((d) => d.data() as PodcastShow)
+            .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+          setRawPodcasts(list);
+        },
         (err) => handleFirestoreError(err, OperationType.LIST, 'podcasts')
       )
     );
 
     const episodesQ = isAdmin
-      ? query(collection(db, 'podcast_episodes'), limit(100))
-      : query(collection(db, 'podcast_episodes'), where('isPublished', '==', true), limit(100));
+      ? query(collection(db, 'podcast_episodes'), limit(350))
+      : query(collection(db, 'podcast_episodes'), where('isPublished', '==', true), limit(350));
     unsubs.push(
       onSnapshot(
         episodesQ,
-        (snap) => setRawPodcastEpisodes(snap.docs.map((d) => d.data() as PodcastEpisode)),
+        (snap) => {
+          const list = snap.docs
+            .map((d) => d.data() as PodcastEpisode)
+            .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+          setRawPodcastEpisodes(list);
+        },
         (err) => handleFirestoreError(err, OperationType.LIST, 'podcast_episodes')
       )
     );
@@ -1290,25 +1505,53 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'musicTracks'), where('artistId', '==', uid), limit(60)),
-        (snap) => setMyTracks(snap.docs.map((d) => d.data() as MusicTrack)),
+        query(collection(db, 'musicTracks'), where('artistId', '==', uid), limit(200)),
+        (snap) => {
+          const list = snap.docs
+            .map((d) => d.data() as MusicTrack)
+            .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+          setMyTracks(list);
+        },
         (err) => handleFirestoreError(err, OperationType.LIST, 'musicTracks')
       )
     );
 
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'albums'), where('artistId', '==', uid), limit(30)),
-        (snap) => setMyAlbums(snap.docs.map((d) => d.data() as AlbumItem)),
+        query(collection(db, 'albums'), where('artistId', '==', uid), limit(120)),
+        (snap) => {
+          const list = snap.docs
+            .map((d) => d.data() as AlbumItem)
+            .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+          setMyAlbums(list);
+        },
         (err) => handleFirestoreError(err, OperationType.LIST, 'albums')
       )
     );
 
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'playlists'), where('ownerId', '==', uid), limit(40)),
-        (snap) => setMyPlaylists(snap.docs.map((d) => d.data() as PlaylistItem)),
+        query(collection(db, 'playlists'), where('ownerId', '==', uid), limit(120)),
+        (snap) => {
+          const list = snap.docs
+            .map((d) => d.data() as PlaylistItem)
+            .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+          setMyPlaylists(list);
+        },
         (err) => handleFirestoreError(err, OperationType.LIST, 'playlists')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'videos'), where('artistId', '==', uid), limit(150)),
+        (snap) => {
+          const list = snap.docs
+            .map((d) => d.data() as VideoItem)
+            .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+          setMyVideos(list);
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'videos')
       )
     );
 
@@ -1397,6 +1640,17 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     unsubs.push(
       onSnapshot(
+        query(collection(db, 'savedPosts'), where('userId', '==', uid), limit(120)),
+        (snap) => {
+          const ids = snap.docs.map((d) => (d.data() as SavedPost).postId);
+          setSavedPostIds(new Set(ids));
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'savedPosts')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
         isAdmin ? query(collection(db, 'payments'), limit(60)) : query(collection(db, 'payments'), where('userId', '==', uid), limit(30)),
         (snap) => setPayments(snap.docs.map((d) => d.data() as PaymentRecord)),
         (err) => handleFirestoreError(err, OperationType.LIST, 'payments')
@@ -1444,8 +1698,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     unsubs.push(
       onSnapshot(
         isAdmin
-          ? query(collection(db, 'youtube_upload_jobs'), limit(80))
-          : query(collection(db, 'youtube_upload_jobs'), where('artistId', '==', uid), limit(40)),
+          ? query(collection(db, 'youtube_upload_jobs'), limit(150))
+          : query(collection(db, 'youtube_upload_jobs'), where('artistId', '==', uid), limit(80)),
         (snap) => {
           const list = snap.docs
             .map((d) => d.data() as YouTubeUploadJob)
@@ -1459,8 +1713,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     unsubs.push(
       onSnapshot(
         isAdmin
-          ? query(collection(db, 'youtube_upload_history'), limit(80))
-          : query(collection(db, 'youtube_upload_history'), where('artistId', '==', uid), limit(40)),
+          ? query(collection(db, 'youtube_upload_history'), limit(150))
+          : query(collection(db, 'youtube_upload_history'), where('artistId', '==', uid), limit(80)),
         (snap) => {
           const list = snap.docs
             .map((d) => d.data() as YouTubeUploadHistoryEntry)
@@ -1473,7 +1727,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     unsubs.push(
       onSnapshot(
-        isAdmin ? query(collection(db, 'uploads'), limit(100)) : query(collection(db, 'uploads'), where('userId', '==', uid), limit(60)),
+        isAdmin ? query(collection(db, 'uploads'), limit(200)) : query(collection(db, 'uploads'), where('userId', '==', uid), limit(100)),
         (snap) => {
           const list = snap.docs
             .map((d) => d.data() as UploadRecord)
@@ -1532,15 +1786,20 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       );
       unsubs.push(
         onSnapshot(
-          query(collection(db, 'users'), limit(100)),
+          query(collection(db, 'users'), limit(300)),
           (snap) => setAllUsers(snap.docs.map((d) => d.data() as UserPrivate)),
           (err) => handleFirestoreError(err, OperationType.LIST, 'users')
         )
       );
       unsubs.push(
         onSnapshot(
-          query(collection(db, 'musicTracks'), limit(100)),
-          (snap) => setAllTracksAdmin(snap.docs.map((d) => d.data() as MusicTrack)),
+          query(collection(db, 'musicTracks'), limit(350)),
+          (snap) => {
+            const list = snap.docs
+              .map((d) => d.data() as MusicTrack)
+              .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+            setAllTracksAdmin(list);
+          },
           (err) => handleFirestoreError(err, OperationType.LIST, 'musicTracks')
         )
       );
@@ -1566,6 +1825,18 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             setAdAnalyticsEvents(list);
           },
           (err) => handleFirestoreError(err, OperationType.LIST, 'advertisement_analytics')
+        )
+      );
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'reports'), limit(120)),
+          (snap) => {
+            const list = snap.docs
+              .map((d) => d.data() as ContentReport)
+              .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+            setReports(list);
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'reports')
         )
       );
     }
@@ -1961,6 +2232,26 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       batch.update(doc(db, 'publicProfiles', uid), { role, updatedAt: serverTimestamp() });
       batch.update(doc(db, 'users', uid), { role, updatedAt: serverTimestamp() });
       await batch.commit();
+
+      if (role !== 'listener' && !artistProfiles.some((ap) => ap.uid === uid)) {
+        await setDoc(
+          doc(db, 'artist_profiles', uid),
+          cleanObject({
+            uid,
+            artistName: currentProfile?.displayName || firebaseUser.displayName || 'Zedvevo Creator',
+            genre: currentProfile?.genre || 'Music',
+            country: currentProfile?.country || 'Zambia',
+            city: currentProfile?.city || 'Lusaka',
+            bio: currentProfile?.bio || '',
+            avatarUrl: currentProfile?.avatarUrl || firebaseUser.photoURL || '',
+            verified: false,
+            followersCount: currentProfile?.followersCount || 0,
+            followingCount: currentProfile?.followingCount || 0,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          })
+        ).catch(() => {});
+      }
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `publicProfiles/${uid}`);
     }
@@ -2132,10 +2423,21 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       });
 
       if (auth.currentUser?.emailVerified) {
-        updateDoc(doc(db, 'musicTracks', normalized.id), {
-          plays: increment(1),
-          updatedAt: serverTimestamp(),
-        }).catch(() => {});
+        const now = Date.now();
+        const cooldownMs = 20 * 60 * 1000;
+        const lastCounted = playedTrackCooldownRef.current[normalized.id] || 0;
+        if (now - lastCounted > cooldownMs) {
+          playedTrackCooldownRef.current[normalized.id] = now;
+          try {
+            localStorage.setItem('zedvevo_play_cooldown', JSON.stringify(playedTrackCooldownRef.current));
+          } catch {
+            // Ignore storage quota error
+          }
+          updateDoc(doc(db, 'musicTracks', normalized.id), {
+            plays: increment(1),
+            updatedAt: serverTimestamp(),
+          }).catch(() => {});
+        }
 
         const histId = `hist_${auth.currentUser.uid}_${normalized.id}`.slice(0, 128);
         setDoc(doc(db, 'streamingHistory', histId), {
@@ -2340,8 +2642,10 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }) => {
     if (!firebaseUser || !currentProfile) throw new Error('Sign in required to upload music.');
     const id = makeId('track');
+    const slug = makeContentSlug(data.title, id);
     const payload = cleanObject({
       id,
+      slug,
       title: data.title.trim(),
       artistId: firebaseUser.uid,
       artistName: currentProfile.displayName,
@@ -2374,6 +2678,16 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     try {
       await setDoc(doc(db, 'musicTracks', id), payload);
+      void registerShareMetadata({
+        type: 'song',
+        id,
+        slug,
+        title: `${data.title.trim()} — ${currentProfile.displayName}`,
+        description: data.description?.trim() || `${data.genre.trim()} on Zedvevo`,
+        imageUrl: data.coverUrl,
+        authorName: currentProfile.displayName,
+        isPublished: data.isPublished,
+      });
 
       const jobId = makeId('job');
       await setDoc(
@@ -2570,8 +2884,10 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }) => {
     if (!firebaseUser || !currentProfile) throw new Error('Sign in required to upload videos.');
     const id = makeId('video');
+    const slug = makeContentSlug(data.title, id);
     const payload = cleanObject({
       id,
+      slug,
       title: data.title.trim(),
       artistId: firebaseUser.uid,
       artistName: currentProfile.displayName,
@@ -2594,6 +2910,17 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     });
     try {
       await setDoc(doc(db, 'videos', id), payload);
+      void registerShareMetadata({
+        type: 'video',
+        id,
+        slug,
+        title: data.title.trim(),
+        description: data.description?.trim() || 'Watch on Zedvevo Videos',
+        imageUrl: data.thumbnailUrl,
+        authorName: data.channelName?.trim() || currentProfile.displayName,
+        youtubeId: data.youtubeId,
+        isPublished: true,
+      });
       return id;
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, `videos/${id}`);
@@ -2609,8 +2936,10 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }) => {
     if (!firebaseUser || !currentProfile) throw new Error('Sign in required to post.');
     const id = makeId('post');
+    const slug = makeContentSlug(data.content.slice(0, 48), id);
     const payload = cleanObject({
       id,
+      slug,
       userId: firebaseUser.uid,
       userName: currentProfile.displayName,
       userAvatar: currentProfile.avatarUrl,
@@ -2628,6 +2957,16 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     });
     try {
       await setDoc(doc(db, 'feedPosts', id), payload);
+      void registerShareMetadata({
+        type: 'post',
+        id,
+        slug,
+        title: `${currentProfile.displayName} on Zedvevo`,
+        description: data.content.trim().slice(0, 180),
+        imageUrl: data.mediaType === 'image' ? data.mediaUrl : currentProfile.avatarUrl,
+        authorName: currentProfile.displayName,
+        isPublished: true,
+      });
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, `feedPosts/${id}`);
     }
@@ -2638,18 +2977,22 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const q = query(
         collection(db, 'feedPosts', postId, 'comments'),
         where('postId', '==', postId),
-        limit(30)
+        limit(60)
       );
       const snap = await getDocs(q);
       return snap.docs
         .map((d) => d.data() as FeedComment)
-        .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+        .sort((a, b) => toMillis(a.createdAt) - toMillis(b.createdAt));
     } catch (error) {
       handleFirestoreError(error, OperationType.LIST, `feedPosts/${postId}/comments`);
     }
   };
 
-  const addPostComment = async (postId: string, content: string) => {
+  const addPostComment = async (
+    postId: string,
+    content: string,
+    replyTo?: { parentCommentId?: string; replyToUserName?: string; replyToUserId?: string }
+  ) => {
     if (!firebaseUser || !currentProfile) throw new Error('Sign in required to comment.');
     const commentId = makeId('cmt');
     try {
@@ -2663,6 +3006,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           userName: currentProfile.displayName,
           userAvatar: currentProfile.avatarUrl,
           content: content.trim(),
+          parentCommentId: replyTo?.parentCommentId,
+          replyToUserName: replyTo?.replyToUserName,
           createdAt: serverTimestamp(),
         })
       );
@@ -2671,8 +3016,261 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         updatedAt: serverTimestamp(),
       });
       await batch.commit();
+
+      const targetPost = feedPosts.find((p) => p.id === postId);
+      if (replyTo?.replyToUserId && replyTo.replyToUserId !== firebaseUser.uid) {
+        const notifId = makeId('notif');
+        setDoc(doc(db, 'notifications', notifId), {
+          id: notifId,
+          userId: replyTo.replyToUserId,
+          title: 'New Reply',
+          message: `${currentProfile.displayName} replied to your comment: "${content.trim().slice(0, 80)}"`,
+          type: 'reply',
+          read: false,
+          createdAt: serverTimestamp(),
+        }).catch(() => {});
+      } else if (targetPost && targetPost.userId !== firebaseUser.uid) {
+        const notifId = makeId('notif');
+        setDoc(doc(db, 'notifications', notifId), {
+          id: notifId,
+          userId: targetPost.userId,
+          title: 'New Comment',
+          message: `${currentProfile.displayName} commented on your post: "${content.trim().slice(0, 80)}"`,
+          type: 'comment',
+          read: false,
+          createdAt: serverTimestamp(),
+        }).catch(() => {});
+      }
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, `feedPosts/${postId}/comments/${commentId}`);
+    }
+  };
+
+  const toggleSavePost = async (postId: string) => {
+    if (!firebaseUser || !firebaseUser.emailVerified) {
+      openAuthModal('login');
+      return;
+    }
+    const saveId = `${postId}_${firebaseUser.uid}`.slice(0, 155);
+    const ref = doc(db, 'savedPosts', saveId);
+    const alreadySaved = savedPostIds.has(postId);
+    try {
+      if (alreadySaved) {
+        await deleteDoc(ref);
+      } else {
+        await setDoc(ref, {
+          id: saveId,
+          postId,
+          userId: firebaseUser.uid,
+          createdAt: serverTimestamp(),
+        });
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `savedPosts/${saveId}`);
+    }
+  };
+
+  const fetchVideoComments = async (videoId: string): Promise<VideoComment[]> => {
+    try {
+      const cleanId = videoId.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128);
+      const q = query(
+        collection(db, 'videos', cleanId, 'comments'),
+        where('videoId', '==', cleanId),
+        limit(60)
+      );
+      const snap = await getDocs(q);
+      return snap.docs
+        .map((d) => d.data() as VideoComment)
+        .sort((a, b) => toMillis(a.createdAt) - toMillis(b.createdAt));
+    } catch {
+      return [];
+    }
+  };
+
+  const addVideoComment = async (
+    videoId: string,
+    content: string,
+    replyTo?: { parentCommentId?: string; replyToUserName?: string; replyToUserId?: string }
+  ) => {
+    if (!firebaseUser || !currentProfile) throw new Error('Sign in required to comment.');
+    const cleanVidId = videoId.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128);
+    const commentId = makeId('vcmt');
+    try {
+      await setDoc(
+        doc(db, 'videos', cleanVidId, 'comments', commentId),
+        cleanObject({
+          id: commentId,
+          videoId: cleanVidId,
+          userId: firebaseUser.uid,
+          userName: currentProfile.displayName,
+          userAvatar: currentProfile.avatarUrl,
+          content: content.trim(),
+          parentCommentId: replyTo?.parentCommentId,
+          replyToUserName: replyTo?.replyToUserName,
+          createdAt: serverTimestamp(),
+        })
+      );
+
+      const targetVideo = videos.find((v) => v.id === cleanVidId);
+      if (targetVideo) {
+        updateDoc(doc(db, 'videos', cleanVidId), {
+          commentsCount: increment(1),
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+      }
+
+      if (replyTo?.replyToUserId && replyTo.replyToUserId !== firebaseUser.uid) {
+        const notifId = makeId('notif');
+        setDoc(doc(db, 'notifications', notifId), {
+          id: notifId,
+          userId: replyTo.replyToUserId,
+          title: 'New Video Reply',
+          message: `${currentProfile.displayName} replied on video: "${content.trim().slice(0, 80)}"`,
+          type: 'reply',
+          read: false,
+          createdAt: serverTimestamp(),
+        }).catch(() => {});
+      } else if (targetVideo && targetVideo.artistId !== firebaseUser.uid) {
+        const notifId = makeId('notif');
+        setDoc(doc(db, 'notifications', notifId), {
+          id: notifId,
+          userId: targetVideo.artistId,
+          title: 'New Video Comment',
+          message: `${currentProfile.displayName} commented on "${targetVideo.title}": "${content.trim().slice(0, 70)}"`,
+          type: 'comment',
+          read: false,
+          createdAt: serverTimestamp(),
+        }).catch(() => {});
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `videos/${cleanVidId}/comments/${commentId}`);
+    }
+  };
+
+  const shareContent = async (params: {
+    type: 'video' | 'post' | 'song';
+    id: string;
+    slug?: string;
+    title: string;
+    description?: string;
+    imageUrl?: string;
+    authorName?: string;
+    youtubeId?: string;
+    targetUserId?: string;
+  }): Promise<{ url: string; method: 'native' | 'clipboard' }> => {
+    const slugOrId = params.slug || params.id;
+    const url = buildPublicShareUrl(params.type, slugOrId);
+    void registerShareMetadata({
+      type: params.type,
+      id: params.id,
+      slug: params.slug,
+      title: params.title,
+      description: params.description,
+      imageUrl: params.imageUrl,
+      authorName: params.authorName,
+      youtubeId: params.youtubeId,
+      isPublished: true,
+    });
+
+    if (params.type === 'post' && firebaseUser?.emailVerified) {
+      updateDoc(doc(db, 'feedPosts', params.id), {
+        reposts: increment(1),
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+    }
+
+    if (params.targetUserId && firebaseUser?.emailVerified && currentProfile && params.targetUserId !== firebaseUser.uid) {
+      const notifId = makeId('notif');
+      setDoc(doc(db, 'notifications', notifId), {
+        id: notifId,
+        userId: params.targetUserId,
+        title: 'Content Shared',
+        message: `${currentProfile.displayName} shared "${params.title.slice(0, 70)}".`,
+        type: 'share',
+        read: false,
+        createdAt: serverTimestamp(),
+      }).catch(() => {});
+    }
+
+    try {
+      if (navigator.share) {
+        await navigator.share({
+          title: params.title,
+          text: params.description || `Check this out on Zedvevo`,
+          url,
+        });
+        return { url, method: 'native' };
+      }
+    } catch {
+      // Fallback to clipboard
+    }
+
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      // Clipboard might fail in non-focused state; url still returned
+    }
+    return { url, method: 'clipboard' };
+  };
+
+  const submitContentReport = async (params: {
+    targetType: ContentReport['targetType'];
+    targetId: string;
+    targetTitle?: string;
+    reason: string;
+    details?: string;
+  }) => {
+    if (!firebaseUser || !firebaseUser.emailVerified || !currentProfile) {
+      openAuthModal('login');
+      throw new Error('Please sign in to submit a moderation report.');
+    }
+    const id = makeId('rep');
+    try {
+      await setDoc(
+        doc(db, 'reports', id),
+        cleanObject({
+          id,
+          targetType: params.targetType,
+          targetId: params.targetId.slice(0, 128),
+          targetTitle: params.targetTitle?.slice(0, 200),
+          reporterId: firebaseUser.uid,
+          reporterName: currentProfile.displayName,
+          reason: params.reason.trim().slice(0, 120),
+          details: params.details?.trim().slice(0, 1000),
+          status: 'open',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `reports/${id}`);
+    }
+  };
+
+  const labelAddManagedArtist = async (artistUid: string) => {
+    if (!firebaseUser || !currentProfile) throw new Error('Sign in required.');
+    const existing = currentProfile.managedArtistIds || [];
+    if (existing.includes(artistUid)) return;
+    try {
+      await updateDoc(doc(db, 'publicProfiles', firebaseUser.uid), {
+        managedArtistIds: [...existing, artistUid],
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `publicProfiles/${firebaseUser.uid}`);
+    }
+  };
+
+  const labelRemoveManagedArtist = async (artistUid: string) => {
+    if (!firebaseUser || !currentProfile) throw new Error('Sign in required.');
+    const existing = currentProfile.managedArtistIds || [];
+    try {
+      await updateDoc(doc(db, 'publicProfiles', firebaseUser.uid), {
+        managedArtistIds: existing.filter((id) => id !== artistUid),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `publicProfiles/${firebaseUser.uid}`);
     }
   };
 
@@ -3423,6 +4021,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // Centralized Artist/Creator Video Publishing to Official @ZedvevoVideos Channel
   const uploadToCentralZedvevo = async (params: {
     file: File;
+    thumbnailFile?: File | null;
     title: string;
     description: string;
     privacyStatus: 'public' | 'unlisted' | 'private';
@@ -3460,6 +4059,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         privacyStatus: params.privacyStatus,
         category: params.category,
         channelHandle: '@ZedvevoVideos',
+        thumbnailUrl: params.customThumbnailUrl,
         fileHash,
         status: 'uploading',
         progress: 5,
@@ -3471,6 +4071,9 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     try {
       const result = await uploadVideoToOfficialZedvevo({
         file: params.file,
+        thumbnailFile: params.thumbnailFile,
+        thumbnailUrl: params.customThumbnailUrl,
+        category: params.category,
         title: params.title,
         description: params.description,
         privacyStatus: params.privacyStatus,
@@ -3584,6 +4187,43 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         })
       ).catch(() => {});
 
+      if (centralErr?.retryFileUrl && params.privacyStatus !== 'private') {
+        const fallbackThumb = params.customThumbnailUrl || '/assets/zedvevo-logo.svg';
+        const directVideoId = await uploadVideoRecord({
+          title: params.title.trim(),
+          thumbnailUrl: fallbackThumb,
+          videoUrl: centralErr.retryFileUrl,
+          sourceType: 'device',
+          category: params.category,
+          duration: params.duration,
+          description: params.description,
+          channelName: 'Zedvevo Videos',
+          fileHash,
+        });
+
+        const notifId = makeId('notif');
+        setDoc(doc(db, 'notifications', notifId), {
+          id: notifId,
+          userId: firebaseUser.uid,
+          title: 'Video Live on Zedvevo',
+          message: `"${params.title.trim()}" is live in Zedvevo Videos while queued for @ZedvevoVideos YouTube sync.`,
+          type: 'video_upload',
+          read: false,
+          createdAt: serverTimestamp(),
+        }).catch(() => {});
+
+        return {
+          youtubeId: '',
+          videoId: directVideoId,
+          videoUrl: centralErr.retryFileUrl,
+          title: params.title.trim(),
+          thumbnailUrl: fallbackThumb,
+          privacyStatus: params.privacyStatus,
+          publishedAsDirectStream: true,
+          youtubePendingNote: errMsg,
+        };
+      }
+
       const notifId = makeId('notif');
       setDoc(doc(db, 'notifications', notifId), {
         id: notifId,
@@ -3604,6 +4244,20 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       await updateDoc(doc(db, 'notifications', id), { read: true });
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `notifications/${id}`);
+    }
+  };
+
+  const markAllNotificationsRead = async () => {
+    const unread = notifications.filter((n) => !n.read);
+    if (unread.length === 0) return;
+    try {
+      const batch = writeBatch(db);
+      unread.forEach((n) => {
+        batch.update(doc(db, 'notifications', n.id), { read: true });
+      });
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, 'notifications');
     }
   };
 
@@ -3742,6 +4396,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
     const result = await retryOfficialYouTubeUpload({
       retryFileUrl: job.retryFileUrl,
+      thumbnailUrl: job.thumbnailUrl,
       title: job.title,
       description: job.description || '',
       privacyStatus: job.privacyStatus || 'public',
@@ -3782,30 +4437,54 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     );
 
     if ((job.privacyStatus || 'public') !== 'private') {
-      const vidId = makeId('video');
-      await setDoc(
-        doc(db, 'videos', vidId),
-        cleanObject({
-          id: vidId,
-          title: result.title || job.title,
-          artistId: job.artistId,
-          artistName: job.artistName,
-          channelName: 'Zedvevo Videos',
-          thumbnailUrl: result.thumbnailUrl,
-          youtubeId: result.youtubeId,
-          sourceType: 'youtube',
-          category: job.category || 'music',
-          description: job.description,
-          releaseDate: new Date().toISOString().split('T')[0],
-          views: 0,
-          likes: 0,
-          commentsCount: 0,
-          isPublished: true,
-          fileHash: job.fileHash,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        })
+      const existingVideo = videos.find(
+        (v) =>
+          (job.fileHash && v.fileHash === job.fileHash) ||
+          (job.retryFileUrl && v.videoUrl === job.retryFileUrl)
       );
+      if (existingVideo) {
+        const bestThumb =
+          existingVideo.thumbnailUrl && existingVideo.thumbnailUrl !== '/assets/zedvevo-logo.svg'
+            ? existingVideo.thumbnailUrl
+            : result.thumbnailUrl;
+        await updateDoc(
+          doc(db, 'videos', existingVideo.id),
+          cleanObject({
+            youtubeId: result.youtubeId,
+            sourceType: 'youtube',
+            thumbnailUrl: bestThumb,
+            channelName: 'Zedvevo Videos',
+            isPublished: true,
+            updatedAt: serverTimestamp(),
+          })
+        );
+      } else {
+        const vidId = makeId('video');
+        await setDoc(
+          doc(db, 'videos', vidId),
+          cleanObject({
+            id: vidId,
+            slug: makeContentSlug(result.title || job.title, vidId),
+            title: result.title || job.title,
+            artistId: job.artistId,
+            artistName: job.artistName,
+            channelName: 'Zedvevo Videos',
+            thumbnailUrl: result.thumbnailUrl,
+            youtubeId: result.youtubeId,
+            sourceType: 'youtube',
+            category: job.category || 'music',
+            description: job.description,
+            releaseDate: new Date().toISOString().split('T')[0],
+            views: 0,
+            likes: 0,
+            commentsCount: 0,
+            isPublished: true,
+            fileHash: job.fileHash,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          })
+        );
+      }
     }
 
     fetchOfficialChannelVideos().catch(() => {});
@@ -3912,6 +4591,69 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
     }
+  };
+
+  const adminResolveReport = async (reportId: string, status: ContentReport['status'], moderatorNotes?: string) => {
+    try {
+      await updateDoc(
+        doc(db, 'reports', reportId),
+        cleanObject({
+          status,
+          moderatorNotes: moderatorNotes?.trim().slice(0, 500),
+          updatedAt: serverTimestamp(),
+        })
+      );
+      logAdminAction(`Marked Report ${status}`, 'report', reportId, moderatorNotes);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `reports/${reportId}`);
+    }
+  };
+
+  const adminDeleteFeedComment = async (postId: string, commentId: string) => {
+    try {
+      await deleteDoc(doc(db, 'feedPosts', postId, 'comments', commentId));
+      logAdminAction('Deleted Feed Comment', 'feedComment', commentId, postId);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `feedPosts/${postId}/comments/${commentId}`);
+    }
+  };
+
+  const adminDeleteVideoComment = async (videoId: string, commentId: string) => {
+    try {
+      await deleteDoc(doc(db, 'videos', videoId, 'comments', commentId));
+      logAdminAction('Deleted Video Comment', 'videoComment', commentId, videoId);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `videos/${videoId}/comments/${commentId}`);
+    }
+  };
+
+  const adminBroadcastNotification = async (title: string, message: string, targetUserId?: string) => {
+    if (!firebaseUser || !isAdmin) throw new Error('Administrator access required.');
+    const targetIds = targetUserId
+      ? [targetUserId]
+      : Array.from(new Set(profiles.map((p) => p.uid))).slice(0, 200);
+    if (targetIds.length === 0) return;
+
+    const batch = writeBatch(db);
+    targetIds.forEach((uid) => {
+      const nid = makeId('notif');
+      batch.set(doc(db, 'notifications', nid), {
+        id: nid,
+        userId: uid,
+        title: title.trim().slice(0, 160),
+        message: message.trim().slice(0, 500),
+        type: 'system',
+        read: false,
+        createdAt: serverTimestamp(),
+      });
+    });
+    await batch.commit();
+    logAdminAction(
+      targetUserId ? 'Sent User Notification' : 'Broadcast Platform Notification',
+      'notification',
+      targetUserId || 'all_users',
+      title.trim()
+    );
   };
 
   const adminSaveJingleSettings = async (settings: Partial<JingleSettings>) => {
@@ -4480,6 +5222,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         playlists,
         myPlaylists,
         videos,
+        myVideos,
         feedPosts,
         podcasts,
         podcastEpisodes,
@@ -4514,9 +5257,14 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         savedVideoIds,
         likedVideoBookmarks,
         savedVideoBookmarks,
+        savedPostIds,
+        reports,
         adminLogs,
         downloadProgress,
         recentTrackIds,
+        sharedRoutePostId,
+        sharedRouteTab,
+        clearSharedRoute,
         youtubeDiscoverVideos,
         loadingYouTubeDiscover,
         youtubeDiscoverQuery,
@@ -4581,6 +5329,13 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         createFeedPost,
         fetchPostComments,
         addPostComment,
+        toggleSavePost,
+        fetchVideoComments,
+        addVideoComment,
+        shareContent,
+        submitContentReport,
+        labelAddManagedArtist,
+        labelRemoveManagedArtist,
         toggleFollowArtist,
         fetchProfileFollowers,
         fetchProfileFollowing,
@@ -4605,6 +5360,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         lookupYouTubeVideo,
         uploadToCentralZedvevo,
         markNotificationRead,
+        markAllNotificationsRead,
         recordAdImpression,
         recordAdClick,
         logAdminAction,
@@ -4621,6 +5377,10 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         adminSetProfileFeatured,
         adminSetUserSuspended,
         adminSetUserRole,
+        adminResolveReport,
+        adminDeleteFeedComment,
+        adminDeleteVideoComment,
+        adminBroadcastNotification,
         adminSaveJingleSettings,
         adminReprocessTrackJingle,
         adminCreateHeroBanner,

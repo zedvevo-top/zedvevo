@@ -14,10 +14,18 @@ import {
   Share2,
   Check,
   X,
+  MessageSquare,
+  CornerDownRight,
+  Flag,
+  UserPlus,
+  UserCheck,
+  ChevronDown,
 } from 'lucide-react';
-import { useZedvevo, toMillis } from '../../context/ZedvevoContext';
-import { VideoItem, YouTubeChannelVideo } from '../../types';
+import { useZedvevo, toMillis, buildPublicShareUrl, makeContentSlug } from '../../context/ZedvevoContext';
+import { VideoComment, VideoItem, YouTubeChannelVideo } from '../../types';
 import { AdSlot } from '../AdSlot';
+import { ZedvevoWatermark } from '../ZedvevoWatermark';
+import { registerShareMetadata } from '../../services/uploadService';
 
 interface VideosViewProps {
   setActiveTab: (tab: string) => void;
@@ -34,14 +42,21 @@ const VIDEO_TOPICS = [
 export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
   const {
     videos,
+    profiles,
     watchHistory,
     likedVideoIds,
     savedVideoIds,
     likedVideoBookmarks,
     savedVideoBookmarks,
+    followedArtistIds,
+    toggleFollowArtist,
     toggleLikeVideoBookmark,
     toggleSaveVideoBookmark,
     recordVideoView,
+    fetchVideoComments,
+    addVideoComment,
+    shareContent,
+    submitContentReport,
     firebaseUser,
     openAuthModal,
     officialZedvevoVideos,
@@ -60,14 +75,34 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
   const [selectedVideoId, setSelectedVideoId] = useState<string | null>(null);
   const [selectedCinemaVideo, setSelectedCinemaVideo] = useState<YouTubeChannelVideo | null>(null);
   const [videoFeedTab, setVideoFeedTab] = useState<
-    'discover' | 'trending' | 'latest' | 'music_videos' | 'artist_videos' | 'recommended' | 'channels' | 'history' | 'liked' | 'saved'
+    'discover' | 'trending' | 'latest' | 'following' | 'music_videos' | 'artist_videos' | 'recommended' | 'channels' | 'history' | 'liked' | 'saved'
   >('discover');
   const [selectedChannelFilter, setSelectedChannelFilter] = useState<string>('All');
   const [searchInput, setSearchInput] = useState('');
   const [actionMsg, setActionMsg] = useState('');
   const [savingId, setSavingId] = useState<string | null>(null);
-  const [shareModalVideo, setShareModalVideo] = useState<{ title: string; artist: string; youtubeId: string; thumbnailUrl: string } | null>(null);
+  const [visibleCount, setVisibleCount] = useState(24);
+
+  const [shareModalVideo, setShareModalVideo] = useState<{
+    id: string;
+    slug: string;
+    title: string;
+    artist: string;
+    youtubeId?: string;
+    thumbnailUrl: string;
+    shareUrl: string;
+  } | null>(null);
   const [shareCopied, setShareCopied] = useState(false);
+
+  const [videoComments, setVideoComments] = useState<VideoComment[]>([]);
+  const [commentInput, setCommentInput] = useState('');
+  const [replyingTo, setReplyingTo] = useState<{ commentId: string; userName: string; userId: string } | null>(null);
+  const [loadingComments, setLoadingComments] = useState(false);
+
+  const [reportModalOpen, setReportModalOpen] = useState(false);
+  const [reportReason, setReportReason] = useState('Copyright infringement');
+  const [reportDetails, setReportDetails] = useState('');
+  const [reportSubmitting, setReportSubmitting] = useState(false);
 
   useEffect(() => {
     if (!selectedPlayVideo) return;
@@ -79,7 +114,7 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
       setSelectedVideoId(null);
     }
     clearSelectedPlayVideo();
-  }, [selectedPlayVideo]);
+  }, [selectedPlayVideo, clearSelectedPlayVideo]);
 
   const combinedExternalFeed = useMemo(() => {
     const map = new Map<string, YouTubeChannelVideo>();
@@ -96,11 +131,37 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
   const activeEmbedVideo: YouTubeChannelVideo | null =
     selectedCinemaVideo || (!activeVideo && combinedExternalFeed.length > 0 ? combinedExternalFeed[0] : null);
 
+  const currentVidBookmarkId = activeEmbedVideo
+    ? `yt_${activeEmbedVideo.youtubeId}`.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 80)
+    : activeVideo
+      ? activeVideo.id
+      : '';
+
   useEffect(() => {
     if (activeVideo) {
-      recordVideoView(activeVideo.id);
+      void recordVideoView(activeVideo.id);
     }
   }, [activeVideo?.id]);
+
+  useEffect(() => {
+    let active = true;
+    if (!currentVidBookmarkId) {
+      setVideoComments([]);
+      return;
+    }
+    setLoadingComments(true);
+    setReplyingTo(null);
+    void fetchVideoComments(currentVidBookmarkId)
+      .then((list) => {
+        if (active) setVideoComments(list);
+      })
+      .finally(() => {
+        if (active) setLoadingComments(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [currentVidBookmarkId]);
 
   const handleSearchVideos = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -143,22 +204,122 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
     }
   };
 
+  const openShareModal = async (params: {
+    id: string;
+    slug?: string;
+    title: string;
+    artist: string;
+    youtubeId?: string;
+    thumbnailUrl: string;
+    description?: string;
+  }) => {
+    const slug = params.slug || (params.youtubeId ? params.youtubeId : makeContentSlug(params.title, params.id));
+    const shareUrl = buildPublicShareUrl('video', slug);
+    setShareCopied(false);
+    setShareModalVideo({
+      id: params.id,
+      slug,
+      title: params.title,
+      artist: params.artist,
+      youtubeId: params.youtubeId,
+      thumbnailUrl: params.thumbnailUrl,
+      shareUrl,
+    });
+    void registerShareMetadata({
+      type: 'video',
+      id: params.id,
+      slug,
+      title: params.title,
+      description: params.description || `Watch ${params.title} by ${params.artist} on Zedvevo.`,
+      imageUrl: params.thumbnailUrl,
+      authorName: params.artist,
+      youtubeId: params.youtubeId,
+    }).catch(() => undefined);
+  };
+
+  const handleAddVideoComment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentVidBookmarkId || !commentInput.trim()) return;
+    if (!firebaseUser) {
+      openAuthModal('login');
+      return;
+    }
+    await addVideoComment(
+      currentVidBookmarkId,
+      commentInput,
+      replyingTo
+        ? {
+            parentCommentId: replyingTo.commentId,
+            replyToUserName: replyingTo.userName,
+            replyToUserId: replyingTo.userId,
+          }
+        : undefined
+    );
+    setCommentInput('');
+    setReplyingTo(null);
+    const updated = await fetchVideoComments(currentVidBookmarkId);
+    setVideoComments(updated);
+  };
+
+  const handleReportSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentVidBookmarkId) return;
+    setReportSubmitting(true);
+    try {
+      await submitContentReport({
+        targetType: 'video',
+        targetId: currentVidBookmarkId,
+        targetTitle: activeEmbedVideo?.title || activeVideo?.title || 'Video',
+        reason: reportReason,
+        details: reportDetails,
+      });
+      setReportModalOpen(false);
+      setReportDetails('');
+      setActionMsg('Report submitted to Zedvevo moderation.');
+    } catch (err) {
+      setActionMsg(err instanceof Error ? err.message : 'Unable to submit report.');
+    } finally {
+      setReportSubmitting(false);
+    }
+  };
+
   const allChannels = Array.from(
-    new Set([
-      ...videos.map((v) => v.channelName || v.artistName),
-      ...combinedExternalFeed.map((v) => v.channelTitle),
-    ].filter(Boolean))
+    new Set(
+      [
+        ...videos.map((v) => v.channelName || v.artistName),
+        ...combinedExternalFeed.map((v) => v.channelTitle),
+      ].filter(Boolean)
+    )
   );
+
+  const followedProfileNames = useMemo(() => {
+    const names = new Set<string>();
+    profiles.forEach((p) => {
+      if (followedArtistIds.has(p.uid)) {
+        names.add(p.displayName.toLowerCase());
+      }
+    });
+    return names;
+  }, [profiles, followedArtistIds]);
 
   let catalogVideos = [...videos];
   if (videoFeedTab === 'trending') {
     catalogVideos.sort((a, b) => b.views - a.views);
   } else if (videoFeedTab === 'latest') {
     catalogVideos.sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+  } else if (videoFeedTab === 'following') {
+    catalogVideos = catalogVideos.filter(
+      (v) =>
+        followedArtistIds.has(v.artistId) ||
+        followedProfileNames.has((v.artistName || '').toLowerCase()) ||
+        followedProfileNames.has((v.channelName || '').toLowerCase())
+    );
   } else if (videoFeedTab === 'music_videos') {
     catalogVideos = catalogVideos.filter((v) => v.category === 'music');
   } else if (videoFeedTab === 'artist_videos') {
-    catalogVideos = catalogVideos.filter((v) => v.sourceType === 'device' || v.featured || v.channelName === 'Zedvevo Videos');
+    catalogVideos = catalogVideos.filter(
+      (v) => v.sourceType === 'device' || v.sourceType === 'youtube' || v.featured || v.channelName === 'Zedvevo Videos'
+    );
   } else if (videoFeedTab === 'recommended') {
     const rec = catalogVideos.filter((v) => v.recommended || v.featured);
     catalogVideos = rec.length > 0 ? rec : catalogVideos;
@@ -168,15 +329,50 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
     );
   }
 
+  const filteredExternalFeed = useMemo(() => {
+    let items = [...combinedExternalFeed];
+    if (videoFeedTab === 'channels' && selectedChannelFilter !== 'All') {
+      items = items.filter((vid) => vid.channelTitle.toLowerCase() === selectedChannelFilter.toLowerCase());
+    } else if (videoFeedTab === 'following') {
+      items = items.filter((vid) => followedProfileNames.has((vid.channelTitle || '').toLowerCase()));
+    } else if (videoFeedTab === 'trending') {
+      items.sort((a, b) => (b.viewCount || 0) - (a.viewCount || 0));
+    } else if (videoFeedTab === 'latest') {
+      items.sort((a, b) => Date.parse(b.publishedAt || '') - Date.parse(a.publishedAt || ''));
+    }
+    return items;
+  }, [combinedExternalFeed, videoFeedTab, selectedChannelFilter, followedProfileNames]);
+
+  const visibleExternalFeed = filteredExternalFeed.slice(0, visibleCount);
+  const remainingExternalCount = Math.max(0, filteredExternalFeed.length - visibleExternalFeed.length);
+
   const embedOrigin = typeof window !== 'undefined' ? encodeURIComponent(window.location.origin) : '';
 
-  const currentVidBookmarkId = activeEmbedVideo
-    ? `yt_${activeEmbedVideo.youtubeId}`.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 80)
-    : activeVideo
-      ? activeVideo.id
-      : '';
   const isCurrentLiked = currentVidBookmarkId ? likedVideoIds.has(currentVidBookmarkId) : false;
   const isCurrentSaved = currentVidBookmarkId ? savedVideoIds.has(currentVidBookmarkId) : false;
+
+  const matchedCreatorProfile = useMemo(() => {
+    if (activeVideo) {
+      return profiles.find((p) => p.uid === activeVideo.artistId) || null;
+    }
+    if (activeEmbedVideo) {
+      const ch = activeEmbedVideo.channelTitle.toLowerCase();
+      return profiles.find((p) => p.displayName.toLowerCase() === ch) || null;
+    }
+    return null;
+  }, [activeVideo, activeEmbedVideo, profiles]);
+
+  const followTargetUid = activeVideo?.artistId || matchedCreatorProfile?.uid || null;
+  const isFollowingCreator = followTargetUid ? followedArtistIds.has(followTargetUid) : false;
+
+  const topComments = videoComments.filter((c) => !c.parentCommentId);
+  const repliesByParent = new Map<string, VideoComment[]>();
+  videoComments
+    .filter((c) => Boolean(c.parentCommentId))
+    .forEach((reply) => {
+      const pid = reply.parentCommentId!;
+      repliesByParent.set(pid, [...(repliesByParent.get(pid) || []), reply]);
+    });
 
   return (
     <div className="max-w-7xl mx-auto px-4 py-6 space-y-6 pb-36">
@@ -185,15 +381,15 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
           <h2 className="font-display text-2xl md:text-3xl font-extrabold text-[#071B3A] flex items-center gap-2">
             <VideoIcon className="w-7 h-7 text-[#236BCE]" /> Zedvevo Videos
           </h2>
-          <p className="text-sm text-[#5A6B82] mt-1">
-            Stream music videos, official artist visuals, and live sessions directly inside the Zedvevo Cinema Player.
+          <p className="text-sm text-[#5A6B82] mt-1 tabular-nums">
+            Stream all {videos.length + combinedExternalFeed.length} music videos, official @ZedvevoVideos releases, and live sessions.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => void fetchOfficialChannelVideos()}
+            onClick={() => void fetchOfficialChannelVideos(true)}
             disabled={loadingOfficialVideos}
             className="bg-white hover:bg-[#EDF3FC] text-[#071B3A] border border-[#DCE6F2] font-bold px-4 py-2.5 rounded-2xl text-xs flex items-center gap-1.5"
           >
@@ -275,9 +471,23 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
           </div>
           <div className="p-5 md:p-6 text-white flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div className="min-w-0">
-              <p className="text-xs font-semibold text-[#8FB8FF] flex items-center gap-1.5">
-                {activeEmbedVideo.channelTitle || 'Zedvevo Videos'}
-              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-xs font-semibold text-[#8FB8FF] flex items-center gap-1.5">
+                  {activeEmbedVideo.channelTitle || 'Zedvevo Videos'}
+                </p>
+                {followTargetUid && followTargetUid !== firebaseUser?.uid && (
+                  <button
+                    type="button"
+                    onClick={() => void toggleFollowArtist(followTargetUid)}
+                    className={`px-2.5 py-1 rounded-xl text-[11px] font-bold inline-flex items-center gap-1 ${
+                      isFollowingCreator ? 'bg-[#236BCE] text-white' : 'bg-white/15 hover:bg-white/25 text-white'
+                    }`}
+                  >
+                    {isFollowingCreator ? <UserCheck className="w-3 h-3" /> : <UserPlus className="w-3 h-3" />}
+                    {isFollowingCreator ? 'Unfollow' : 'Follow Creator'}
+                  </button>
+                )}
+              </div>
               <h3 className="text-lg md:text-xl font-bold mt-1">{activeEmbedVideo.title}</h3>
               <p className="text-xs text-blue-200/75 mt-1 tabular-nums">
                 {activeEmbedVideo.viewCount > 0 ? `${activeEmbedVideo.viewCount.toLocaleString()} views` : 'Streaming on Zedvevo'}
@@ -330,16 +540,29 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
               <button
                 type="button"
                 onClick={() =>
-                  setShareModalVideo({
+                  void openShareModal({
+                    id: currentVidBookmarkId,
                     title: activeEmbedVideo.title,
                     artist: activeEmbedVideo.channelTitle || 'Zedvevo Videos',
                     youtubeId: activeEmbedVideo.youtubeId,
-                    thumbnailUrl: `https://img.youtube.com/vi/${activeEmbedVideo.youtubeId}/hqdefault.jpg`,
+                    thumbnailUrl:
+                      activeEmbedVideo.thumbnailUrl ||
+                      `https://img.youtube.com/vi/${activeEmbedVideo.youtubeId}/hqdefault.jpg`,
+                    description: activeEmbedVideo.description,
                   })
                 }
                 className="px-4 py-2.5 rounded-2xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs inline-flex items-center gap-1.5 transition-colors"
               >
                 <Share2 className="w-4 h-4" /> Share
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setReportModalOpen(true)}
+                className="px-3 py-2.5 rounded-2xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs inline-flex items-center gap-1.5"
+                title="Report Video"
+              >
+                <Flag className="w-4 h-4" />
               </button>
 
               {!videos.some((v) => v.youtubeId === activeEmbedVideo.youtubeId) &&
@@ -390,17 +613,31 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
             )}
           </div>
           <div className="p-5 md:p-6 text-white flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div>
-              <p className="text-xs font-semibold text-[#8FB8FF] capitalize">
-                {activeVideo.category} · {activeVideo.channelName || activeVideo.artistName}
-              </p>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-xs font-semibold text-[#8FB8FF] capitalize">
+                  {activeVideo.category} · {activeVideo.channelName || activeVideo.artistName}
+                </p>
+                {followTargetUid && followTargetUid !== firebaseUser?.uid && (
+                  <button
+                    type="button"
+                    onClick={() => void toggleFollowArtist(followTargetUid)}
+                    className={`px-2.5 py-1 rounded-xl text-[11px] font-bold inline-flex items-center gap-1 ${
+                      isFollowingCreator ? 'bg-[#236BCE] text-white' : 'bg-white/15 hover:bg-white/25 text-white'
+                    }`}
+                  >
+                    {isFollowingCreator ? <UserCheck className="w-3 h-3" /> : <UserPlus className="w-3 h-3" />}
+                    {isFollowingCreator ? 'Unfollow' : 'Follow Creator'}
+                  </button>
+                )}
+              </div>
               <h3 className="text-lg md:text-xl font-bold mt-1">{activeVideo.title}</h3>
               <p className="text-xs text-blue-200/75 mt-1 tabular-nums">
                 {activeVideo.artistName} · {activeVideo.views.toLocaleString()} views · {activeVideo.releaseDate}
               </p>
               {activeVideo.description && <p className="text-sm text-blue-100/80 mt-2 max-w-2xl">{activeVideo.description}</p>}
             </div>
-            <div className="flex items-center gap-2 shrink-0 self-start md:self-center">
+            <div className="flex flex-wrap items-center gap-2 shrink-0 self-start md:self-center">
               <button
                 type="button"
                 onClick={() =>
@@ -438,6 +675,31 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
                 <Bookmark className={`w-4 h-4 ${isCurrentSaved ? 'fill-current' : ''}`} />
                 {isCurrentSaved ? 'Saved' : 'Save'}
               </button>
+              <button
+                type="button"
+                onClick={() =>
+                  void openShareModal({
+                    id: activeVideo.id,
+                    slug: activeVideo.slug,
+                    title: activeVideo.title,
+                    artist: activeVideo.artistName,
+                    youtubeId: activeVideo.youtubeId,
+                    thumbnailUrl: activeVideo.thumbnailUrl,
+                    description: activeVideo.description,
+                  })
+                }
+                className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs"
+              >
+                <Share2 className="w-4 h-4" /> Share
+              </button>
+              <button
+                type="button"
+                onClick={() => setReportModalOpen(true)}
+                className="px-3 py-2.5 rounded-2xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs inline-flex items-center"
+                title="Report Video"
+              >
+                <Flag className="w-4 h-4" />
+              </button>
             </div>
           </div>
         </div>
@@ -454,6 +716,104 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
         </div>
       )}
 
+      {/* Video Comments & Replies Section */}
+      {currentVidBookmarkId && (
+        <div className="ios-card p-5 space-y-4">
+          <div className="flex items-center justify-between">
+            <h3 className="font-display text-base font-extrabold text-[#071B3A] flex items-center gap-2">
+              <MessageSquare className="w-4 h-4 text-[#236BCE]" /> Video Comments ({videoComments.length})
+            </h3>
+          </div>
+
+          {replyingTo && (
+            <div className="flex items-center justify-between bg-[#EDF3FC] text-[#071B3A] text-xs px-3 py-1.5 rounded-xl">
+              <span>
+                Replying to <strong>@{replyingTo.userName}</strong>
+              </span>
+              <button type="button" onClick={() => setReplyingTo(null)} className="text-[#236BCE] font-bold">
+                Cancel
+              </button>
+            </div>
+          )}
+
+          <form onSubmit={handleAddVideoComment} className="flex gap-2">
+            <input
+              type="text"
+              value={commentInput}
+              onChange={(e) => setCommentInput(e.target.value)}
+              placeholder={replyingTo ? `Reply to @${replyingTo.userName}...` : 'Add a comment on this video...'}
+              className="flex-1 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3.5 py-2 text-xs text-[#071B3A] focus:outline-none focus:ring-2 focus:ring-[#236BCE] min-h-[42px]"
+            />
+            <button
+              type="submit"
+              className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold text-xs px-4 py-2 rounded-xl min-h-[42px]"
+            >
+              {replyingTo ? 'Send Reply' : 'Post Comment'}
+            </button>
+          </form>
+
+          {loadingComments ? (
+            <p className="text-xs text-[#5A6B82]">Loading comments...</p>
+          ) : videoComments.length === 0 ? (
+            <p className="text-xs text-[#5A6B82]">No comments yet. Be the first to share your reaction.</p>
+          ) : (
+            <div className="space-y-2.5 max-h-80 overflow-y-auto pr-1">
+              {topComments.map((c) => {
+                const replies = repliesByParent.get(c.id) || [];
+                return (
+                  <div key={c.id} className="space-y-1.5">
+                    <div className="bg-[#F5F7FA] rounded-xl px-3.5 py-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-[#071B3A]">{c.userName}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setReplyingTo({ commentId: c.id, userName: c.userName, userId: c.userId })
+                          }
+                          className="text-[11px] font-bold text-[#236BCE] hover:underline"
+                        >
+                          Reply
+                        </button>
+                      </div>
+                      <p className="text-xs text-[#142238] mt-1">{c.content}</p>
+                    </div>
+                    {replies.length > 0 && (
+                      <div className="pl-5 space-y-1.5 border-l-2 border-[#DCE6F2] ml-2">
+                        {replies.map((r) => (
+                          <div key={r.id} className="bg-[#F5F7FA] rounded-xl px-3 py-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-bold text-[#071B3A] flex items-center gap-1">
+                                <CornerDownRight className="w-3 h-3 text-[#236BCE]" />
+                                {r.userName}
+                                {r.replyToUserName && (
+                                  <span className="text-[11px] font-normal text-[#5A6B82]">
+                                    to @{r.replyToUserName}
+                                  </span>
+                                )}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setReplyingTo({ commentId: c.id, userName: r.userName, userId: r.userId })
+                                }
+                                className="text-[11px] font-bold text-[#236BCE] hover:underline"
+                              >
+                                Reply
+                              </button>
+                            </div>
+                            <p className="text-xs text-[#142238] mt-0.5">{r.content}</p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
       {actionMsg && (
         <p className="text-xs font-semibold text-[#071B3A] bg-[#EDF3FC] border border-[#236BCE]/30 px-4 py-2.5 rounded-2xl">
           {actionMsg}
@@ -467,9 +827,10 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
       <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
         {(
           [
-            { id: 'discover', label: 'All Videos' },
+            { id: 'discover', label: `All Videos (${videos.length + combinedExternalFeed.length})` },
             { id: 'trending', label: 'Trending Videos' },
             { id: 'latest', label: 'Latest Uploads' },
+            { id: 'following', label: 'Followed Creators' },
             { id: 'music_videos', label: 'Music Videos' },
             { id: 'artist_videos', label: 'Artist Videos' },
             { id: 'recommended', label: 'Recommended' },
@@ -482,7 +843,10 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
           <button
             key={tab.id}
             type="button"
-            onClick={() => setVideoFeedTab(tab.id)}
+            onClick={() => {
+              setVideoFeedTab(tab.id);
+              setVisibleCount(24);
+            }}
             className={`px-4 py-2 rounded-2xl text-xs font-bold whitespace-nowrap transition-colors ${
               videoFeedTab === tab.id
                 ? 'bg-[#071B3A] text-white'
@@ -530,8 +894,9 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
                   }}
                   className="text-left ios-card overflow-hidden card-3d"
                 >
-                  <div className="aspect-video bg-[#071B3A]">
+                  <div className="relative aspect-video bg-[#071B3A]">
                     <img src={item.thumbnailUrl} alt={item.title} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                    <ZedvevoWatermark position="top-left" size="xs" />
                   </div>
                   <div className="p-3.5">
                     <h4 className="font-bold text-sm text-[#071B3A] line-clamp-1">{item.title}</h4>
@@ -580,13 +945,14 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
                   }}
                   className="text-left ios-card overflow-hidden card-3d"
                 >
-                  <div className="aspect-video bg-[#071B3A]">
+                  <div className="relative aspect-video bg-[#071B3A]">
                     <img
                       src={bm.thumbnailUrl}
                       alt={bm.title || 'Video'}
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
                     />
+                    <ZedvevoWatermark position="top-left" size="xs" />
                   </div>
                   <div className="p-3.5">
                     <h4 className="font-bold text-sm text-[#071B3A] line-clamp-1">{bm.title}</h4>
@@ -622,62 +988,87 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
       {!['history', 'liked', 'saved'].includes(videoFeedTab) && catalogVideos.length > 0 && (
         <section className="space-y-3">
           <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
-            <Sparkles className="w-5 h-5 text-[#236BCE]" /> Published on Zedvevo
+            <Sparkles className="w-5 h-5 text-[#236BCE]" /> Published on Zedvevo ({catalogVideos.length})
           </h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
             {catalogVideos.map((video) => (
-              <button
+              <div
                 key={video.id}
-                type="button"
-                onClick={() => {
-                  setSelectedCinemaVideo(null);
-                  setSelectedVideoId(video.id);
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
-                className={`text-left ios-card overflow-hidden card-3d group ${
+                className={`ios-card overflow-hidden card-3d group flex flex-col justify-between ${
                   activeVideo?.id === video.id ? 'ring-2 ring-[#236BCE]/35' : ''
                 }`}
               >
-                <div className="relative aspect-video bg-[#071B3A] overflow-hidden">
-                  <img
-                    src={video.thumbnailUrl}
-                    alt={video.title}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                  />
-                  <div className="absolute inset-0 bg-[#071B3A]/25 flex items-center justify-center group-hover:bg-[#071B3A]/45 transition-colors">
-                    <span className="w-11 h-11 rounded-full bg-[#236BCE] text-white flex items-center justify-center shadow-lg">
-                      <Play className="w-5 h-5 fill-current ml-0.5" />
-                    </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedCinemaVideo(null);
+                    setSelectedVideoId(video.id);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className="text-left block w-full"
+                >
+                  <div className="relative aspect-video bg-[#071B3A] overflow-hidden">
+                    <img
+                      src={video.thumbnailUrl}
+                      alt={video.title}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                    />
+                    <ZedvevoWatermark position="top-left" size="xs" />
+                    <div className="absolute inset-0 bg-[#071B3A]/25 flex items-center justify-center group-hover:bg-[#071B3A]/45 transition-colors">
+                      <span className="w-11 h-11 rounded-full bg-[#236BCE] text-white flex items-center justify-center shadow-lg">
+                        <Play className="w-5 h-5 fill-current ml-0.5" />
+                      </span>
+                    </div>
+                    {video.duration && (
+                      <span className="absolute bottom-2 right-2 bg-[#071B3A]/85 text-white text-[10px] font-bold px-2 py-0.5 rounded-lg tabular-nums">
+                        {video.duration}
+                      </span>
+                    )}
                   </div>
-                  {video.duration && (
-                    <span className="absolute bottom-2 right-2 bg-[#071B3A]/85 text-white text-[10px] font-bold px-2 py-0.5 rounded-lg tabular-nums">
-                      {video.duration}
-                    </span>
-                  )}
+                  <div className="p-4 pb-2">
+                    <h4 className="font-bold text-sm text-[#071B3A] line-clamp-1">{video.title}</h4>
+                    <p className="text-xs text-[#5A6B82] mt-1 tabular-nums">
+                      {video.channelName || video.artistName} · {video.views.toLocaleString()} views · {video.category}
+                    </p>
+                  </div>
+                </button>
+                <div className="px-4 pb-3 flex items-center justify-between text-[11px] font-bold text-[#5A6B82]">
+                  <span>{video.likes.toLocaleString()} likes</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void openShareModal({
+                        id: video.id,
+                        slug: video.slug,
+                        title: video.title,
+                        artist: video.artistName,
+                        youtubeId: video.youtubeId,
+                        thumbnailUrl: video.thumbnailUrl,
+                        description: video.description,
+                      })
+                    }
+                    className="text-[#236BCE] hover:underline inline-flex items-center gap-1"
+                  >
+                    <Share2 className="w-3 h-3" /> Share
+                  </button>
                 </div>
-                <div className="p-4">
-                  <h4 className="font-bold text-sm text-[#071B3A] line-clamp-1">{video.title}</h4>
-                  <p className="text-xs text-[#5A6B82] mt-1 tabular-nums">
-                    {video.channelName || video.artistName} · {video.views.toLocaleString()} views · {video.category}
-                  </p>
-                </div>
-              </button>
+              </div>
             ))}
           </div>
         </section>
       )}
 
-      {/* Official Zedvevo Videos & Featured Streams */}
+      {/* Official Zedvevo Videos & Featured Streams (ALL paginated without artificial truncation) */}
       {!['history', 'liked', 'saved'].includes(videoFeedTab) && (
         <section className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
-                <Tv className="w-5 h-5 text-[#236BCE]" /> Official Zedvevo Videos &amp; Discovery
+                <Tv className="w-5 h-5 text-[#236BCE]" /> Official @ZedvevoVideos &amp; Discovery
               </h3>
-              <p className="text-xs text-[#5A6B82]">
-                Streaming official artist releases and live search for “{youtubeDiscoverQuery}”.
+              <p className="text-xs text-[#5A6B82] tabular-nums">
+                Showing {visibleExternalFeed.length} of {filteredExternalFeed.length} YouTube videos · Query “{youtubeDiscoverQuery}”.
               </p>
             </div>
             <button
@@ -706,16 +1097,18 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
             <div className="ios-card p-6 text-center space-y-2">
               <p className="text-xs font-semibold text-[#071B3A]">{youtubeDiscoverError}</p>
             </div>
+          ) : filteredExternalFeed.length === 0 ? (
+            <div className="ios-card p-6 text-center space-y-1">
+              <p className="text-xs font-semibold text-[#071B3A]">
+                {videoFeedTab === 'following'
+                  ? 'Follow creators to see their channel uploads here.'
+                  : 'No YouTube videos match this filter.'}
+              </p>
+            </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-              {combinedExternalFeed
-                .filter(
-                  (vid) =>
-                    videoFeedTab !== 'channels' ||
-                    selectedChannelFilter === 'All' ||
-                    vid.channelTitle.toLowerCase() === selectedChannelFilter.toLowerCase()
-                )
-                .map((vid) => {
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+                {visibleExternalFeed.map((vid) => {
                   const alreadyOnZedvevo = videos.some((v) => v.youtubeId === vid.youtubeId);
                   const isSelected = activeEmbedVideo?.youtubeId === vid.youtubeId;
                   return (
@@ -733,6 +1126,7 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
                             referrerPolicy="no-referrer"
                             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                           />
+                          <ZedvevoWatermark position="top-left" size="xs" />
                           <div className="absolute inset-0 bg-[#071B3A]/25 flex items-center justify-center group-hover:bg-[#071B3A]/45 transition-colors">
                             <span className="w-11 h-11 rounded-full bg-[#236BCE] text-white flex items-center justify-center shadow-lg">
                               <Play className="w-5 h-5 fill-current ml-0.5" />
@@ -770,29 +1164,69 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
                           </button>
                         )}
 
-                        <button
-                          type="button"
-                          onClick={() => handleSelectEmbedVideo(vid)}
-                          className="text-[11px] font-bold text-[#071B3A] hover:text-[#236BCE]"
-                        >
-                          Watch Now
-                        </button>
+                        <div className="flex items-center gap-3">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void openShareModal({
+                                id: `yt_${vid.youtubeId}`,
+                                title: vid.title,
+                                artist: vid.channelTitle || 'Zedvevo Videos',
+                                youtubeId: vid.youtubeId,
+                                thumbnailUrl: vid.thumbnailUrl,
+                                description: vid.description,
+                              })
+                            }
+                            className="text-[11px] font-bold text-[#5A6B82] hover:text-[#236BCE] inline-flex items-center gap-1"
+                          >
+                            <Share2 className="w-3 h-3" /> Share
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleSelectEmbedVideo(vid)}
+                            className="text-[11px] font-bold text-[#071B3A] hover:text-[#236BCE]"
+                          >
+                            Watch Now
+                          </button>
+                        </div>
                       </div>
                     </div>
                   );
                 })}
-            </div>
+              </div>
+
+              {remainingExternalCount > 0 && (
+                <div className="flex flex-wrap justify-center gap-2.5 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setVisibleCount((prev) => prev + 24)}
+                    className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold px-6 py-3 rounded-2xl text-xs inline-flex items-center gap-2 shadow-md tabular-nums"
+                  >
+                    <ChevronDown className="w-4 h-4" />
+                    Load More Videos ({remainingExternalCount} remaining)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setVisibleCount(filteredExternalFeed.length)}
+                    className="bg-white hover:bg-[#EDF3FC] text-[#071B3A] border border-[#DCE6F2] font-bold px-5 py-3 rounded-2xl text-xs tabular-nums"
+                  >
+                    Show All ({filteredExternalFeed.length})
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </section>
       )}
       <AdSlot placement="videos_discovery" />
 
+      {/* Share Video Slug Modal */}
       {shareModalVideo && (
         <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
           <div className="bg-white rounded-[28px] max-w-md w-full p-6 space-y-4 shadow-2xl text-[#071B3A]">
             <div className="flex items-center justify-between">
               <h3 className="font-display text-lg font-bold flex items-center gap-2">
-                <Share2 className="w-5 h-5 text-[#236BCE]" /> Share Video via Zedvevo Slug
+                <Share2 className="w-5 h-5 text-[#236BCE]" /> Share Zedvevo Video
               </h3>
               <button
                 type="button"
@@ -804,48 +1238,121 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
             </div>
 
             <div className="flex items-center gap-3.5 bg-[#F5F7FA] p-3 rounded-2xl border border-[#DCE6F2]">
-              <img
-                src={shareModalVideo.thumbnailUrl}
-                alt={shareModalVideo.title}
-                referrerPolicy="no-referrer"
-                className="w-20 h-14 rounded-xl object-cover shrink-0 ring-1 ring-[#DCE6F2]"
-              />
+              <div className="relative w-24 h-16 rounded-xl overflow-hidden shrink-0 ring-1 ring-[#DCE6F2]">
+                <img
+                  src={shareModalVideo.thumbnailUrl}
+                  alt={shareModalVideo.title}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
+                <ZedvevoWatermark position="top-left" size="xs" />
+              </div>
               <div className="min-w-0 flex-1">
                 <h4 className="text-xs font-bold truncate">{shareModalVideo.title}</h4>
                 <p className="text-[11px] text-[#5A6B82] truncate">{shareModalVideo.artist}</p>
-                <span className="text-[10px] font-semibold text-[#236BCE] mt-0.5 block">Real YouTube Thumbnail Preview</span>
+                <span className="text-[10px] font-semibold text-[#236BCE] mt-0.5 block">
+                  OpenGraph Preview Ready
+                </span>
               </div>
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-[11px] font-bold text-[#5A6B82]">Zedvevo Shareable Slug Link</label>
+              <label className="text-[11px] font-bold text-[#5A6B82]">Public Zedvevo Share Link</label>
               <div className="flex items-center gap-2 bg-[#F5F7FA] border border-[#DCE6F2] rounded-2xl p-2">
                 <input
                   type="text"
                   readOnly
-                  value={`${window.location.origin}/?shareVideo=${shareModalVideo.youtubeId}`}
+                  value={shareModalVideo.shareUrl}
                   className="w-full bg-transparent text-xs text-[#071B3A] font-mono focus:outline-none px-2"
                 />
                 <button
                   type="button"
                   onClick={async () => {
-                    const slugUrl = `${window.location.origin}/?shareVideo=${shareModalVideo.youtubeId}`;
                     try {
-                      await navigator.clipboard.writeText(slugUrl);
+                      await shareContent({
+                        type: 'video',
+                        id: shareModalVideo.id,
+                        slug: shareModalVideo.slug,
+                        title: shareModalVideo.title,
+                        description: `Watch ${shareModalVideo.title} by ${shareModalVideo.artist} on Zedvevo.`,
+                        imageUrl: shareModalVideo.thumbnailUrl,
+                        authorName: shareModalVideo.artist,
+                        youtubeId: shareModalVideo.youtubeId,
+                        targetUserId: followTargetUid || undefined,
+                      });
                       setShareCopied(true);
                       setTimeout(() => setShareCopied(false), 2500);
                     } catch {
-                      // ignore
+                      try {
+                        await navigator.clipboard.writeText(shareModalVideo.shareUrl);
+                        setShareCopied(true);
+                        setTimeout(() => setShareCopied(false), 2500);
+                      } catch {
+                        // ignore
+                      }
                     }
                   }}
                   className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold px-3.5 py-2 rounded-xl text-xs shrink-0 flex items-center gap-1.5"
                 >
                   {shareCopied ? <Check className="w-3.5 h-3.5" /> : null}
-                  {shareCopied ? 'Copied!' : 'Copy Link'}
+                  {shareCopied ? 'Copied!' : 'Copy / Share'}
                 </button>
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Report Video Modal */}
+      {reportModalOpen && (
+        <div className="fixed inset-0 z-50 bg-[#071B3A]/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <form onSubmit={handleReportSubmit} className="ios-sheet max-w-md w-full p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-base text-[#071B3A] flex items-center gap-2">
+                <Flag className="w-4 h-4 text-amber-600" /> Report Video
+              </h3>
+              <button
+                type="button"
+                onClick={() => setReportModalOpen(false)}
+                className="text-xs font-bold text-[#5A6B82]"
+              >
+                Cancel
+              </button>
+            </div>
+            <p className="text-xs text-[#5A6B82] truncate">
+              {activeEmbedVideo?.title || activeVideo?.title}
+            </p>
+            <div>
+              <label className="text-xs font-bold text-[#071B3A] block mb-1">Reason</label>
+              <select
+                value={reportReason}
+                onChange={(e) => setReportReason(e.target.value)}
+                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#071B3A]"
+              >
+                <option value="Copyright infringement">Copyright infringement</option>
+                <option value="Inappropriate or harmful content">Inappropriate or harmful content</option>
+                <option value="Spam or misleading metadata">Spam or misleading metadata</option>
+                <option value="Audio/video broken">Audio/video broken</option>
+              </select>
+            </div>
+            <div>
+              <label className="text-xs font-bold text-[#071B3A] block mb-1">Details (optional)</label>
+              <textarea
+                value={reportDetails}
+                onChange={(e) => setReportDetails(e.target.value)}
+                rows={3}
+                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#071B3A]"
+                placeholder="Provide more details..."
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={reportSubmitting}
+              className="w-full bg-[#071B3A] hover:bg-[#102D52] text-white font-bold py-2.5 rounded-xl text-xs"
+            >
+              {reportSubmitting ? 'Submitting...' : 'Submit Report'}
+            </button>
+          </form>
         </div>
       )}
     </div>

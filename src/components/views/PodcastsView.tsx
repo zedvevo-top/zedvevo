@@ -60,17 +60,17 @@ export const PodcastsView: React.FC<PodcastsViewProps> = ({
   }, [podcasts, selectedCategory]);
 
   const featuredPodcasts = useMemo(
-    () => filteredShows.filter((p) => p.featured).slice(0, 10),
+    () => filteredShows.filter((p) => p.featured),
     [filteredShows]
   );
 
   const exclusivePodcasts = useMemo(
-    () => filteredShows.filter((p) => p.exclusive).slice(0, 10),
+    () => filteredShows.filter((p) => p.exclusive),
     [filteredShows]
   );
 
   const trendingPodcasts = useMemo(
-    () => [...filteredShows].sort((a, b) => (b.plays || 0) - (a.plays || 0)).slice(0, 10),
+    () => [...filteredShows].sort((a, b) => (b.plays || 0) - (a.plays || 0)),
     [filteredShows]
   );
 
@@ -96,7 +96,7 @@ export const PodcastsView: React.FC<PodcastsViewProps> = ({
         });
       }
     });
-    return Array.from(map.values()).sort((a, b) => b.totalPlays - a.totalPlays).slice(0, 10);
+    return Array.from(map.values()).sort((a, b) => b.totalPlays - a.totalPlays);
   }, [filteredShows]);
 
   const filteredEpisodes = useMemo(() => {
@@ -104,13 +104,12 @@ export const PodcastsView: React.FC<PodcastsViewProps> = ({
     return podcastEpisodes.filter((ep) => ep.category.toLowerCase() === selectedCategory.toLowerCase());
   }, [podcastEpisodes, selectedCategory]);
 
-  const latestEpisodes = useMemo(() => filteredEpisodes.slice(0, 12), [filteredEpisodes]);
+  const latestEpisodes = filteredEpisodes;
 
   const recommendedEpisodes = useMemo(
     () =>
       [...filteredEpisodes]
-        .sort((a, b) => (b.featured ? 1 : 0) - (a.featured ? 1 : 0) || (b.likes || 0) - (a.likes || 0))
-        .slice(0, 8),
+        .sort((a, b) => (b.featured ? 1 : 0) - (a.featured ? 1 : 0) || (b.likes || 0) - (a.likes || 0)),
     [filteredEpisodes]
   );
 
@@ -118,8 +117,7 @@ export const PodcastsView: React.FC<PodcastsViewProps> = ({
     () =>
       recentEpisodeIds
         .map((id) => podcastEpisodes.find((ep) => ep.id === id))
-        .filter((ep): ep is PodcastEpisode => Boolean(ep))
-        .slice(0, 10),
+        .filter((ep): ep is PodcastEpisode => Boolean(ep)),
     [recentEpisodeIds, podcastEpisodes]
   );
 
@@ -150,13 +148,13 @@ export const PodcastsView: React.FC<PodcastsViewProps> = ({
     }
   };
 
-  const renderShowCard = (show: PodcastShow) => {
+  const renderShowCard = (show: PodcastShow, fluid = false) => {
     const liked = likedPodcastIds.has(show.id);
     return (
       <motion.div
         key={show.id}
         whileHover={{ y: -2 }}
-        className="ios-card p-3 w-48 sm:w-52 shrink-0 flex flex-col justify-between group"
+        className={`ios-card p-3 flex flex-col justify-between group ${fluid ? 'w-full' : 'w-48 sm:w-52 shrink-0'}`}
       >
         <button
           type="button"
@@ -438,7 +436,7 @@ export const PodcastsView: React.FC<PodcastsViewProps> = ({
               African Voices, Culture &amp; Creator Conversations
             </h1>
             <p className="text-sm text-blue-100/85">
-              Stream original shows, artist interviews, music talk, business, and faith podcasts with speed control and seamless background playback.
+              Stream all {podcasts.length} shows and {podcastEpisodes.length} episodes with speed control and seamless background playback.
             </p>
           </div>
           {latestEpisodes[0] && (
@@ -501,17 +499,31 @@ export const PodcastsView: React.FC<PodcastsViewProps> = ({
                 <h2 className="font-display font-extrabold text-lg sm:text-xl text-[#071B3A]">Featured Podcasts</h2>
               </div>
               <div className="flex gap-4 overflow-x-auto no-scrollbar pb-2">
-                {featuredPodcasts.map(renderShowCard)}
+                {featuredPodcasts.map((show) => renderShowCard(show))}
               </div>
             </section>
           )}
 
-          {/* Latest Episodes */}
+          {/* All Podcast Shows Grid */}
+          {filteredShows.length > 0 && (
+            <section className="space-y-3">
+              <h2 className="font-display font-extrabold text-lg sm:text-xl text-[#071B3A]">
+                All Podcast Shows ({filteredShows.length})
+              </h2>
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+                {filteredShows.map((show) => renderShowCard(show, true))}
+              </div>
+            </section>
+          )}
+
+          {/* All Episodes */}
           {latestEpisodes.length > 0 && (
             <section className="space-y-3">
-              <h2 className="font-display font-extrabold text-lg sm:text-xl text-[#071B3A]">Latest Episodes</h2>
+              <h2 className="font-display font-extrabold text-lg sm:text-xl text-[#071B3A]">
+                All Episodes ({latestEpisodes.length})
+              </h2>
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-                {latestEpisodes.slice(0, 8).map((ep) => renderEpisodeRow(ep, latestEpisodes))}
+                {latestEpisodes.map((ep) => renderEpisodeRow(ep, latestEpisodes))}
               </div>
             </section>
           )}
@@ -527,7 +539,7 @@ export const PodcastsView: React.FC<PodcastsViewProps> = ({
                 <h2 className="font-display font-extrabold text-lg sm:text-xl text-[#071B3A]">Trending Podcasts</h2>
               </div>
               <div className="flex gap-4 overflow-x-auto no-scrollbar pb-2">
-                {trendingPodcasts.map(renderShowCard)}
+                {trendingPodcasts.map((show) => renderShowCard(show))}
               </div>
             </section>
           )}
@@ -593,7 +605,7 @@ export const PodcastsView: React.FC<PodcastsViewProps> = ({
                 Exclusive Zedvevo Podcasts
               </h2>
               <div className="flex gap-4 overflow-x-auto no-scrollbar pb-2">
-                {exclusivePodcasts.map(renderShowCard)}
+                {exclusivePodcasts.map((show) => renderShowCard(show))}
               </div>
             </section>
           )}

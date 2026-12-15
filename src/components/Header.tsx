@@ -33,6 +33,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
     isAdmin,
     notifications,
     markNotificationRead,
+    markAllNotificationsRead,
     openAuthModal,
     signOutUser,
     adminSettings,
@@ -176,9 +177,20 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
 
               {showNotifications && (
                 <div className="absolute right-0 mt-2 w-80 ios-sheet py-3 z-50">
-                  <div className="px-4 pb-2 border-b border-[#E8EEF6] flex items-center justify-between">
+                  <div className="px-4 pb-2 border-b border-[#E8EEF6] flex items-center justify-between gap-2">
                     <h3 className="font-bold text-sm text-[#071B3A]">Notifications</h3>
-                    <span className="text-xs text-[#236BCE] font-semibold tabular-nums">{unreadCount} unread</span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs text-[#236BCE] font-semibold tabular-nums">{unreadCount} unread</span>
+                      {unreadCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => void markAllNotificationsRead()}
+                          className="text-[11px] font-bold text-[#071B3A] hover:text-[#236BCE] underline"
+                        >
+                          Mark all read
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <div className="max-h-72 overflow-y-auto divide-y divide-[#F5F7FA]">
                     {notifications.length === 0 ? (
@@ -237,8 +249,18 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                       {currentProfile.verified && <CheckCircle2 className="w-3.5 h-3.5 text-[#236BCE] shrink-0" />}
                     </p>
                     <p className="text-xs text-[#5A6B82] truncate">{firebaseUser.email}</p>
-                    <p className="text-[11px] font-semibold text-[#236BCE] capitalize mt-1">
-                      {isAdmin ? 'Administrator' : currentProfile.role}
+                    <p className="text-[11px] font-semibold text-[#236BCE] mt-1">
+                      {isAdmin
+                        ? 'Administrator'
+                        : currentProfile.role === 'label'
+                          ? 'Record Label'
+                          : currentProfile.role === 'creator'
+                            ? 'Content Creator'
+                            : currentProfile.role === 'influencer'
+                              ? 'Influencer'
+                              : currentProfile.role === 'artist'
+                                ? 'Artist'
+                                : 'Music Listener'}
                     </p>
                   </div>
 

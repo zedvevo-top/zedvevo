@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import {
   Play,
+  Pause,
   Star,
   Music,
   Video,
@@ -17,10 +18,12 @@ import {
   Flame,
   Heart,
   Users,
+  Share2,
 } from 'lucide-react';
 import { useZedvevo, DEFAULT_HOMEPAGE_SECTIONS, toMillis } from '../../context/ZedvevoContext';
 import { YouTubeChannelVideo } from '../../types';
 import { AdSlot } from '../AdSlot';
+import { ZedvevoWatermark } from '../ZedvevoWatermark';
 
 interface HomeViewProps {
   setActiveTab: (tab: string) => void;
@@ -54,9 +57,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
     heroBanners,
     adminSettings,
     playTrack,
+    currentTrack,
+    isPlaying,
+    togglePlay,
     playPodcastEpisode,
     likeTrack,
     likedTrackIds,
+    shareContent,
     openVideoInPlayer,
     toggleFollowArtist,
     followedArtistIds,
@@ -66,13 +73,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
   } = useZedvevo();
 
   const [bannerIdx, setBannerIdx] = useState(0);
+  const [expandedRails, setExpandedRails] = useState<Record<string, boolean>>({});
+  const toggleRailExpanded = (key: string) =>
+    setExpandedRails((prev) => ({ ...prev, [key]: !prev[key] }));
 
   const artistsOnly = profiles
     .filter((p) => p.role === 'artist')
     .sort((a, b) => Number(Boolean(b.featured)) - Number(Boolean(a.featured)) || b.followersCount - a.followersCount);
 
   const creatorsOnly = profiles
-    .filter((p) => p.role === 'creator')
+    .filter((p) => p.role === 'creator' || p.role === 'influencer' || p.role === 'label')
     .sort((a, b) => Number(Boolean(b.featured)) - Number(Boolean(a.featured)) || b.followersCount - a.followersCount);
 
   const activeHeroBanners = heroBanners.filter((b) => b.active);
@@ -168,24 +178,39 @@ export const HomeView: React.FC<HomeViewProps> = ({
       : DEFAULT_HOMEPAGE_SECTIONS;
 
   const renderTrackRail = (
+    railKey: string,
     title: string,
     icon: React.ReactNode,
     items: typeof tracks,
     emptyText: string,
     seeAllTab = 'music'
-  ) => (
+  ) => {
+    const isExpanded = Boolean(expandedRails[railKey]);
+    const displayItems = isExpanded ? items : items.slice(0, 20);
+    return (
     <section>
       <div className="flex items-center justify-between mb-3.5">
         <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
-          {icon} {title}
+          {icon} {title} <span className="text-xs font-bold text-[#5A6B82] tabular-nums">({items.length})</span>
         </h3>
-        <button
-          type="button"
-          onClick={() => setActiveTab(seeAllTab)}
-          className="text-xs font-bold text-[#236BCE] hover:text-[#071B3A] flex items-center gap-1"
-        >
-          See All <ArrowRight className="w-3.5 h-3.5" />
-        </button>
+        <div className="flex items-center gap-3">
+          {items.length > 20 && (
+            <button
+              type="button"
+              onClick={() => toggleRailExpanded(railKey)}
+              className="text-xs font-bold text-[#071B3A] hover:text-[#236BCE]"
+            >
+              {isExpanded ? 'Show Fewer' : `Show All (${items.length})`}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setActiveTab(seeAllTab)}
+            className="text-xs font-bold text-[#236BCE] hover:text-[#071B3A] flex items-center gap-1"
+          >
+            See All <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
       </div>
 
       {loadingCatalog && items.length === 0 ? (
@@ -203,47 +228,79 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <p className="text-xs font-medium text-[#5A6B82]">{emptyText}</p>
         </div>
       ) : (
-        <div className="flex gap-4 overflow-x-auto pb-2 no-scrollbar">
-          {items.slice(0, 12).map((track) => (
-            <div
-              key={track.id}
-              className="min-w-[162px] max-w-[175px] shrink-0 ios-card p-2.5 card-3d group"
-            >
-              <button
-                type="button"
-                onClick={() => playTrack(track, items)}
-                className="relative aspect-square w-full rounded-2xl overflow-hidden bg-[#F5F7FA] mb-2.5 block"
+        <div className={isExpanded ? 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4' : 'flex gap-4 overflow-x-auto pb-2 no-scrollbar'}>
+          {displayItems.map((track) => {
+            const active = currentTrack?.id === track.id;
+            return (
+              <div
+                key={track.id}
+                className={`min-w-[162px] max-w-[175px] shrink-0 ios-card p-2.5 card-3d group ${
+                  active ? 'ring-2 ring-[#236BCE]/35' : ''
+                }`}
               >
-                <img
-                  src={track.coverUrl}
-                  alt={track.title}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                />
-                <span className="absolute bottom-2 right-2 w-9 h-9 rounded-full bg-white text-[#071B3A] flex items-center justify-center shadow-md group-hover:bg-[#236BCE] group-hover:text-white transition-colors">
-                  <Play className="w-4 h-4 fill-current ml-0.5" />
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => playTrack(track, items)}
-                className="font-bold text-sm text-[#071B3A] hover:text-[#236BCE] truncate block w-full text-left"
-              >
-                {track.title}
-              </button>
-              <button
-                type="button"
-                onClick={() => onSelectArtist(track.artistId)}
-                className="text-xs text-[#5A6B82] hover:text-[#236BCE] truncate block w-full text-left"
-              >
-                {track.artistName}
-              </button>
-            </div>
-          ))}
+                <button
+                  type="button"
+                  onClick={() => (active ? togglePlay() : playTrack(track, items))}
+                  className="relative aspect-square w-full rounded-2xl overflow-hidden bg-[#F5F7FA] mb-2.5 block"
+                >
+                  <img
+                    src={track.coverUrl}
+                    alt={track.title}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                  />
+                  <ZedvevoWatermark position="top-left" size="xs" />
+                  <span className="absolute bottom-2 right-2 w-9 h-9 rounded-full bg-white text-[#071B3A] flex items-center justify-center shadow-md group-hover:bg-[#236BCE] group-hover:text-white transition-colors">
+                    {active && isPlaying ? (
+                      <Pause className="w-4 h-4 fill-current" />
+                    ) : (
+                      <Play className="w-4 h-4 fill-current ml-0.5" />
+                    )}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => (active ? togglePlay() : playTrack(track, items))}
+                  className="font-bold text-sm text-[#071B3A] hover:text-[#236BCE] truncate block w-full text-left"
+                >
+                  {track.title}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSelectArtist(track.artistId)}
+                  className="text-xs text-[#5A6B82] hover:text-[#236BCE] truncate block w-full text-left"
+                >
+                  {track.artistName}
+                </button>
+                <div className="flex items-center justify-between text-[11px] text-[#5A6B82] mt-1 tabular-nums">
+                  <span className="truncate">{track.plays.toLocaleString()} plays · {track.likes.toLocaleString()} likes</span>
+                  <button
+                    type="button"
+                    aria-label={`Share ${track.title}`}
+                    onClick={() =>
+                      void shareContent({
+                        type: 'song',
+                        id: track.id,
+                        slug: track.slug,
+                        title: `${track.title} — ${track.artistName}`,
+                        imageUrl: track.coverUrl,
+                        authorName: track.artistName,
+                        targetUserId: track.artistId,
+                      }).catch(() => undefined)
+                    }
+                    className="text-[#5A6B82] hover:text-[#236BCE] p-1"
+                  >
+                    <Share2 className="w-3 h-3" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
         </div>
       )}
     </section>
-  );
+    );
+  };
 
   const renderSection = (section: { id: string; title: string; enabled: boolean }) => {
     if (!section.enabled) return null;
@@ -275,7 +332,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </div>
             ) : (
               <div className="flex gap-4 overflow-x-auto pb-2 no-scrollbar">
-                {artistsOnly.slice(0, 12).map((artist) => {
+                {artistsOnly.slice(0, 24).map((artist) => {
                   const isFollowing = followedArtistIds.has(artist.uid);
                   return (
                     <div
@@ -460,7 +517,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </div>
             ) : (
               <div className="flex gap-4 overflow-x-auto pb-2 no-scrollbar">
-                {podcasts.slice(0, 10).map((show) => (
+                {podcasts.map((show) => (
                   <button
                     key={show.id}
                     type="button"
@@ -482,7 +539,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   </button>
                 ))}
                 {podcasts.length === 0 &&
-                  podcastEpisodes.slice(0, 6).map((ep) => (
+                  podcastEpisodes.map((ep) => (
                     <button
                       key={ep.id}
                       type="button"
@@ -510,6 +567,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         return (
           <React.Fragment key={section.id}>
             {renderTrackRail(
+              'trending_music',
               section.title,
               <Music className="w-5 h-5 text-[#236BCE]" />,
               trendingMusic,
@@ -522,6 +580,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         return (
           <React.Fragment key={section.id}>
             {renderTrackRail(
+              'latest_releases',
               section.title,
               <Disc className="w-5 h-5 text-[#102D52]" />,
               latestReleases,
@@ -541,9 +600,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setActiveTab('videos')}
-                  className="text-xs font-bold text-[#236BCE] hover:text-[#071B3A] flex items-center gap-1"
+                  className="text-xs font-bold text-[#236BCE] hover:text-[#071B3A] flex items-center gap-1 tabular-nums"
                 >
-                  See All <ArrowRight className="w-3.5 h-3.5" />
+                  View All ({popularVideoCards.length}) <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>
 
@@ -567,7 +626,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 </div>
               ) : (
                 <div className="flex gap-4 overflow-x-auto pb-2 no-scrollbar">
-                  {popularVideoCards.slice(0, 12).map((card) => (
+                  {popularVideoCards.slice(0, 36).map((card) => (
                     <button
                       key={card.key}
                       type="button"
@@ -588,6 +647,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                           referrerPolicy="no-referrer"
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                         />
+                        <ZedvevoWatermark position="top-left" size="xs" />
                         <div className="absolute inset-0 bg-[#071B3A]/20 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
                           <span className="w-10 h-10 rounded-full bg-[#236BCE] text-white flex items-center justify-center shadow-lg">
                             <Play className="w-4 h-4 fill-current ml-0.5" />
@@ -634,7 +694,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </div>
             ) : (
               <div className="flex gap-4 overflow-x-auto pb-2 no-scrollbar">
-                {popularAlbums.slice(0, 10).map((album) => (
+                {popularAlbums.map((album) => (
                   <button
                     key={album.id}
                     type="button"
@@ -666,6 +726,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         return (
           <React.Fragment key={section.id}>
             {renderTrackRail(
+              'new_music',
               section.title,
               <Sparkles className="w-5 h-5 text-[#236BCE]" />,
               latestReleases,
@@ -695,7 +756,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </div>
             ) : (
               <div className="flex gap-4 overflow-x-auto pb-2 no-scrollbar">
-                {recommendedPlaylists.slice(0, 10).map((pl) => {
+                {recommendedPlaylists.map((pl) => {
                   const plTracks = tracks.filter((t) => pl.trackIds.includes(t.id));
                   return (
                     <button
@@ -739,6 +800,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         return (
           <React.Fragment key={section.id}>
             {renderTrackRail(
+              'recently_played',
               section.title,
               <Clock className="w-5 h-5 text-[#102D52]" />,
               recentlyPlayedTracks,
@@ -769,7 +831,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </div>
             ) : (
               <div className="flex gap-4 overflow-x-auto pb-2 no-scrollbar">
-                {creatorsOnly.slice(0, 10).map((creator) => {
+                {creatorsOnly.slice(0, 24).map((creator) => {
                   const isFollowing = followedArtistIds.has(creator.uid);
                   return (
                     <div
@@ -800,7 +862,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
                           {creator.verified && <CheckCircle2 className="w-3.5 h-3.5 text-[#236BCE] shrink-0" />}
                         </h4>
                         <p className="text-xs text-[#5A6B82] tabular-nums mt-0.5">
-                          Creator · {creator.followersCount.toLocaleString()}
+                          {creator.role === 'label'
+                            ? 'Record Label'
+                            : creator.role === 'influencer'
+                              ? 'Influencer'
+                              : 'Creator'}{' '}
+                          · {creator.followersCount.toLocaleString()}
                         </p>
                       </button>
                       <button
@@ -824,9 +891,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
         return (
           <React.Fragment key={section.id}>
             {renderTrackRail(
+              'zedvevo_exclusive',
               section.title,
               <Sparkles className="w-5 h-5 text-[#071B3A]" />,
-              exclusiveTracks.length > 0 ? exclusiveTracks : latestReleases.slice(0, 6),
+              exclusiveTracks.length > 0 ? exclusiveTracks : latestReleases,
               'Zedvevo-branded exclusives will appear here.'
             )}
           </React.Fragment>

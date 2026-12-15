@@ -1,11 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import {
   Play,
+  Pause,
   Heart,
   Download,
   Disc,
   Upload,
-  Sparkles,
   ListPlus,
   Plus,
   CheckCircle2,
@@ -14,10 +14,13 @@ import {
   Radio,
   ListMusic,
   Lock,
+  Share2,
+  Flag,
 } from 'lucide-react';
 import { useZedvevo, toMillis } from '../../context/ZedvevoContext';
 import { MusicTrack } from '../../types';
 import { AdSlot } from '../AdSlot';
+import { ZedvevoWatermark } from '../ZedvevoWatermark';
 
 interface MusicViewProps {
   setActiveTab: (tab: string) => void;
@@ -42,6 +45,9 @@ export const MusicView: React.FC<MusicViewProps> = ({
     streamingHistory,
     recentTrackIds,
     playTrack,
+    currentTrack,
+    isPlaying,
+    togglePlay,
     likeTrack,
     toggleLikeItem,
     likedTrackIds,
@@ -51,6 +57,8 @@ export const MusicView: React.FC<MusicViewProps> = ({
     addToQueue,
     createPlaylist,
     addTrackToPlaylist,
+    shareContent,
+    submitContentReport,
     firebaseUser,
     openAuthModal,
   } = useZedvevo();
@@ -125,6 +133,39 @@ export const MusicView: React.FC<MusicViewProps> = ({
       setPlaylistModalTrack(null);
     } catch (err) {
       setActionMsg(err instanceof Error ? err.message : 'Failed to create playlist.');
+    }
+  };
+
+  const handleShareTrack = async (track: MusicTrack) => {
+    try {
+      const res = await shareContent({
+        type: 'song',
+        id: track.id,
+        slug: track.slug,
+        title: `${track.title} — ${track.artistName}`,
+        description: `Stream ${track.title} by ${track.artistName} (${track.genre}) on Zedvevo`,
+        imageUrl: track.coverUrl,
+        authorName: track.artistName,
+        targetUserId: track.artistId,
+      });
+      setActionMsg(res.method === 'clipboard' ? `Song link copied: ${res.url}` : `Shared "${track.title}".`);
+    } catch {
+      // user dismissed share sheet
+    }
+  };
+
+  const handleReportTrack = async (track: MusicTrack) => {
+    const reason = 'Copyright or policy violation';
+    try {
+      await submitContentReport({
+        targetType: 'song',
+        targetId: track.id,
+        targetTitle: `${track.title} — ${track.artistName}`,
+        reason,
+      });
+      setActionMsg(`Reported "${track.title}" to Zedvevo moderation.`);
+    } catch (err) {
+      setActionMsg(err instanceof Error ? err.message : 'Unable to submit report.');
     }
   };
 
@@ -265,39 +306,59 @@ export const MusicView: React.FC<MusicViewProps> = ({
             </div>
           ) : (
             <div className="space-y-2">
-              {selectedAlbumTracks.map((t, i) => (
-                <div
-                  key={t.id}
-                  className="ios-card p-3.5 flex items-center justify-between gap-3"
-                >
-                  <button
-                    type="button"
-                    onClick={() => playTrack(t, selectedAlbumTracks)}
-                    className="flex items-center gap-3 flex-1 min-w-0 text-left"
+              {selectedAlbumTracks.map((t, i) => {
+                const isTrackActive = currentTrack?.id === t.id;
+                return (
+                  <div
+                    key={t.id}
+                    className="ios-card p-3.5 flex items-center justify-between gap-3"
                   >
-                    <span className="w-6 text-xs font-bold text-[#5A6B82] tabular-nums">{i + 1}</span>
-                    <img
-                      src={t.coverUrl}
-                      alt={t.title}
-                      referrerPolicy="no-referrer"
-                      className="w-11 h-11 rounded-xl object-cover shrink-0"
-                    />
-                    <div className="min-w-0">
-                      <h4 className="font-bold text-sm text-[#071B3A] truncate">{t.title}</h4>
-                      <p className="text-xs text-[#5A6B82] truncate">{t.artistName}</p>
-                    </div>
-                  </button>
-                  <span className="text-xs text-[#5A6B82] tabular-nums">{t.duration}</span>
-                  <button
-                    type="button"
-                    onClick={() => handleDownloadClick(t)}
-                    className="p-2 rounded-xl text-[#5A6B82] hover:text-[#071B3A] hover:bg-[#F5F7FA]"
-                    title="Download Branded MP3"
-                  >
-                    <Download className="w-4 h-4" />
-                  </button>
-                </div>
-              ))}
+                    <button
+                      type="button"
+                      onClick={() => (isTrackActive ? togglePlay() : playTrack(t, selectedAlbumTracks))}
+                      className="flex items-center gap-3 flex-1 min-w-0 text-left"
+                    >
+                      <span className="w-6 text-xs font-bold text-[#5A6B82] tabular-nums">{i + 1}</span>
+                      <div className="relative w-11 h-11 rounded-xl overflow-hidden shrink-0">
+                        <img
+                          src={t.coverUrl}
+                          alt={t.title}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                        {isTrackActive && (
+                          <span className="absolute inset-0 bg-[#071B3A]/55 flex items-center justify-center text-white">
+                            {isPlaying ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current" />}
+                          </span>
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <h4 className="font-bold text-sm text-[#071B3A] truncate">{t.title}</h4>
+                        <p className="text-xs text-[#5A6B82] truncate tabular-nums">
+                          {t.artistName} · {t.plays.toLocaleString()} plays · {t.likes.toLocaleString()} likes
+                        </p>
+                      </div>
+                    </button>
+                    <span className="text-xs text-[#5A6B82] tabular-nums hidden sm:inline">{t.duration}</span>
+                    <button
+                      type="button"
+                      onClick={() => void handleShareTrack(t)}
+                      className="p-2 rounded-xl text-[#5A6B82] hover:text-[#236BCE] hover:bg-[#F5F7FA]"
+                      title="Share Song"
+                    >
+                      <Share2 className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadClick(t)}
+                      className="p-2 rounded-xl text-[#5A6B82] hover:text-[#071B3A] hover:bg-[#F5F7FA]"
+                      title="Download Branded MP3"
+                    >
+                      <Download className="w-4 h-4" />
+                    </button>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
@@ -322,13 +383,14 @@ export const MusicView: React.FC<MusicViewProps> = ({
                       onClick={() => onSelectAlbum && onSelectAlbum(album.id)}
                       className="text-left block w-full"
                     >
-                      <div className="aspect-square rounded-2xl overflow-hidden bg-[#F5F7FA] mb-2.5 cursor-pointer">
+                      <div className="relative aspect-square rounded-2xl overflow-hidden bg-[#F5F7FA] mb-2.5 cursor-pointer">
                         <img
                           src={album.coverUrl}
                           alt={album.title}
                           referrerPolicy="no-referrer"
                           className="w-full h-full object-cover"
                         />
+                        <ZedvevoWatermark position="top-left" size="xs" />
                       </div>
                       <h4 className="font-bold text-sm text-[#071B3A] truncate">{album.title}</h4>
                       <p className="text-xs text-[#5A6B82] truncate">{album.artistName}</p>
@@ -466,6 +528,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {list.map((track, idx) => {
                 const isLiked = likedTrackIds.has(track.id);
+                const isTrackActive = currentTrack?.id === track.id;
                 const dlPct = downloadProgress[track.id];
                 const brandedReady = Boolean(
                   track.brandedAudioUrl && track.brandedAudioUrl.startsWith('/uploads/branded_')
@@ -473,11 +536,13 @@ export const MusicView: React.FC<MusicViewProps> = ({
                 return (
                   <div
                     key={track.id}
-                    className="ios-card p-3.5 card-3d flex items-center gap-3.5 group"
+                    className={`ios-card p-3.5 card-3d flex items-center gap-3.5 group ${
+                      isTrackActive ? 'ring-2 ring-[#236BCE]/35' : ''
+                    }`}
                   >
                     <button
                       type="button"
-                      onClick={() => playTrack(track, list)}
+                      onClick={() => (isTrackActive ? togglePlay() : playTrack(track, list))}
                       className="relative w-16 h-16 rounded-2xl overflow-hidden shrink-0 bg-[#F5F7FA]"
                     >
                       <img
@@ -486,15 +551,24 @@ export const MusicView: React.FC<MusicViewProps> = ({
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover"
                       />
-                      <span className="absolute inset-0 bg-[#071B3A]/45 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
-                        <Play className="w-6 h-6 text-white fill-current" />
+                      <ZedvevoWatermark position="top-left" size="xs" />
+                      <span
+                        className={`absolute inset-0 bg-[#071B3A]/45 flex items-center justify-center transition-opacity ${
+                          isTrackActive ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                        }`}
+                      >
+                        {isTrackActive && isPlaying ? (
+                          <Pause className="w-6 h-6 text-white fill-current" />
+                        ) : (
+                          <Play className="w-6 h-6 text-white fill-current ml-0.5" />
+                        )}
                       </span>
                     </button>
 
                     <div className="flex-1 min-w-0">
                       <button
                         type="button"
-                        onClick={() => playTrack(track, list)}
+                        onClick={() => (isTrackActive ? togglePlay() : playTrack(track, list))}
                         className="font-bold text-sm text-[#071B3A] hover:text-[#236BCE] truncate block w-full text-left"
                       >
                         #{idx + 1} · {track.title}
@@ -507,10 +581,16 @@ export const MusicView: React.FC<MusicViewProps> = ({
                         {track.artistName}
                         {track.featuring ? ` ft. ${track.featuring}` : ''}
                       </button>
-                      <p className="text-[11px] text-[#5A6B82] mt-1 tabular-nums flex items-center gap-1.5">
-                        <span>{track.genre}</span>
-                        <span>·</span>
+                      <p className="text-[11px] text-[#5A6B82] mt-1 tabular-nums flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                         <span>{track.plays.toLocaleString()} plays</span>
+                        <span>·</span>
+                        <span>{track.likes.toLocaleString()} likes</span>
+                        {track.releaseDate && (
+                          <>
+                            <span>·</span>
+                            <span>{track.releaseDate}</span>
+                          </>
+                        )}
                         {track.jingleApplied && (
                           <span title="Zedvevo Branded Audio" className="inline-flex">
                             <CheckCircle2 className="w-3 h-3 text-[#236BCE] shrink-0" />
@@ -534,6 +614,15 @@ export const MusicView: React.FC<MusicViewProps> = ({
                         }`}
                       >
                         <Heart className={`w-4 h-4 ${isLiked ? 'fill-current' : ''}`} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleShareTrack(track)}
+                        aria-label="Share track"
+                        title="Share Song Link"
+                        className="min-h-[36px] min-w-[36px] rounded-xl flex items-center justify-center text-[#5A6B82] hover:bg-[#EDF3FC] hover:text-[#236BCE]"
+                      >
+                        <Share2 className="w-4 h-4" />
                       </button>
                       <button
                         type="button"
@@ -633,6 +722,23 @@ export const MusicView: React.FC<MusicViewProps> = ({
                 className="bg-[#EDF3FC] text-[#071B3A] text-xs font-bold px-4 py-2 rounded-xl inline-flex items-center gap-1.5"
               >
                 <Plus className="w-3.5 h-3.5" /> Add to Queue
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleShareTrack(inspectTrack)}
+                className="bg-[#F5F7FA] border border-[#DCE6F2] text-[#071B3A] text-xs font-bold px-4 py-2 rounded-xl inline-flex items-center gap-1.5"
+              >
+                <Share2 className="w-3.5 h-3.5 text-[#236BCE]" /> Share Song
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void handleReportTrack(inspectTrack);
+                  setInspectTrack(null);
+                }}
+                className="bg-amber-50 text-amber-800 text-xs font-bold px-3 py-2 rounded-xl inline-flex items-center gap-1.5"
+              >
+                <Flag className="w-3.5 h-3.5" /> Report
               </button>
             </div>
 

@@ -1,4 +1,4 @@
-export type AccountRole = 'listener' | 'artist' | 'creator';
+export type AccountRole = 'listener' | 'artist' | 'creator' | 'label' | 'influencer';
 export type UserRole = AccountRole | 'admin';
 
 export interface HomepageSectionConfig {
@@ -35,6 +35,8 @@ export interface PublicProfile {
   featured?: boolean;
   followersCount: number;
   followingCount: number;
+  managedArtistIds?: string[];
+  managedByLabelId?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -68,6 +70,7 @@ export interface UserPrivate {
 
 export interface MusicTrack {
   id: string;
+  slug?: string;
   title: string;
   artistId: string;
   artistName: string;
@@ -403,6 +406,7 @@ export interface AdminLog {
 
 export interface VideoItem {
   id: string;
+  slug?: string;
   title: string;
   artistId: string;
   artistName: string;
@@ -428,6 +432,7 @@ export interface VideoItem {
 
 export interface FeedPost {
   id: string;
+  slug?: string;
   userId: string;
   userName: string;
   userAvatar?: string;
@@ -451,7 +456,74 @@ export interface FeedComment {
   userName: string;
   userAvatar?: string;
   content: string;
+  parentCommentId?: string;
+  replyToUserName?: string;
   createdAt?: unknown;
+}
+
+export interface VideoComment {
+  id: string;
+  videoId: string;
+  userId: string;
+  userName: string;
+  userAvatar?: string;
+  content: string;
+  parentCommentId?: string;
+  replyToUserName?: string;
+  createdAt?: unknown;
+}
+
+export interface SavedPost {
+  id: string;
+  postId: string;
+  userId: string;
+  createdAt?: unknown;
+}
+
+export interface ContentReport {
+  id: string;
+  targetType: 'video' | 'post' | 'song' | 'user' | 'comment';
+  targetId: string;
+  targetTitle?: string;
+  reporterId: string;
+  reporterName: string;
+  reason: string;
+  details?: string;
+  status: 'open' | 'reviewing' | 'resolved' | 'dismissed';
+  moderatorNotes?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface LipilaAdminConfig {
+  enabled: boolean;
+  apiUrl: string;
+  webhookUrl: string;
+  callbackUrlRecommended?: string;
+  merchantChatId: string;
+  merchantId: string;
+  currency: 'ZMW' | string;
+  verificationMode: 'gateway_and_webhook' | 'gateway_poll_only' | 'strict_webhook';
+  hasApiKey: boolean;
+  hasApiSecret: boolean;
+  hasWebhookSecret: boolean;
+  apiKeyMasked: string;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export interface ServerStorageStats {
+  uploadsDir: string;
+  totalFiles: number;
+  totalBytes: number;
+  audioCount: number;
+  audioBytes: number;
+  videoCount: number;
+  videoBytes: number;
+  imageCount: number;
+  imageBytes: number;
+  otherCount: number;
+  otherBytes: number;
 }
 
 export interface AdCampaign {
@@ -597,7 +669,7 @@ export interface NotificationItem {
   userId: string;
   title: string;
   message: string;
-  type: 'follow' | 'like' | 'comment' | 'release' | 'payment' | 'withdrawal' | 'podcast' | 'video_upload';
+  type: 'follow' | 'like' | 'comment' | 'reply' | 'share' | 'release' | 'payment' | 'withdrawal' | 'podcast' | 'video_upload' | 'system';
   read: boolean;
   createdAt?: unknown;
 }
@@ -633,6 +705,8 @@ export interface AdminSettings {
   homepageSections?: HomepageSectionConfig[];
   navLabels?: Record<string, string>;
   officialYouTubeStatus?: OfficialYouTubeStatus;
+  autoPublishYouTube?: boolean;
+  lipilaEnabled?: boolean;
   updatedAt?: unknown;
 }
 
@@ -646,13 +720,14 @@ export interface SocialConnection {
 }
 
 export interface IntegrationStatus {
-  lipila: { configured: boolean; provider: string };
-  youtube: { oauthClientConfigured: boolean; apiKeyConfigured: boolean };
+  lipila: { configured: boolean; enabled?: boolean; provider: string; merchantChatId?: string; verificationMode?: string };
+  youtube: { oauthClientConfigured: boolean; apiKeyConfigured: boolean; autoPublishEnabled?: boolean };
   officialYouTube?: {
     connected: boolean;
     channelVerified: boolean;
     channelHandle: string;
     channelTitle: string;
+    autoPublishEnabled?: boolean;
   };
   facebook: { configured: boolean };
   tiktok: { configured: boolean };

@@ -8,7 +8,7 @@
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "username": { "type": "string", "maxLength": 60 },
-        "role": { "type": "string", "enum": ["listener", "artist", "creator"] },
+        "role": { "type": "string", "enum": ["listener", "artist", "creator", "label", "influencer"] },
         "avatarUrl": { "type": "string", "maxLength": 2048 },
         "coverUrl": { "type": "string", "maxLength": 2048 },
         "bio": { "type": "string", "maxLength": 1000 },
@@ -23,6 +23,8 @@
         "featured": { "type": "boolean" },
         "followersCount": { "type": "integer" },
         "followingCount": { "type": "integer" },
+        "managedArtistIds": { "type": "array", "items": { "type": "string" } },
+        "managedByLabelId": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -56,7 +58,7 @@
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "email": { "type": "string", "format": "email", "maxLength": 254 },
         "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
-        "role": { "type": "string", "enum": ["listener", "artist", "creator"] },
+        "role": { "type": "string", "enum": ["listener", "artist", "creator", "label", "influencer"] },
         "isSubscribed": { "type": "boolean" },
         "subscriptionExpiry": { "type": "string", "maxLength": 40 },
         "suspended": { "type": "boolean" },
@@ -93,6 +95,7 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "slug": { "type": "string", "maxLength": 200 },
         "title": { "type": "string", "minLength": 1, "maxLength": 160 },
         "artistId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "artistName": { "type": "string", "minLength": 1, "maxLength": 120 },
@@ -532,6 +535,7 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "slug": { "type": "string", "maxLength": 200 },
         "title": { "type": "string", "minLength": 1, "maxLength": 200 },
         "artistId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "artistName": { "type": "string", "minLength": 1, "maxLength": 120 },
@@ -562,10 +566,11 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "slug": { "type": "string", "maxLength": 200 },
         "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "userName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "userAvatar": { "type": "string", "maxLength": 2048 },
-        "userRole": { "type": "string", "enum": ["listener", "artist", "creator", "admin"] },
+        "userRole": { "type": "string", "enum": ["listener", "artist", "creator", "label", "influencer", "admin"] },
         "content": { "type": "string", "minLength": 1, "maxLength": 2000 },
         "mediaUrl": { "type": "string", "maxLength": 2048 },
         "mediaType": { "type": "string", "enum": ["none", "image", "video", "track"] },
@@ -581,7 +586,7 @@
     },
     "FeedComment": {
       "title": "FeedComment",
-      "description": "Comment on a community feed post.",
+      "description": "Comment or reply on a community feed post.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -590,9 +595,60 @@
         "userName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "userAvatar": { "type": "string", "maxLength": 2048 },
         "content": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "parentCommentId": { "type": "string", "maxLength": 128 },
+        "replyToUserName": { "type": "string", "maxLength": 120 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "postId", "userId", "userName", "content", "createdAt"]
+    },
+    "VideoComment": {
+      "title": "VideoComment",
+      "description": "Comment or reply on a video.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "videoId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "userAvatar": { "type": "string", "maxLength": 2048 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "parentCommentId": { "type": "string", "maxLength": 128 },
+        "replyToUserName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "videoId", "userId", "userName", "content", "createdAt"]
+    },
+    "SavedPost": {
+      "title": "SavedPost",
+      "description": "Bookmarked feed post reference keyed by postId_userId.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "postId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "postId", "userId", "createdAt"]
+    },
+    "ContentReport": {
+      "title": "ContentReport",
+      "description": "User-submitted moderation report for videos, posts, songs, users, or comments.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "targetType": { "type": "string", "enum": ["video", "post", "song", "user", "comment"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "targetTitle": { "type": "string", "maxLength": 200 },
+        "reporterId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "reporterName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "details": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["open", "reviewing", "resolved", "dismissed"] },
+        "moderatorNotes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "targetType", "targetId", "reporterId", "reporterName", "reason", "status", "createdAt", "updatedAt"]
     },
     "AdvertisingCampaign": {
       "title": "AdvertisingCampaign",
@@ -676,7 +732,7 @@
         "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "title": { "type": "string", "minLength": 1, "maxLength": 160 },
         "message": { "type": "string", "minLength": 1, "maxLength": 500 },
-        "type": { "type": "string", "enum": ["follow", "like", "comment", "release", "payment", "withdrawal", "podcast", "video_upload"] },
+        "type": { "type": "string", "enum": ["follow", "like", "comment", "reply", "share", "release", "payment", "withdrawal", "podcast", "video_upload", "system"] },
         "read": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
@@ -704,6 +760,8 @@
         "homepageSections": { "type": "array" },
         "navLabels": { "type": "object" },
         "officialYouTubeStatus": { "type": "object" },
+        "autoPublishYouTube": { "type": "boolean" },
+        "lipilaEnabled": { "type": "boolean" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["songPublishFeeZmw", "annualPlanFeeZmw", "platformCommissionPct", "updatedAt"]
@@ -895,6 +953,18 @@
     "/socialConnections/{connId}": {
       "schema": { "$ref": "#/entities/SocialConnection" },
       "description": "Artist external distribution connection metadata."
+    },
+    "/videos/{videoId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/VideoComment" },
+      "description": "Comments and nested replies on videos."
+    },
+    "/savedPosts/{saveId}": {
+      "schema": { "$ref": "#/entities/SavedPost" },
+      "description": "User-bookmarked social feed posts keyed by postId_userId."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/ContentReport" },
+      "description": "User-submitted moderation reports."
     }
   }
 }
