@@ -234,7 +234,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             return (
               <div
                 key={track.id}
-                className={`min-w-[162px] max-w-[175px] shrink-0 ios-card p-2.5 card-3d group ${
+                className={`${isExpanded ? 'w-full' : 'min-w-[162px] max-w-[175px] shrink-0'} ios-card p-2.5 card-3d group ${
                   active ? 'ring-2 ring-[#236BCE]/35' : ''
                 }`}
               >
@@ -293,6 +293,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     <Share2 className="w-3 h-3" />
                   </button>
                 </div>
+                {track.releaseDate && (
+                  <p className="text-[10px] text-[#5A6B82]/85 truncate tabular-nums">{track.releaseDate}</p>
+                )}
               </div>
             );
           })}

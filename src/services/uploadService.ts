@@ -15,7 +15,7 @@ export async function uploadDeviceFile(
 ): Promise<UploadedMediaResult> {
   const user = auth.currentUser;
   if (!user) {
-    throw new Error('Please sign in with Google before uploading files from your device.');
+    throw new Error('Please sign in before uploading files from your device.');
   }
   const token = await user.getIdToken();
 

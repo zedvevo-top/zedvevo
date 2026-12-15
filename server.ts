@@ -30,10 +30,11 @@ const UPLOAD_FEE_ZMW = 12;
 const ALLOWED_MOBILE_MONEY_METHODS = ['MTN Mobile Money', 'Airtel Money', 'Zamtel Money'] as const;
 type MobileMoneyMethod = (typeof ALLOWED_MOBILE_MONEY_METHODS)[number];
 
-const UPLOADS_DIR = path.resolve(process.cwd(), 'uploads');
+const RUNTIME_BASE_DIR = process.env.VERCEL ? '/tmp/zedvevo' : process.cwd();
+const UPLOADS_DIR = path.resolve(RUNTIME_BASE_DIR, 'uploads');
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 
-const DATA_DIR = path.resolve(process.cwd(), '.zedvevo-data');
+const DATA_DIR = path.resolve(RUNTIME_BASE_DIR, '.zedvevo-data');
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const LEDGER_FILE = path.resolve(DATA_DIR, 'lipila-ledger.json');
 const SIGNING_KEY_FILE = path.resolve(DATA_DIR, 'signing.key');
@@ -89,6 +90,21 @@ function decryptConfigJson<T>(rawText: string): T | null {
   }
 }
 
+type LipilaVerificationMode = 'gateway_and_webhook' | 'gateway_poll_only' | 'strict_webhook';
+
+function normalizeVerificationMode(raw: unknown): LipilaVerificationMode {
+  if (raw === 'gateway_poll_only' || raw === 'status_only') return 'gateway_poll_only';
+  if (raw === 'strict_webhook' || raw === 'strict_status_and_webhook') return 'strict_webhook';
+  return 'gateway_and_webhook';
+}
+
+function maskSecretKey(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (trimmed.length <= 4) return '••••';
+  return `••••${trimmed.slice(-4)}`;
+}
+
 interface StoredLipilaAdminConfig {
   enabled?: boolean;
   apiUrl?: string;
@@ -99,7 +115,7 @@ interface StoredLipilaAdminConfig {
   merchantId?: string;
   merchantChatId?: string;
   currency?: string;
-  verificationMode?: 'strict_status_and_webhook' | 'status_only' | 'webhook_and_status';
+  verificationMode?: string;
   updatedAt?: string;
   updatedBy?: string;
 }
@@ -114,7 +130,7 @@ interface EffectiveLipilaConfig {
   merchantId: string;
   merchantChatId: string;
   currency: string;
-  verificationMode: 'strict_status_and_webhook' | 'status_only' | 'webhook_and_status';
+  verificationMode: LipilaVerificationMode;
   updatedAt?: string;
   updatedBy?: string;
 }
@@ -147,7 +163,7 @@ function getEffectiveLipilaConfig(): EffectiveLipilaConfig {
     merchantId: stored.merchantId || process.env.LIPILA_MERCHANT_ID || '',
     merchantChatId: stored.merchantChatId || process.env.LIPILA_MERCHANT_CHAT_ID || '',
     currency: (stored.currency || 'ZMW').toUpperCase(),
-    verificationMode: stored.verificationMode || 'strict_status_and_webhook',
+    verificationMode: normalizeVerificationMode(stored.verificationMode),
     updatedAt: stored.updatedAt,
     updatedBy: stored.updatedBy,
   };
@@ -590,7 +606,7 @@ const upload = multer({
   },
 });
 
-async function startServer() {
+export async function createServerApp() {
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '1mb' }));
@@ -776,7 +792,7 @@ async function startServer() {
     await extractOptionalAuth(req);
     const isAdminCaller = isAdminEmail(req.userEmail);
     const lipilaCfg = getEffectiveLipilaConfig();
-    const lipilaConfigured = Boolean(lipilaCfg.enabled && lipilaCfg.apiKey && lipilaCfg.apiSecret);
+    const lipilaConfigured = Boolean(lipilaCfg.enabled && lipilaCfg.apiKey);
     const ytFlags = readYouTubePublishingFlags();
 
     if (!isAdminCaller) {
@@ -1169,7 +1185,7 @@ async function startServer() {
           headers: {
             'Content-Type': 'application/json',
             'x-api-key': apiKey,
-            'x-api-secret': apiSecret,
+            ...(apiSecret ? { 'x-api-secret': apiSecret } : {}),
           },
         });
         lastHttpStatus = res.status;
@@ -1282,7 +1298,7 @@ async function startServer() {
       return;
     }
 
-    if (!apiKey || !apiSecret) {
+    if (!apiKey) {
       res.status(503).json({
         configured: false,
         error:
@@ -1302,7 +1318,7 @@ async function startServer() {
         headers: {
           'Content-Type': 'application/json',
           'x-api-key': apiKey,
-          'x-api-secret': apiSecret,
+          ...(apiSecret ? { 'x-api-secret': apiSecret } : {}),
         },
         body: JSON.stringify({
           currency: lipilaCfg.currency || 'ZMW',
@@ -1452,8 +1468,21 @@ async function startServer() {
     }
 
     const lipilaCfg = getEffectiveLipilaConfig();
-    if (!lipilaCfg.apiKey || !lipilaCfg.apiSecret) {
+    if (!lipilaCfg.apiKey) {
       res.status(503).json({ error: 'Lipila.io live credentials are not configured on the server.' });
+      return;
+    }
+
+    if (lipilaCfg.verificationMode === 'strict_webhook') {
+      res.json({
+        status: tx.status,
+        verified: false,
+        paymentReference: tx.paymentReference,
+        amount: tx.amount,
+        currency: tx.currency,
+        method: tx.paymentMethod,
+        message: 'Awaiting verified Lipila webhook confirmation.',
+      });
       return;
     }
 
@@ -1608,7 +1637,7 @@ async function startServer() {
     if (referenceId && ledger.transactions[referenceId]) {
       const tx = ledger.transactions[referenceId];
       if (tx.status !== 'paid') {
-        if (lipilaCfg.apiKey && lipilaCfg.apiSecret) {
+        if (lipilaCfg.apiKey) {
           const gw = await queryLipilaGatewayTransaction(referenceId);
           const nowIso = new Date().toISOString();
           if (gw.ok && gw.status === 'paid' && gw.currency === 'ZMW' && gw.amount >= UPLOAD_FEE_ZMW && gw.providerTransactionId) {
@@ -1650,6 +1679,7 @@ async function startServer() {
     }
     const cfg = getEffectiveLipilaConfig();
     const origin = `${req.protocol}://${req.get('host') || 'zedvevo.xyz'}`;
+    const recommendedUrl = `${origin}/api/payments/lipila/webhook`;
     res.json({
       enabled: cfg.enabled,
       apiUrl: cfg.apiUrl,
@@ -1657,11 +1687,13 @@ async function startServer() {
       merchantChatId: cfg.merchantChatId,
       currency: cfg.currency,
       verificationMode: cfg.verificationMode,
-      webhookUrl: cfg.webhookUrl || `${origin}/api/payments/lipila/webhook`,
-      defaultWebhookUrl: `${origin}/api/payments/lipila/webhook`,
-      apiKeyConfigured: Boolean(cfg.apiKey),
-      apiSecretConfigured: Boolean(cfg.apiSecret),
-      webhookSecretConfigured: Boolean(cfg.webhookSecret),
+      webhookUrl: cfg.webhookUrl || recommendedUrl,
+      callbackUrlRecommended: recommendedUrl,
+      defaultWebhookUrl: recommendedUrl,
+      hasApiKey: Boolean(cfg.apiKey),
+      hasApiSecret: Boolean(cfg.apiSecret),
+      hasWebhookSecret: Boolean(cfg.webhookSecret),
+      apiKeyMasked: maskSecretKey(cfg.apiKey),
       updatedAt: cfg.updatedAt || '',
       updatedBy: cfg.updatedBy || '',
     });
@@ -1732,11 +1764,9 @@ async function startServer() {
           ? body.currency.trim().toUpperCase()
           : existing.currency || 'ZMW',
       verificationMode:
-        body.verificationMode === 'status_only' ||
-        body.verificationMode === 'webhook_and_status' ||
-        body.verificationMode === 'strict_status_and_webhook'
-          ? body.verificationMode
-          : existing.verificationMode || 'strict_status_and_webhook',
+        typeof body.verificationMode === 'string'
+          ? normalizeVerificationMode(body.verificationMode)
+          : normalizeVerificationMode(existing.verificationMode),
       updatedAt: new Date().toISOString(),
       updatedBy: req.userEmail || 'admin',
     };
@@ -1744,6 +1774,7 @@ async function startServer() {
     writeStoredLipilaConfig(nextCfg);
     const effective = getEffectiveLipilaConfig();
     const origin = `${req.protocol}://${req.get('host') || 'zedvevo.xyz'}`;
+    const recommendedUrl = `${origin}/api/payments/lipila/webhook`;
     res.json({
       saved: true,
       enabled: effective.enabled,
@@ -1752,11 +1783,13 @@ async function startServer() {
       merchantChatId: effective.merchantChatId,
       currency: effective.currency,
       verificationMode: effective.verificationMode,
-      webhookUrl: effective.webhookUrl || `${origin}/api/payments/lipila/webhook`,
-      defaultWebhookUrl: `${origin}/api/payments/lipila/webhook`,
-      apiKeyConfigured: Boolean(effective.apiKey),
-      apiSecretConfigured: Boolean(effective.apiSecret),
-      webhookSecretConfigured: Boolean(effective.webhookSecret),
+      webhookUrl: effective.webhookUrl || recommendedUrl,
+      callbackUrlRecommended: recommendedUrl,
+      defaultWebhookUrl: recommendedUrl,
+      hasApiKey: Boolean(effective.apiKey),
+      hasApiSecret: Boolean(effective.apiSecret),
+      hasWebhookSecret: Boolean(effective.webhookSecret),
+      apiKeyMasked: maskSecretKey(effective.apiKey),
       updatedAt: effective.updatedAt || '',
       updatedBy: effective.updatedBy || '',
     });
@@ -1768,12 +1801,12 @@ async function startServer() {
       return;
     }
     const cfg = getEffectiveLipilaConfig();
-    if (!cfg.apiKey || !cfg.apiSecret) {
+    if (!cfg.apiKey) {
       res.status(400).json({
         ok: false,
         reachable: false,
         authenticated: false,
-        message: 'Lipila API Key and API Secret are required before testing connectivity.',
+        message: 'Lipila API Key is required before testing connectivity.',
       });
       return;
     }
@@ -1783,7 +1816,7 @@ async function startServer() {
         headers: {
           'Content-Type': 'application/json',
           'x-api-key': cfg.apiKey,
-          'x-api-secret': cfg.apiSecret,
+          ...(cfg.apiSecret ? { 'x-api-secret': cfg.apiSecret } : {}),
         },
         signal: AbortSignal.timeout(10_000),
       });
@@ -1793,6 +1826,7 @@ async function startServer() {
           reachable: true,
           authenticated: false,
           httpStatus: testRes.status,
+          endpoint: `${cfg.apiUrl}/collections/status/ZED-HEALTH-TEST`,
           message: `Connected to ${cfg.apiUrl}, but Lipila rejected the API key or secret (HTTP ${testRes.status}).`,
         });
         return;
@@ -1802,6 +1836,7 @@ async function startServer() {
         reachable: true,
         authenticated: testRes.status === 200 || testRes.status === 404 || testRes.status === 400,
         httpStatus: testRes.status,
+        endpoint: `${cfg.apiUrl}/collections/status/ZED-HEALTH-TEST`,
         message:
           testRes.status === 200 || testRes.status === 404
             ? `Successfully reached Lipila gateway (${cfg.apiUrl}) and verified credentials.`
@@ -1826,32 +1861,51 @@ async function startServer() {
     try {
       const entries = await fs.promises.readdir(UPLOADS_DIR, { withFileTypes: true });
       let totalBytes = 0;
-      let audioFiles = 0;
-      let videoFiles = 0;
-      let imageFiles = 0;
-      let retryQueuedFiles = 0;
       let totalFiles = 0;
+      let audioCount = 0;
+      let audioBytes = 0;
+      let videoCount = 0;
+      let videoBytes = 0;
+      let imageCount = 0;
+      let imageBytes = 0;
+      let otherCount = 0;
+      let otherBytes = 0;
 
       for (const entry of entries) {
         if (!entry.isFile()) continue;
         totalFiles += 1;
         const fullPath = path.join(UPLOADS_DIR, entry.name);
         const stat = await fs.promises.stat(fullPath).catch(() => null);
-        if (stat) totalBytes += stat.size;
+        const sz = stat ? stat.size : 0;
+        totalBytes += sz;
         const ext = path.extname(entry.name).toLowerCase();
-        if (entry.name.startsWith('yt_retry_')) retryQueuedFiles += 1;
-        if (['.mp3', '.wav', '.flac', '.ogg', '.m4a', '.aac'].includes(ext)) audioFiles += 1;
-        else if (['.mp4', '.mov', '.webm'].includes(ext)) videoFiles += 1;
-        else if (['.jpg', '.jpeg', '.png', '.webp'].includes(ext)) imageFiles += 1;
+        if (['.mp3', '.wav', '.flac', '.ogg', '.m4a', '.aac'].includes(ext)) {
+          audioCount += 1;
+          audioBytes += sz;
+        } else if (['.mp4', '.mov', '.webm'].includes(ext)) {
+          videoCount += 1;
+          videoBytes += sz;
+        } else if (['.jpg', '.jpeg', '.png', '.webp'].includes(ext)) {
+          imageCount += 1;
+          imageBytes += sz;
+        } else {
+          otherCount += 1;
+          otherBytes += sz;
+        }
       }
 
       res.json({
+        uploadsDir: UPLOADS_DIR,
         totalFiles,
         totalBytes,
-        audioFiles,
-        videoFiles,
-        imageFiles,
-        retryQueuedFiles,
+        audioCount,
+        audioBytes,
+        videoCount,
+        videoBytes,
+        imageCount,
+        imageBytes,
+        otherCount,
+        otherBytes,
       });
     } catch {
       res.status(500).json({ error: 'Failed to inspect server storage directory.' });
@@ -3122,7 +3176,7 @@ async function startServer() {
   }
 
   // Vite dev middleware or production static build with SSR Open Graph & Twitter card injection
-  const isProd = process.env.NODE_ENV === 'production';
+  const isProd = process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL);
   const distDir = path.resolve(process.cwd(), 'dist');
   const viteServer = !isProd
     ? await createViteServer({
@@ -3194,9 +3248,13 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Zedvevo server running on http://0.0.0.0:${PORT}`);
-  });
+  return app;
 }
 
-startServer();
+if (!process.env.VERCEL) {
+  createServerApp().then((app) => {
+    app.listen(PORT, '0.0.0.0', () => {
+      console.log(`Zedvevo server running on http://0.0.0.0:${PORT}`);
+    });
+  });
+}

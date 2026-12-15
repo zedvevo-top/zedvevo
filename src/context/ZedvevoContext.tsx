@@ -8,7 +8,6 @@ import {
   sendEmailVerification,
   sendPasswordResetEmail,
   updateProfile,
-  reauthenticateWithPopup,
   reauthenticateWithCredential,
   EmailAuthProvider,
   verifyBeforeUpdateEmail,
@@ -31,7 +30,7 @@ import {
   increment,
   writeBatch,
 } from 'firebase/firestore';
-import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase';
+import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import {
   AccountRole,
   ArtistProfile,
@@ -331,7 +330,6 @@ interface ZedvevoContextType {
   clearPlaybackError: () => void;
 
   // Auth & Profile
-  signInWithGoogle: () => Promise<void>;
   signInWithEmail: (email: string, password: string) => Promise<void>;
   signUpWithEmail: (params: {
     email: string;
@@ -2129,17 +2127,39 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, []);
 
   // Auth Actions
-  const signInWithGoogle = async () => {
-    await signInWithPopup(auth, googleProvider);
-    setIsAuthModalOpen(false);
+  const formatFirebaseAuthError = (err: unknown): string => {
+    const code = (err as { code?: string } | null)?.code || '';
+    if (code === 'auth/operation-not-allowed') {
+      return 'Email/Password login must be enabled in Firebase Console (Authentication → Sign-in method → Email/Password).';
+    }
+    if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
+      return 'Invalid email or password. If this account previously used Google Sign-In, click "Send Password Setup / Reset Email" below to set your email password.';
+    }
+    if (code === 'auth/email-already-in-use') {
+      return 'An account with this email already exists. Switch to Sign In or use Forgot Password to set your password.';
+    }
+    if (code === 'auth/too-many-requests') {
+      return 'Too many login attempts. Wait a few minutes or reset your password to continue.';
+    }
+    if (code === 'auth/user-disabled') {
+      return 'This account has been disabled in Firebase Authentication.';
+    }
+    return err instanceof Error ? err.message : 'Unable to complete authentication.';
   };
 
   const signInWithEmail = async (email: string, password: string) => {
-    const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
-    if (cred.user.emailVerified) {
-      setIsAuthModalOpen(false);
-    } else {
-      setIsAuthModalOpen(true);
+    try {
+      const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+      if (!cred.user.emailVerified) {
+        await cred.user.reload().catch(() => {});
+      }
+      if (cred.user.emailVerified) {
+        setIsAuthModalOpen(false);
+      } else {
+        setIsAuthModalOpen(true);
+      }
+    } catch (err) {
+      throw new Error(formatFirebaseAuthError(err));
     }
   };
 
@@ -2330,7 +2350,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     } else if (usesPassword && !currentPassword) {
       throw new Error('Enter your current password to verify email changes.');
     } else {
-      await reauthenticateWithPopup(user, googleProvider);
+      throw new Error('Set an email password using Send Password Reset Email first, then sign in with email and password to change your email.');
     }
     await verifyBeforeUpdateEmail(user, trimmed);
     return `Verification link sent to ${trimmed}. Your account email will update automatically once verified.`;
@@ -3438,7 +3458,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     meta?: { title?: string; subtitle?: string; imageUrl?: string }
   ) => {
     if (!firebaseUser) {
-      await signInWithGoogle();
+      openAuthModal('login');
       return;
     }
     const cleanTargetId = targetId.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 100);
@@ -3616,7 +3636,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     zedvevoVideoId?: string;
   }) => {
     if (!firebaseUser) {
-      await signInWithGoogle();
+      openAuthModal('login');
       return;
     }
     const cleanVidId = target.videoId.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 80);
@@ -3659,7 +3679,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     thumbnailUrl: string;
   }) => {
     if (!firebaseUser) {
-      await signInWithGoogle();
+      openAuthModal('login');
       return;
     }
     const cleanVidId = target.videoId.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 80);
@@ -5292,7 +5312,6 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         repeat,
         playbackError,
         clearPlaybackError,
-        signInWithGoogle,
         signInWithEmail,
         signUpWithEmail,
         sendPasswordReset,

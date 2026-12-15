@@ -25,7 +25,6 @@ export const AuthModal: React.FC = () => {
     closeAuthModal,
     firebaseUser,
     needsEmailVerification,
-    signInWithGoogle,
     signInWithEmail,
     signUpWithEmail,
     sendPasswordReset,
@@ -76,6 +75,12 @@ export const AuthModal: React.FC = () => {
 
   const isCreatorOrProRole =
     role === 'artist' || role === 'creator' || role === 'label' || role === 'influencer';
+
+  const emailTypoSuggestion = (() => {
+    const trimmed = email.trim();
+    const match = trimmed.match(/^([^@\s]+)@(gmaol|gmal|gmial|gnail|gamil)\.com$/i);
+    return match ? `${match[1]}@gmail.com` : '';
+  })();
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -228,9 +233,34 @@ export const AuthModal: React.FC = () => {
             </div>
 
             {errorMsg && (
-              <div className="bg-amber-50 border border-amber-200 text-amber-900 rounded-xl p-3 text-xs flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
-                <span>{errorMsg}</span>
+              <div className="bg-amber-50 border border-amber-200 text-amber-900 rounded-xl p-3 text-xs space-y-2">
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
+                  <span>{errorMsg}</span>
+                </div>
+                {tab === 'login' && email.trim().includes('@') && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={async () => {
+                      const targetEmail = emailTypoSuggestion || email.trim();
+                      setBusy(true);
+                      setErrorMsg('');
+                      try {
+                        await sendPasswordReset(targetEmail);
+                        if (emailTypoSuggestion) setEmail(emailTypoSuggestion);
+                        setInfoMsg(`Password setup / reset email sent to ${targetEmail}. Open the link in your email to set your password.`);
+                      } catch (resetErr) {
+                        setErrorMsg(resetErr instanceof Error ? resetErr.message : 'Unable to send password setup email.');
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                    className="text-[11px] font-bold text-[#236BCE] hover:underline block pl-6"
+                  >
+                    Send Password Setup / Reset Email to {emailTypoSuggestion || email.trim()}
+                  </button>
+                )}
               </div>
             )}
             {infoMsg && (
@@ -331,6 +361,15 @@ export const AuthModal: React.FC = () => {
                       className="w-full bg-transparent text-sm text-[#142238] focus:outline-none"
                     />
                   </div>
+                  {emailTypoSuggestion && (
+                    <button
+                      type="button"
+                      onClick={() => setEmail(emailTypoSuggestion)}
+                      className="mt-1.5 text-[11px] font-bold text-[#236BCE] hover:underline block text-left"
+                    >
+                      Did you mean {emailTypoSuggestion}? Tap to fix
+                    </button>
+                  )}
                 </div>
 
                 <div>
@@ -464,6 +503,15 @@ export const AuthModal: React.FC = () => {
                         className="w-full bg-transparent text-sm text-[#142238] focus:outline-none"
                       />
                     </div>
+                    {emailTypoSuggestion && (
+                      <button
+                        type="button"
+                        onClick={() => setEmail(emailTypoSuggestion)}
+                        className="mt-1 text-[11px] font-bold text-[#236BCE] hover:underline block text-left"
+                      >
+                        Did you mean {emailTypoSuggestion}? Tap to fix
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -637,53 +685,6 @@ export const AuthModal: React.FC = () => {
               </form>
             )}
 
-            {tab !== 'reset' && (
-              <>
-                <div className="relative flex items-center py-1">
-                  <div className="flex-grow border-t border-[#E8EEF6]" />
-                  <span className="shrink mx-3 text-[11px] font-semibold text-[#5A6B82]">or continue with</span>
-                  <div className="flex-grow border-t border-[#E8EEF6]" />
-                </div>
-
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={async () => {
-                    setErrorMsg('');
-                    setBusy(true);
-                    try {
-                      await signInWithGoogle();
-                      closeAuthModal();
-                    } catch (err) {
-                      setErrorMsg(err instanceof Error ? err.message : 'Google Sign-In failed.');
-                    } finally {
-                      setBusy(false);
-                    }
-                  }}
-                  className="w-full bg-white hover:bg-[#F5F7FA] border border-[#DCE6F2] text-[#071B3A] font-bold py-3 rounded-2xl text-xs flex items-center justify-center gap-2 transition-colors"
-                >
-                  <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
-                    <path
-                      fill="#4285F4"
-                      d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                    />
-                    <path
-                      fill="#34A853"
-                      d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                    />
-                    <path
-                      fill="#FBBC05"
-                      d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
-                    />
-                    <path
-                      fill="#EA4335"
-                      d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
-                    />
-                  </svg>
-                  Continue with Google
-                </button>
-              </>
-            )}
           </>
         )}
       </div>

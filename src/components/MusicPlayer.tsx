@@ -63,6 +63,7 @@ export const MusicPlayer: React.FC = () => {
     repeat,
     toggleShuffle,
     toggleRepeat,
+    shareContent,
     playbackError,
     clearPlaybackError,
   } = useZedvevo();
@@ -123,12 +124,16 @@ export const MusicPlayer: React.FC = () => {
 
   const handleShare = async () => {
     try {
-      const shareText = `${currentTrack.title} by ${currentTrack.artistName} on Zedvevo`;
-      if (navigator.share) {
-        await navigator.share({ title: currentTrack.title, text: shareText, url: window.location.href });
-      } else if (navigator.clipboard) {
-        await navigator.clipboard.writeText(`${shareText} — ${window.location.href}`);
-      }
+      await shareContent({
+        type: 'song',
+        id: currentTrack.id,
+        slug: currentTrack.slug,
+        title: `${currentTrack.title} — ${currentTrack.artistName}`,
+        description: `Listen to ${currentTrack.title} by ${currentTrack.artistName} on Zedvevo`,
+        imageUrl: currentTrack.coverUrl,
+        authorName: currentTrack.artistName,
+        targetUserId: currentTrack.artistId,
+      });
       setShareCopied(true);
       setTimeout(() => setShareCopied(false), 2200);
     } catch {
