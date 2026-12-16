@@ -1,6 +1,13 @@
+import dotenv from 'dotenv';
 import path from 'path';
 import express, { type Request, type Response } from 'express';
 import { createApiApp } from './serverApp.ts';
+
+try {
+  dotenv.config();
+} catch {
+  // Ignore when .env is absent
+}
 
 const PORT = Number(process.env.PORT || 3000);
 

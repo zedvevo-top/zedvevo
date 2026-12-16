@@ -3,16 +3,16 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "functions": {
-    "api/index.ts": {
+    "api/index.mjs": {
       "includeFiles": "{dist/index.html,firebase-applet-config.json}"
     }
   },
   "rewrites": [
-    { "source": "/api/(.*)", "destination": "/api/index.ts" },
-    { "source": "/uploads/(.*)", "destination": "/api/index.ts" },
-    { "source": "/video/(.*)", "destination": "/api/index.ts" },
-    { "source": "/post/(.*)", "destination": "/api/index.ts" },
-    { "source": "/song/(.*)", "destination": "/api/index.ts" },
+    { "source": "/api/(.*)", "destination": "/api/index" },
+    { "source": "/uploads/(.*)", "destination": "/api/index" },
+    { "source": "/video/(.*)", "destination": "/api/index" },
+    { "source": "/post/(.*)", "destination": "/api/index" },
+    { "source": "/song/(.*)", "destination": "/api/index" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
 }

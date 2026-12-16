@@ -2,7 +2,7 @@ import express, { type Request, type Response } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { createApiApp } from './_serverApp.mjs';
+import { createApiApp } from '../serverApp.ts';
 
 function resolveDistIndexHtml(): string | null {
   const candidates = [path.resolve(process.cwd(), 'dist', 'index.html')];
@@ -46,4 +46,3 @@ function buildVercelExpressApp() {
 
 const app = buildVercelExpressApp();
 export default app;
-

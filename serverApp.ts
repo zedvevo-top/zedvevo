@@ -1,4 +1,3 @@
-import dotenv from 'dotenv';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import path from 'path';
 import fs from 'fs';
@@ -6,14 +5,6 @@ import crypto from 'crypto';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import multer from 'multer';
-import { initializeApp, getApps, getApp, type App } from 'firebase-admin/app';
-import { getAuth } from 'firebase-admin/auth';
-
-try {
-  dotenv.config();
-} catch {
-  // Ignore when .env is absent
-}
 
 const execFileAsync = promisify(execFile);
 
@@ -716,13 +707,103 @@ try {
   // Use built-in fallback config gracefully
 }
 
-let adminApp: App | null = null;
-try {
-  if (firebaseProjectId && firebaseProjectId !== 'remixed-project-id') {
-    adminApp = getApps().length ? getApp() : initializeApp({ projectId: firebaseProjectId });
+interface DecodedFirebaseToken {
+  uid: string;
+  email?: string;
+  email_verified?: boolean;
+  [key: string]: unknown;
+}
+
+const FIREBASE_CERTS_URL =
+  'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
+let cachedFirebaseCerts: { certs: Record<string, string>; expiresAt: number } | null = null;
+
+async function getFirebasePublicCerts(forceRefresh = false): Promise<Record<string, string>> {
+  const now = Date.now();
+  if (!forceRefresh && cachedFirebaseCerts && now < cachedFirebaseCerts.expiresAt) {
+    return cachedFirebaseCerts.certs;
   }
-} catch {
-  adminApp = null;
+  const res = await fetch(FIREBASE_CERTS_URL, { signal: AbortSignal.timeout(6_000) });
+  if (!res.ok) {
+    throw new Error(`Failed to fetch Firebase signing certificates (HTTP ${res.status}).`);
+  }
+  const certs = (await res.json()) as Record<string, string>;
+  const cacheControl = res.headers.get('cache-control') || '';
+  const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
+  const maxAgeSec = maxAgeMatch ? Math.max(60, Number(maxAgeMatch[1])) : 3600;
+  cachedFirebaseCerts = {
+    certs,
+    expiresAt: now + maxAgeSec * 1000,
+  };
+  return certs;
+}
+
+async function verifyFirebaseIdToken(idToken: string): Promise<DecodedFirebaseToken> {
+  if (!firebaseProjectId || firebaseProjectId === 'remixed-project-id') {
+    throw new Error('Firebase project ID is not configured.');
+  }
+  if (!idToken || idToken.length > 16384) {
+    throw new Error('Malformed Firebase ID token.');
+  }
+  const parts = idToken.split('.');
+  if (parts.length !== 3) {
+    throw new Error('Invalid JWT structure.');
+  }
+  const [headerB64, payloadB64, signatureB64] = parts;
+  const header = JSON.parse(Buffer.from(headerB64, 'base64url').toString('utf8')) as {
+    alg?: string;
+    kid?: string;
+  };
+  const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as Record<string, unknown>;
+
+  if (header.alg !== 'RS256' || typeof header.kid !== 'string' || !header.kid) {
+    throw new Error('Invalid Firebase token header.');
+  }
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (payload.aud !== firebaseProjectId) {
+    throw new Error('Invalid Firebase token audience.');
+  }
+  if (payload.iss !== `https://securetoken.google.com/${firebaseProjectId}`) {
+    throw new Error('Invalid Firebase token issuer.');
+  }
+  if (typeof payload.exp !== 'number' || payload.exp <= nowSec) {
+    throw new Error('Firebase token has expired.');
+  }
+  if (typeof payload.iat !== 'number' || payload.iat > nowSec + 300) {
+    throw new Error('Invalid Firebase token issued-at timestamp.');
+  }
+  if (typeof payload.auth_time !== 'number' || payload.auth_time > nowSec + 300) {
+    throw new Error('Invalid Firebase token auth_time.');
+  }
+  if (typeof payload.sub !== 'string' || !payload.sub || payload.sub.length > 128) {
+    throw new Error('Invalid Firebase token subject.');
+  }
+
+  let certs = await getFirebasePublicCerts(false);
+  let pemCert = certs[header.kid];
+  if (!pemCert) {
+    certs = await getFirebasePublicCerts(true);
+    pemCert = certs[header.kid];
+  }
+  if (!pemCert) {
+    throw new Error('Unknown Firebase signing key.');
+  }
+
+  const x509 = new crypto.X509Certificate(pemCert);
+  const verifier = crypto.createVerify('RSA-SHA256');
+  verifier.update(`${headerB64}.${payloadB64}`);
+  verifier.end();
+  const isValid = verifier.verify(x509.publicKey, Buffer.from(signatureB64, 'base64url'));
+  if (!isValid) {
+    throw new Error('Invalid Firebase token signature.');
+  }
+
+  return {
+    ...payload,
+    uid: payload.sub,
+    email: typeof payload.email === 'string' ? payload.email : undefined,
+    email_verified: Boolean(payload.email_verified),
+  };
 }
 
 const firestoreAdminUidCache = new Map<string, { isAdmin: boolean; expiresAt: number }>();
@@ -762,11 +843,10 @@ async function resolveIsAdminStatus(
 
 async function extractOptionalAuth(req: AuthenticatedRequest): Promise<void> {
   try {
-    if (!adminApp) return;
     const authHeader = req.headers.authorization || '';
     const match = authHeader.match(/^Bearer\s+(.+)$/i);
     if (!match) return;
-    const decoded = await getAuth(adminApp).verifyIdToken(match[1]);
+    const decoded = await verifyFirebaseIdToken(match[1]);
     if (decoded?.uid) {
       req.uid = decoded.uid;
       req.userEmail = decoded.email;
@@ -812,7 +892,7 @@ function safeAsync(
 const requireFirebaseAuth = safeAsync(async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   let verified = false;
   try {
-    if (!adminApp) {
+    if (!firebaseProjectId || firebaseProjectId === 'remixed-project-id') {
       res.status(503).json({ error: 'Authentication service is not configured.' });
       return;
     }
@@ -822,7 +902,7 @@ const requireFirebaseAuth = safeAsync(async (req: AuthenticatedRequest, res: Res
       res.status(401).json({ error: 'Authentication required. Please sign in.' });
       return;
     }
-    const decoded = await getAuth(adminApp).verifyIdToken(match[1]);
+    const decoded = await verifyFirebaseIdToken(match[1]);
     if (!decoded?.uid) {
       res.status(401).json({ error: 'Invalid authentication session.' });
       return;
