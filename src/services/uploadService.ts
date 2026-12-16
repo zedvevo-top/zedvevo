@@ -1,5 +1,5 @@
 import { auth } from '../firebase';
-import type { YouTubeAdminConfig } from '../types';
+import type { LipilaAdminConfig, ServerStorageStats, YouTubeAdminConfig } from '../types';
 
 export interface UploadedMediaResult {
   url: string;
@@ -459,17 +459,10 @@ export async function consumeVideoPaymentProof(uploadAuthToken: string): Promise
 }
 
 export async function fetchAdminLipilaLedger() {
-  const user = auth.currentUser;
-  if (!user) throw new Error('Administrator authentication required.');
-  const token = await user.getIdToken();
-  const res = await fetch('/api/payments/lipila/ledger', {
+  const res = await fetchWithAdminTokenRetry('/api/payments/lipila/ledger', (token) => ({
     headers: { Authorization: `Bearer ${token}` },
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data.error || 'Failed to load Lipila transaction ledger.');
-  }
-  return data as {
+  }));
+  return parseAdminApiResponse<{
     transactions: Array<{
       id: string;
       paymentReference: string;
@@ -499,34 +492,25 @@ export async function fetchAdminLipilaLedger() {
       verified: boolean;
       receivedAt: string;
     }>;
-  };
+  }>(res, 'Failed to load Lipila transaction ledger');
 }
 
 export async function adminReconcileLipilaReference(referenceId: string) {
-  const user = auth.currentUser;
-  if (!user) throw new Error('Administrator authentication required.');
-  const token = await user.getIdToken();
-  const res = await fetch(`/api/payments/lipila/reconcile/${encodeURIComponent(referenceId)}`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data.error || 'Lipila reconciliation failed.');
-  }
-  return data;
+  const res = await fetchWithAdminTokenRetry(
+    `/api/payments/lipila/reconcile/${encodeURIComponent(referenceId)}`,
+    (token) => ({
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    })
+  );
+  return parseAdminApiResponse(res, 'Lipila reconciliation failed');
 }
 
-export async function fetchAdminLipilaConfig() {
-  const user = auth.currentUser;
-  if (!user) throw new Error('Administrator authentication required.');
-  const token = await user.getIdToken();
-  const res = await fetch('/api/admin/lipila/config', {
+export async function fetchAdminLipilaConfig(): Promise<LipilaAdminConfig> {
+  const res = await fetchWithAdminTokenRetry('/api/admin/lipila/config', (token) => ({
     headers: { Authorization: `Bearer ${token}` },
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || 'Failed to load Lipila gateway configuration.');
-  return data;
+  }));
+  return parseAdminApiResponse<LipilaAdminConfig>(res, 'Failed to load Lipila gateway configuration');
 }
 
 export async function saveAdminLipilaConfig(payload: {
@@ -540,34 +524,30 @@ export async function saveAdminLipilaConfig(payload: {
   merchantId?: string;
   currency?: string;
   verificationMode?: 'gateway_and_webhook' | 'gateway_poll_only' | 'strict_webhook';
-}) {
-  const user = auth.currentUser;
-  if (!user) throw new Error('Administrator authentication required.');
-  const token = await user.getIdToken();
-  const res = await fetch('/api/admin/lipila/config', {
+}): Promise<LipilaAdminConfig> {
+  const res = await fetchWithAdminTokenRetry('/api/admin/lipila/config', (token) => ({
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
     },
     body: JSON.stringify(payload),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || 'Failed to save Lipila gateway configuration.');
-  return data;
+  }));
+  return parseAdminApiResponse<LipilaAdminConfig>(res, 'Failed to save Lipila gateway configuration');
 }
 
 export async function testAdminLipilaConnection() {
-  const user = auth.currentUser;
-  if (!user) throw new Error('Administrator authentication required.');
-  const token = await user.getIdToken();
-  const res = await fetch('/api/admin/lipila/test', {
+  const res = await fetchWithAdminTokenRetry('/api/admin/lipila/test', (token) => ({
     method: 'POST',
     headers: { Authorization: `Bearer ${token}` },
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || 'Lipila connection test failed.');
-  return data as { ok: boolean; reachable: boolean; authenticated: boolean; message: string; endpoint?: string };
+  }));
+  return parseAdminApiResponse<{
+    ok: boolean;
+    reachable: boolean;
+    authenticated: boolean;
+    message: string;
+    endpoint?: string;
+  }>(res, 'Lipila connection test failed');
 }
 
 async function parseAdminApiResponse<T = Record<string, unknown>>(
@@ -685,16 +665,11 @@ export async function testAdminYouTubeConnection() {
   }>(res, 'YouTube API connection test failed');
 }
 
-export async function fetchAdminStorageStats() {
-  const user = auth.currentUser;
-  if (!user) throw new Error('Administrator authentication required.');
-  const token = await user.getIdToken();
-  const res = await fetch('/api/admin/storage-stats', {
+export async function fetchAdminStorageStats(): Promise<ServerStorageStats> {
+  const res = await fetchWithAdminTokenRetry('/api/admin/storage-stats', (token) => ({
     headers: { Authorization: `Bearer ${token}` },
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || 'Failed to read server storage statistics.');
-  return data;
+  }));
+  return parseAdminApiResponse<ServerStorageStats>(res, 'Failed to read server storage statistics');
 }
 
 export async function registerShareMetadata(payload: {
@@ -726,7 +701,9 @@ export async function registerShareMetadata(payload: {
 }
 
 export async function resolveShareMetadata(type: 'video' | 'post' | 'song', slugOrId: string) {
-  const res = await fetch(`/api/share/meta?type=${encodeURIComponent(type)}&slug=${encodeURIComponent(slugOrId)}`);
+  const res = await fetch(
+    `/api/share/meta?type=${encodeURIComponent(type)}&key=${encodeURIComponent(slugOrId)}&slug=${encodeURIComponent(slugOrId)}`
+  );
   if (!res.ok) return null;
   return await res.json().catch(() => null);
 }

@@ -774,6 +774,13 @@
         "showSiteViewsCounter": { "type": "boolean" },
         "showHeroBanner": { "type": "boolean" },
         "showMostViewedHome": { "type": "boolean" },
+        "defaultDownloadsEnabled": { "type": "boolean" },
+        "seoMetaTitle": { "type": "string", "maxLength": 120 },
+        "seoMetaDescription": { "type": "string", "maxLength": 320 },
+        "seoKeywords": { "type": "string", "maxLength": 300 },
+        "socialLinks": { "type": "object" },
+        "googleAdSenseClientId": { "type": "string", "maxLength": 64 },
+        "adsterraPublisherId": { "type": "string", "maxLength": 64 },
         "youtubeSyncVersion": { "type": "integer" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -805,6 +812,18 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "platform", "status", "publishingSupported", "updatedAt"]
+    },
+    "ServerConfig": {
+      "title": "ServerConfig",
+      "description": "Encrypted server-side integration configuration (YouTube OAuth/API, Lipila Mobile Money, Official YouTube Session).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["youtube", "lipila", "youtube_session"] },
+        "encryptedPayload": { "type": "string", "maxLength": 16384 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "encryptedPayload", "updatedAt"]
     }
   },
   "firestore": {
@@ -943,6 +962,10 @@
     "/publicConfig/{configId}": {
       "schema": { "$ref": "#/entities/AdminSettings" },
       "description": "Public branding, homepage section ordering, and nav labels."
+    },
+    "/serverConfig/{configId}": {
+      "schema": { "$ref": "#/entities/ServerConfig" },
+      "description": "Admin-only AES-GCM encrypted serverless integration credentials and sessions."
     },
     "/artist_profiles/{artistId}": {
       "schema": { "$ref": "#/entities/ArtistProfile" },

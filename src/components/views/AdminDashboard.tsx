@@ -41,7 +41,7 @@ import {
   Crown,
   Activity,
 } from 'lucide-react';
-import { useZedvevo, DEFAULT_HOMEPAGE_SECTIONS, toMillis } from '../../context/ZedvevoContext';
+import { useZedvevo, DEFAULT_HOMEPAGE_SECTIONS, SUPER_ADMIN_EMAILS, toMillis } from '../../context/ZedvevoContext';
 import {
   uploadDeviceFile,
   generateDefaultJingle,
@@ -113,6 +113,7 @@ export const AdminDashboard: React.FC = () => {
     audioProcessingJobs,
     downloadRecords,
     adminLogs,
+    adminsList,
     adminConnectOfficialYouTube,
     adminDisconnectOfficialYouTube,
     adminRetryYouTubeJob,
@@ -133,6 +134,8 @@ export const AdminDashboard: React.FC = () => {
     adminSetProfileFeatured,
     adminSetUserSuspended,
     adminSetUserRole,
+    adminGrantAdminAccess,
+    adminRevokeAdminAccess,
     adminSaveJingleSettings,
     adminReprocessTrackJingle,
     adminCreateHeroBanner,
@@ -169,6 +172,47 @@ export const AdminDashboard: React.FC = () => {
     | 'logs'
   >('overview');
   const [statusMessage, setStatusMessage] = useState('');
+  const [statusError, setStatusError] = useState('');
+
+  const extractErrorMessage = (err: unknown, fallback: string): string => {
+    if (err instanceof Error) {
+      const msg = err.message.trim();
+      if (msg.startsWith('{') && msg.endsWith('}')) {
+        try {
+          const parsed = JSON.parse(msg) as { error?: string; path?: string };
+          if (parsed?.error) {
+            return parsed.path ? `${parsed.error} (${parsed.path})` : parsed.error;
+          }
+        } catch {
+          // keep raw message
+        }
+      }
+      if (msg) return msg;
+    }
+    return fallback;
+  };
+
+  const showSuccess = (message: string) => {
+    setStatusError('');
+    setStatusMessage(message);
+  };
+
+  const showError = (err: unknown, fallback: string) => {
+    setStatusMessage('');
+    setStatusError(extractErrorMessage(err, fallback));
+  };
+
+  const parseFiniteNumber = (
+    raw: string,
+    fallback: number,
+    min = 0,
+    max = Number.MAX_SAFE_INTEGER
+  ): number => {
+    if (raw.trim() === '') return fallback;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return fallback;
+    return Math.min(max, Math.max(min, parsed));
+  };
 
   // Official @ZedvevoVideos state
   const [ytConnecting, setYtConnecting] = useState(false);
@@ -219,8 +263,22 @@ export const AdminDashboard: React.FC = () => {
   const [sysShowSiteViewsCounter, setSysShowSiteViewsCounter] = useState(adminSettings.showSiteViewsCounter !== false);
   const [sysShowHeroBanner, setSysShowHeroBanner] = useState(adminSettings.showHeroBanner !== false);
   const [sysShowMostViewedHome, setSysShowMostViewedHome] = useState(adminSettings.showMostViewedHome !== false);
+  const [sysRequireUploadFee, setSysRequireUploadFee] = useState(adminSettings.requireUploadFee !== false);
+  const [sysDefaultDownloadsEnabled, setSysDefaultDownloadsEnabled] = useState(
+    adminSettings.defaultDownloadsEnabled !== false
+  );
   const [firebaseDiagLogs, setFirebaseDiagLogs] = useState<FirestoreErrorInfo[]>(() => getAdminFirebaseLogs());
   const [sysOpsSaving, setSysOpsSaving] = useState(false);
+
+  // Admin Access Registry form state
+  const [newAdminUid, setNewAdminUid] = useState('');
+  const [newAdminEmail, setNewAdminEmail] = useState('');
+  const [adminAccessSaving, setAdminAccessSaving] = useState(false);
+
+  // Global Ad Network IDs state
+  const [googleAdSenseClientId, setGoogleAdSenseClientId] = useState(adminSettings.googleAdSenseClientId || '');
+  const [adsterraPublisherId, setAdsterraPublisherId] = useState(adminSettings.adsterraPublisherId || '');
+  const [adNetworksSaving, setAdNetworksSaving] = useState(false);
 
   // Lipila Admin Gateway Config state (keys write-only & masked)
   const [lipilaConfig, setLipilaConfig] = useState<LipilaAdminConfig | null>(null);
@@ -362,11 +420,22 @@ export const AdminDashboard: React.FC = () => {
     }
   );
   const [brandingSaving, setBrandingSaving] = useState(false);
+  const [seoMetaTitle, setSeoMetaTitle] = useState(adminSettings.seoMetaTitle || '');
+  const [seoMetaDescription, setSeoMetaDescription] = useState(adminSettings.seoMetaDescription || '');
+  const [seoKeywords, setSeoKeywords] = useState(adminSettings.seoKeywords || '');
+  const [socialWebsite, setSocialWebsite] = useState(adminSettings.socialLinks?.website || '');
+  const [socialYoutube, setSocialYoutube] = useState(adminSettings.socialLinks?.youtube || '');
+  const [socialInstagram, setSocialInstagram] = useState(adminSettings.socialLinks?.instagram || '');
+  const [socialFacebook, setSocialFacebook] = useState(adminSettings.socialLinks?.facebook || '');
+  const [socialTiktok, setSocialTiktok] = useState(adminSettings.socialLinks?.tiktok || '');
 
   // Homepage Manager state
   const [sections, setSections] = useState<HomepageSectionConfig[]>(
     adminSettings.homepageSections?.length ? adminSettings.homepageSections : DEFAULT_HOMEPAGE_SECTIONS
   );
+  const [visibilitySaving, setVisibilitySaving] = useState(false);
+  const [layoutSaving, setLayoutSaving] = useState(false);
+  const [bannerCreating, setBannerCreating] = useState(false);
   const [bannerTitle, setBannerTitle] = useState('');
   const [bannerSubtitle, setBannerSubtitle] = useState('');
   const [bannerBadge, setBannerBadge] = useState('Featured');
@@ -381,6 +450,7 @@ export const AdminDashboard: React.FC = () => {
   const [jingleOffsetSec, setJingleOffsetSec] = useState(String(jingleSettings.offsetSec ?? 0));
   const [jingleVolume, setJingleVolume] = useState(String(jingleSettings.volume ?? 0.72));
   const [jingleBusy, setJingleBusy] = useState(false);
+  const [jingleSaving, setJingleSaving] = useState(false);
   const [reprocessingId, setReprocessingId] = useState<string | null>(null);
 
   // Pricing state
@@ -388,6 +458,7 @@ export const AdminDashboard: React.FC = () => {
   const [annualFee, setAnnualFee] = useState(String(adminSettings.annualPlanFeeZmw));
   const [commission, setCommission] = useState(String(adminSettings.platformCommissionPct));
   const [popunderUrl, setPopunderUrl] = useState(adminSettings.adsterraPopunderUrl || '');
+  const [financeSaving, setFinanceSaving] = useState(false);
 
   // Content Sub-tab
   const [contentSub, setContentSub] = useState<'tracks' | 'albums' | 'playlists' | 'videos' | 'feed'>('tracks');
@@ -403,6 +474,16 @@ export const AdminDashboard: React.FC = () => {
     setFaviconUrl(adminSettings.faviconUrl || '');
     setHeroBannerUrl(adminSettings.heroBannerUrl || '');
     setBackgroundImageUrl(adminSettings.backgroundImageUrl || '');
+    setSeoMetaTitle(adminSettings.seoMetaTitle || '');
+    setSeoMetaDescription(adminSettings.seoMetaDescription || '');
+    setSeoKeywords(adminSettings.seoKeywords || '');
+    setSocialWebsite(adminSettings.socialLinks?.website || '');
+    setSocialYoutube(adminSettings.socialLinks?.youtube || '');
+    setSocialInstagram(adminSettings.socialLinks?.instagram || '');
+    setSocialFacebook(adminSettings.socialLinks?.facebook || '');
+    setSocialTiktok(adminSettings.socialLinks?.tiktok || '');
+    setGoogleAdSenseClientId(adminSettings.googleAdSenseClientId || '');
+    setAdsterraPublisherId(adminSettings.adsterraPublisherId || '');
     if (adminSettings.navLabels) setNavLabels(adminSettings.navLabels);
     if (adminSettings.homepageSections?.length) setSections(adminSettings.homepageSections);
     setSongFee(String(adminSettings.songPublishFeeZmw));
@@ -420,6 +501,8 @@ export const AdminDashboard: React.FC = () => {
     setSysShowSiteViewsCounter(adminSettings.showSiteViewsCounter !== false);
     setSysShowHeroBanner(adminSettings.showHeroBanner !== false);
     setSysShowMostViewedHome(adminSettings.showMostViewedHome !== false);
+    setSysRequireUploadFee(adminSettings.requireUploadFee !== false);
+    setSysDefaultDownloadsEnabled(adminSettings.defaultDownloadsEnabled !== false);
   }, [adminSettings]);
 
   useEffect(() => {
@@ -453,7 +536,7 @@ export const AdminDashboard: React.FC = () => {
       setLipilaTransactions(ledger.transactions || []);
       setLipilaWebhooks(ledger.webhooks || []);
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : 'Unable to fetch Lipila ledger.');
+      showError(err, 'Unable to fetch Lipila ledger.');
     } finally {
       setLedgerLoading(false);
     }
@@ -466,7 +549,7 @@ export const AdminDashboard: React.FC = () => {
       const stats = (await fetchAdminStorageStats()) as ServerStorageStats;
       setStorageStats(stats);
     } catch {
-      // ignore non-critical storage fetch failures
+      // non-critical telemetry card
     } finally {
       setStorageLoading(false);
     }
@@ -484,8 +567,13 @@ export const AdminDashboard: React.FC = () => {
       setLipilaMerchantId(cfg.merchantId || '');
       setLipilaCurrency(cfg.currency || 'ZMW');
       setLipilaVerificationMode(cfg.verificationMode || 'gateway_and_webhook');
-    } catch {
-      // handled gracefully in UI
+    } catch (err) {
+      setLipilaTestResult({
+        ok: false,
+        reachable: false,
+        authenticated: false,
+        message: extractErrorMessage(err, 'Unable to load Lipila gateway configuration.'),
+      });
     }
   };
 
@@ -502,7 +590,7 @@ export const AdminDashboard: React.FC = () => {
           setYtOauthClientIdInput(res.oauthClientId || '');
         })
         .catch((err) => {
-          const msg = err instanceof Error ? err.message : 'Unable to load YouTube configuration from server.';
+          const msg = extractErrorMessage(err, 'Unable to load YouTube configuration from server.');
           setYtTestResult({ ok: false, message: msg });
         });
     } else if (tab === 'finance') {
@@ -536,16 +624,17 @@ export const AdminDashboard: React.FC = () => {
   const handleConnectOfficialYT = async () => {
     setYtConnecting(true);
     setStatusMessage('');
+    setStatusError('');
     try {
       const res = await adminConnectOfficialYouTube();
       await syncYouTubeApisRealtime();
-      setStatusMessage(
+      showSuccess(
         res.channelVerified
           ? `Connected and verified official @ZedvevoVideos channel (${res.channelTitle || 'Zedvevo Videos'}). Live videos synced in real time.`
           : 'Official YouTube account connected.'
       );
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : 'Failed to verify official @ZedvevoVideos YouTube OAuth.');
+      showError(err, 'Failed to verify official @ZedvevoVideos YouTube OAuth.');
     } finally {
       setYtConnecting(false);
     }
@@ -556,9 +645,9 @@ export const AdminDashboard: React.FC = () => {
     try {
       const vids = await fetchOfficialChannelVideos(true);
       await syncYouTubeApisRealtime();
-      setStatusMessage(`Synced ${vids.length} videos from Official Zedvevo Videos in real time.`);
+      showSuccess(`Synced ${vids.length} videos from Official Zedvevo Videos in real time.`);
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : 'Channel video sync failed.');
+      showError(err, 'Channel video sync failed.');
     } finally {
       setYtSyncing(false);
     }
@@ -570,17 +659,19 @@ export const AdminDashboard: React.FC = () => {
       const nextVal = !ytAutoPublish;
       const res = await saveAdminYouTubeConfig(nextVal);
       setYtAdminConfig(res);
-      setYtAutoPublish(Boolean(res.autoPublishYouTube ?? res.autoPublishEnabled));
+      const persistedVal = Boolean(res.autoPublishYouTube ?? res.autoPublishEnabled);
+      setYtAutoPublish(persistedVal);
+      await adminSaveSettings({ autoPublishYouTube: persistedVal }).catch(() => {});
       await syncYouTubeApisRealtime().catch(() => {});
-      setStatusMessage(
-        res.autoPublishEnabled
+      showSuccess(
+        persistedVal
           ? 'Automatic YouTube publishing to @ZedvevoVideos is now ENABLED and synced live.'
           : 'Automatic YouTube publishing is now PAUSED (videos will still save locally on Zedvevo).'
       );
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to update YouTube auto-publish setting.';
+      const msg = extractErrorMessage(err, 'Failed to update YouTube auto-publish setting.');
       setYtTestResult({ ok: false, message: msg });
-      setStatusMessage(msg);
+      showError(err, 'Failed to update YouTube auto-publish setting.');
     } finally {
       setYtConfigSaving(false);
     }
@@ -599,30 +690,34 @@ export const AdminDashboard: React.FC = () => {
         oauthClientSecret: ytOauthSecretInput.trim() || undefined,
         refreshToken: ytRefreshTokenInput.trim() || undefined,
       });
-      setYtAdminConfig(saved);
-      setYtOfficialHandleInput(saved.officialHandle || '@ZedvevoVideos');
-      setYtOauthClientIdInput(saved.oauthClientId || '');
+      const reloaded = await fetchAdminYouTubeConfig().catch(() => saved);
+      setYtAdminConfig(reloaded);
+      const persistedAuto = Boolean(reloaded.autoPublishYouTube ?? reloaded.autoPublishEnabled);
+      setYtAutoPublish(persistedAuto);
+      setYtOfficialHandleInput(reloaded.officialHandle || '@ZedvevoVideos');
+      setYtOauthClientIdInput(reloaded.oauthClientId || '');
       setYtApiKeyInput('');
       setYtOauthSecretInput('');
       setYtRefreshTokenInput('');
+      await adminSaveSettings({ autoPublishYouTube: persistedAuto }).catch(() => {});
 
       const [testRes] = await Promise.all([
         testAdminYouTubeConnection().catch((err) => ({
           ok: false,
-          message: err instanceof Error ? err.message : 'YouTube connection test failed.',
+          message: extractErrorMessage(err, 'YouTube connection test failed.'),
         })),
         syncYouTubeApisRealtime().catch(() => {}),
       ]);
       setYtTestResult(testRes);
-      setStatusMessage(
+      showSuccess(
         testRes.ok
           ? `YouTube API & OAuth saved and active in real time: ${testRes.message}`
-          : `YouTube API config saved, check live test: ${testRes.message}`
+          : `YouTube configuration saved to persistent storage (${testRes.message})`
       );
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to save YouTube configuration.';
+      const msg = extractErrorMessage(err, 'Failed to save YouTube configuration.');
       setYtTestResult({ ok: false, message: msg });
-      setStatusMessage(msg);
+      showError(err, 'Failed to save YouTube configuration.');
     } finally {
       setYtConfigSaving(false);
     }
@@ -634,11 +729,15 @@ export const AdminDashboard: React.FC = () => {
     try {
       const res = await testAdminYouTubeConnection();
       setYtTestResult(res);
-      setStatusMessage(res.message);
+      if (res.ok) {
+        showSuccess(res.message);
+      } else {
+        showError(res.message, 'YouTube connection check reported incomplete credentials.');
+      }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'YouTube connection test failed.';
+      const msg = extractErrorMessage(err, 'YouTube connection test failed.');
       setYtTestResult({ ok: false, message: msg });
-      setStatusMessage(msg);
+      showError(err, 'YouTube connection test failed.');
     } finally {
       setYtTesting(false);
     }
@@ -664,13 +763,13 @@ export const AdminDashboard: React.FC = () => {
       );
       setBroadcastTitle('');
       setBroadcastMessage('');
-      setStatusMessage(
+      showSuccess(
         broadcastTargetUid
           ? 'Direct notification delivered to selected user.'
           : 'Platform-wide notification broadcast sent to members.'
       );
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : 'Failed to send notification.');
+      showError(err, 'Failed to send notification.');
     } finally {
       setBroadcastSending(false);
     }
@@ -692,13 +791,16 @@ export const AdminDashboard: React.FC = () => {
         apiSecret: lipilaApiSecretInput.trim() || undefined,
         webhookSecret: lipilaWebhookSecretInput.trim() || undefined,
       })) as LipilaAdminConfig;
-      setLipilaConfig(saved);
+      const reloaded = (await fetchAdminLipilaConfig().catch(() => saved)) as LipilaAdminConfig;
+      setLipilaConfig(reloaded);
+      setLipilaEnabled(Boolean(reloaded.enabled));
+      await adminSaveSettings({ lipilaEnabled: Boolean(reloaded.enabled) }).catch(() => {});
       setLipilaApiKeyInput('');
       setLipilaApiSecretInput('');
       setLipilaWebhookSecretInput('');
-      setStatusMessage('Lipila payment gateway settings encrypted and saved securely on server.');
+      showSuccess('Lipila payment gateway settings encrypted and saved to persistent storage.');
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : 'Failed to save Lipila settings.');
+      showError(err, 'Failed to save Lipila settings.');
     } finally {
       setLipilaSaving(false);
     }
@@ -710,9 +812,13 @@ export const AdminDashboard: React.FC = () => {
     try {
       const result = await testAdminLipilaConnection();
       setLipilaTestResult(result);
-      setStatusMessage(result.message);
+      if (result.ok) {
+        showSuccess(result.message);
+      } else {
+        showError(result.message, 'Lipila gateway test returned an issue.');
+      }
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : 'Lipila connection test failed.');
+      showError(err, 'Lipila connection test failed.');
     } finally {
       setLipilaTesting(false);
     }
@@ -724,9 +830,9 @@ export const AdminDashboard: React.FC = () => {
     setRetryingJobId(job.id);
     try {
       await adminRetryYouTubeJob(job);
-      setStatusMessage(`Successfully retried and published "${job.title}" to Zedvevo Videos.`);
+      showSuccess(`Successfully retried and published "${job.title}" to Zedvevo Videos.`);
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : 'Retry failed.');
+      showError(err, 'Retry failed.');
     } finally {
       setRetryingJobId(null);
     }
@@ -746,8 +852,7 @@ export const AdminDashboard: React.FC = () => {
         hostAvatarUrl = (await uploadDeviceFile(podHostAvatarFile)).url;
       }
       if (!coverUrl) {
-        setStatusMessage('Please select podcast cover artwork from your device.');
-        setPodSubmitting(false);
+        showError('Please select podcast cover artwork from your device.', 'Missing cover artwork.');
         return;
       }
 
@@ -765,7 +870,7 @@ export const AdminDashboard: React.FC = () => {
           exclusive: podExclusive,
           isPublished: podPublished,
         });
-        setStatusMessage(`Updated podcast show "${podTitle.trim()}".`);
+        showSuccess(`Updated podcast show "${podTitle.trim()}".`);
         setEditingPodcast(null);
       } else {
         await adminCreatePodcast({
@@ -781,7 +886,7 @@ export const AdminDashboard: React.FC = () => {
           exclusive: podExclusive,
           isPublished: podPublished,
         });
-        setStatusMessage(`Published podcast show "${podTitle.trim()}".`);
+        showSuccess(`Published podcast show "${podTitle.trim()}".`);
       }
 
       setPodTitle('');
@@ -795,7 +900,7 @@ export const AdminDashboard: React.FC = () => {
       setPodCoverFile(null);
       setPodHostAvatarFile(null);
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : 'Failed to save podcast show.');
+      showError(err, 'Failed to save podcast show.');
     } finally {
       setPodSubmitting(false);
     }
@@ -805,7 +910,7 @@ export const AdminDashboard: React.FC = () => {
     e.preventDefault();
     const targetShowId = epPodcastId || allPodcastsAdmin[0]?.id;
     if (!targetShowId || !epTitle.trim() || !epAudioFile) {
-      setStatusMessage('Select a podcast show, episode title, and an MP3/audio file from your device.');
+      showError('Select a podcast show, episode title, and an MP3/audio file from your device.', 'Missing episode details.');
       return;
     }
     setEpSubmitting(true);
@@ -830,15 +935,16 @@ export const AdminDashboard: React.FC = () => {
         isPublished: epPublished,
         scheduledAt: epScheduledAt || undefined,
       });
+      const publishedTitle = epTitle.trim();
       setEpTitle('');
       setEpDesc('');
       setEpNumber('');
       setEpScheduledAt('');
       setEpAudioFile(null);
       setEpCoverFile(null);
-      setStatusMessage(`Episode "${epTitle.trim()}" uploaded and published.`);
+      showSuccess(`Episode "${publishedTitle}" uploaded and published.`);
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : 'Failed to create episode.');
+      showError(err, 'Failed to create episode.');
     } finally {
       setEpSubmitting(false);
     }
@@ -848,9 +954,9 @@ export const AdminDashboard: React.FC = () => {
     setSavingTop5(true);
     try {
       await adminSaveWeeklyTop5(top5Draft);
-      setStatusMessage(`Published Top 5 Songs of the Week (${weeklyPeriodInfo.weekStart} – ${weeklyPeriodInfo.weekEnd}).`);
+      showSuccess(`Published Top 5 Songs of the Week (${weeklyPeriodInfo.weekStart} – ${weeklyPeriodInfo.weekEnd}).`);
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : 'Failed to publish Top 5 chart.');
+      showError(err, 'Failed to publish Top 5 chart.');
     } finally {
       setSavingTop5(false);
     }
@@ -902,7 +1008,7 @@ export const AdminDashboard: React.FC = () => {
     e.preventDefault();
     if (!adTitle.trim()) return;
     if ((adMediaType === 'html' || adMediaType === 'script') && !adCode.trim()) {
-      setStatusMessage('Please paste your HTML or Adsterra/Google AdSense script code before saving.');
+      showError('Please paste your HTML or Adsterra/Google AdSense script code before saving.', 'Missing ad code.');
       return;
     }
     setAdSubmitting(true);
@@ -937,14 +1043,14 @@ export const AdminDashboard: React.FC = () => {
           targetUrl: adTargetUrl.trim() || undefined,
           placement: adPlacement,
           targetSections: targetSectionsList,
-          priority: Number(adPriority) || 0,
+          priority: parseFiniteNumber(adPriority, 0, 0, 1000),
           deviceTargeting: adDeviceTargeting,
           startDate: adStartDate || undefined,
           endDate: adEndDate || undefined,
-          frequencyHours: Number(adFreqHours) || 0,
-          maxImpressionsPerSession: Number(adMaxSession) || 5,
+          frequencyHours: parseFiniteNumber(adFreqHours, 0, 0),
+          maxImpressionsPerSession: parseFiniteNumber(adMaxSession, 5, 0),
         });
-        setStatusMessage('Advertisement campaign updated.');
+        showSuccess('Advertisement campaign updated.');
       } else {
         await adminCreateAdvertisement({
           title: adTitle.trim(),
@@ -958,18 +1064,18 @@ export const AdminDashboard: React.FC = () => {
           targetUrl: adTargetUrl.trim() || undefined,
           placement: adPlacement,
           targetSections: targetSectionsList,
-          priority: Number(adPriority) || 0,
+          priority: parseFiniteNumber(adPriority, 0, 0, 1000),
           deviceTargeting: adDeviceTargeting,
           startDate: adStartDate || undefined,
           endDate: adEndDate || undefined,
-          frequencyHours: Number(adFreqHours) || 0,
-          maxImpressionsPerSession: Number(adMaxSession) || 5,
+          frequencyHours: parseFiniteNumber(adFreqHours, 0, 0),
+          maxImpressionsPerSession: parseFiniteNumber(adMaxSession, 5, 0),
         });
-        setStatusMessage('Advertisement campaign launched.');
+        showSuccess('Advertisement campaign launched.');
       }
       resetAdForm();
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : 'Failed to save advertisement.');
+      showError(err, 'Failed to save advertisement.');
     } finally {
       setAdSubmitting(false);
     }
@@ -979,9 +1085,9 @@ export const AdminDashboard: React.FC = () => {
     try {
       const uploaded = await uploadDeviceFile(file);
       setter(uploaded.url);
-      setStatusMessage(`${label} uploaded. Click "Save Branding & Appearance" to apply.`);
+      showSuccess(`${label} uploaded. Click "Save Branding & Appearance" to apply.`);
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : `Failed to upload ${label}.`);
+      showError(err, `Failed to upload ${label}.`);
     }
   };
 
@@ -1001,8 +1107,20 @@ export const AdminDashboard: React.FC = () => {
         heroBannerUrl,
         backgroundImageUrl,
         navLabels,
+        seoMetaTitle: seoMetaTitle.trim(),
+        seoMetaDescription: seoMetaDescription.trim(),
+        seoKeywords: seoKeywords.trim(),
+        socialLinks: {
+          website: socialWebsite.trim(),
+          youtube: socialYoutube.trim(),
+          instagram: socialInstagram.trim(),
+          facebook: socialFacebook.trim(),
+          tiktok: socialTiktok.trim(),
+        },
       });
-      setStatusMessage('Branding, theme colors, and navigation labels saved globally.');
+      showSuccess('Branding, theme colors, SEO metadata, social links, and navigation labels saved to Firebase.');
+    } catch (err) {
+      showError(err, 'Failed to save branding, SEO, and theme settings.');
     } finally {
       setBrandingSaving(false);
     }
@@ -1030,12 +1148,12 @@ export const AdminDashboard: React.FC = () => {
         jingleUrl: uploaded.url,
         jingleName: file.name,
         position: jinglePosition,
-        offsetSec: Number(jingleOffsetSec) || 0,
-        volume: Number(jingleVolume) || 0.72,
+        offsetSec: parseFiniteNumber(jingleOffsetSec, 0, 0, 30),
+        volume: parseFiniteNumber(jingleVolume, 0.72, 0.05, 2),
       });
-      setStatusMessage(`Official Zedvevo jingle "${file.name}" uploaded and activated.`);
+      showSuccess(`Official Zedvevo jingle "${file.name}" uploaded and activated.`);
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : 'Failed to upload jingle file.');
+      showError(err, 'Failed to upload jingle file.');
     } finally {
       setJingleBusy(false);
     }
@@ -1052,12 +1170,12 @@ export const AdminDashboard: React.FC = () => {
         jingleUrl: res.url,
         jingleName: 'Zedvevo Official Synth Signature',
         position: jinglePosition,
-        offsetSec: Number(jingleOffsetSec) || 0,
-        volume: Number(jingleVolume) || 0.72,
+        offsetSec: parseFiniteNumber(jingleOffsetSec, 0, 0, 30),
+        volume: parseFiniteNumber(jingleVolume, 0.72, 0.05, 2),
       });
-      setStatusMessage('Generated and activated the Official Zedvevo Audio Jingle!');
+      showSuccess('Generated and activated the Official Zedvevo Audio Jingle!');
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : 'Failed to generate default jingle.');
+      showError(err, 'Failed to generate default jingle.');
     } finally {
       setJingleBusy(false);
     }
@@ -1071,12 +1189,12 @@ export const AdminDashboard: React.FC = () => {
         jingleUrl,
         jingleName,
         position: jinglePosition,
-        offsetSec: Number(jingleOffsetSec) || 0,
-        volume: Number(jingleVolume) || 0.72,
+        offsetSec: parseFiniteNumber(jingleOffsetSec, 0, 0, 30),
+        volume: parseFiniteNumber(jingleVolume, 0.72, 0.05, 2),
       });
-      setStatusMessage(`"${track.title}": ${res.message}`);
+      showSuccess(`"${track.title}": ${res.message}`);
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : 'Jingle reprocessing failed.');
+      showError(err, 'Jingle reprocessing failed.');
     } finally {
       setReprocessingId(null);
     }
@@ -1085,9 +1203,10 @@ export const AdminDashboard: React.FC = () => {
   const handleCreateBanner = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!bannerFile || !bannerTitle.trim()) {
-      setStatusMessage('Please select a banner image from your device and enter a title.');
+      showError('Please select a banner image from your device and enter a title.', 'Missing banner image or title.');
       return;
     }
+    setBannerCreating(true);
     try {
       const uploaded = await uploadDeviceFile(bannerFile);
       await adminCreateHeroBanner({
@@ -1100,9 +1219,11 @@ export const AdminDashboard: React.FC = () => {
       setBannerTitle('');
       setBannerSubtitle('');
       setBannerFile(null);
-      setStatusMessage('Hero banner published.');
+      showSuccess('Hero banner published.');
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : 'Failed to publish banner.');
+      showError(err, 'Failed to publish banner.');
+    } finally {
+      setBannerCreating(false);
     }
   };
 
@@ -1133,9 +1254,23 @@ export const AdminDashboard: React.FC = () => {
           Platform Administration, Central Video Publishing, Podcasts & Advertising
         </h2>
         {statusMessage && (
-          <div className="mt-3 bg-white/10 border border-white/20 rounded-xl px-4 py-2 text-xs text-blue-100 font-semibold flex items-center justify-between gap-2">
-            <span>{statusMessage}</span>
-            <button type="button" onClick={() => setStatusMessage('')} className="text-[#93C5FD] font-bold">
+          <div className="mt-3 bg-emerald-500/20 border border-emerald-300/40 rounded-xl px-4 py-2.5 text-xs text-emerald-100 font-semibold flex items-center justify-between gap-2">
+            <span className="flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-300 shrink-0" />
+              {statusMessage}
+            </span>
+            <button type="button" onClick={() => setStatusMessage('')} className="text-emerald-200 hover:text-white font-bold shrink-0">
+              Dismiss
+            </button>
+          </div>
+        )}
+        {statusError && (
+          <div className="mt-3 bg-rose-500/20 border border-rose-300/50 rounded-xl px-4 py-2.5 text-xs text-rose-100 font-semibold flex items-center justify-between gap-2">
+            <span className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0" />
+              {statusError}
+            </span>
+            <button type="button" onClick={() => setStatusError('')} className="text-rose-200 hover:text-white font-bold shrink-0">
               Dismiss
             </button>
           </div>
@@ -1532,18 +1667,20 @@ export const AdminDashboard: React.FC = () => {
                   allowVideoUploads: sysAllowVideoUploads,
                   allowFeedPosts: sysAllowFeedPosts,
                   allowComments: sysAllowComments,
+                  requireUploadFee: sysRequireUploadFee,
+                  defaultDownloadsEnabled: sysDefaultDownloadsEnabled,
                   enableYouTubeDiscovery: sysEnableYouTubeDiscovery,
                   showSiteViewsCounter: sysShowSiteViewsCounter,
                   showHeroBanner: sysShowHeroBanner,
                   showMostViewedHome: sysShowMostViewedHome,
                   announcementText: announcementText.trim(),
-                  songPublishFeeZmw: Number(songFee) || 12,
-                  annualPlanFeeZmw: Number(annualFee) || 100,
-                  platformCommissionPct: Number(commission) || 20,
+                  songPublishFeeZmw: parseFiniteNumber(songFee, 12, 0),
+                  annualPlanFeeZmw: parseFiniteNumber(annualFee, 100, 0),
+                  platformCommissionPct: parseFiniteNumber(commission, 20, 0, 100),
                 });
-                setStatusMessage('System operations configuration saved and applied live across Zedvevo.');
+                showSuccess('System operations configuration saved and applied live across Zedvevo.');
               } catch (err) {
-                setStatusMessage(err instanceof Error ? err.message : 'Failed to save system operations.');
+                showError(err, 'Failed to save system operations.');
               } finally {
                 setSysOpsSaving(false);
               }
@@ -1556,7 +1693,7 @@ export const AdminDashboard: React.FC = () => {
                   <Power className="w-5 h-5 text-[#236BCE]" /> Master System Operations Control
                 </h3>
                 <p className="text-xs text-[#5A6B82]">
-                  Control every public platform feature in real time — registrations, uploads, feed, comments, YouTube discovery, site views counter, homepage views below hero banner, and maintenance mode.
+                  Control every public platform feature in real time — registrations, uploads, fees, downloads, feed, comments, YouTube discovery, site views counter, homepage views below hero banner, and maintenance mode.
                 </p>
               </div>
               <span
@@ -1594,6 +1731,18 @@ export const AdminDashboard: React.FC = () => {
                   desc: 'Enable artists and creators to publish music videos & device videos.',
                   value: sysAllowVideoUploads,
                   setter: setSysAllowVideoUploads,
+                },
+                {
+                  label: 'Require Upload Fee (K12)',
+                  desc: 'Require mobile money upload payment on non-admin song and video releases.',
+                  value: sysRequireUploadFee,
+                  setter: setSysRequireUploadFee,
+                },
+                {
+                  label: 'Default Track Downloads Enabled',
+                  desc: 'Allow listeners to download official Zedvevo-branded MP3 releases globally.',
+                  value: sysDefaultDownloadsEnabled,
+                  setter: setSysDefaultDownloadsEnabled,
                 },
                 {
                   label: 'Allow Community Feed Posts',
@@ -1865,7 +2014,14 @@ export const AdminDashboard: React.FC = () => {
                 {officialYouTubeStatus?.connected && (
                   <button
                     type="button"
-                    onClick={() => adminDisconnectOfficialYouTube().then(() => setStatusMessage('Official YouTube disconnected.'))}
+                    onClick={async () => {
+                      try {
+                        await adminDisconnectOfficialYouTube();
+                        showSuccess('Official YouTube disconnected.');
+                      } catch (err) {
+                        showError(err, 'Failed to disconnect official YouTube account.');
+                      }
+                    }}
                     className="bg-[#F5F7FA] text-[#5A6B82] hover:text-[#071B3A] font-bold px-4 py-2.5 rounded-xl text-xs border border-[#DCE6F2]"
                   >
                     Disconnect
@@ -2352,13 +2508,17 @@ export const AdminDashboard: React.FC = () => {
                   />
                   <button
                     type="button"
-                    onClick={() => {
-                      if (!podAnnouncementText.trim()) return;
-                      adminPublishPodcastAnnouncement(podAnnouncementText.trim(), podAnnouncementShow.trim() || undefined).then(() => {
+                    onClick={async () => {
+                      const trimmed = podAnnouncementText.trim().slice(0, 300);
+                      if (!trimmed) return;
+                      try {
+                        await adminPublishPodcastAnnouncement(trimmed, podAnnouncementShow.trim() || undefined);
                         setPodAnnouncementText('');
                         setPodAnnouncementShow('');
-                        setStatusMessage('Podcast announcement published to header bar & feed.');
-                      });
+                        showSuccess('Podcast announcement published to header bar & feed.');
+                      } catch (err) {
+                        showError(err, 'Failed to publish podcast announcement.');
+                      }
                     }}
                     className="bg-[#071B3A] text-white font-bold px-4 py-2 rounded-xl text-xs shrink-0"
                   >
@@ -2388,7 +2548,14 @@ export const AdminDashboard: React.FC = () => {
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
-                        onClick={() => adminUpdatePodcast(show.id, { featured: !show.featured })}
+                        onClick={async () => {
+                          try {
+                            await adminUpdatePodcast(show.id, { featured: !show.featured });
+                            showSuccess(show.featured ? 'Removed podcast from featured.' : 'Marked podcast as featured.');
+                          } catch (err) {
+                            showError(err, 'Failed to update podcast.');
+                          }
+                        }}
                         className={`px-2 py-1 rounded-lg text-[10px] font-bold ${
                           show.featured ? 'bg-[#236BCE] text-white' : 'bg-[#F5F7FA] text-[#5A6B82]'
                         }`}
@@ -2415,7 +2582,14 @@ export const AdminDashboard: React.FC = () => {
                       </button>
                       <button
                         type="button"
-                        onClick={() => adminDeletePodcast(show.id)}
+                        onClick={async () => {
+                          try {
+                            await adminDeletePodcast(show.id);
+                            showSuccess(`Deleted podcast "${show.title}".`);
+                          } catch (err) {
+                            showError(err, 'Failed to delete podcast.');
+                          }
+                        }}
                         className="p-1.5 text-[#5A6B82] hover:text-[#071B3A]"
                         title="Delete Podcast"
                       >
@@ -2443,7 +2617,14 @@ export const AdminDashboard: React.FC = () => {
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
-                        onClick={() => adminUpdatePodcastEpisode(ep.id, { isPublished: !ep.isPublished })}
+                        onClick={async () => {
+                          try {
+                            await adminUpdatePodcastEpisode(ep.id, { isPublished: !ep.isPublished });
+                            showSuccess(ep.isPublished ? 'Episode hidden from public.' : 'Episode set to live.');
+                          } catch (err) {
+                            showError(err, 'Failed to update episode status.');
+                          }
+                        }}
                         className={`px-2 py-1 rounded-lg text-[10px] font-bold ${
                           ep.isPublished ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'
                         }`}
@@ -2452,7 +2633,14 @@ export const AdminDashboard: React.FC = () => {
                       </button>
                       <button
                         type="button"
-                        onClick={() => adminUpdatePodcastEpisode(ep.id, { featured: !ep.featured })}
+                        onClick={async () => {
+                          try {
+                            await adminUpdatePodcastEpisode(ep.id, { featured: !ep.featured });
+                            showSuccess(ep.featured ? 'Removed episode from featured.' : 'Marked episode as featured.');
+                          } catch (err) {
+                            showError(err, 'Failed to update episode.');
+                          }
+                        }}
                         className={`px-2 py-1 rounded-lg text-[10px] font-bold ${
                           ep.featured ? 'bg-[#236BCE] text-white' : 'bg-[#F5F7FA] text-[#5A6B82]'
                         }`}
@@ -2461,7 +2649,14 @@ export const AdminDashboard: React.FC = () => {
                       </button>
                       <button
                         type="button"
-                        onClick={() => adminDeletePodcastEpisode(ep.id)}
+                        onClick={async () => {
+                          try {
+                            await adminDeletePodcastEpisode(ep.id);
+                            showSuccess(`Deleted episode "${ep.title}".`);
+                          } catch (err) {
+                            showError(err, 'Failed to delete episode.');
+                          }
+                        }}
                         className="p-1.5 text-[#5A6B82] hover:text-[#071B3A]"
                         title="Delete Episode"
                       >
@@ -2926,7 +3121,14 @@ export const AdminDashboard: React.FC = () => {
                         </button>
                         <button
                           type="button"
-                          onClick={() => adminToggleAdvertisement(ad.id, !ad.active)}
+                          onClick={async () => {
+                            try {
+                              await adminToggleAdvertisement(ad.id, !ad.active);
+                              showSuccess(ad.active ? `Paused campaign "${ad.title}".` : `Activated campaign "${ad.title}".`);
+                            } catch (err) {
+                              showError(err, 'Failed to toggle advertisement status.');
+                            }
+                          }}
                           className={`px-3 py-1 rounded-xl text-xs font-bold ${
                             ad.active ? 'bg-emerald-50 text-emerald-700' : 'bg-[#F5F7FA] text-[#5A6B82]'
                           }`}
@@ -2935,7 +3137,14 @@ export const AdminDashboard: React.FC = () => {
                         </button>
                         <button
                           type="button"
-                          onClick={() => adminDeleteAdvertisement(ad.id)}
+                          onClick={async () => {
+                            try {
+                              await adminDeleteAdvertisement(ad.id);
+                              showSuccess(`Deleted advertisement "${ad.title}".`);
+                            } catch (err) {
+                              showError(err, 'Failed to delete advertisement.');
+                            }
+                          }}
                           className="p-1.5 text-[#5A6B82] hover:text-[#071B3A]"
                           title="Delete Ad"
                         >
@@ -2964,6 +3173,76 @@ export const AdminDashboard: React.FC = () => {
               )}
             </div>
           </div>
+
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setAdNetworksSaving(true);
+              try {
+                await adminSaveSettings({
+                  googleAdSenseClientId: googleAdSenseClientId.trim(),
+                  adsterraPublisherId: adsterraPublisherId.trim(),
+                  adsterraPopunderUrl: popunderUrl.trim(),
+                });
+                showSuccess('Google AdSense & Adsterra publisher configuration saved to Firebase.');
+              } catch (err) {
+                showError(err, 'Failed to save ad network credentials.');
+              } finally {
+                setAdNetworksSaving(false);
+              }
+            }}
+            className="ios-card p-6 space-y-4"
+          >
+            <div>
+              <h3 className="font-display font-extrabold text-base text-[#071B3A]">
+                Global Google Ads &amp; Adsterra Publisher Settings
+              </h3>
+              <p className="text-xs text-[#5A6B82]">
+                Store your Google AdSense Client ID, Adsterra Publisher ID, and Adsterra pop-under URL in persistent Firebase config.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Google AdSense Client ID</label>
+                <input
+                  type="text"
+                  maxLength={64}
+                  value={googleAdSenseClientId}
+                  onChange={(e) => setGoogleAdSenseClientId(e.target.value)}
+                  placeholder="ca-pub-xxxxxxxxxxxxxxxx"
+                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238] font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Adsterra Publisher ID</label>
+                <input
+                  type="text"
+                  maxLength={64}
+                  value={adsterraPublisherId}
+                  onChange={(e) => setAdsterraPublisherId(e.target.value)}
+                  placeholder="Adsterra Zone / Publisher ID"
+                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238] font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Adsterra Pop-under Script URL</label>
+                <input
+                  type="url"
+                  value={popunderUrl}
+                  onChange={(e) => setPopunderUrl(e.target.value)}
+                  placeholder="https://..."
+                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                />
+              </div>
+            </div>
+            <button
+              type="submit"
+              disabled={adNetworksSaving}
+              className="bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold px-5 py-2.5 rounded-xl text-xs"
+            >
+              {adNetworksSaving ? 'Saving Ad Network Settings...' : 'Save Ad Network Settings'}
+            </button>
+          </form>
         </div>
       )}
 
@@ -2973,10 +3252,10 @@ export const AdminDashboard: React.FC = () => {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
-                <Palette className="w-5 h-5 text-[#236BCE]" /> Brand Identity, Logos & Dynamic Theme
+                <Palette className="w-5 h-5 text-[#236BCE]" /> Brand Identity, Logos, SEO &amp; Social Links
               </h3>
               <p className="text-xs text-[#5A6B82]">
-                Upload custom platform logo, favicon, hero banner, background image, and adjust iOS Navy brand colors live.
+                Upload custom platform logo, favicon, hero banner, background image, and configure SEO metadata, social links, and iOS Navy colors live.
               </p>
             </div>
             <button
@@ -3057,7 +3336,7 @@ export const AdminDashboard: React.FC = () => {
                     accept="image/jpeg,image/png,image/webp,image/svg+xml"
                     onChange={(e) => {
                       const f = e.target.files?.[0];
-                      if (f) handleAssetUpload(f, asset.setter, asset.label);
+                      if (f) void handleAssetUpload(f, asset.setter, asset.label);
                     }}
                     className="hidden"
                   />
@@ -3069,6 +3348,86 @@ export const AdminDashboard: React.FC = () => {
                 )}
               </div>
             ))}
+          </div>
+
+          <div className="space-y-3 pt-2 border-t border-[#E8EEF6]">
+            <p className="text-xs font-bold text-[#071B3A]">SEO &amp; OpenGraph Search Metadata</p>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] text-[#5A6B82] mb-1">SEO Page Title Override (max 120 chars)</label>
+                <input
+                  type="text"
+                  maxLength={120}
+                  value={seoMetaTitle}
+                  onChange={(e) => setSeoMetaTitle(e.target.value)}
+                  placeholder="Zedvevo — Zambian Music, Videos, Podcasts & Creators"
+                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-[#5A6B82] mb-1">SEO Keywords (comma-separated)</label>
+                <input
+                  type="text"
+                  maxLength={300}
+                  value={seoKeywords}
+                  onChange={(e) => setSeoKeywords(e.target.value)}
+                  placeholder="Zedvevo, Zambian music, Afro music, Lusaka podcasts, ZedvevoVideos"
+                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-[11px] text-[#5A6B82] mb-1">SEO Meta Description (max 320 chars)</label>
+              <textarea
+                rows={2}
+                maxLength={320}
+                value={seoMetaDescription}
+                onChange={(e) => setSeoMetaDescription(e.target.value)}
+                placeholder="Discover Zambian & African music, music videos, podcasts, and creators on Zedvevo."
+                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238] resize-none"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-3 pt-2 border-t border-[#E8EEF6]">
+            <p className="text-xs font-bold text-[#071B3A]">Official Social Media Links</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+              <input
+                type="url"
+                value={socialWebsite}
+                onChange={(e) => setSocialWebsite(e.target.value)}
+                placeholder="Website (https://zedvevo.xyz)"
+                className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+              />
+              <input
+                type="url"
+                value={socialYoutube}
+                onChange={(e) => setSocialYoutube(e.target.value)}
+                placeholder="YouTube Channel URL"
+                className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+              />
+              <input
+                type="url"
+                value={socialInstagram}
+                onChange={(e) => setSocialInstagram(e.target.value)}
+                placeholder="Instagram URL"
+                className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+              />
+              <input
+                type="url"
+                value={socialFacebook}
+                onChange={(e) => setSocialFacebook(e.target.value)}
+                placeholder="Facebook Page URL"
+                className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+              />
+              <input
+                type="url"
+                value={socialTiktok}
+                onChange={(e) => setSocialTiktok(e.target.value)}
+                placeholder="TikTok URL"
+                className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+              />
+            </div>
           </div>
 
           <div className="space-y-2">
@@ -3091,9 +3450,9 @@ export const AdminDashboard: React.FC = () => {
           <button
             type="submit"
             disabled={brandingSaving}
-            className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold px-6 py-3 rounded-xl text-xs shadow-md"
+            className="bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold px-6 py-3 rounded-xl text-xs shadow-md"
           >
-            {brandingSaving ? 'Saving Branding...' : 'Save Branding & Appearance'}
+            {brandingSaving ? 'Saving Branding & SEO...' : 'Save Branding, SEO & Appearance'}
           </button>
         </form>
       )}
@@ -3111,16 +3470,25 @@ export const AdminDashboard: React.FC = () => {
               </div>
               <button
                 type="button"
-                onClick={() =>
-                  adminSaveSettings({
-                    showHeroBanner: sysShowHeroBanner,
-                    showSiteViewsCounter: sysShowSiteViewsCounter,
-                    showMostViewedHome: sysShowMostViewedHome,
-                  }).then(() => setStatusMessage('Homepage visibility toggles updated live.'))
-                }
-                className="bg-[#071B3A] hover:bg-[#102D52] text-white text-xs font-bold px-4 py-2 rounded-xl"
+                disabled={visibilitySaving}
+                onClick={async () => {
+                  setVisibilitySaving(true);
+                  try {
+                    await adminSaveSettings({
+                      showHeroBanner: sysShowHeroBanner,
+                      showSiteViewsCounter: sysShowSiteViewsCounter,
+                      showMostViewedHome: sysShowMostViewedHome,
+                    });
+                    showSuccess('Homepage visibility toggles updated live.');
+                  } catch (err) {
+                    showError(err, 'Failed to save homepage visibility toggles.');
+                  } finally {
+                    setVisibilitySaving(false);
+                  }
+                }}
+                className="bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white text-xs font-bold px-4 py-2 rounded-xl"
               >
-                Save Visibility Toggles
+                {visibilitySaving ? 'Saving...' : 'Save Visibility Toggles'}
               </button>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -3169,14 +3537,21 @@ export const AdminDashboard: React.FC = () => {
               <h3 className="font-bold text-base text-[#071B3A]">Homepage Section Order & Visibility</h3>
               <button
                 type="button"
-                onClick={() =>
-                  adminSaveSettings({ homepageSections: sections }).then(() =>
-                    setStatusMessage('Homepage section layout saved.')
-                  )
-                }
-                className="bg-[#236BCE] text-white text-xs font-bold px-4 py-2 rounded-xl"
+                disabled={layoutSaving}
+                onClick={async () => {
+                  setLayoutSaving(true);
+                  try {
+                    await adminSaveSettings({ homepageSections: sections });
+                    showSuccess('Homepage section layout saved.');
+                  } catch (err) {
+                    showError(err, 'Failed to save homepage layout.');
+                  } finally {
+                    setLayoutSaving(false);
+                  }
+                }}
+                className="bg-[#236BCE] disabled:opacity-60 text-white text-xs font-bold px-4 py-2 rounded-xl"
               >
-                Save Layout
+                {layoutSaving ? 'Saving...' : 'Save Layout'}
               </button>
             </div>
             <div className="space-y-2">
@@ -3255,7 +3630,7 @@ export const AdminDashboard: React.FC = () => {
                 />
                 <select
                   value={bannerTarget}
-                  onChange={(e) => setBannerTarget(e.target.value as any)}
+                  onChange={(e) => setBannerTarget(e.target.value as 'home' | 'music' | 'videos' | 'podcasts' | 'feed')}
                   className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
                 >
                   <option value="home">Home</option>
@@ -3274,8 +3649,12 @@ export const AdminDashboard: React.FC = () => {
                   className="hidden"
                 />
               </label>
-              <button type="submit" className="w-full bg-[#071B3A] hover:bg-[#102D52] text-white font-bold py-2.5 rounded-xl text-xs">
-                Publish Banner
+              <button
+                type="submit"
+                disabled={bannerCreating}
+                className="w-full bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold py-2.5 rounded-xl text-xs"
+              >
+                {bannerCreating ? 'Publishing Banner...' : 'Publish Banner'}
               </button>
             </form>
 
@@ -3287,7 +3666,18 @@ export const AdminDashboard: React.FC = () => {
                     <img src={b.imageUrl} alt={b.title} className="w-16 h-10 rounded-lg object-cover" />
                     <p className="text-xs font-bold truncate text-[#071B3A]">{b.title}</p>
                   </div>
-                  <button type="button" onClick={() => adminDeleteHeroBanner(b.id)} className="text-[#5A6B82] hover:text-[#071B3A] p-1.5">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await adminDeleteHeroBanner(b.id);
+                        showSuccess(`Removed banner "${b.title}".`);
+                      } catch (err) {
+                        showError(err, 'Failed to delete banner.');
+                      }
+                    }}
+                    className="text-[#5A6B82] hover:text-[#071B3A] p-1.5"
+                  >
                     <Trash2 className="w-4 h-4" />
                   </button>
                 </div>
@@ -3393,19 +3783,28 @@ export const AdminDashboard: React.FC = () => {
 
               <button
                 type="button"
-                onClick={() =>
-                  adminSaveJingleSettings({
-                    enabled: jingleEnabled,
-                    jingleUrl,
-                    jingleName,
-                    position: jinglePosition,
-                    offsetSec: Number(jingleOffsetSec) || 0,
-                    volume: Number(jingleVolume) || 0.72,
-                  }).then(() => setStatusMessage('Jingle configuration saved.'))
-                }
-                className="w-full bg-[#071B3A] hover:bg-[#102D52] text-white font-bold py-3 rounded-xl text-xs"
+                disabled={jingleSaving}
+                onClick={async () => {
+                  setJingleSaving(true);
+                  try {
+                    await adminSaveJingleSettings({
+                      enabled: jingleEnabled,
+                      jingleUrl,
+                      jingleName,
+                      position: jinglePosition,
+                      offsetSec: parseFiniteNumber(jingleOffsetSec, 0, 0, 30),
+                      volume: parseFiniteNumber(jingleVolume, 0.72, 0.05, 2),
+                    });
+                    showSuccess('Jingle configuration saved to Firebase.');
+                  } catch (err) {
+                    showError(err, 'Failed to save jingle configuration.');
+                  } finally {
+                    setJingleSaving(false);
+                  }
+                }}
+                className="w-full bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold py-3 rounded-xl text-xs"
               >
-                Save Jingle Settings
+                {jingleSaving ? 'Saving Jingle Settings...' : 'Save Jingle Settings'}
               </button>
             </div>
 
@@ -3520,35 +3919,70 @@ export const AdminDashboard: React.FC = () => {
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => adminSetTrackFlags(t.id, { isPublished: !t.isPublished })}
+                      onClick={async () => {
+                        try {
+                          await adminSetTrackFlags(t.id, { isPublished: !t.isPublished });
+                          showSuccess(t.isPublished ? `Hidden "${t.title}".` : `Published "${t.title}".`);
+                        } catch (err) {
+                          showError(err, 'Failed to update track visibility.');
+                        }
+                      }}
                       className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${t.isPublished ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}
                     >
                       {t.isPublished ? 'Published' : 'Hidden'}
                     </button>
                     <button
                       type="button"
-                      onClick={() => adminSetTrackFlags(t.id, { downloadPermitted: t.downloadPermitted === false })}
+                      onClick={async () => {
+                        try {
+                          await adminSetTrackFlags(t.id, { downloadPermitted: t.downloadPermitted === false });
+                          showSuccess(`Updated download setting for "${t.title}".`);
+                        } catch (err) {
+                          showError(err, 'Failed to update track download setting.');
+                        }
+                      }}
                       className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${t.downloadPermitted !== false ? 'bg-[#EDF3FC] text-[#071B3A]' : 'bg-gray-100 text-[#5A6B82]'}`}
                     >
                       {t.downloadPermitted !== false ? 'Download On' : 'Download Off'}
                     </button>
                     <button
                       type="button"
-                      onClick={() => adminSetTrackFlags(t.id, { featured: !t.featured })}
+                      onClick={async () => {
+                        try {
+                          await adminSetTrackFlags(t.id, { featured: !t.featured });
+                          showSuccess(t.featured ? `Unfeatured "${t.title}".` : `Featured "${t.title}".`);
+                        } catch (err) {
+                          showError(err, 'Failed to update featured flag.');
+                        }
+                      }}
                       className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${t.featured ? 'bg-[#236BCE] text-white' : 'bg-[#F5F7FA] text-[#5A6B82]'}`}
                     >
                       Featured
                     </button>
                     <button
                       type="button"
-                      onClick={() => adminSetTrackFlags(t.id, { exclusive: !t.exclusive })}
+                      onClick={async () => {
+                        try {
+                          await adminSetTrackFlags(t.id, { exclusive: !t.exclusive });
+                          showSuccess(`Updated exclusive flag for "${t.title}".`);
+                        } catch (err) {
+                          showError(err, 'Failed to update exclusive flag.');
+                        }
+                      }}
                       className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${t.exclusive ? 'bg-[#071B3A] text-white' : 'bg-[#F5F7FA] text-[#5A6B82]'}`}
                     >
                       Exclusive
                     </button>
                     <button
                       type="button"
-                      onClick={() => adminDeleteContent('musicTracks', t.id)}
+                      onClick={async () => {
+                        try {
+                          await adminDeleteContent('musicTracks', t.id);
+                          showSuccess(`Deleted track "${t.title}".`);
+                        } catch (err) {
+                          showError(err, 'Failed to delete track.');
+                        }
+                      }}
                       className="p-1.5 text-[#5A6B82] hover:text-[#071B3A]"
                       title="Delete Track"
                     >
@@ -3574,12 +4008,30 @@ export const AdminDashboard: React.FC = () => {
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => adminSetAlbumFeatured(a.id, !a.featured)}
+                      onClick={async () => {
+                        try {
+                          await adminSetAlbumFeatured(a.id, !a.featured);
+                          showSuccess(a.featured ? `Unfeatured album "${a.title}".` : `Featured album "${a.title}".`);
+                        } catch (err) {
+                          showError(err, 'Failed to update album.');
+                        }
+                      }}
                       className={`px-3 py-1 rounded-lg text-xs font-bold ${a.featured ? 'bg-[#236BCE] text-white' : 'bg-[#F5F7FA] text-[#071B3A]'}`}
                     >
                       {a.featured ? 'Featured' : 'Feature'}
                     </button>
-                    <button type="button" onClick={() => adminDeleteContent('albums', a.id)} className="p-1.5 text-[#5A6B82]">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await adminDeleteContent('albums', a.id);
+                          showSuccess(`Deleted album "${a.title}".`);
+                        } catch (err) {
+                          showError(err, 'Failed to delete album.');
+                        }
+                      }}
+                      className="p-1.5 text-[#5A6B82]"
+                    >
                       <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
@@ -3599,12 +4051,30 @@ export const AdminDashboard: React.FC = () => {
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => adminSetPlaylistEditorial(pl.id, !pl.isEditorial)}
+                      onClick={async () => {
+                        try {
+                          await adminSetPlaylistEditorial(pl.id, !pl.isEditorial);
+                          showSuccess(`Updated editorial status for "${pl.title}".`);
+                        } catch (err) {
+                          showError(err, 'Failed to update playlist.');
+                        }
+                      }}
                       className={`px-3 py-1 rounded-lg text-xs font-bold ${pl.isEditorial ? 'bg-[#236BCE] text-white' : 'bg-[#F5F7FA] text-[#071B3A]'}`}
                     >
                       {pl.isEditorial ? 'Recommended' : 'Set Recommended'}
                     </button>
-                    <button type="button" onClick={() => adminDeleteContent('playlists', pl.id)} className="p-1.5 text-[#5A6B82]">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await adminDeleteContent('playlists', pl.id);
+                          showSuccess(`Deleted playlist "${pl.title}".`);
+                        } catch (err) {
+                          showError(err, 'Failed to delete playlist.');
+                        }
+                      }}
+                      className="p-1.5 text-[#5A6B82]"
+                    >
                       <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
@@ -3636,9 +4106,13 @@ export const AdminDashboard: React.FC = () => {
                               setExpandedVideoCommentsId(null);
                               return;
                             }
-                            setExpandedVideoCommentsId(v.id);
-                            const rows = await fetchVideoComments(v.id);
-                            setVideoCommentsMap((prev) => ({ ...prev, [v.id]: rows }));
+                            try {
+                              setExpandedVideoCommentsId(v.id);
+                              const rows = await fetchVideoComments(v.id);
+                              setVideoCommentsMap((prev) => ({ ...prev, [v.id]: rows }));
+                            } catch (err) {
+                              showError(err, 'Failed to load video comments.');
+                            }
                           }}
                           className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-[#EDF3FC] text-[#071B3A] inline-flex items-center gap-1"
                         >
@@ -3646,19 +4120,45 @@ export const AdminDashboard: React.FC = () => {
                         </button>
                         <button
                           type="button"
-                          onClick={() => adminSetVideoFlags(v.id, { featured: !v.featured })}
+                          onClick={async () => {
+                            try {
+                              await adminSetVideoFlags(v.id, { featured: !v.featured });
+                              showSuccess(v.featured ? `Unfeatured video "${v.title}".` : `Featured video "${v.title}".`);
+                            } catch (err) {
+                              showError(err, 'Failed to update video featured status.');
+                            }
+                          }}
                           className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${v.featured ? 'bg-[#236BCE] text-white' : 'bg-[#F5F7FA] text-[#071B3A]'}`}
                         >
                           Featured
                         </button>
                         <button
                           type="button"
-                          onClick={() => adminSetVideoFlags(v.id, { recommended: !v.recommended })}
+                          onClick={async () => {
+                            try {
+                              await adminSetVideoFlags(v.id, { recommended: !v.recommended });
+                              showSuccess(`Updated recommendation flag for "${v.title}".`);
+                            } catch (err) {
+                              showError(err, 'Failed to update video recommendation.');
+                            }
+                          }}
                           className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${v.recommended ? 'bg-[#071B3A] text-white' : 'bg-[#F5F7FA] text-[#071B3A]'}`}
                         >
                           Recommended
                         </button>
-                        <button type="button" onClick={() => adminDeleteContent('videos', v.id)} className="p-1.5 text-[#5A6B82] hover:text-red-600" title="Delete Video">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await adminDeleteContent('videos', v.id);
+                              showSuccess(`Deleted video "${v.title}".`);
+                            } catch (err) {
+                              showError(err, 'Failed to delete video.');
+                            }
+                          }}
+                          className="p-1.5 text-[#5A6B82] hover:text-red-600"
+                          title="Delete Video"
+                        >
                           <Trash2 className="w-4 h-4" />
                         </button>
                       </div>
@@ -3678,12 +4178,16 @@ export const AdminDashboard: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={async () => {
-                                  await adminDeleteVideoComment(v.id, c.id);
-                                  setVideoCommentsMap((prev) => ({
-                                    ...prev,
-                                    [v.id]: (prev[v.id] || []).filter((item) => item.id !== c.id),
-                                  }));
-                                  setStatusMessage('Video comment removed.');
+                                  try {
+                                    await adminDeleteVideoComment(v.id, c.id);
+                                    setVideoCommentsMap((prev) => ({
+                                      ...prev,
+                                      [v.id]: (prev[v.id] || []).filter((item) => item.id !== c.id),
+                                    }));
+                                    showSuccess('Video comment removed.');
+                                  } catch (err) {
+                                    showError(err, 'Failed to remove video comment.');
+                                  }
                                 }}
                                 className="p-1 text-[#5A6B82] hover:text-red-600 shrink-0"
                                 title="Delete Comment"
@@ -3729,9 +4233,13 @@ export const AdminDashboard: React.FC = () => {
                                 setExpandedPostCommentsId(null);
                                 return;
                               }
-                              setExpandedPostCommentsId(post.id);
-                              const rows = await fetchPostComments(post.id);
-                              setPostCommentsMap((prev) => ({ ...prev, [post.id]: rows }));
+                              try {
+                                setExpandedPostCommentsId(post.id);
+                                const rows = await fetchPostComments(post.id);
+                                setPostCommentsMap((prev) => ({ ...prev, [post.id]: rows }));
+                              } catch (err) {
+                                showError(err, 'Failed to load post comments.');
+                              }
                             }}
                             className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-[#EDF3FC] text-[#071B3A] inline-flex items-center gap-1"
                           >
@@ -3739,7 +4247,14 @@ export const AdminDashboard: React.FC = () => {
                           </button>
                           <button
                             type="button"
-                            onClick={() => adminDeleteContent('feedPosts', post.id).then(() => setStatusMessage('Feed post deleted.'))}
+                            onClick={async () => {
+                              try {
+                                await adminDeleteContent('feedPosts', post.id);
+                                showSuccess('Feed post deleted.');
+                              } catch (err) {
+                                showError(err, 'Failed to delete feed post.');
+                              }
+                            }}
                             className="p-1.5 text-[#5A6B82] hover:text-red-600"
                             title="Delete Feed Post"
                           >
@@ -3762,12 +4277,16 @@ export const AdminDashboard: React.FC = () => {
                                 <button
                                   type="button"
                                   onClick={async () => {
-                                    await adminDeleteFeedComment(post.id, c.id);
-                                    setPostCommentsMap((prev) => ({
-                                      ...prev,
-                                      [post.id]: (prev[post.id] || []).filter((item) => item.id !== c.id),
-                                    }));
-                                    setStatusMessage('Feed comment removed.');
+                                    try {
+                                      await adminDeleteFeedComment(post.id, c.id);
+                                      setPostCommentsMap((prev) => ({
+                                        ...prev,
+                                        [post.id]: (prev[post.id] || []).filter((item) => item.id !== c.id),
+                                      }));
+                                      showSuccess('Feed comment removed.');
+                                    } catch (err) {
+                                      showError(err, 'Failed to remove feed comment.');
+                                    }
                                   }}
                                   className="p-1 text-[#5A6B82] hover:text-red-600 shrink-0"
                                   title="Delete Comment"
@@ -3856,21 +4375,42 @@ export const AdminDashboard: React.FC = () => {
                     />
                     <button
                       type="button"
-                      onClick={() => adminResolveReport(rep.id, 'reviewing', reportNotes[rep.id]).then(() => setStatusMessage('Report marked reviewing.'))}
+                      onClick={async () => {
+                        try {
+                          await adminResolveReport(rep.id, 'reviewing', reportNotes[rep.id]);
+                          showSuccess('Report marked reviewing.');
+                        } catch (err) {
+                          showError(err, 'Failed to update report status.');
+                        }
+                      }}
                       className="px-3 py-1.5 rounded-xl bg-[#EDF3FC] text-[#071B3A] text-xs font-bold"
                     >
                       Reviewing
                     </button>
                     <button
                       type="button"
-                      onClick={() => adminResolveReport(rep.id, 'resolved', reportNotes[rep.id]).then(() => setStatusMessage('Report marked resolved.'))}
+                      onClick={async () => {
+                        try {
+                          await adminResolveReport(rep.id, 'resolved', reportNotes[rep.id]);
+                          showSuccess('Report marked resolved.');
+                        } catch (err) {
+                          showError(err, 'Failed to resolve report.');
+                        }
+                      }}
                       className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold"
                     >
                       Resolve
                     </button>
                     <button
                       type="button"
-                      onClick={() => adminResolveReport(rep.id, 'dismissed', reportNotes[rep.id]).then(() => setStatusMessage('Report dismissed.'))}
+                      onClick={async () => {
+                        try {
+                          await adminResolveReport(rep.id, 'dismissed', reportNotes[rep.id]);
+                          showSuccess('Report dismissed.');
+                        } catch (err) {
+                          showError(err, 'Failed to dismiss report.');
+                        }
+                      }}
                       className="px-3 py-1.5 rounded-xl bg-[#F5F7FA] text-[#5A6B82] text-xs font-bold border border-[#DCE6F2]"
                     >
                       Dismiss
@@ -3879,15 +4419,19 @@ export const AdminDashboard: React.FC = () => {
                       <button
                         type="button"
                         onClick={async () => {
-                          const col =
-                            rep.targetType === 'song'
-                              ? 'musicTracks'
-                              : rep.targetType === 'video'
-                                ? 'videos'
-                                : 'feedPosts';
-                          await adminDeleteContent(col, rep.targetId);
-                          await adminResolveReport(rep.id, 'resolved', reportNotes[rep.id] || 'Content removed by moderator');
-                          setStatusMessage(`Removed reported ${rep.targetType} and resolved report.`);
+                          try {
+                            const col =
+                              rep.targetType === 'song'
+                                ? 'musicTracks'
+                                : rep.targetType === 'video'
+                                  ? 'videos'
+                                  : 'feedPosts';
+                            await adminDeleteContent(col, rep.targetId);
+                            await adminResolveReport(rep.id, 'resolved', reportNotes[rep.id] || 'Content removed by moderator');
+                            showSuccess(`Removed reported ${rep.targetType} and resolved report.`);
+                          } catch (err) {
+                            showError(err, 'Failed to remove reported content.');
+                          }
                         }}
                         className="px-3 py-1.5 rounded-xl bg-red-600 text-white text-xs font-bold inline-flex items-center gap-1"
                       >
@@ -4153,11 +4697,14 @@ export const AdminDashboard: React.FC = () => {
                     <div className="flex flex-wrap items-center gap-2">
                       <select
                         value={p.role}
-                        onChange={(e) => {
+                        onChange={async (e) => {
                           const nextRole = e.target.value as AccountRole;
-                          void adminSetUserRole(p.uid, nextRole).then(() =>
-                            setStatusMessage(`Updated role for ${p.displayName} to ${nextRole}.`)
-                          );
+                          try {
+                            await adminSetUserRole(p.uid, nextRole);
+                            showSuccess(`Updated role for ${p.displayName} to ${nextRole}.`);
+                          } catch (err) {
+                            showError(err, `Failed to update role for ${p.displayName}.`);
+                          }
                         }}
                         className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-2.5 py-1.5 text-xs font-bold text-[#071B3A]"
                       >
@@ -4169,7 +4716,14 @@ export const AdminDashboard: React.FC = () => {
                       </select>
                       <button
                         type="button"
-                        onClick={() => void adminVerifyArtist(p.uid, !p.verified)}
+                        onClick={async () => {
+                          try {
+                            await adminVerifyArtist(p.uid, !p.verified);
+                            showSuccess(p.verified ? `Removed verification from ${p.displayName}.` : `Verified ${p.displayName}.`);
+                          } catch (err) {
+                            showError(err, 'Failed to update verification status.');
+                          }
+                        }}
                         className={`px-3 py-1 rounded-xl text-xs font-bold inline-flex items-center gap-1 ${
                           p.verified ? 'bg-emerald-50 text-emerald-700' : 'bg-[#F5F7FA] text-[#071B3A]'
                         }`}
@@ -4178,7 +4732,14 @@ export const AdminDashboard: React.FC = () => {
                       </button>
                       <button
                         type="button"
-                        onClick={() => void adminSetProfileFeatured(p.uid, !p.featured)}
+                        onClick={async () => {
+                          try {
+                            await adminSetProfileFeatured(p.uid, !p.featured);
+                            showSuccess(p.featured ? `Removed ${p.displayName} from featured.` : `Featured ${p.displayName}.`);
+                          } catch (err) {
+                            showError(err, 'Failed to update featured status.');
+                          }
+                        }}
                         className={`px-3 py-1 rounded-xl text-xs font-bold inline-flex items-center gap-1 ${
                           p.featured ? 'bg-[#236BCE] text-white' : 'bg-[#F5F7FA] text-[#071B3A]'
                         }`}
@@ -4187,7 +4748,14 @@ export const AdminDashboard: React.FC = () => {
                       </button>
                       <button
                         type="button"
-                        onClick={() => void adminSetUserSuspended(p.uid, !p.suspended)}
+                        onClick={async () => {
+                          try {
+                            await adminSetUserSuspended(p.uid, !p.suspended);
+                            showSuccess(p.suspended ? `Unsuspended ${p.displayName}.` : `Suspended ${p.displayName}.`);
+                          } catch (err) {
+                            showError(err, 'Failed to update user suspension status.');
+                          }
+                        }}
                         className={`px-3 py-1 rounded-xl text-xs font-bold inline-flex items-center gap-1 ${
                           p.suspended ? 'bg-amber-100 text-amber-800' : 'bg-[#F5F7FA] text-[#5A6B82]'
                         }`}
@@ -4199,6 +4767,99 @@ export const AdminDashboard: React.FC = () => {
                 );
               })
             )}
+          </div>
+
+          <div className="ios-card p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="font-bold text-base text-[#071B3A] flex items-center gap-2">
+                  <Shield className="w-4 h-4 text-[#236BCE]" /> Administrator Access Management ({adminsList.length + SUPER_ADMIN_EMAILS.size})
+                </h3>
+                <p className="text-xs text-[#5A6B82]">
+                  Primary super-admin accounts are preserved permanently. Grant or revoke additional delegated admin accounts below.
+                </p>
+              </div>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setAdminAccessSaving(true);
+                try {
+                  await adminGrantAdminAccess(newAdminUid, newAdminEmail);
+                  setNewAdminUid('');
+                  setNewAdminEmail('');
+                  showSuccess('Administrator access granted and persisted to Firebase.');
+                } catch (err) {
+                  showError(err, 'Failed to grant administrator access.');
+                } finally {
+                  setAdminAccessSaving(false);
+                }
+              }}
+              className="grid grid-cols-1 sm:grid-cols-3 gap-3"
+            >
+              <input
+                type="text"
+                required
+                value={newAdminUid}
+                onChange={(e) => setNewAdminUid(e.target.value)}
+                placeholder="Firebase User UID"
+                className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-mono text-[#142238]"
+              />
+              <input
+                type="email"
+                required
+                value={newAdminEmail}
+                onChange={(e) => setNewAdminEmail(e.target.value)}
+                placeholder="Administrator Email"
+                className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+              />
+              <button
+                type="submit"
+                disabled={adminAccessSaving}
+                className="bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold px-4 py-2 rounded-xl text-xs"
+              >
+                {adminAccessSaving ? 'Granting...' : 'Grant Admin Access'}
+              </button>
+            </form>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2">
+              {Array.from(SUPER_ADMIN_EMAILS).map((email) => (
+                <div key={email} className="p-3 rounded-xl bg-[#EDF3FC] border border-[#DCE6F2] flex items-center justify-between gap-2 text-xs">
+                  <span className="font-bold text-[#071B3A] truncate">{email}</span>
+                  <span className="px-2 py-0.5 rounded bg-[#071B3A] text-white text-[10px] font-bold shrink-0">
+                    Super Admin
+                  </span>
+                </div>
+              ))}
+              {adminsList.map((adm) => {
+                const isSuper = adm.email ? SUPER_ADMIN_EMAILS.has(adm.email.toLowerCase()) : false;
+                return (
+                  <div key={adm.uid} className="p-3 rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] flex items-center justify-between gap-2 text-xs">
+                    <div className="min-w-0">
+                      <p className="font-bold text-[#071B3A] truncate">{adm.email || adm.uid}</p>
+                      <p className="text-[11px] font-mono text-[#5A6B82] truncate">UID: {adm.uid}</p>
+                    </div>
+                    {!isSuper && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await adminRevokeAdminAccess(adm.uid);
+                            showSuccess(`Revoked admin access for ${adm.email || adm.uid}.`);
+                          } catch (err) {
+                            showError(err, 'Failed to revoke administrator access.');
+                          }
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-white border border-[#DCE6F2] text-red-700 font-bold text-[11px] shrink-0"
+                      >
+                        Revoke
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </div>
         );
@@ -4350,9 +5011,9 @@ export const AdminDashboard: React.FC = () => {
                                 try {
                                   await adminReconcileLipilaReference(tx.paymentReference);
                                   await loadLipilaLedger();
-                                  setStatusMessage(`Reconciled ${tx.paymentReference} against Lipila.`);
+                                  showSuccess(`Reconciled ${tx.paymentReference} against Lipila.`);
                                 } catch (err) {
-                                  setStatusMessage(err instanceof Error ? err.message : 'Reconciliation failed.');
+                                  showError(err, 'Reconciliation failed.');
                                 } finally {
                                   setReconcilingRef(null);
                                 }
@@ -4651,11 +5312,75 @@ export const AdminDashboard: React.FC = () => {
               </div>
             </form>
 
-            <div className="ios-card p-6 space-y-4 h-fit">
-              <h3 className="font-bold text-base text-[#071B3A]">Upload Fee &amp; Network Configuration</h3>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setFinanceSaving(true);
+                try {
+                  await adminSaveSettings({
+                    songPublishFeeZmw: parseFiniteNumber(songFee, 12, 0),
+                    annualPlanFeeZmw: parseFiniteNumber(annualFee, 100, 0),
+                    platformCommissionPct: parseFiniteNumber(commission, 20, 0, 100),
+                    requireUploadFee: sysRequireUploadFee,
+                    adsterraPopunderUrl: popunderUrl.trim(),
+                  });
+                  showSuccess('Upload fee, commission, and ad network settings saved to Firebase.');
+                } catch (err) {
+                  showError(err, 'Failed to save payment and network settings.');
+                } finally {
+                  setFinanceSaving(false);
+                }
+              }}
+              className="ios-card p-6 space-y-4 h-fit"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <h3 className="font-bold text-base text-[#071B3A]">Upload Fee, Pricing &amp; Network Configuration</h3>
+                <label className="flex items-center gap-2 text-xs font-bold text-[#071B3A] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={sysRequireUploadFee}
+                    onChange={(e) => setSysRequireUploadFee(e.target.checked)}
+                    className="accent-[#236BCE]"
+                  />
+                  Require Upload Fee
+                </label>
+              </div>
               <p className="text-xs text-[#5A6B82]">
-                Song &amp; video upload fee is fixed at <strong className="text-[#071B3A]">K12 ZMW</strong> via Zambian Mobile Money (MTN, Airtel, Zamtel) processed through Lipila.
+                Configure upload publishing fees, Pro annual plan pricing, creator commission split, and Zambian Mobile Money (MTN, Airtel, Zamtel) via Lipila.
               </p>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Song/Video Fee (ZMW)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={songFee}
+                    onChange={(e) => setSongFee(e.target.value)}
+                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold text-[#142238]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Annual Pro Plan (ZMW)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={annualFee}
+                    onChange={(e) => setAnnualFee(e.target.value)}
+                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold text-[#142238]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Commission (%)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={commission}
+                    onChange={(e) => setCommission(e.target.value)}
+                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold text-[#142238]"
+                  />
+                </div>
+              </div>
               <div>
                 <label className="block text-xs font-bold text-[#071B3A] mb-1">Adsterra Pop-under Script URL</label>
                 <input
@@ -4667,18 +5392,13 @@ export const AdminDashboard: React.FC = () => {
                 />
               </div>
               <button
-                type="button"
-                onClick={() =>
-                  adminSaveSettings({
-                    songPublishFeeZmw: 12,
-                    adsterraPopunderUrl: popunderUrl,
-                  }).then(() => setStatusMessage('Upload fee and network settings saved.'))
-                }
-                className="w-full bg-[#071B3A] hover:bg-[#102D52] text-white font-bold py-3 rounded-xl text-xs"
+                type="submit"
+                disabled={financeSaving}
+                className="w-full bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold py-3 rounded-xl text-xs"
               >
-                Save Payment &amp; Network Settings
+                {financeSaving ? 'Saving Payment & Network Settings...' : 'Save Payment & Network Settings'}
               </button>
-            </div>
+            </form>
           </div>
         </div>
       )}

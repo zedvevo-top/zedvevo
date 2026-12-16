@@ -740,12 +740,32 @@ export interface AdminSettings {
   allowFeedPosts?: boolean;
   allowComments?: boolean;
   requireUploadFee?: boolean;
+  defaultDownloadsEnabled?: boolean;
   enableYouTubeDiscovery?: boolean;
   showSiteViewsCounter?: boolean;
   showHeroBanner?: boolean;
   showMostViewedHome?: boolean;
+  seoMetaTitle?: string;
+  seoMetaDescription?: string;
+  seoKeywords?: string;
+  socialLinks?: {
+    website?: string;
+    youtube?: string;
+    instagram?: string;
+    facebook?: string;
+    tiktok?: string;
+  };
+  googleAdSenseClientId?: string;
+  adsterraPublisherId?: string;
   youtubeSyncVersion?: number;
   updatedAt?: unknown;
+}
+
+export interface AdminRecord {
+  uid: string;
+  email?: string;
+  addedBy?: string;
+  createdAt?: unknown;
 }
 
 export interface SocialConnection {

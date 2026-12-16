@@ -1,4 +1,4 @@
-import express, { type Request, type Response } from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -10,7 +10,7 @@ function resolveDistIndexHtml(): string | null {
     const dir = path.dirname(fileURLToPath(import.meta.url));
     candidates.push(path.resolve(dir, '../dist/index.html'));
   } catch {
-    // Ignore
+    // Ignore import.meta path resolution issues in serverless runtimes
   }
   for (const candidate of candidates) {
     if (fs.existsSync(candidate)) {
@@ -22,17 +22,20 @@ function resolveDistIndexHtml(): string | null {
 
 function buildVercelExpressApp() {
   try {
-    const app = createApiApp({ isProd: true });
-    // Fallback for rewritten share routes (/video/*, /post/*, /song/*) when no share metadata exists
-    app.get(['/video/*', '/post/*', '/song/*'], (_req: Request, res: Response) => {
-      const indexHtml = resolveDistIndexHtml();
-      if (indexHtml) {
-        res.status(200).sendFile(indexHtml);
-        return;
-      }
-      res.redirect(302, '/');
+    return createApiApp({
+      isProd: true,
+      postApiFallback: (fallbackApp) => {
+        // Fallback for rewritten share routes (/video/*, /post/*, /song/*) when no dynamic OG metadata matches
+        fallbackApp.get(['/video/*', '/post/*', '/song/*'], (_req: Request, res: Response) => {
+          const indexHtml = resolveDistIndexHtml();
+          if (indexHtml) {
+            res.status(200).sendFile(indexHtml);
+            return;
+          }
+          res.redirect(302, '/');
+        });
+      },
     });
-    return app;
   } catch (err) {
     const fallback = express();
     fallback.use((_req: Request, res: Response) => {
@@ -45,4 +48,47 @@ function buildVercelExpressApp() {
 }
 
 const app = buildVercelExpressApp();
-export default app;
+
+export default async function handler(req: Request, res: Response): Promise<void> {
+  try {
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      const finish = () => {
+        if (!settled) {
+          settled = true;
+          resolve();
+        }
+      };
+      res.once('finish', finish);
+      res.once('close', finish);
+
+      const next: NextFunction = (err?: unknown) => {
+        if (!res.headersSent) {
+          const isApi = Boolean(req.path?.startsWith('/api') || req.url?.startsWith('/api'));
+          if (err) {
+            const msg = err instanceof Error && err.message ? err.message : 'Serverless invocation error.';
+            if (isApi) {
+              res.status(500).json({ error: msg });
+            } else {
+              res.status(500).send(msg);
+            }
+          } else if (isApi) {
+            res.status(404).json({ error: 'API endpoint not found.' });
+          } else {
+            res.status(404).send('Not found.');
+          }
+        }
+        finish();
+      };
+
+      (app as unknown as (r: Request, s: Response, n: NextFunction) => void)(req, res, next);
+    });
+  } catch (err) {
+    console.error('[vercel-handler-fatal]', req.method, req.url, err);
+    if (!res.headersSent) {
+      res.status(500).json({
+        error: err instanceof Error && err.message ? err.message : 'Unexpected server error.',
+      });
+    }
+  }
+}

@@ -79,26 +79,46 @@ const SHARE_META_FILE = path.resolve(DATA_DIR, 'share-meta.json');
 const SITE_METRICS_FILE = path.resolve(DATA_DIR, 'site-metrics.json');
 const PUBLIC_SHARE_BASE_URL = (process.env.PUBLIC_SHARE_BASE_URL || 'https://zedvevo.xyz').replace(/\/$/, '');
 
-const DEFAULT_LIPILA_API_KEY = 'lsk_01a25d62-702d-7c67-9727-abcce7a487b8';
-const DEFAULT_LIPILA_WEBHOOK_SECRET = 'ADhCAjfX7jSl8fKG8CWpurNsM5Q63O7IoUd6eJwa4MM=';
+const DEFAULT_LIPILA_API_KEY = '';
+const DEFAULT_LIPILA_WEBHOOK_SECRET = '';
 const DEFAULT_YOUTUBE_OAUTH_CLIENT_ID = '879962308730-p7nagm1fp266gtsue6n8utitbo8ikcfe.apps.googleusercontent.com';
-const DEFAULT_YOUTUBE_API_KEY = 'AIzaSyCnyyeomfbxhW1nywi9MAHytudCZdK7CEI';
+const DEFAULT_YOUTUBE_API_KEY = '';
 
 function getUploadSigningSecret(): string {
   const fromEnv =
-    process.env.UPLOAD_AUTH_SECRET || process.env.LIPILA_WEBHOOK_SECRET || process.env.LIPILA_API_SECRET || '';
+    process.env.UPLOAD_AUTH_SECRET ||
+    process.env.LIPILA_WEBHOOK_SECRET ||
+    process.env.LIPILA_API_SECRET ||
+    process.env.YOUTUBE_OAUTH_CLIENT_SECRET ||
+    '';
   if (fromEnv.trim()) return fromEnv.trim();
-  try {
-    if (fs.existsSync(SIGNING_KEY_FILE)) {
-      const saved = fs.readFileSync(SIGNING_KEY_FILE, 'utf8').trim();
-      if (saved.length >= 32) return saved;
+
+  const isServerless = Boolean(
+    process.env.VERCEL ||
+      process.env.VERCEL_ENV ||
+      process.env.AWS_LAMBDA_FUNCTION_NAME ||
+      process.env.LAMBDA_TASK_ROOT
+  );
+
+  if (!isServerless) {
+    try {
+      if (fs.existsSync(SIGNING_KEY_FILE)) {
+        const saved = fs.readFileSync(SIGNING_KEY_FILE, 'utf8').trim();
+        if (saved.length >= 32) return saved;
+      }
+      const generated = crypto.randomBytes(32).toString('hex');
+      fs.writeFileSync(SIGNING_KEY_FILE, generated, { mode: 0o600 });
+      return generated;
+    } catch {
+      // Fall through to deterministic fallback below
     }
-    const generated = crypto.randomBytes(32).toString('hex');
-    fs.writeFileSync(SIGNING_KEY_FILE, generated, { mode: 0o600 });
-    return generated;
-  } catch {
-    return crypto.randomBytes(32).toString('hex');
   }
+
+  // Deterministic deployment-scoped key so encrypted Firestore serverConfig documents
+  // remain readable across Vercel cold-starts even when optional UPLOAD_AUTH_SECRET is unset.
+  const projectSeed = process.env.FIREBASE_PROJECT_ID || 'plenary-cat-4c43l';
+  const dbSeed = process.env.FIREBASE_DATABASE_ID || 'ai-studio-zedvevo-f9f6ad68-1d73-4159-a278-fde289e500de';
+  return crypto.createHash('sha256').update(`zedvevo-runtime-secret:${projectSeed}:${dbSeed}`).digest('hex');
 }
 
 const UPLOAD_SIGNING_SECRET = getUploadSigningSecret();
@@ -707,6 +727,153 @@ try {
   // Use built-in fallback config gracefully
 }
 
+function extractFirestoreStringField(fields: Record<string, unknown> | undefined, key: string): string {
+  const val = fields?.[key] as { stringValue?: string } | undefined;
+  return typeof val?.stringValue === 'string' ? val.stringValue : '';
+}
+
+function extractFirestoreBoolField(fields: Record<string, unknown> | undefined, key: string): boolean | undefined {
+  const val = fields?.[key] as { booleanValue?: boolean } | undefined;
+  return typeof val?.booleanValue === 'boolean' ? val.booleanValue : undefined;
+}
+
+async function readServerConfigFromFirestore<T>(
+  configId: 'youtube' | 'lipila' | 'youtube_session',
+  authToken?: string
+): Promise<T | null> {
+  if (!firebaseProjectId || !firestoreDatabaseId || !authToken) return null;
+  try {
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/serverConfig/${encodeURIComponent(configId)}`;
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${authToken}` },
+      signal: AbortSignal.timeout(4_500),
+    });
+    if (!res.ok) return null;
+    const doc = (await res.json()) as { fields?: Record<string, unknown> };
+    const encrypted = extractFirestoreStringField(doc?.fields, 'encryptedPayload');
+    if (!encrypted) return null;
+    return decryptConfigJson<T>(encrypted);
+  } catch {
+    return null;
+  }
+}
+
+async function writeServerConfigToFirestore(
+  configId: 'youtube' | 'lipila' | 'youtube_session',
+  payload: unknown,
+  updatedBy: string,
+  authToken?: string
+): Promise<boolean> {
+  if (!firebaseProjectId || !firestoreDatabaseId || !authToken) return false;
+  try {
+    const encryptedPayload = encryptConfigJson(payload);
+    if (encryptedPayload.length > 16_000) return false;
+    const commitUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents:commit`;
+    const docName = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents/serverConfig/${configId}`;
+    const res = await fetch(commitUrl, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${authToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        writes: [
+          {
+            update: {
+              name: docName,
+              fields: {
+                id: { stringValue: configId },
+                encryptedPayload: { stringValue: encryptedPayload },
+                updatedBy: { stringValue: (updatedBy || 'admin').slice(0, 128) },
+              },
+            },
+            updateTransforms: [
+              {
+                fieldPath: 'updatedAt',
+                setToServerValue: 'REQUEST_TIME',
+              },
+            ],
+          },
+        ],
+      }),
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!res.ok) {
+      const txt = await res.text().catch(() => '');
+      console.warn(`[serverConfig/${configId}] Firestore write HTTP ${res.status}:`, txt.slice(0, 200));
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.warn(`[serverConfig/${configId}] Firestore write error:`, err);
+    return false;
+  }
+}
+
+async function deleteServerConfigFromFirestore(
+  configId: 'youtube' | 'lipila' | 'youtube_session',
+  authToken?: string
+): Promise<boolean> {
+  if (!firebaseProjectId || !firestoreDatabaseId || !authToken) return false;
+  try {
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/serverConfig/${encodeURIComponent(configId)}`;
+    const res = await fetch(url, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${authToken}` },
+      signal: AbortSignal.timeout(4_500),
+    });
+    return res.ok || res.status === 404;
+  } catch {
+    return false;
+  }
+}
+
+async function readPublicAutoPublishYouTubeFlag(): Promise<boolean | undefined> {
+  if (!firebaseProjectId || !firestoreDatabaseId) return undefined;
+  try {
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/publicConfig/global`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(3_500) });
+    if (!res.ok) return undefined;
+    const doc = (await res.json()) as { fields?: Record<string, unknown> };
+    return extractFirestoreBoolField(doc?.fields, 'autoPublishYouTube');
+  } catch {
+    return undefined;
+  }
+}
+
+async function hydrateYouTubeConfigFromFirestore(authToken?: string): Promise<void> {
+  if (!authToken) return;
+  const remote = await readServerConfigFromFirestore<
+    StoredYouTubeAdminConfig & { autoPublishYouTube?: boolean }
+  >('youtube', authToken);
+  if (!remote || typeof remote !== 'object') return;
+  const current = readStoredYouTubeConfig();
+  const mergedCfg: StoredYouTubeAdminConfig = {
+    apiKey: remote.apiKey !== undefined ? remote.apiKey : current.apiKey,
+    oauthClientId: remote.oauthClientId !== undefined ? remote.oauthClientId : current.oauthClientId,
+    oauthClientSecret: remote.oauthClientSecret !== undefined ? remote.oauthClientSecret : current.oauthClientSecret,
+    refreshToken: remote.refreshToken !== undefined ? remote.refreshToken : current.refreshToken,
+    officialHandle: remote.officialHandle !== undefined ? remote.officialHandle : current.officialHandle,
+    updatedAt: remote.updatedAt || current.updatedAt,
+    updatedBy: remote.updatedBy || current.updatedBy,
+  };
+  writeStoredYouTubeConfig(mergedCfg);
+  if (typeof remote.autoPublishYouTube === 'boolean') {
+    writeYouTubePublishingFlags({
+      autoPublishYouTube: remote.autoPublishYouTube,
+      updatedAt: remote.updatedAt || new Date().toISOString(),
+      updatedBy: remote.updatedBy || 'admin',
+    });
+  }
+}
+
+async function hydrateLipilaConfigFromFirestore(authToken?: string): Promise<void> {
+  if (!authToken) return;
+  const remote = await readServerConfigFromFirestore<StoredLipilaAdminConfig>('lipila', authToken);
+  if (!remote || typeof remote !== 'object') return;
+  writeStoredLipilaConfig(remote);
+}
+
 interface DecodedFirebaseToken {
   uid: string;
   email?: string;
@@ -723,19 +890,25 @@ async function getFirebasePublicCerts(forceRefresh = false): Promise<Record<stri
   if (!forceRefresh && cachedFirebaseCerts && now < cachedFirebaseCerts.expiresAt) {
     return cachedFirebaseCerts.certs;
   }
-  const res = await fetch(FIREBASE_CERTS_URL, { signal: AbortSignal.timeout(6_000) });
-  if (!res.ok) {
-    throw new Error(`Failed to fetch Firebase signing certificates (HTTP ${res.status}).`);
+  try {
+    const res = await fetch(FIREBASE_CERTS_URL, { signal: AbortSignal.timeout(6_000) });
+    if (!res.ok) {
+      if (cachedFirebaseCerts?.certs) return cachedFirebaseCerts.certs;
+      throw new Error(`Failed to fetch Firebase signing certificates (HTTP ${res.status}).`);
+    }
+    const certs = (await res.json()) as Record<string, string>;
+    const cacheControl = res.headers.get('cache-control') || '';
+    const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
+    const maxAgeSec = maxAgeMatch ? Math.max(60, Number(maxAgeMatch[1])) : 3600;
+    cachedFirebaseCerts = {
+      certs,
+      expiresAt: now + maxAgeSec * 1000,
+    };
+    return certs;
+  } catch (err) {
+    if (cachedFirebaseCerts?.certs) return cachedFirebaseCerts.certs;
+    throw err;
   }
-  const certs = (await res.json()) as Record<string, string>;
-  const cacheControl = res.headers.get('cache-control') || '';
-  const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
-  const maxAgeSec = maxAgeMatch ? Math.max(60, Number(maxAgeMatch[1])) : 3600;
-  cachedFirebaseCerts = {
-    certs,
-    expiresAt: now + maxAgeSec * 1000,
-  };
-  return certs;
 }
 
 async function verifyFirebaseIdToken(idToken: string): Promise<DecodedFirebaseToken> {
@@ -1000,6 +1173,7 @@ const upload = multer({
 export interface CreateApiAppOptions {
   isProd?: boolean;
   transformHtml?: (url: string, html: string) => Promise<string>;
+  postApiFallback?: (app: express.Express) => void;
 }
 
 export function createApiApp(options: CreateApiAppOptions = {}) {
@@ -1081,6 +1255,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   let officialYouTubeSession: OfficialYouTubeSession | null = null;
   const seenUploadFileHashes = new Set<string>();
 
+  async function hydrateYouTubeSessionFromFirestore(authToken?: string): Promise<void> {
+    if (!authToken) return;
+    const remote = await readServerConfigFromFirestore<OfficialYouTubeSession>('youtube_session', authToken);
+    if (remote && typeof remote === 'object' && remote.channelId) {
+      officialYouTubeSession = remote;
+    }
+  }
+
   async function verifyAccountOwnsOfficialChannel(
     ytToken: string,
     connectedByEmail: string
@@ -1160,7 +1342,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     };
   }
 
-  async function refreshOfficialTokenIfNeeded(): Promise<string> {
+  async function refreshOfficialTokenIfNeeded(authTokenForSync?: string, updatedByEmail?: string): Promise<string> {
     if (
       officialYouTubeSession?.accessToken &&
       officialYouTubeSession.expiresAt > Date.now() + 60_000
@@ -1192,7 +1374,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             officialYouTubeSession.accessToken = tokenData.access_token;
             officialYouTubeSession.expiresAt = Date.now() + expiresIn * 1000;
           } else {
-            const verified = await verifyAccountOwnsOfficialChannel(tokenData.access_token, 'server-env');
+            const verified = await verifyAccountOwnsOfficialChannel(tokenData.access_token, updatedByEmail || 'server-env');
             if (verified.ok && verified.session) {
               officialYouTubeSession = {
                 ...verified.session,
@@ -1200,6 +1382,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
                 expiresAt: Date.now() + expiresIn * 1000,
               };
             }
+          }
+          if (authTokenForSync && officialYouTubeSession) {
+            void writeServerConfigToFirestore('youtube_session', officialYouTubeSession, updatedByEmail || 'admin', authTokenForSync);
           }
           return tokenData.access_token as string;
         }
@@ -1214,6 +1399,19 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   app.get('/api/integrations/status', safeAsync(async (req: AuthenticatedRequest, res: Response) => {
     await extractOptionalAuth(req);
     const isAdminCaller = isVerifiedAdminRequest(req);
+    if (isAdminCaller && req.authToken) {
+      await Promise.all([
+        hydrateLipilaConfigFromFirestore(req.authToken),
+        hydrateYouTubeConfigFromFirestore(req.authToken),
+        hydrateYouTubeSessionFromFirestore(req.authToken),
+      ]);
+    } else {
+      const pubFlag = await readPublicAutoPublishYouTubeFlag();
+      if (typeof pubFlag === 'boolean') {
+        writeYouTubePublishingFlags({ autoPublishYouTube: pubFlag });
+      }
+    }
+
     const lipilaCfg = getEffectiveLipilaConfig();
     const lipilaConfigured = Boolean(lipilaCfg.enabled && lipilaCfg.apiKey);
     const ytFlags = readYouTubePublishingFlags();
@@ -2087,11 +2285,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     res.json({ received: true });
   }));
 
-  app.get('/api/admin/lipila/config', requireFirebaseAuth, adminRateLimiter, (req: AuthenticatedRequest, res: Response) => {
+  app.get('/api/admin/lipila/config', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
     if (!isVerifiedAdminRequest(req)) {
       res.status(403).json({ error: 'Only verified administrators can inspect Lipila gateway settings.' });
       return;
     }
+    await hydrateLipilaConfigFromFirestore(req.authToken);
     const cfg = getEffectiveLipilaConfig();
     const origin = `${req.protocol}://${req.get('host') || 'zedvevo.xyz'}`;
     const recommendedUrl = `${origin}/api/payments/lipila/webhook`;
@@ -2113,13 +2312,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       updatedAt: cfg.updatedAt || '',
       updatedBy: cfg.updatedBy || '',
     });
-  });
+  }));
 
-  app.post('/api/admin/lipila/config', requireFirebaseAuth, adminRateLimiter, (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/admin/lipila/config', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
     if (!isVerifiedAdminRequest(req)) {
       res.status(403).json({ error: 'Only verified administrators can update Lipila gateway settings.' });
       return;
     }
+    await hydrateLipilaConfigFromFirestore(req.authToken);
     const existing = readStoredLipilaConfig();
     const body = (req.body || {}) as Record<string, unknown>;
 
@@ -2188,11 +2388,18 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     };
 
     writeStoredLipilaConfig(nextCfg);
+    const firestoreSaved = await writeServerConfigToFirestore('lipila', nextCfg, req.userEmail || 'admin', req.authToken);
+    if (!firestoreSaved && process.env.VERCEL) {
+      res.status(500).json({ error: 'Unable to persist Lipila gateway credentials to durable database storage.' });
+      return;
+    }
+
     const effective = getEffectiveLipilaConfig();
     const origin = `${req.protocol}://${req.get('host') || 'zedvevo.xyz'}`;
     const recommendedUrl = `${origin}/api/payments/lipila/webhook`;
     res.json({
       saved: true,
+      persistedDurably: firestoreSaved,
       enabled: effective.enabled,
       apiUrl: effective.apiUrl,
       merchantId: effective.merchantId,
@@ -2210,13 +2417,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       updatedAt: effective.updatedAt || '',
       updatedBy: effective.updatedBy || '',
     });
-  });
+  }));
 
   app.post('/api/admin/lipila/test', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
     if (!isVerifiedAdminRequest(req)) {
       res.status(403).json({ error: 'Only verified administrators can run Lipila connection tests.' });
       return;
     }
+    await hydrateLipilaConfigFromFirestore(req.authToken);
     const cfg = getEffectiveLipilaConfig();
     if (!cfg.apiKey) {
       res.status(400).json({
@@ -2699,8 +2907,20 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
   app.get('/api/youtube/official/status', safeAsync(async (req: AuthenticatedRequest, res: Response) => {
     await extractOptionalAuth(req);
-    const token = await refreshOfficialTokenIfNeeded();
     const isAdminCaller = isVerifiedAdminRequest(req);
+    if (isAdminCaller && req.authToken) {
+      await Promise.all([
+        hydrateYouTubeConfigFromFirestore(req.authToken),
+        hydrateYouTubeSessionFromFirestore(req.authToken),
+      ]);
+    } else {
+      const pubFlag = await readPublicAutoPublishYouTubeFlag();
+      if (typeof pubFlag === 'boolean') {
+        writeYouTubePublishingFlags({ autoPublishYouTube: pubFlag });
+      }
+    }
+
+    const token = await refreshOfficialTokenIfNeeded(req.authToken, req.userEmail);
     const ytCfg = getEffectiveYouTubeConfig();
     const handleBare = getOfficialYtHandle().bare;
 
@@ -2748,12 +2968,13 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     });
   }));
 
-  app.get('/api/admin/youtube/config', requireFirebaseAuth, adminRateLimiter, (req: AuthenticatedRequest, res: Response) => {
+  app.get('/api/admin/youtube/config', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
     try {
       if (!isVerifiedAdminRequest(req)) {
         res.status(403).json({ error: 'Only verified administrators can read YouTube publishing settings.' });
         return;
       }
+      await hydrateYouTubeConfigFromFirestore(req.authToken);
       const cfg = getEffectiveYouTubeConfig();
       res.json({
         autoPublishYouTube: cfg.autoPublishYouTube,
@@ -2777,14 +2998,15 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         });
       }
     }
-  });
+  }));
 
-  app.post('/api/admin/youtube/config', requireFirebaseAuth, adminRateLimiter, (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/admin/youtube/config', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
     try {
       if (!isVerifiedAdminRequest(req)) {
         res.status(403).json({ error: 'Only verified administrators can update YouTube publishing settings.' });
         return;
       }
+      await hydrateYouTubeConfigFromFirestore(req.authToken);
       let rawBody: unknown = req.body;
       if (Buffer.isBuffer(rawBody)) {
         rawBody = rawBody.toString('utf8');
@@ -2840,12 +3062,25 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         updatedBy: req.userEmail || 'admin',
       };
       const cfgPersisted = writeStoredYouTubeConfig(nextCfg);
+      const firestoreSaved = await writeServerConfigToFirestore(
+        'youtube',
+        { ...nextCfg, autoPublishYouTube: nextAutoPublish },
+        req.userEmail || 'admin',
+        req.authToken
+      );
+
+      if (!firestoreSaved && process.env.VERCEL) {
+        res.status(500).json({ error: 'Unable to persist YouTube publishing configuration to durable database storage.' });
+        return;
+      }
+
       if (
         nextCfg.officialHandle &&
         existing.officialHandle &&
         nextCfg.officialHandle.toLowerCase() !== existing.officialHandle.toLowerCase()
       ) {
         officialYouTubeSession = null;
+        await deleteServerConfigFromFirestore('youtube_session', req.authToken);
       }
       officialVideosCache.expiresAt = 0;
       officialVideosCache.videos = [];
@@ -2855,6 +3090,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.json({
         ok: true,
         persistedToDisk: Boolean(flagsPersisted && cfgPersisted),
+        persistedDurably: firestoreSaved,
         autoPublishYouTube: effective.autoPublishYouTube,
         autoPublishEnabled: effective.autoPublishYouTube,
         officialHandle: effective.officialHandle,
@@ -2876,13 +3112,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         });
       }
     }
-  });
+  }));
 
   app.post('/api/admin/youtube/test', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
     if (!isVerifiedAdminRequest(req)) {
       res.status(403).json({ error: 'Only verified administrators can test YouTube API connectivity.' });
       return;
     }
+    await hydrateYouTubeConfigFromFirestore(req.authToken);
     const cfg = getEffectiveYouTubeConfig();
     if (!cfg.apiKey) {
       res.status(400).json({
@@ -2964,12 +3201,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
     try {
+      await hydrateYouTubeConfigFromFirestore(req.authToken);
       const result = await verifyAccountOwnsOfficialChannel(ytToken, req.userEmail || 'admin');
       if (!result.ok || !result.session) {
         res.status(result.status || 403).json({ error: result.error || 'Channel ownership verification failed.' });
         return;
       }
       officialYouTubeSession = result.session;
+      await writeServerConfigToFirestore('youtube_session', result.session, req.userEmail || 'admin', req.authToken);
       officialVideosCache.expiresAt = 0;
       officialVideosCache.videos = [];
       ytDiscoverCache.clear();
@@ -2990,14 +3229,15 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
   }));
 
-  app.post('/api/youtube/official/disconnect', requireFirebaseAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/youtube/official/disconnect', requireFirebaseAuth, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
     if (!isVerifiedAdminRequest(req)) {
       res.status(403).json({ error: 'Only verified administrators can disconnect the official YouTube channel.' });
       return;
     }
     officialYouTubeSession = null;
+    await deleteServerConfigFromFirestore('youtube_session', req.authToken);
     res.json({ connected: false, channelVerified: false });
-  });
+  }));
 
   app.get('/api/youtube/official/videos', safeAsync(async (req: Request, res: Response) => {
     const forceRefresh = req.query.refresh === 'true';
@@ -3415,6 +3655,17 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       let preserveForRetry = false;
       let verifiedPaymentRef: string | null = null;
       try {
+        if (isVerifiedAdminRequest(req) && req.authToken) {
+          await Promise.all([
+            hydrateYouTubeConfigFromFirestore(req.authToken),
+            hydrateYouTubeSessionFromFirestore(req.authToken),
+          ]);
+        } else {
+          const pubFlag = await readPublicAutoPublishYouTubeFlag();
+          if (typeof pubFlag === 'boolean') {
+            writeYouTubePublishingFlags({ autoPublishYouTube: pubFlag });
+          }
+        }
         const ytFlags = readYouTubePublishingFlags();
         const isAdminDirect = req.body?.adminDirect === 'true' && isVerifiedAdminRequest(req);
         if (!isAdminDirect) {
@@ -3577,6 +3828,11 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
 
+    await Promise.all([
+      hydrateYouTubeConfigFromFirestore(req.authToken),
+      hydrateYouTubeSessionFromFirestore(req.authToken),
+    ]);
+
     const { retryFileUrl, title, description, privacyStatus, fileHash, thumbnailUrl } = req.body || {};
     const resolved = resolveUploadUrlPath(retryFileUrl);
     if (!resolved || !path.basename(resolved).startsWith('yt_retry_')) {
@@ -3584,7 +3840,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
 
-    const ytToken = await refreshOfficialTokenIfNeeded();
+    const ytToken = await refreshOfficialTokenIfNeeded(req.authToken, req.userEmail);
     if (!ytToken || !officialYouTubeSession?.channelId) {
       res.status(503).json({ error: `Connect and verify ${getOfficialYtHandle().handle} in Admin Settings before retrying.` });
       return;
@@ -3743,7 +3999,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
   app.get('/api/share/meta', safeAsync(async (req: Request, res: Response) => {
     const type = req.query.type === 'video' || req.query.type === 'post' || req.query.type === 'song' ? req.query.type : null;
-    const key = typeof req.query.key === 'string' ? req.query.key : '';
+    const key =
+      typeof req.query.key === 'string' && req.query.key
+        ? req.query.key
+        : typeof req.query.slug === 'string'
+        ? req.query.slug
+        : '';
     if (!type || !key) {
       res.status(400).json({ error: 'Share type and slug/id key required.' });
       return;
@@ -3959,6 +4220,10 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       next();
     }
   }));
+
+  if (typeof options.postApiFallback === 'function') {
+    options.postApiFallback(app);
+  }
 
   app.use('/api', (_req: Request, res: Response) => {
     res.status(404).json({ error: 'API endpoint not found.' });

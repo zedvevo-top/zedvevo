@@ -472,9 +472,10 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'appName', 'appDescription', 'logoUrl', 'faviconUrl', 'heroBannerUrl', 'backgroundImageUrl',
           'primaryColor', 'secondaryColor', 'accentColor', 'announcementText', 'homepageSections', 'navLabels',
-          'maintenanceMode', 'maintenanceMessage', 'allowRegistrations', 'allowSongUploads', 'allowVideoUploads',
+          'autoPublishYouTube', 'maintenanceMode', 'maintenanceMessage', 'allowRegistrations', 'allowSongUploads', 'allowVideoUploads',
           'allowFeedPosts', 'allowComments', 'requireUploadFee', 'enableYouTubeDiscovery', 'showSiteViewsCounter',
-          'showHeroBanner', 'showMostViewedHome', 'youtubeSyncVersion', 'updatedAt'
+          'showHeroBanner', 'showMostViewedHome', 'defaultDownloadsEnabled', 'seoMetaTitle', 'seoMetaDescription',
+          'seoKeywords', 'socialLinks', 'googleAdSenseClientId', 'adsterraPublisherId', 'youtubeSyncVersion', 'updatedAt'
         ])
         && (!('appName' in data) || (data.appName is string && data.appName.size() <= 80))
         && (!('appDescription' in data) || (data.appDescription is string && data.appDescription.size() <= 400))
@@ -488,6 +489,7 @@ service cloud.firestore {
         && (!('announcementText' in data) || (data.announcementText is string && data.announcementText.size() <= 300))
         && (!('homepageSections' in data) || (data.homepageSections is list && data.homepageSections.size() <= 25))
         && (!('navLabels' in data) || data.navLabels is map)
+        && (!('autoPublishYouTube' in data) || data.autoPublishYouTube is bool)
         && (!('maintenanceMode' in data) || data.maintenanceMode is bool)
         && (!('maintenanceMessage' in data) || (data.maintenanceMessage is string && data.maintenanceMessage.size() <= 300))
         && (!('allowRegistrations' in data) || data.allowRegistrations is bool)
@@ -500,6 +502,13 @@ service cloud.firestore {
         && (!('showSiteViewsCounter' in data) || data.showSiteViewsCounter is bool)
         && (!('showHeroBanner' in data) || data.showHeroBanner is bool)
         && (!('showMostViewedHome' in data) || data.showMostViewedHome is bool)
+        && (!('defaultDownloadsEnabled' in data) || data.defaultDownloadsEnabled is bool)
+        && (!('seoMetaTitle' in data) || (data.seoMetaTitle is string && data.seoMetaTitle.size() <= 120))
+        && (!('seoMetaDescription' in data) || (data.seoMetaDescription is string && data.seoMetaDescription.size() <= 320))
+        && (!('seoKeywords' in data) || (data.seoKeywords is string && data.seoKeywords.size() <= 300))
+        && (!('socialLinks' in data) || data.socialLinks is map)
+        && (!('googleAdSenseClientId' in data) || (data.googleAdSenseClientId is string && data.googleAdSenseClientId.size() <= 64))
+        && (!('adsterraPublisherId' in data) || (data.adsterraPublisherId is string && data.adsterraPublisherId.size() <= 64))
         && (!('youtubeSyncVersion' in data) || data.youtubeSyncVersion is int)
         && data.updatedAt is timestamp;
     }
@@ -819,7 +828,8 @@ service cloud.firestore {
           'officialYouTubeStatus', 'autoPublishYouTube', 'lipilaEnabled',
           'maintenanceMode', 'maintenanceMessage', 'allowRegistrations', 'allowSongUploads', 'allowVideoUploads',
           'allowFeedPosts', 'allowComments', 'requireUploadFee', 'enableYouTubeDiscovery', 'showSiteViewsCounter',
-          'showHeroBanner', 'showMostViewedHome', 'youtubeSyncVersion', 'updatedAt'
+          'showHeroBanner', 'showMostViewedHome', 'defaultDownloadsEnabled', 'seoMetaTitle', 'seoMetaDescription',
+          'seoKeywords', 'socialLinks', 'googleAdSenseClientId', 'adsterraPublisherId', 'youtubeSyncVersion', 'updatedAt'
         ])
         && (data.songPublishFeeZmw is int || data.songPublishFeeZmw is float) && data.songPublishFeeZmw >= 0
         && (data.annualPlanFeeZmw is int || data.annualPlanFeeZmw is float) && data.annualPlanFeeZmw >= 0
@@ -852,7 +862,24 @@ service cloud.firestore {
         && (!('showSiteViewsCounter' in data) || data.showSiteViewsCounter is bool)
         && (!('showHeroBanner' in data) || data.showHeroBanner is bool)
         && (!('showMostViewedHome' in data) || data.showMostViewedHome is bool)
+        && (!('defaultDownloadsEnabled' in data) || data.defaultDownloadsEnabled is bool)
+        && (!('seoMetaTitle' in data) || (data.seoMetaTitle is string && data.seoMetaTitle.size() <= 120))
+        && (!('seoMetaDescription' in data) || (data.seoMetaDescription is string && data.seoMetaDescription.size() <= 320))
+        && (!('seoKeywords' in data) || (data.seoKeywords is string && data.seoKeywords.size() <= 300))
+        && (!('socialLinks' in data) || data.socialLinks is map)
+        && (!('googleAdSenseClientId' in data) || (data.googleAdSenseClientId is string && data.googleAdSenseClientId.size() <= 64))
+        && (!('adsterraPublisherId' in data) || (data.adsterraPublisherId is string && data.adsterraPublisherId.size() <= 64))
         && (!('youtubeSyncVersion' in data) || data.youtubeSyncVersion is int)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidServerConfig(data) {
+      return data.keys().hasAll(['id', 'encryptedPayload', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'encryptedPayload', 'updatedBy', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id in ['youtube', 'lipila', 'youtube_session']
+        && data.encryptedPayload is string && data.encryptedPayload.size() >= 1 && data.encryptedPayload.size() <= 16384
+        && (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 128))
         && data.updatedAt is timestamp;
     }
 
@@ -1677,6 +1704,18 @@ service cloud.firestore {
         && isValidPublicConfig(incoming())
         && incoming().updatedAt == request.time;
       allow delete: if isValidId(configId) && isAdmin();
+    }
+
+    // Encrypted Serverless Integration Config (STRICTLY ADMIN-ONLY)
+    match /serverConfig/{configId} {
+      allow get, list: if isAdmin();
+      allow create, update: if isValidId(configId)
+        && configId in ['youtube', 'lipila', 'youtube_session']
+        && isAdmin()
+        && isValidServerConfig(incoming())
+        && incoming().id == configId
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(configId) && configId in ['youtube', 'lipila', 'youtube_session'] && isAdmin();
     }
 
     // Artist Profiles (Canonical artist registration directory)

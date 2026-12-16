@@ -19,6 +19,7 @@ import {
   collection,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   setDoc,
   updateDoc,
@@ -84,6 +85,7 @@ import {
   UploadProcessingJob,
   NotificationItem,
   AdminSettings,
+  AdminRecord,
   SiteMetrics,
   YouTubeChannelVideo,
   SocialConnection,
@@ -113,6 +115,33 @@ function cleanObject<T extends Record<string, unknown>>(obj: T): Record<string, 
     if (val !== undefined && val !== '') {
       result[key] = val;
     }
+  }
+  return result;
+}
+
+function cleanObjectDeep<T extends Record<string, unknown>>(
+  obj: T,
+  preserveEmptyKeys: Set<string> = new Set()
+): Record<string, unknown> {
+  const result: Record<string, unknown> = {};
+  for (const [key, val] of Object.entries(obj)) {
+    if (val === undefined) continue;
+    if (val === '' && !preserveEmptyKeys.has(key)) continue;
+    if (Array.isArray(val)) {
+      result[key] = val
+        .filter((item) => item !== undefined)
+        .map((item) =>
+          item && typeof item === 'object' && Object.getPrototypeOf(item) === Object.prototype
+            ? cleanObjectDeep(item as Record<string, unknown>, preserveEmptyKeys)
+            : item
+        );
+      continue;
+    }
+    if (val && typeof val === 'object' && Object.getPrototypeOf(val) === Object.prototype) {
+      result[key] = cleanObjectDeep(val as Record<string, unknown>, preserveEmptyKeys);
+      continue;
+    }
+    result[key] = val;
   }
   return result;
 }
@@ -219,10 +248,17 @@ const DEFAULT_SETTINGS: AdminSettings = {
   allowFeedPosts: true,
   allowComments: true,
   requireUploadFee: true,
+  defaultDownloadsEnabled: true,
   enableYouTubeDiscovery: true,
   showSiteViewsCounter: true,
   showHeroBanner: true,
   showMostViewedHome: true,
+  seoMetaTitle: '',
+  seoMetaDescription: '',
+  seoKeywords: '',
+  socialLinks: {},
+  googleAdSenseClientId: '',
+  adsterraPublisherId: '',
 };
 
 const DEFAULT_JINGLE_SETTINGS: JingleSettings = {
@@ -317,6 +353,7 @@ interface ZedvevoContextType {
   savedPostIds: Set<string>;
   reports: ContentReport[];
   adminLogs: AdminLog[];
+  adminsList: AdminRecord[];
   downloadProgress: Record<string, number>;
   recentTrackIds: string[];
 
@@ -644,6 +681,8 @@ interface ZedvevoContextType {
   adminSetProfileFeatured: (uid: string, featured: boolean) => Promise<void>;
   adminSetUserSuspended: (uid: string, suspended: boolean) => Promise<void>;
   adminSetUserRole: (uid: string, role: AccountRole) => Promise<void>;
+  adminGrantAdminAccess: (uid: string, email: string) => Promise<void>;
+  adminRevokeAdminAccess: (uid: string) => Promise<void>;
   adminResolveReport: (reportId: string, status: ContentReport['status'], moderatorNotes?: string) => Promise<void>;
   adminDeleteFeedComment: (postId: string, commentId: string) => Promise<void>;
   adminDeleteVideoComment: (videoId: string, commentId: string) => Promise<void>;
@@ -804,6 +843,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [sharedRoutePostId, setSharedRoutePostId] = useState<string | null>(null);
   const [sharedRouteTab, setSharedRouteTab] = useState<'feed' | 'music' | 'videos' | null>(null);
   const [adminLogs, setAdminLogs] = useState<AdminLog[]>([]);
+  const [adminsList, setAdminsList] = useState<AdminRecord[]>([]);
   const [downloadProgress, setDownloadProgress] = useState<Record<string, number>>({});
   const [recentTrackIds, setRecentTrackIds] = useState<string[]>(() => {
     try {
@@ -887,14 +927,41 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     playbackRateRef.current = playbackRate;
   }, [playbackRate]);
 
-  // Apply dynamic iOS Navy & White theme variables, page title & favicon
+  // Apply dynamic iOS Navy & White theme variables, SEO metadata, page title & favicon
   useEffect(() => {
     const root = document.documentElement;
     if (adminSettings.primaryColor) root.style.setProperty('--brand-primary', adminSettings.primaryColor);
     if (adminSettings.secondaryColor) root.style.setProperty('--brand-secondary', adminSettings.secondaryColor);
     if (adminSettings.accentColor) root.style.setProperty('--brand-accent', adminSettings.accentColor);
-    if (adminSettings.appName) {
-      document.title = `${adminSettings.appName} — Music, Video, Podcasts & Creator Platform`;
+    const resolvedTitle =
+      adminSettings.seoMetaTitle?.trim() ||
+      (adminSettings.appName
+        ? `${adminSettings.appName} — Music, Video, Podcasts & Creator Platform`
+        : '');
+    if (resolvedTitle) {
+      document.title = resolvedTitle;
+    }
+    const resolvedDescription =
+      adminSettings.seoMetaDescription?.trim() || adminSettings.appDescription?.trim() || '';
+    const upsertMeta = (attr: 'name' | 'property', key: string, content: string) => {
+      if (!content) return;
+      let meta = document.querySelector<HTMLMetaElement>(`meta[${attr}='${key}']`);
+      if (!meta) {
+        meta = document.createElement('meta');
+        meta.setAttribute(attr, key);
+        document.head.appendChild(meta);
+      }
+      meta.content = content;
+    };
+    if (resolvedDescription) {
+      upsertMeta('name', 'description', resolvedDescription);
+      upsertMeta('property', 'og:description', resolvedDescription);
+    }
+    if (resolvedTitle) {
+      upsertMeta('property', 'og:title', resolvedTitle);
+    }
+    if (adminSettings.seoKeywords?.trim()) {
+      upsertMeta('name', 'keywords', adminSettings.seoKeywords.trim());
     }
     if (adminSettings.faviconUrl) {
       let link = document.querySelector<HTMLLinkElement>("link[rel~='icon']");
@@ -2015,6 +2082,13 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           (err) => reportFirestoreListenerError(err, OperationType.LIST, 'reports')
         )
       );
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'admins'), limit(100)),
+          (snap) => setAdminsList(snap.docs.map((d) => ({ uid: d.id, ...(d.data() as Omit<AdminRecord, 'uid'>) }))),
+          (err) => reportFirestoreListenerError(err, OperationType.LIST, 'admins')
+        )
+      );
     }
 
     unsubs.push(
@@ -2882,7 +2956,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       brandedAudioUrl: data.brandedAudioUrl,
       jingleApplied: data.jingleApplied ?? false,
       jingleStatus: data.jingleStatus || 'none',
-      downloadPermitted: data.downloadPermitted ?? true,
+      downloadPermitted: data.downloadPermitted ?? (adminSettings.defaultDownloadsEnabled !== false),
       lyrics: data.lyrics?.trim(),
       description: data.description?.trim(),
       releaseDate: new Date().toISOString().split('T')[0],
@@ -3737,7 +3811,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   // Enforces official Zedvevo jingle branding on every download with progress bar
   const recordTrackDownload = async (track: MusicTrack) => {
-    if (track.downloadPermitted === false) {
+    if (adminSettings.defaultDownloadsEnabled === false || track.downloadPermitted === false) {
       throw new Error('Downloads have been disabled for this release.');
     }
 
@@ -4676,12 +4750,14 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const adminDisconnectOfficialYouTube = async () => {
     if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
     await disconnectOfficialYouTube();
-    setOfficialYouTubeStatus({
+    const disconnectedStatus: OfficialYouTubeStatus = {
       connected: false,
       channelVerified: false,
       channelHandle: '@ZedvevoVideos',
       channelTitle: 'Zedvevo Videos',
-    });
+    };
+    setOfficialYouTubeStatus(disconnectedStatus);
+    await adminSaveSettings({ officialYouTubeStatus: disconnectedStatus }).catch(() => {});
     logAdminAction('Disconnected Official @ZedvevoVideos Channel', 'youtube_official', '@ZedvevoVideos');
   };
 
@@ -4998,6 +5074,44 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   };
 
+  const adminGrantAdminAccess = async (uid: string, email: string) => {
+    if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    const cleanUid = uid.trim();
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanUid || !/^[A-Za-z0-9_.-]{3,128}$/.test(cleanUid)) {
+      throw new Error('Please provide a valid Firebase user UID.');
+    }
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      throw new Error('Please provide a valid administrator email address.');
+    }
+    try {
+      await setDoc(doc(db, 'admins', cleanUid), {
+        uid: cleanUid,
+        email: cleanEmail,
+        addedBy: firebaseUser.email || firebaseUser.uid,
+        createdAt: serverTimestamp(),
+      });
+      logAdminAction('Granted Administrator Access', 'admins', cleanUid, cleanEmail);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `admins/${cleanUid}`);
+    }
+  };
+
+  const adminRevokeAdminAccess = async (uid: string) => {
+    if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    const cleanUid = uid.trim();
+    const existing = adminsList.find((a) => a.uid === cleanUid);
+    if (existing?.email && SUPER_ADMIN_EMAILS.has(existing.email.toLowerCase())) {
+      throw new Error('Primary super-admin accounts cannot be revoked here.');
+    }
+    try {
+      await deleteDoc(doc(db, 'admins', cleanUid));
+      logAdminAction('Revoked Administrator Access', 'admins', cleanUid, existing?.email);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `admins/${cleanUid}`);
+    }
+  };
+
   const adminResolveReport = async (reportId: string, status: ContentReport['status'], moderatorNotes?: string) => {
     try {
       await updateDoc(
@@ -5062,19 +5176,37 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const adminSaveJingleSettings = async (settings: Partial<JingleSettings>) => {
+    if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
     try {
-      const merged = cleanObject({
-        enabled: settings.enabled ?? jingleSettings.enabled,
-        jingleUrl: settings.jingleUrl !== undefined ? settings.jingleUrl : jingleSettings.jingleUrl,
-        jingleName: settings.jingleName ?? jingleSettings.jingleName,
-        position: settings.position ?? jingleSettings.position,
-        offsetSec: Number(settings.offsetSec ?? jingleSettings.offsetSec ?? 0),
-        volume: Number(settings.volume ?? jingleSettings.volume ?? 0.72),
-        updatedBy: firebaseUser?.uid || 'admin',
-        updatedAt: serverTimestamp(),
-      });
+      const rawOffset = Number(settings.offsetSec ?? jingleSettings.offsetSec ?? 0);
+      const rawVolume = Number(settings.volume ?? jingleSettings.volume ?? 0.72);
+      const safeOffset = Number.isFinite(rawOffset) ? Math.min(30, Math.max(0, rawOffset)) : 0;
+      const safeVolume = Number.isFinite(rawVolume) ? Math.min(2, Math.max(0.05, rawVolume)) : 0.72;
+      const merged = cleanObjectDeep(
+        {
+          enabled: settings.enabled ?? jingleSettings.enabled,
+          jingleUrl: settings.jingleUrl !== undefined ? settings.jingleUrl : (jingleSettings.jingleUrl ?? ''),
+          jingleName: settings.jingleName ?? jingleSettings.jingleName ?? '',
+          position: settings.position ?? jingleSettings.position ?? 'beginning',
+          offsetSec: safeOffset,
+          volume: safeVolume,
+          updatedBy: firebaseUser.uid || 'admin',
+          updatedAt: serverTimestamp(),
+        },
+        new Set(['jingleUrl'])
+      );
       await setDoc(doc(db, 'jingleSettings', 'global'), merged);
-      setJingleSettings((prev) => ({ ...prev, ...settings }));
+      const freshSnap = await getDocFromServer(doc(db, 'jingleSettings', 'global')).catch(() => null);
+      if (freshSnap?.exists()) {
+        setJingleSettings({ ...DEFAULT_JINGLE_SETTINGS, ...(freshSnap.data() as JingleSettings) });
+      } else {
+        setJingleSettings((prev) => ({
+          ...prev,
+          ...settings,
+          offsetSec: safeOffset,
+          volume: safeVolume,
+        }));
+      }
       logAdminAction('Updated Jingle Settings', 'jingleSettings', 'global');
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, 'jingleSettings/global');
@@ -5492,7 +5624,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           title: entry.title,
           artistId: entry.artistId,
           artistName: entry.artistName,
-          coverUrl: entry.coverUrl,
+          coverUrl: entry.coverUrl || '/assets/zedvevo-logo.svg',
           weeklyStreams: Math.max(0, Math.round(entry.weeklyStreams)),
           totalStreams: Math.max(0, Math.round(entry.totalStreams)),
           weeklyLikes: Math.max(0, Math.round(entry.weeklyLikes)),
@@ -5509,73 +5641,148 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const adminSaveSettings = async (settings: Partial<AdminSettings>) => {
+    if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
     try {
-      const mergedData: Record<string, unknown> = cleanObject({
-        songPublishFeeZmw: settings.songPublishFeeZmw ?? adminSettings.songPublishFeeZmw,
-        annualPlanFeeZmw: settings.annualPlanFeeZmw ?? adminSettings.annualPlanFeeZmw,
-        platformCommissionPct: settings.platformCommissionPct ?? adminSettings.platformCommissionPct,
-        adsterraPopunderUrl: settings.adsterraPopunderUrl ?? adminSettings.adsterraPopunderUrl ?? '',
-        appName: settings.appName ?? adminSettings.appName ?? 'Zedvevo',
-        appDescription: settings.appDescription ?? adminSettings.appDescription ?? 'Music · Videos · Podcasts · Creators',
-        logoUrl: settings.logoUrl ?? adminSettings.logoUrl ?? '',
-        faviconUrl: settings.faviconUrl ?? adminSettings.faviconUrl ?? '',
-        heroBannerUrl: settings.heroBannerUrl ?? adminSettings.heroBannerUrl ?? '',
-        backgroundImageUrl: settings.backgroundImageUrl ?? adminSettings.backgroundImageUrl ?? '',
-        primaryColor: settings.primaryColor ?? adminSettings.primaryColor ?? '#071B3A',
-        secondaryColor: settings.secondaryColor ?? adminSettings.secondaryColor ?? '#102D52',
-        accentColor: settings.accentColor ?? adminSettings.accentColor ?? '#236BCE',
-        announcementText: settings.announcementText ?? adminSettings.announcementText ?? '',
-        homepageSections: settings.homepageSections ?? adminSettings.homepageSections ?? DEFAULT_HOMEPAGE_SECTIONS,
-        navLabels: settings.navLabels ?? adminSettings.navLabels ?? DEFAULT_SETTINGS.navLabels,
-        officialYouTubeStatus: settings.officialYouTubeStatus ?? adminSettings.officialYouTubeStatus,
-        maintenanceMode: settings.maintenanceMode ?? adminSettings.maintenanceMode ?? false,
-        maintenanceMessage: settings.maintenanceMessage ?? adminSettings.maintenanceMessage ?? '',
-        allowRegistrations: settings.allowRegistrations ?? adminSettings.allowRegistrations ?? true,
-        allowSongUploads: settings.allowSongUploads ?? adminSettings.allowSongUploads ?? true,
-        allowVideoUploads: settings.allowVideoUploads ?? adminSettings.allowVideoUploads ?? true,
-        allowFeedPosts: settings.allowFeedPosts ?? adminSettings.allowFeedPosts ?? true,
-        allowComments: settings.allowComments ?? adminSettings.allowComments ?? true,
-        requireUploadFee: settings.requireUploadFee ?? adminSettings.requireUploadFee ?? true,
-        enableYouTubeDiscovery: settings.enableYouTubeDiscovery ?? adminSettings.enableYouTubeDiscovery ?? true,
-        showSiteViewsCounter: settings.showSiteViewsCounter ?? adminSettings.showSiteViewsCounter ?? true,
-        showHeroBanner: settings.showHeroBanner ?? adminSettings.showHeroBanner ?? true,
-        showMostViewedHome: settings.showMostViewedHome ?? adminSettings.showMostViewedHome ?? true,
-        youtubeSyncVersion: settings.youtubeSyncVersion ?? adminSettings.youtubeSyncVersion,
-        updatedAt: serverTimestamp(),
-      });
+      const serverSnap = await getDocFromServer(doc(db, 'adminSettings', 'global')).catch(() => null);
+      const baseSettings: AdminSettings = serverSnap?.exists()
+        ? { ...DEFAULT_SETTINGS, ...adminSettings, ...(serverSnap.data() as AdminSettings) }
+        : { ...DEFAULT_SETTINGS, ...adminSettings };
+
+      const rawSongFee = Number(settings.songPublishFeeZmw ?? baseSettings.songPublishFeeZmw);
+      const rawAnnualFee = Number(settings.annualPlanFeeZmw ?? baseSettings.annualPlanFeeZmw);
+      const rawCommission = Number(settings.platformCommissionPct ?? baseSettings.platformCommissionPct);
+      const rawSyncVersion = settings.youtubeSyncVersion ?? baseSettings.youtubeSyncVersion;
+      const syncVersionInt =
+        rawSyncVersion !== undefined && Number.isFinite(Number(rawSyncVersion))
+          ? Math.trunc(Number(rawSyncVersion))
+          : undefined;
+
+      const preserveEmptySettingKeys = new Set([
+        'adsterraPopunderUrl',
+        'appDescription',
+        'logoUrl',
+        'faviconUrl',
+        'heroBannerUrl',
+        'backgroundImageUrl',
+        'announcementText',
+        'maintenanceMessage',
+        'seoMetaTitle',
+        'seoMetaDescription',
+        'seoKeywords',
+        'googleAdSenseClientId',
+        'adsterraPublisherId',
+        'website',
+        'youtube',
+        'instagram',
+        'facebook',
+        'tiktok',
+      ]);
+
+      const mergedSocialLinks = cleanObjectDeep(
+        {
+          ...(baseSettings.socialLinks || {}),
+          ...(settings.socialLinks || {}),
+        },
+        preserveEmptySettingKeys
+      );
+
+      const mergedData: Record<string, unknown> = cleanObjectDeep(
+        {
+          songPublishFeeZmw: Number.isFinite(rawSongFee) && rawSongFee >= 0 ? rawSongFee : 12,
+          annualPlanFeeZmw: Number.isFinite(rawAnnualFee) && rawAnnualFee >= 0 ? rawAnnualFee : 100,
+          platformCommissionPct:
+            Number.isFinite(rawCommission) && rawCommission >= 0
+              ? Math.min(100, rawCommission)
+              : 20,
+          adsterraPopunderUrl: settings.adsterraPopunderUrl ?? baseSettings.adsterraPopunderUrl ?? '',
+          appName: (settings.appName ?? baseSettings.appName ?? 'Zedvevo').trim().slice(0, 80) || 'Zedvevo',
+          appDescription: (settings.appDescription ?? baseSettings.appDescription ?? 'Music · Videos · Podcasts · Creators').slice(0, 400),
+          logoUrl: settings.logoUrl ?? baseSettings.logoUrl ?? '',
+          faviconUrl: settings.faviconUrl ?? baseSettings.faviconUrl ?? '',
+          heroBannerUrl: settings.heroBannerUrl ?? baseSettings.heroBannerUrl ?? '',
+          backgroundImageUrl: settings.backgroundImageUrl ?? baseSettings.backgroundImageUrl ?? '',
+          primaryColor: settings.primaryColor ?? baseSettings.primaryColor ?? '#071B3A',
+          secondaryColor: settings.secondaryColor ?? baseSettings.secondaryColor ?? '#102D52',
+          accentColor: settings.accentColor ?? baseSettings.accentColor ?? '#236BCE',
+          announcementText: (settings.announcementText ?? baseSettings.announcementText ?? '').slice(0, 300),
+          homepageSections: settings.homepageSections ?? baseSettings.homepageSections ?? DEFAULT_HOMEPAGE_SECTIONS,
+          navLabels: settings.navLabels ?? baseSettings.navLabels ?? DEFAULT_SETTINGS.navLabels,
+          officialYouTubeStatus: settings.officialYouTubeStatus ?? baseSettings.officialYouTubeStatus,
+          autoPublishYouTube: settings.autoPublishYouTube ?? baseSettings.autoPublishYouTube,
+          lipilaEnabled: settings.lipilaEnabled ?? baseSettings.lipilaEnabled,
+          maintenanceMode: settings.maintenanceMode ?? baseSettings.maintenanceMode ?? false,
+          maintenanceMessage: (settings.maintenanceMessage ?? baseSettings.maintenanceMessage ?? '').slice(0, 300),
+          allowRegistrations: settings.allowRegistrations ?? baseSettings.allowRegistrations ?? true,
+          allowSongUploads: settings.allowSongUploads ?? baseSettings.allowSongUploads ?? true,
+          allowVideoUploads: settings.allowVideoUploads ?? baseSettings.allowVideoUploads ?? true,
+          allowFeedPosts: settings.allowFeedPosts ?? baseSettings.allowFeedPosts ?? true,
+          allowComments: settings.allowComments ?? baseSettings.allowComments ?? true,
+          requireUploadFee: settings.requireUploadFee ?? baseSettings.requireUploadFee ?? true,
+          defaultDownloadsEnabled: settings.defaultDownloadsEnabled ?? baseSettings.defaultDownloadsEnabled ?? true,
+          enableYouTubeDiscovery: settings.enableYouTubeDiscovery ?? baseSettings.enableYouTubeDiscovery ?? true,
+          showSiteViewsCounter: settings.showSiteViewsCounter ?? baseSettings.showSiteViewsCounter ?? true,
+          showHeroBanner: settings.showHeroBanner ?? baseSettings.showHeroBanner ?? true,
+          showMostViewedHome: settings.showMostViewedHome ?? baseSettings.showMostViewedHome ?? true,
+          seoMetaTitle: (settings.seoMetaTitle ?? baseSettings.seoMetaTitle ?? '').slice(0, 120),
+          seoMetaDescription: (settings.seoMetaDescription ?? baseSettings.seoMetaDescription ?? '').slice(0, 320),
+          seoKeywords: (settings.seoKeywords ?? baseSettings.seoKeywords ?? '').slice(0, 300),
+          socialLinks: mergedSocialLinks,
+          googleAdSenseClientId: (settings.googleAdSenseClientId ?? baseSettings.googleAdSenseClientId ?? '').slice(0, 64),
+          adsterraPublisherId: (settings.adsterraPublisherId ?? baseSettings.adsterraPublisherId ?? '').slice(0, 64),
+          youtubeSyncVersion: syncVersionInt,
+          updatedAt: serverTimestamp(),
+        },
+        preserveEmptySettingKeys
+      );
       await setDoc(doc(db, 'adminSettings', 'global'), mergedData);
 
-      const publicSafeConfig = cleanObject({
-        appName: mergedData.appName,
-        appDescription: mergedData.appDescription,
-        logoUrl: mergedData.logoUrl,
-        faviconUrl: mergedData.faviconUrl,
-        heroBannerUrl: mergedData.heroBannerUrl,
-        backgroundImageUrl: mergedData.backgroundImageUrl,
-        primaryColor: mergedData.primaryColor,
-        secondaryColor: mergedData.secondaryColor,
-        accentColor: mergedData.accentColor,
-        announcementText: mergedData.announcementText,
-        homepageSections: mergedData.homepageSections,
-        navLabels: mergedData.navLabels,
-        maintenanceMode: mergedData.maintenanceMode,
-        maintenanceMessage: mergedData.maintenanceMessage,
-        allowRegistrations: mergedData.allowRegistrations,
-        allowSongUploads: mergedData.allowSongUploads,
-        allowVideoUploads: mergedData.allowVideoUploads,
-        allowFeedPosts: mergedData.allowFeedPosts,
-        allowComments: mergedData.allowComments,
-        requireUploadFee: mergedData.requireUploadFee,
-        enableYouTubeDiscovery: mergedData.enableYouTubeDiscovery,
-        showSiteViewsCounter: mergedData.showSiteViewsCounter,
-        showHeroBanner: mergedData.showHeroBanner,
-        showMostViewedHome: mergedData.showMostViewedHome,
-        youtubeSyncVersion: mergedData.youtubeSyncVersion,
-        updatedAt: serverTimestamp(),
-      });
+      const publicSafeConfig = cleanObjectDeep(
+        {
+          appName: mergedData.appName,
+          appDescription: mergedData.appDescription,
+          logoUrl: mergedData.logoUrl,
+          faviconUrl: mergedData.faviconUrl,
+          heroBannerUrl: mergedData.heroBannerUrl,
+          backgroundImageUrl: mergedData.backgroundImageUrl,
+          primaryColor: mergedData.primaryColor,
+          secondaryColor: mergedData.secondaryColor,
+          accentColor: mergedData.accentColor,
+          announcementText: mergedData.announcementText,
+          homepageSections: mergedData.homepageSections,
+          navLabels: mergedData.navLabels,
+          autoPublishYouTube: mergedData.autoPublishYouTube,
+          maintenanceMode: mergedData.maintenanceMode,
+          maintenanceMessage: mergedData.maintenanceMessage,
+          allowRegistrations: mergedData.allowRegistrations,
+          allowSongUploads: mergedData.allowSongUploads,
+          allowVideoUploads: mergedData.allowVideoUploads,
+          allowFeedPosts: mergedData.allowFeedPosts,
+          allowComments: mergedData.allowComments,
+          requireUploadFee: mergedData.requireUploadFee,
+          defaultDownloadsEnabled: mergedData.defaultDownloadsEnabled,
+          enableYouTubeDiscovery: mergedData.enableYouTubeDiscovery,
+          showSiteViewsCounter: mergedData.showSiteViewsCounter,
+          showHeroBanner: mergedData.showHeroBanner,
+          showMostViewedHome: mergedData.showMostViewedHome,
+          seoMetaTitle: mergedData.seoMetaTitle,
+          seoMetaDescription: mergedData.seoMetaDescription,
+          seoKeywords: mergedData.seoKeywords,
+          socialLinks: mergedData.socialLinks,
+          googleAdSenseClientId: mergedData.googleAdSenseClientId,
+          adsterraPublisherId: mergedData.adsterraPublisherId,
+          youtubeSyncVersion: mergedData.youtubeSyncVersion,
+          updatedAt: serverTimestamp(),
+        },
+        preserveEmptySettingKeys
+      );
       await setDoc(doc(db, 'publicConfig', 'global'), publicSafeConfig);
 
-      setAdminSettings((prev) => ({ ...prev, ...settings }));
+      const reloadedSnap = await getDocFromServer(doc(db, 'adminSettings', 'global')).catch(() => null);
+      if (reloadedSnap?.exists()) {
+        setAdminSettings({ ...DEFAULT_SETTINGS, ...(reloadedSnap.data() as AdminSettings) });
+      } else {
+        setAdminSettings((prev) => ({ ...prev, ...settings }));
+      }
       logAdminAction('Saved Platform Branding & System Operations', 'adminSettings', 'global');
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, 'adminSettings/global');
@@ -5705,6 +5912,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         savedPostIds,
         reports,
         adminLogs,
+        adminsList,
         downloadProgress,
         recentTrackIds,
         sharedRoutePostId,
@@ -5822,6 +6030,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         adminSetProfileFeatured,
         adminSetUserSuspended,
         adminSetUserRole,
+        adminGrantAdminAccess,
+        adminRevokeAdminAccess,
         adminResolveReport,
         adminDeleteFeedComment,
         adminDeleteVideoComment,
