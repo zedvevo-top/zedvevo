@@ -1,6 +1,10 @@
 import { auth } from '../firebase';
 import type { LipilaAdminConfig, ServerStorageStats, YouTubeAdminConfig } from '../types';
 
+export const DEFAULT_YOUTUBE_OAUTH_CLIENT_ID =
+  '879962308730-p7nagm1fp266gtsue6n8utitbo8ikcfe.apps.googleusercontent.com';
+export const DEFAULT_YOUTUBE_OFFICIAL_HANDLE = '@ZedvevoVideos';
+
 export interface UploadedMediaResult {
   url: string;
   filename: string;
@@ -618,6 +622,7 @@ export async function saveAdminYouTubeConfig(
   payload:
     | boolean
     | {
+        force?: boolean;
         autoPublishEnabled?: boolean;
         autoPublishYouTube?: boolean;
         officialHandle?: string;

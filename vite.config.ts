@@ -2,7 +2,10 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
+import { fileURLToPath } from 'url';
 import {defineConfig} from 'vite';
+
+const ROOT_DIR = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig(() => {
   return {
@@ -19,18 +22,18 @@ export default defineConfig(() => {
           if (error) {
             return;
           }
-          const distDir = path.resolve(__dirname, 'dist');
-          const srcAssets = path.resolve(__dirname, 'src/assets');
+          const distDir = path.resolve(ROOT_DIR, 'dist');
+          const srcAssets = path.resolve(ROOT_DIR, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
-          const vercelEntry = path.resolve(__dirname, 'server/vercel-entry.ts');
+          const vercelEntry = path.resolve(ROOT_DIR, 'server/vercel-entry.ts');
           if (fs.existsSync(vercelEntry)) {
             const esbuild = await import('esbuild');
             await esbuild.build({
               entryPoints: [vercelEntry],
-              outfile: path.resolve(__dirname, 'api/index.mjs'),
+              outfile: path.resolve(ROOT_DIR, 'api/index.mjs'),
               bundle: true,
               platform: 'node',
               target: 'node20',
@@ -47,7 +50,7 @@ export default defineConfig(() => {
     ],
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(ROOT_DIR, '.'),
       },
     },
     server: {

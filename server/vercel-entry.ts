@@ -61,6 +61,8 @@ export default async function handler(req: Request, res: Response): Promise<void
       };
       res.once('finish', finish);
       res.once('close', finish);
+      res.once('error', finish);
+      req.once('aborted', finish);
 
       const next: NextFunction = (err?: unknown) => {
         if (!res.headersSent) {

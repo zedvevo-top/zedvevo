@@ -524,6 +524,10 @@ export interface YouTubeAdminConfig {
   hasApiKey: boolean;
   hasOauthClientSecret: boolean;
   hasRefreshToken: boolean;
+  forced?: boolean;
+  adminSettingsPersisted?: boolean;
+  persistedDurably?: boolean;
+  persistenceWarning?: string;
   updatedAt?: string;
   updatedBy?: string;
 }
@@ -695,6 +699,7 @@ export interface OfficialYouTubeStatus {
   channelVerified: boolean;
   channelId?: string;
   channelHandle: string;
+  oauthClientId?: string;
   channelTitle?: string;
   avatarUrl?: string;
   subscriberCount?: number;

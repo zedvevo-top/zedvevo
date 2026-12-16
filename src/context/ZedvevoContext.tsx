@@ -98,6 +98,7 @@ import {
   disconnectOfficialYouTube,
   fetchOfficialZedvevoVideos,
   fetchAdminYouTubeConfig,
+  DEFAULT_YOUTUBE_OAUTH_CLIENT_ID,
   uploadVideoToOfficialZedvevo,
   retryOfficialYouTubeUpload,
   CentralUploadError,
@@ -4692,8 +4693,12 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     try {
       const ytCfg = await fetchAdminYouTubeConfig().catch(() => null);
-      if (ytCfg?.oauthClientId) {
-        const gisToken = await requestAdminYouTubeOAuthToken(ytCfg.oauthClientId);
+      const effectiveClientId =
+        ytCfg?.oauthClientId ||
+        adminSettings.officialYouTubeStatus?.oauthClientId ||
+        DEFAULT_YOUTUBE_OAUTH_CLIENT_ID;
+      if (effectiveClientId) {
+        const gisToken = await requestAdminYouTubeOAuthToken(effectiveClientId);
         if (gisToken) {
           ytAccessToken = gisToken;
         }

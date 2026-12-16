@@ -55,6 +55,8 @@ import {
   saveAdminYouTubeConfig,
   testAdminYouTubeConnection,
   fetchAdminStorageStats,
+  DEFAULT_YOUTUBE_OAUTH_CLIENT_ID,
+  DEFAULT_YOUTUBE_OFFICIAL_HANDLE,
 } from '../../services/uploadService';
 import {
   getAdminFirebaseLogs,
@@ -221,8 +223,12 @@ export const AdminDashboard: React.FC = () => {
   const [ytAutoPublish, setYtAutoPublish] = useState(true);
   const [ytConfigSaving, setYtConfigSaving] = useState(false);
   const [ytAdminConfig, setYtAdminConfig] = useState<YouTubeAdminConfig | null>(null);
-  const [ytOfficialHandleInput, setYtOfficialHandleInput] = useState('@ZedvevoVideos');
-  const [ytOauthClientIdInput, setYtOauthClientIdInput] = useState('');
+  const [ytOfficialHandleInput, setYtOfficialHandleInput] = useState(
+    adminSettings.officialYouTubeStatus?.channelHandle || DEFAULT_YOUTUBE_OFFICIAL_HANDLE
+  );
+  const [ytOauthClientIdInput, setYtOauthClientIdInput] = useState(
+    adminSettings.officialYouTubeStatus?.oauthClientId || DEFAULT_YOUTUBE_OAUTH_CLIENT_ID
+  );
   const [ytApiKeyInput, setYtApiKeyInput] = useState('');
   const [ytOauthSecretInput, setYtOauthSecretInput] = useState('');
   const [ytRefreshTokenInput, setYtRefreshTokenInput] = useState('');
@@ -586,12 +592,29 @@ export const AdminDashboard: React.FC = () => {
         .then((res) => {
           setYtAdminConfig(res);
           setYtAutoPublish(Boolean(res.autoPublishYouTube ?? res.autoPublishEnabled));
-          setYtOfficialHandleInput(res.officialHandle || '@ZedvevoVideos');
-          setYtOauthClientIdInput(res.oauthClientId || '');
+          setYtOfficialHandleInput(
+            res.officialHandle || adminSettings.officialYouTubeStatus?.channelHandle || DEFAULT_YOUTUBE_OFFICIAL_HANDLE
+          );
+          setYtOauthClientIdInput(
+            res.oauthClientId || adminSettings.officialYouTubeStatus?.oauthClientId || DEFAULT_YOUTUBE_OAUTH_CLIENT_ID
+          );
+          if (res.persistenceWarning) {
+            setYtTestResult({ ok: false, message: res.persistenceWarning });
+          }
         })
         .catch((err) => {
           const msg = extractErrorMessage(err, 'Unable to load YouTube configuration from server.');
-          setYtTestResult({ ok: false, message: msg });
+          setYtAutoPublish(adminSettings.autoPublishYouTube !== false);
+          setYtOfficialHandleInput(
+            adminSettings.officialYouTubeStatus?.channelHandle || DEFAULT_YOUTUBE_OFFICIAL_HANDLE
+          );
+          setYtOauthClientIdInput(
+            adminSettings.officialYouTubeStatus?.oauthClientId || DEFAULT_YOUTUBE_OAUTH_CLIENT_ID
+          );
+          setYtTestResult({
+            ok: false,
+            message: `${msg} You can click "Force Configure & Sync" to write Zedvevo defaults to persistent storage.`,
+          });
         });
     } else if (tab === 'finance') {
       void loadLipilaLedger();
@@ -677,15 +700,39 @@ export const AdminDashboard: React.FC = () => {
     }
   };
 
+  const syncNonSecretYouTubeAdminSettings = async (params: {
+    autoPublishYouTube: boolean;
+    officialHandle: string;
+    oauthClientId: string;
+  }) => {
+    const existingYt = adminSettings.officialYouTubeStatus || {
+      connected: false,
+      channelVerified: false,
+      channelHandle: DEFAULT_YOUTUBE_OFFICIAL_HANDLE,
+    };
+    await adminSaveSettings({
+      autoPublishYouTube: params.autoPublishYouTube,
+      officialYouTubeStatus: {
+        ...existingYt,
+        channelHandle: params.officialHandle || DEFAULT_YOUTUBE_OFFICIAL_HANDLE,
+        oauthClientId: params.oauthClientId || DEFAULT_YOUTUBE_OAUTH_CLIENT_ID,
+        channelTitle: existingYt.channelTitle || 'Zedvevo Videos',
+      },
+      youtubeSyncVersion: Date.now(),
+    });
+  };
+
   const handleSaveYouTubeConfig = async (e: React.FormEvent) => {
     e.preventDefault();
     setYtConfigSaving(true);
     setYtTestResult(null);
     try {
+      const targetHandle = ytOfficialHandleInput.trim() || DEFAULT_YOUTUBE_OFFICIAL_HANDLE;
+      const targetClientId = ytOauthClientIdInput.trim() || DEFAULT_YOUTUBE_OAUTH_CLIENT_ID;
       const saved = await saveAdminYouTubeConfig({
         autoPublishEnabled: ytAutoPublish,
-        officialHandle: ytOfficialHandleInput.trim() || '@ZedvevoVideos',
-        oauthClientId: ytOauthClientIdInput.trim() || undefined,
+        officialHandle: targetHandle,
+        oauthClientId: targetClientId,
         apiKey: ytApiKeyInput.trim() || undefined,
         oauthClientSecret: ytOauthSecretInput.trim() || undefined,
         refreshToken: ytRefreshTokenInput.trim() || undefined,
@@ -693,13 +740,19 @@ export const AdminDashboard: React.FC = () => {
       const reloaded = await fetchAdminYouTubeConfig().catch(() => saved);
       setYtAdminConfig(reloaded);
       const persistedAuto = Boolean(reloaded.autoPublishYouTube ?? reloaded.autoPublishEnabled);
+      const persistedHandle = reloaded.officialHandle || targetHandle;
+      const persistedClientId = reloaded.oauthClientId || targetClientId;
       setYtAutoPublish(persistedAuto);
-      setYtOfficialHandleInput(reloaded.officialHandle || '@ZedvevoVideos');
-      setYtOauthClientIdInput(reloaded.oauthClientId || '');
+      setYtOfficialHandleInput(persistedHandle);
+      setYtOauthClientIdInput(persistedClientId);
       setYtApiKeyInput('');
       setYtOauthSecretInput('');
       setYtRefreshTokenInput('');
-      await adminSaveSettings({ autoPublishYouTube: persistedAuto }).catch(() => {});
+      await syncNonSecretYouTubeAdminSettings({
+        autoPublishYouTube: persistedAuto,
+        officialHandle: persistedHandle,
+        oauthClientId: persistedClientId,
+      }).catch(() => {});
 
       const [testRes] = await Promise.all([
         testAdminYouTubeConnection().catch((err) => ({
@@ -708,16 +761,121 @@ export const AdminDashboard: React.FC = () => {
         })),
         syncYouTubeApisRealtime().catch(() => {}),
       ]);
-      setYtTestResult(testRes);
-      showSuccess(
-        testRes.ok
-          ? `YouTube API & OAuth saved and active in real time: ${testRes.message}`
-          : `YouTube configuration saved to persistent storage (${testRes.message})`
-      );
+
+      const warning = saved.persistenceWarning;
+      if (warning) {
+        setYtTestResult({
+          ok: false,
+          message: `${warning}${testRes?.message ? ` · Check: ${testRes.message}` : ''}`,
+        });
+        showSuccess('YouTube settings saved to adminSettings/global with a serverConfig persistence warning (see banner below).');
+      } else {
+        setYtTestResult(testRes);
+        showSuccess(
+          testRes.ok
+            ? `YouTube API & OAuth saved and active in real time: ${testRes.message}`
+            : `YouTube configuration saved to persistent storage (${testRes.message})`
+        );
+      }
     } catch (err) {
       const msg = extractErrorMessage(err, 'Failed to save YouTube configuration.');
       setYtTestResult({ ok: false, message: msg });
       showError(err, 'Failed to save YouTube configuration.');
+    } finally {
+      setYtConfigSaving(false);
+    }
+  };
+
+  const handleForceConfigureYouTube = async () => {
+    setYtConfigSaving(true);
+    setYtTestResult(null);
+    setStatusMessage('');
+    setStatusError('');
+
+    const targetHandle = ytOfficialHandleInput.trim() || DEFAULT_YOUTUBE_OFFICIAL_HANDLE;
+    const targetClientId = ytOauthClientIdInput.trim() || DEFAULT_YOUTUBE_OAUTH_CLIENT_ID;
+    let backendSaved: (YouTubeAdminConfig & { ok: boolean }) | null = null;
+    let backendError = '';
+
+    try {
+      backendSaved = await saveAdminYouTubeConfig({
+        force: true,
+        autoPublishEnabled: true,
+        autoPublishYouTube: true,
+        officialHandle: targetHandle,
+        oauthClientId: targetClientId,
+        apiKey: ytApiKeyInput.trim() || undefined,
+        oauthClientSecret: ytOauthSecretInput.trim() || undefined,
+        refreshToken: ytRefreshTokenInput.trim() || undefined,
+      });
+    } catch (err) {
+      backendError = extractErrorMessage(err, 'Server endpoint did not accept YouTube force configure.');
+    }
+
+    let adminSettingsOk = false;
+    let adminSettingsError = '';
+    try {
+      await syncNonSecretYouTubeAdminSettings({
+        autoPublishYouTube: true,
+        officialHandle: backendSaved?.officialHandle || targetHandle,
+        oauthClientId: backendSaved?.oauthClientId || targetClientId,
+      });
+      adminSettingsOk = true;
+    } catch (err) {
+      adminSettingsError = extractErrorMessage(err, 'Failed to write YouTube metadata to adminSettings/global.');
+    }
+
+    try {
+      if (backendSaved) {
+        const reloaded = await fetchAdminYouTubeConfig().catch(() => backendSaved);
+        setYtAdminConfig(reloaded);
+        setYtAutoPublish(Boolean(reloaded.autoPublishYouTube ?? reloaded.autoPublishEnabled ?? true));
+        setYtOfficialHandleInput(reloaded.officialHandle || targetHandle);
+        setYtOauthClientIdInput(reloaded.oauthClientId || targetClientId);
+        setYtApiKeyInput('');
+        setYtOauthSecretInput('');
+        setYtRefreshTokenInput('');
+      } else if (adminSettingsOk) {
+        setYtAutoPublish(true);
+        setYtOfficialHandleInput(targetHandle);
+        setYtOauthClientIdInput(targetClientId);
+      }
+
+      if (!backendSaved && !adminSettingsOk) {
+        const combined = backendError || adminSettingsError || 'Force configure failed for both server and Firestore.';
+        setYtTestResult({ ok: false, message: combined });
+        showError(combined, 'Force configure YouTube failed.');
+        return;
+      }
+
+      const [testRes] = await Promise.all([
+        testAdminYouTubeConnection().catch((err) => ({
+          ok: false,
+          message: extractErrorMessage(err, 'YouTube connection test unavailable.'),
+        })),
+        syncYouTubeApisRealtime().catch(() => {}),
+      ]);
+
+      if (!backendSaved && adminSettingsOk) {
+        const msg = `Forced public YouTube config (${targetHandle} & OAuth Client ID) into Firestore adminSettings/global, but server API returned: ${backendError}`;
+        setYtTestResult({ ok: false, message: msg });
+        showError(msg, 'YouTube backend force configure incomplete.');
+        return;
+      }
+
+      if (backendSaved?.persistenceWarning) {
+        const msg = `${backendSaved.persistenceWarning} (${testRes.message})`;
+        setYtTestResult({ ok: false, message: msg });
+        showSuccess(`YouTube configuration forced to ${targetHandle} (${backendSaved.adminSettingsPersisted || adminSettingsOk ? 'adminSettings/global saved' : 'memory updated'}). Check warning below for Firestore rules.`);
+        return;
+      }
+
+      setYtTestResult(testRes);
+      showSuccess(
+        testRes.ok
+          ? `YouTube force configured & verified in real time for ${targetHandle}: ${testRes.message}`
+          : `YouTube configuration forced & persisted for ${targetHandle}. (${testRes.message})`
+      );
     } finally {
       setYtConfigSaving(false);
     }
@@ -1992,6 +2150,15 @@ export const AdminDashboard: React.FC = () => {
               </button>
               <button
                 type="button"
+                disabled={ytConfigSaving}
+                onClick={handleForceConfigureYouTube}
+                className="bg-[#236BCE] hover:bg-[#1B57AC] disabled:opacity-60 text-white font-bold px-4 py-2.5 rounded-xl text-xs inline-flex items-center gap-1.5"
+              >
+                <RotateCw className={`w-3.5 h-3.5 ${ytConfigSaving ? 'animate-spin' : ''}`} />
+                {ytConfigSaving ? 'Forcing...' : 'Force Configure & Sync'}
+              </button>
+              <button
+                type="button"
                 disabled={ytSyncing}
                 onClick={handleSyncOfficialYT}
                 className="bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] font-bold px-4 py-2.5 rounded-xl text-xs inline-flex items-center gap-1.5"
@@ -2135,18 +2302,31 @@ export const AdminDashboard: React.FC = () => {
 
             {ytTestResult && (
               <div
-                className={`rounded-xl p-3 text-xs border flex items-start gap-2 ${
+                className={`rounded-xl p-3 text-xs border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
                   ytTestResult.ok
                     ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                     : 'bg-amber-50 text-amber-800 border-amber-200'
                 }`}
               >
-                {ytTestResult.ok ? (
-                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-                ) : (
-                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <div className="flex items-start gap-2">
+                  {ytTestResult.ok ? (
+                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  )}
+                  <p className="font-bold">{ytTestResult.message}</p>
+                </div>
+                {!ytTestResult.ok && (
+                  <button
+                    type="button"
+                    disabled={ytConfigSaving}
+                    onClick={handleForceConfigureYouTube}
+                    className="shrink-0 bg-[#236BCE] hover:bg-[#1B57AC] disabled:opacity-60 text-white font-bold px-3 py-1.5 rounded-lg text-[11px] inline-flex items-center gap-1"
+                  >
+                    <RotateCw className={`w-3 h-3 ${ytConfigSaving ? 'animate-spin' : ''}`} />
+                    Force Configure
+                  </button>
                 )}
-                <p className="font-bold">{ytTestResult.message}</p>
               </div>
             )}
 
@@ -2157,6 +2337,15 @@ export const AdminDashboard: React.FC = () => {
                 className="bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold py-2.5 px-4 rounded-xl text-xs"
               >
                 {ytConfigSaving ? 'Encrypting & Saving...' : 'Save YouTube Config'}
+              </button>
+              <button
+                type="button"
+                disabled={ytConfigSaving}
+                onClick={handleForceConfigureYouTube}
+                className="bg-[#236BCE] hover:bg-[#1B57AC] disabled:opacity-60 text-white font-bold py-2.5 px-4 rounded-xl text-xs inline-flex items-center gap-1.5"
+              >
+                <RotateCw className={`w-3.5 h-3.5 ${ytConfigSaving ? 'animate-spin' : ''}`} />
+                {ytConfigSaving ? 'Forcing...' : 'Force Configure & Sync'}
               </button>
               <button
                 type="button"

@@ -758,16 +758,20 @@ async function readServerConfigFromFirestore<T>(
   }
 }
 
-async function writeServerConfigToFirestore(
+async function writeServerConfigToFirestoreDetailed(
   configId: 'youtube' | 'lipila' | 'youtube_session',
   payload: unknown,
   updatedBy: string,
   authToken?: string
-): Promise<boolean> {
-  if (!firebaseProjectId || !firestoreDatabaseId || !authToken) return false;
+): Promise<{ ok: boolean; status?: number; error?: string }> {
+  if (!firebaseProjectId || !firestoreDatabaseId || !authToken) {
+    return { ok: false, error: 'Missing Firebase configuration or admin authentication token.' };
+  }
   try {
     const encryptedPayload = encryptConfigJson(payload);
-    if (encryptedPayload.length > 16_000) return false;
+    if (encryptedPayload.length > 16_000) {
+      return { ok: false, status: 400, error: 'Encrypted configuration payload exceeds 16KB limit.' };
+    }
     const commitUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents:commit`;
     const docName = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents/serverConfig/${configId}`;
     const res = await fetch(commitUrl, {
@@ -801,13 +805,24 @@ async function writeServerConfigToFirestore(
     if (!res.ok) {
       const txt = await res.text().catch(() => '');
       console.warn(`[serverConfig/${configId}] Firestore write HTTP ${res.status}:`, txt.slice(0, 200));
-      return false;
+      return { ok: false, status: res.status, error: txt.slice(0, 220) || `HTTP ${res.status}` };
     }
-    return true;
+    return { ok: true, status: res.status };
   } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Firestore write error';
     console.warn(`[serverConfig/${configId}] Firestore write error:`, err);
-    return false;
+    return { ok: false, error: msg };
   }
+}
+
+async function writeServerConfigToFirestore(
+  configId: 'youtube' | 'lipila' | 'youtube_session',
+  payload: unknown,
+  updatedBy: string,
+  authToken?: string
+): Promise<boolean> {
+  const result = await writeServerConfigToFirestoreDetailed(configId, payload, updatedBy, authToken);
+  return result.ok;
 }
 
 async function deleteServerConfigFromFirestore(
@@ -841,28 +856,168 @@ async function readPublicAutoPublishYouTubeFlag(): Promise<boolean | undefined> 
   }
 }
 
+async function readAdminSettingsYouTubeFromFirestore(authToken?: string): Promise<{
+  officialHandle?: string;
+  oauthClientId?: string;
+  autoPublishYouTube?: boolean;
+} | null> {
+  if (!firebaseProjectId || !firestoreDatabaseId || !authToken) return null;
+  try {
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/adminSettings/global`;
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${authToken}` },
+      signal: AbortSignal.timeout(4_000),
+    });
+    if (!res.ok) return null;
+    const doc = (await res.json()) as {
+      fields?: Record<string, { booleanValue?: boolean; mapValue?: { fields?: Record<string, unknown> } }>;
+    };
+    const fields = doc?.fields;
+    if (!fields) return null;
+    const ytMapFields = fields.officialYouTubeStatus?.mapValue?.fields;
+    const officialHandle = extractFirestoreStringField(ytMapFields, 'channelHandle');
+    const oauthClientId = extractFirestoreStringField(ytMapFields, 'oauthClientId');
+    const autoPublishYouTube = typeof fields.autoPublishYouTube?.booleanValue === 'boolean'
+      ? fields.autoPublishYouTube.booleanValue
+      : undefined;
+    return {
+      ...(officialHandle ? { officialHandle } : {}),
+      ...(oauthClientId ? { oauthClientId } : {}),
+      ...(typeof autoPublishYouTube === 'boolean' ? { autoPublishYouTube } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function writeAdminSettingsYouTubeToFirestore(params: {
+  authToken?: string;
+  officialHandle: string;
+  oauthClientId: string;
+  autoPublishYouTube: boolean;
+}): Promise<boolean> {
+  if (!firebaseProjectId || !firestoreDatabaseId || !params.authToken) return false;
+  try {
+    const docUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/adminSettings/global`;
+    let docExists = false;
+    let existingYtFields: Record<string, unknown> = {};
+    try {
+      const existingRes = await fetch(docUrl, {
+        headers: { Authorization: `Bearer ${params.authToken}` },
+        signal: AbortSignal.timeout(3_500),
+      });
+      if (existingRes.ok) {
+        docExists = true;
+        const existingDoc = (await existingRes.json()) as {
+          fields?: { officialYouTubeStatus?: { mapValue?: { fields?: Record<string, unknown> } } };
+        };
+        if (existingDoc?.fields?.officialYouTubeStatus?.mapValue?.fields) {
+          existingYtFields = { ...existingDoc.fields.officialYouTubeStatus.mapValue.fields };
+        }
+      }
+    } catch {
+      // Proceed with create/update attempt
+    }
+
+    const mergedYtFields: Record<string, unknown> = {
+      connected: existingYtFields.connected ?? { booleanValue: false },
+      channelVerified: existingYtFields.channelVerified ?? { booleanValue: false },
+      channelTitle: existingYtFields.channelTitle ?? { stringValue: 'Zedvevo Videos' },
+      ...existingYtFields,
+      channelHandle: { stringValue: (params.officialHandle || '@ZedvevoVideos').slice(0, 80) },
+      oauthClientId: { stringValue: (params.oauthClientId || '').slice(0, 200) },
+    };
+
+    const commitUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents:commit`;
+    const docName = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents/adminSettings/global`;
+
+    const baseFields: Record<string, unknown> = {
+      autoPublishYouTube: { booleanValue: params.autoPublishYouTube },
+      officialYouTubeStatus: { mapValue: { fields: mergedYtFields } },
+      youtubeSyncVersion: { integerValue: String(Date.now()) },
+    };
+
+    const writeEntry: Record<string, unknown> = {
+      update: {
+        name: docName,
+        fields: docExists
+          ? baseFields
+          : {
+              ...baseFields,
+              songPublishFeeZmw: { integerValue: '12' },
+              annualPlanFeeZmw: { integerValue: '120' },
+              platformCommissionPct: { integerValue: '15' },
+            },
+      },
+      ...(docExists
+        ? {
+            updateMask: {
+              fieldPaths: ['autoPublishYouTube', 'officialYouTubeStatus', 'youtubeSyncVersion'],
+            },
+          }
+        : {}),
+      updateTransforms: [
+        {
+          fieldPath: 'updatedAt',
+          setToServerValue: 'REQUEST_TIME',
+        },
+      ],
+    };
+
+    const res = await fetch(commitUrl, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${params.authToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ writes: [writeEntry] }),
+      signal: AbortSignal.timeout(4_500),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 async function hydrateYouTubeConfigFromFirestore(authToken?: string): Promise<void> {
   if (!authToken) return;
-  const remote = await readServerConfigFromFirestore<
-    StoredYouTubeAdminConfig & { autoPublishYouTube?: boolean }
-  >('youtube', authToken);
-  if (!remote || typeof remote !== 'object') return;
+  const [remote, adminYt] = await Promise.all([
+    readServerConfigFromFirestore<StoredYouTubeAdminConfig & { autoPublishYouTube?: boolean }>('youtube', authToken),
+    readAdminSettingsYouTubeFromFirestore(authToken),
+  ]);
+  if (!remote && !adminYt) return;
+
   const current = readStoredYouTubeConfig();
   const mergedCfg: StoredYouTubeAdminConfig = {
-    apiKey: remote.apiKey !== undefined ? remote.apiKey : current.apiKey,
-    oauthClientId: remote.oauthClientId !== undefined ? remote.oauthClientId : current.oauthClientId,
-    oauthClientSecret: remote.oauthClientSecret !== undefined ? remote.oauthClientSecret : current.oauthClientSecret,
-    refreshToken: remote.refreshToken !== undefined ? remote.refreshToken : current.refreshToken,
-    officialHandle: remote.officialHandle !== undefined ? remote.officialHandle : current.officialHandle,
-    updatedAt: remote.updatedAt || current.updatedAt,
-    updatedBy: remote.updatedBy || current.updatedBy,
+    apiKey: remote?.apiKey !== undefined ? remote.apiKey : current.apiKey,
+    oauthClientId:
+      remote?.oauthClientId !== undefined
+        ? remote.oauthClientId
+        : adminYt?.oauthClientId || current.oauthClientId,
+    oauthClientSecret:
+      remote?.oauthClientSecret !== undefined ? remote.oauthClientSecret : current.oauthClientSecret,
+    refreshToken: remote?.refreshToken !== undefined ? remote.refreshToken : current.refreshToken,
+    officialHandle:
+      remote?.officialHandle !== undefined
+        ? remote.officialHandle
+        : adminYt?.officialHandle || current.officialHandle,
+    updatedAt: remote?.updatedAt || current.updatedAt,
+    updatedBy: remote?.updatedBy || current.updatedBy,
   };
   writeStoredYouTubeConfig(mergedCfg);
-  if (typeof remote.autoPublishYouTube === 'boolean') {
+
+  const autoPublish =
+    typeof remote?.autoPublishYouTube === 'boolean'
+      ? remote.autoPublishYouTube
+      : typeof adminYt?.autoPublishYouTube === 'boolean'
+      ? adminYt.autoPublishYouTube
+      : undefined;
+
+  if (typeof autoPublish === 'boolean') {
     writeYouTubePublishingFlags({
-      autoPublishYouTube: remote.autoPublishYouTube,
-      updatedAt: remote.updatedAt || new Date().toISOString(),
-      updatedBy: remote.updatedBy || 'admin',
+      autoPublishYouTube: autoPublish,
+      updatedAt: remote?.updatedAt || new Date().toISOString(),
+      updatedBy: remote?.updatedBy || 'admin',
     });
   }
 }
@@ -1186,12 +1341,15 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   const app = express();
   app.set('trust proxy', 1);
 
-  // Guard pre-parsed request bodies on Vercel Serverless Node runtime
+  // Guard pre-parsed request bodies on Vercel Serverless Node runtime without breaking GET or multipart streams
   app.use((req: Request, _res: Response, next: NextFunction) => {
     try {
-      const tagged = req as Request & { _body?: boolean };
-      if (req.body !== undefined && typeof req.body === 'object' && req.body !== null && !Buffer.isBuffer(req.body)) {
-        tagged._body = true;
+      const contentType = String(req.headers['content-type'] || '').toLowerCase();
+      if (req.method !== 'GET' && req.method !== 'HEAD' && !contentType.includes('multipart/form-data')) {
+        const tagged = req as Request & { _body?: boolean };
+        if (req.body !== undefined && typeof req.body === 'object' && req.body !== null && !Buffer.isBuffer(req.body)) {
+          tagged._body = true;
+        }
       }
       next();
     } catch (err) {
@@ -2974,7 +3132,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         res.status(403).json({ error: 'Only verified administrators can read YouTube publishing settings.' });
         return;
       }
-      await hydrateYouTubeConfigFromFirestore(req.authToken);
+      await hydrateYouTubeConfigFromFirestore(req.authToken).catch(() => {});
       const cfg = getEffectiveYouTubeConfig();
       res.json({
         autoPublishYouTube: cfg.autoPublishYouTube,
@@ -2993,8 +3151,24 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     } catch (err) {
       console.error('[youtube/config] Failed to read config:', err);
       if (!res.headersSent) {
-        res.status(500).json({
-          error: err instanceof Error && err.message ? err.message : 'Failed to load YouTube configuration on the server.',
+        const cfg = getEffectiveYouTubeConfig();
+        res.status(200).json({
+          autoPublishYouTube: cfg.autoPublishYouTube,
+          autoPublishEnabled: cfg.autoPublishYouTube,
+          officialHandle: cfg.officialHandle,
+          oauthClientId: cfg.oauthClientId,
+          oauthClientIdMasked: maskSecretKey(cfg.oauthClientId),
+          apiKeyMasked: maskSecretKey(cfg.apiKey),
+          hasOauthClientId: Boolean(cfg.oauthClientId),
+          hasApiKey: Boolean(cfg.apiKey),
+          hasOauthClientSecret: Boolean(cfg.oauthClientSecret),
+          hasRefreshToken: Boolean(cfg.refreshToken),
+          updatedAt: cfg.updatedAt || '',
+          updatedBy: cfg.updatedBy || '',
+          persistenceWarning:
+            err instanceof Error && err.message
+              ? `Recovered with server defaults (${err.message}).`
+              : 'Recovered with server defaults.',
         });
       }
     }
@@ -3006,7 +3180,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         res.status(403).json({ error: 'Only verified administrators can update YouTube publishing settings.' });
         return;
       }
-      await hydrateYouTubeConfigFromFirestore(req.authToken);
+      await hydrateYouTubeConfigFromFirestore(req.authToken).catch(() => {});
       let rawBody: unknown = req.body;
       if (Buffer.isBuffer(rawBody)) {
         rawBody = rawBody.toString('utf8');
@@ -3019,12 +3193,15 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         }
       }
       const body = (rawBody && typeof rawBody === 'object' ? rawBody : {}) as Record<string, unknown>;
+      const forceConfigure = body.force === true;
       const currentFlags = readYouTubePublishingFlags();
       const nextAutoPublish =
         typeof body.autoPublishYouTube === 'boolean'
           ? body.autoPublishYouTube
           : typeof body.autoPublishEnabled === 'boolean'
           ? body.autoPublishEnabled
+          : forceConfigure
+          ? true
           : currentFlags.autoPublishYouTube;
 
       const flagsPersisted = writeYouTubePublishingFlags({
@@ -3046,7 +3223,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           ? cleanOauthClientId
           : body.clearOauthClientId === true
           ? ''
-          : existing.oauthClientId,
+          : existing.oauthClientId || (forceConfigure ? DEFAULT_YOUTUBE_OAUTH_CLIENT_ID : undefined),
         oauthClientSecret: cleanOauthSecret
           ? cleanOauthSecret
           : body.clearOauthClientSecret === true
@@ -3057,20 +3234,37 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           : body.clearRefreshToken === true
           ? ''
           : existing.refreshToken,
-        officialHandle: cleanHandle ? cleanHandle : existing.officialHandle,
+        officialHandle: cleanHandle
+          ? cleanHandle
+          : existing.officialHandle || (forceConfigure ? '@ZedvevoVideos' : undefined),
         updatedAt: new Date().toISOString(),
         updatedBy: req.userEmail || 'admin',
       };
       const cfgPersisted = writeStoredYouTubeConfig(nextCfg);
-      const firestoreSaved = await writeServerConfigToFirestore(
-        'youtube',
-        { ...nextCfg, autoPublishYouTube: nextAutoPublish },
-        req.userEmail || 'admin',
-        req.authToken
-      );
 
-      if (!firestoreSaved && process.env.VERCEL) {
-        res.status(500).json({ error: 'Unable to persist YouTube publishing configuration to durable database storage.' });
+      const effectivePreSave = getEffectiveYouTubeConfig();
+      const [fsResult, adminSettingsSaved] = await Promise.all([
+        writeServerConfigToFirestoreDetailed(
+          'youtube',
+          { ...nextCfg, autoPublishYouTube: nextAutoPublish },
+          req.userEmail || 'admin',
+          req.authToken
+        ),
+        writeAdminSettingsYouTubeToFirestore({
+          authToken: req.authToken,
+          officialHandle: effectivePreSave.officialHandle,
+          oauthClientId: effectivePreSave.oauthClientId,
+          autoPublishYouTube: nextAutoPublish,
+        }),
+      ]);
+
+      const secretsSubmitted = Boolean(cleanApiKey || cleanOauthSecret || cleanRefreshToken);
+      if (!fsResult.ok && !adminSettingsSaved && process.env.VERCEL && !forceConfigure) {
+        res.status(fsResult.status === 403 ? 403 : 500).json({
+          error: fsResult.error
+            ? `Unable to persist YouTube publishing configuration to Firestore (${fsResult.error}).`
+            : 'Unable to persist YouTube publishing configuration to durable database storage.',
+        });
         return;
       }
 
@@ -3087,10 +3281,19 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       ytDiscoverCache.clear();
 
       const effective = getEffectiveYouTubeConfig();
+      const persistenceWarning = !fsResult.ok
+        ? secretsSubmitted
+          ? 'Public YouTube settings forced to adminSettings/global, but encrypted serverConfig/youtube write was rejected by Firestore rules. Deploy firestore.rules (`firebase deploy --only firestore:rules`) or set YOUTUBE_* env vars in Vercel to persist secrets across cold starts.'
+          : 'YouTube channel handle, OAuth Client ID, and auto-publish forced to adminSettings/global. Deploy updated firestore.rules (`serverConfig`) for encrypted server-secret storage.'
+        : undefined;
+
       res.json({
         ok: true,
+        forced: forceConfigure,
         persistedToDisk: Boolean(flagsPersisted && cfgPersisted),
-        persistedDurably: firestoreSaved,
+        persistedDurably: fsResult.ok,
+        adminSettingsPersisted: adminSettingsSaved,
+        ...(persistenceWarning ? { persistenceWarning } : {}),
         autoPublishYouTube: effective.autoPublishYouTube,
         autoPublishEnabled: effective.autoPublishYouTube,
         officialHandle: effective.officialHandle,
