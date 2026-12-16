@@ -1,36 +1,49 @@
-import type { Request, Response } from 'express';
+import express, { type Request, type Response } from 'express';
 import fs from 'fs';
 import path from 'path';
-import { createApiApp } from '../serverApp.js';
+import { fileURLToPath } from 'url';
+import { createApiApp } from './_serverApp.mjs';
 
-let cachedApp: ReturnType<typeof createApiApp> | null = null;
+function resolveDistIndexHtml(): string | null {
+  const candidates = [path.resolve(process.cwd(), 'dist', 'index.html')];
+  try {
+    const dir = path.dirname(fileURLToPath(import.meta.url));
+    candidates.push(path.resolve(dir, '../dist/index.html'));
+  } catch {
+    // Ignore
+  }
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
 
-function getApp() {
-  if (!cachedApp) {
+function buildVercelExpressApp() {
+  try {
     const app = createApiApp({ isProd: true });
     // Fallback for rewritten share routes (/video/*, /post/*, /song/*) when no share metadata exists
     app.get(['/video/*', '/post/*', '/song/*'], (_req: Request, res: Response) => {
-      const indexHtml = path.resolve(process.cwd(), 'dist', 'index.html');
-      if (fs.existsSync(indexHtml)) {
+      const indexHtml = resolveDistIndexHtml();
+      if (indexHtml) {
         res.status(200).sendFile(indexHtml);
         return;
       }
       res.redirect(302, '/');
     });
-    cachedApp = app;
+    return app;
+  } catch (err) {
+    const fallback = express();
+    fallback.use((_req: Request, res: Response) => {
+      res.status(500).json({
+        error: err instanceof Error && err.message ? err.message : 'Backend initialization failed.',
+      });
+    });
+    return fallback;
   }
-  return cachedApp;
 }
 
-export default function handler(req: Request, res: Response) {
-  try {
-    const app = getApp();
-    return app(req, res);
-  } catch (err) {
-    if (!res.headersSent) {
-      res.status(500).json({
-        error: err instanceof Error ? err.message : 'Backend initialization failed.',
-      });
-    }
-  }
-}
+const app = buildVercelExpressApp();
+export default app;
+

@@ -10,5 +10,5 @@
     "isolatedModules": true,
     "noEmit": true
   },
-  "include": ["./**/*.ts", "../serverApp.ts"]
+  "include": ["./**/*.ts", "./**/*.d.ts"]
 }

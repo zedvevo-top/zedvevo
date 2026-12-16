@@ -2132,7 +2132,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     });
   });
 
-  app.post('/api/admin/lipila/test', requireFirebaseAuth, adminRateLimiter, async (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/admin/lipila/test', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
     if (!isVerifiedAdminRequest(req)) {
       res.status(403).json({ error: 'Only verified administrators can run Lipila connection tests.' });
       return;
@@ -2187,9 +2187,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         message: err instanceof Error ? `Network failure reaching Lipila: ${err.message}` : 'Unable to reach Lipila API URL.',
       });
     }
-  });
+  }));
 
-  app.get('/api/admin/storage-stats', requireFirebaseAuth, adminRateLimiter, async (req: AuthenticatedRequest, res: Response) => {
+  app.get('/api/admin/storage-stats', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
     if (!isVerifiedAdminRequest(req)) {
       res.status(403).json({ error: 'Only verified administrators can view server storage usage.' });
       return;
@@ -2246,7 +2246,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     } catch {
       res.status(500).json({ error: 'Failed to inspect server storage directory.' });
     }
-  });
+  }));
 
   app.get('/api/payments/lipila/ledger', requireFirebaseAuth, (req: AuthenticatedRequest, res: Response) => {
     if (!isVerifiedAdminRequest(req)) {
@@ -2486,7 +2486,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     videos: [],
   };
 
-  app.get('/api/youtube/discover', async (req: Request, res: Response) => {
+  app.get('/api/youtube/discover', safeAsync(async (req: Request, res: Response) => {
     const rawQ = typeof req.query.q === 'string' ? req.query.q.trim() : '';
     const searchQuery = (rawQ || 'Zambian music video official').slice(0, 100);
     const cacheKey = searchQuery.toLowerCase();
@@ -2615,7 +2615,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     } catch {
       res.status(502).json({ error: 'Unable to connect to YouTube to discover videos.', videos: [] });
     }
-  });
+  }));
 
   app.get('/api/youtube/official/status', safeAsync(async (req: AuthenticatedRequest, res: Response) => {
     await extractOptionalAuth(req);
@@ -2798,7 +2798,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
   });
 
-  app.post('/api/admin/youtube/test', requireFirebaseAuth, adminRateLimiter, async (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/admin/youtube/test', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
     if (!isVerifiedAdminRequest(req)) {
       res.status(403).json({ error: 'Only verified administrators can test YouTube API connectivity.' });
       return;
@@ -2871,9 +2871,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         message: msg,
       });
     }
-  });
+  }));
 
-  app.post('/api/youtube/official/authorize', requireFirebaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/youtube/official/authorize', requireFirebaseAuth, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
     if (!isVerifiedAdminRequest(req)) {
       res.status(403).json({ error: 'Only verified administrators can connect the official @ZedvevoVideos channel.' });
       return;
@@ -2908,7 +2908,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     } catch {
       res.status(502).json({ error: 'Failed to verify official YouTube channel credentials.' });
     }
-  });
+  }));
 
   app.post('/api/youtube/official/disconnect', requireFirebaseAuth, (req: AuthenticatedRequest, res: Response) => {
     if (!isVerifiedAdminRequest(req)) {
@@ -2919,7 +2919,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     res.json({ connected: false, channelVerified: false });
   });
 
-  app.get('/api/youtube/official/videos', async (req: Request, res: Response) => {
+  app.get('/api/youtube/official/videos', safeAsync(async (req: Request, res: Response) => {
     const forceRefresh = req.query.refresh === 'true';
     const { handle: activeHandle, bare: handleBare } = getOfficialYtHandle();
     if (!forceRefresh && officialVideosCache.expiresAt > Date.now() && officialVideosCache.videos.length > 0) {
@@ -3071,7 +3071,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     } catch {
       res.status(502).json({ error: 'Failed to retrieve videos from official Zedvevo Videos channel.', videos: [] });
     }
-  });
+  }));
 
   app.post('/api/youtube/lookup', requireFirebaseAuth, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
     const rawInput = typeof req.body?.input === 'string' ? req.body.input : '';
@@ -3822,7 +3822,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
   const distDir = path.resolve(process.cwd(), 'dist');
 
-  app.get(['/video/:slug', '/post/:slug', '/song/:slug', '/'], async (req: Request, res: Response, next: NextFunction) => {
+  app.get(['/video/:slug', '/post/:slug', '/song/:slug', '/'], safeAsync(async (req: Request, res: Response, next: NextFunction) => {
     try {
       let shareType: 'video' | 'post' | 'song' | null = null;
       let shareKey = '';
@@ -3878,7 +3878,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     } catch {
       next();
     }
-  });
+  }));
 
   app.use('/api', (_req: Request, res: Response) => {
     res.status(404).json({ error: 'API endpoint not found.' });
