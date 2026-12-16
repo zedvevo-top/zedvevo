@@ -21,6 +21,8 @@ interface AuthenticatedRequest extends Request {
   uid?: string;
   userEmail?: string;
   emailVerified?: boolean;
+  authToken?: string;
+  isAdmin?: boolean;
 }
 
 const ADMIN_EMAILS = new Set([
@@ -28,6 +30,10 @@ const ADMIN_EMAILS = new Set([
   'topkuchalo@gmail.com',
   'aluyetaxizambia@gmail.com',
   'bantuplayservice@gmail.com',
+  ...(process.env.ADMIN_EMAILS || '')
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean),
 ]);
 
 function isAdminEmail(email?: string): boolean {
@@ -35,7 +41,7 @@ function isAdminEmail(email?: string): boolean {
 }
 
 function isVerifiedAdminRequest(req: AuthenticatedRequest): boolean {
-  return Boolean(isAdminEmail(req.userEmail));
+  return Boolean(req.isAdmin || isAdminEmail(req.userEmail));
 }
 
 const UPLOAD_FEE_ZMW = 12;
@@ -175,20 +181,67 @@ interface EffectiveLipilaConfig {
   updatedBy?: string;
 }
 
-function readStoredLipilaConfig(): StoredLipilaAdminConfig {
+function ensureDataDir(): void {
   try {
-    if (!fs.existsSync(LIPILA_CONFIG_FILE)) return {};
-    const dec = decryptConfigJson<StoredLipilaAdminConfig>(fs.readFileSync(LIPILA_CONFIG_FILE, 'utf8'));
-    return dec && typeof dec === 'object' ? dec : {};
+    fs.mkdirSync(DATA_DIR, { recursive: true });
   } catch {
-    return {};
+    // Best effort; in-memory fallback handles read-only filesystems
   }
 }
 
+function sanitizeCredentialInput(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  let trimmed = raw.trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length >= 2)
+  ) {
+    trimmed = trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+function normalizeYouTubeHandle(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  let trimmed = raw.trim();
+  if (!trimmed) return '';
+  const urlMatch = trimmed.match(/youtube\.com\/@([a-zA-Z0-9._-]+)/i);
+  if (urlMatch?.[1]) {
+    trimmed = `@${urlMatch[1]}`;
+  } else {
+    trimmed = trimmed.replace(/^https?:\/\/(www\.)?youtube\.com\//i, '').split(/[/?#]/)[0].trim();
+  }
+  if (!trimmed) return '';
+  return trimmed.startsWith('@') ? trimmed : `@${trimmed}`;
+}
+
+let inMemoryLipilaConfig: StoredLipilaAdminConfig | null = null;
+
+function readStoredLipilaConfig(): StoredLipilaAdminConfig {
+  try {
+    if (fs.existsSync(LIPILA_CONFIG_FILE)) {
+      const dec = decryptConfigJson<StoredLipilaAdminConfig>(fs.readFileSync(LIPILA_CONFIG_FILE, 'utf8'));
+      if (dec && typeof dec === 'object') {
+        inMemoryLipilaConfig = dec;
+        return dec;
+      }
+    }
+  } catch {
+    // Fall back to in-memory copy
+  }
+  return inMemoryLipilaConfig ? { ...inMemoryLipilaConfig } : {};
+}
+
 function writeStoredLipilaConfig(cfg: StoredLipilaAdminConfig) {
-  const tmpFile = `${LIPILA_CONFIG_FILE}.tmp`;
-  fs.writeFileSync(tmpFile, encryptConfigJson(cfg), { mode: 0o600 });
-  fs.renameSync(tmpFile, LIPILA_CONFIG_FILE);
+  inMemoryLipilaConfig = { ...cfg };
+  try {
+    ensureDataDir();
+    const tmpFile = `${LIPILA_CONFIG_FILE}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmpFile, encryptConfigJson(cfg), { mode: 0o600 });
+    fs.renameSync(tmpFile, LIPILA_CONFIG_FILE);
+  } catch (err) {
+    console.warn('Unable to persist Lipila config to disk; using in-memory config:', err);
+  }
 }
 
 function getEffectiveLipilaConfig(): EffectiveLipilaConfig {
@@ -230,20 +283,36 @@ interface EffectiveYouTubeConfig {
   updatedBy?: string;
 }
 
+let inMemoryYouTubeConfig: StoredYouTubeAdminConfig | null = null;
+let inMemoryYouTubeFlags: YouTubePublishingFlags | null = null;
+
 function readStoredYouTubeConfig(): StoredYouTubeAdminConfig {
   try {
-    if (!fs.existsSync(YT_CONFIG_FILE)) return {};
-    const dec = decryptConfigJson<StoredYouTubeAdminConfig>(fs.readFileSync(YT_CONFIG_FILE, 'utf8'));
-    return dec && typeof dec === 'object' ? dec : {};
+    if (fs.existsSync(YT_CONFIG_FILE)) {
+      const dec = decryptConfigJson<StoredYouTubeAdminConfig>(fs.readFileSync(YT_CONFIG_FILE, 'utf8'));
+      if (dec && typeof dec === 'object') {
+        inMemoryYouTubeConfig = dec;
+        return dec;
+      }
+    }
   } catch {
-    return {};
+    // Fall back to in-memory copy
   }
+  return inMemoryYouTubeConfig ? { ...inMemoryYouTubeConfig } : {};
 }
 
-function writeStoredYouTubeConfig(cfg: StoredYouTubeAdminConfig) {
-  const tmpFile = `${YT_CONFIG_FILE}.tmp`;
-  fs.writeFileSync(tmpFile, encryptConfigJson(cfg), { mode: 0o600 });
-  fs.renameSync(tmpFile, YT_CONFIG_FILE);
+function writeStoredYouTubeConfig(cfg: StoredYouTubeAdminConfig): boolean {
+  inMemoryYouTubeConfig = { ...cfg };
+  try {
+    ensureDataDir();
+    const tmpFile = `${YT_CONFIG_FILE}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmpFile, encryptConfigJson(cfg), { mode: 0o600 });
+    fs.renameSync(tmpFile, YT_CONFIG_FILE);
+    return true;
+  } catch (err) {
+    console.warn('Unable to persist YouTube config to disk; using in-memory config:', err);
+    return false;
+  }
 }
 
 interface YouTubePublishingFlags {
@@ -254,22 +323,34 @@ interface YouTubePublishingFlags {
 
 function readYouTubePublishingFlags(): YouTubePublishingFlags {
   try {
-    if (!fs.existsSync(YT_SETTINGS_FILE)) return { autoPublishYouTube: true };
-    const raw = JSON.parse(fs.readFileSync(YT_SETTINGS_FILE, 'utf8')) as Partial<YouTubePublishingFlags>;
-    return {
-      autoPublishYouTube: typeof raw.autoPublishYouTube === 'boolean' ? raw.autoPublishYouTube : true,
-      updatedAt: raw.updatedAt,
-      updatedBy: raw.updatedBy,
-    };
+    if (fs.existsSync(YT_SETTINGS_FILE)) {
+      const raw = JSON.parse(fs.readFileSync(YT_SETTINGS_FILE, 'utf8')) as Partial<YouTubePublishingFlags>;
+      const flags: YouTubePublishingFlags = {
+        autoPublishYouTube: typeof raw.autoPublishYouTube === 'boolean' ? raw.autoPublishYouTube : true,
+        updatedAt: raw.updatedAt,
+        updatedBy: raw.updatedBy,
+      };
+      inMemoryYouTubeFlags = flags;
+      return flags;
+    }
   } catch {
-    return { autoPublishYouTube: true };
+    // Fall back to in-memory copy
   }
+  return inMemoryYouTubeFlags ? { ...inMemoryYouTubeFlags } : { autoPublishYouTube: true };
 }
 
-function writeYouTubePublishingFlags(flags: YouTubePublishingFlags) {
-  const tmp = `${YT_SETTINGS_FILE}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(flags, null, 2), { mode: 0o600 });
-  fs.renameSync(tmp, YT_SETTINGS_FILE);
+function writeYouTubePublishingFlags(flags: YouTubePublishingFlags): boolean {
+  inMemoryYouTubeFlags = { ...flags };
+  try {
+    ensureDataDir();
+    const tmp = `${YT_SETTINGS_FILE}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(flags, null, 2), { mode: 0o600 });
+    fs.renameSync(tmp, YT_SETTINGS_FILE);
+    return true;
+  } catch (err) {
+    console.warn('Unable to persist YouTube flags to disk; using in-memory flags:', err);
+    return false;
+  }
 }
 
 function getEffectiveYouTubeConfig(): EffectiveYouTubeConfig {
@@ -280,7 +361,9 @@ function getEffectiveYouTubeConfig(): EffectiveYouTubeConfig {
     oauthClientId: stored.oauthClientId || process.env.YOUTUBE_OAUTH_CLIENT_ID || DEFAULT_YOUTUBE_OAUTH_CLIENT_ID,
     oauthClientSecret: stored.oauthClientSecret || process.env.YOUTUBE_OAUTH_CLIENT_SECRET || '',
     refreshToken: stored.refreshToken || process.env.YOUTUBE_OFFICIAL_REFRESH_TOKEN || '',
-    officialHandle: (stored.officialHandle || process.env.YOUTUBE_OFFICIAL_HANDLE || '@ZedvevoVideos').trim(),
+    officialHandle:
+      normalizeYouTubeHandle(stored.officialHandle || process.env.YOUTUBE_OFFICIAL_HANDLE || '@ZedvevoVideos') ||
+      '@ZedvevoVideos',
     autoPublishYouTube: flags.autoPublishYouTube,
     updatedAt: stored.updatedAt || flags.updatedAt,
     updatedBy: stored.updatedBy || flags.updatedBy,
@@ -569,6 +652,8 @@ function classifyLipilaGatewayStatus(rawStatus: unknown, rawMessage: unknown): L
 
 // Load Firebase projectId (for ID token verification only — no IAM required)
 let firebaseProjectId = process.env.FIREBASE_PROJECT_ID || 'plenary-cat-4c43l';
+let firestoreDatabaseId =
+  process.env.FIREBASE_DATABASE_ID || 'ai-studio-zedvevo-f9f6ad68-1d73-4159-a278-fde289e500de';
 let firebaseOAuthClientId =
   process.env.FIREBASE_OAUTH_CLIENT_ID || '1064288291317-di0q9vtvggptrd4ulhv9g2h5dmi60l63.apps.googleusercontent.com';
 
@@ -589,6 +674,9 @@ try {
       if (parsed.projectId && parsed.projectId !== 'remixed-project-id') {
         firebaseProjectId = parsed.projectId;
       }
+      if (parsed.firestoreDatabaseId) {
+        firestoreDatabaseId = parsed.firestoreDatabaseId;
+      }
       if (parsed.oAuthClientId) {
         firebaseOAuthClientId = parsed.oAuthClientId;
       }
@@ -608,6 +696,41 @@ try {
   adminApp = null;
 }
 
+const firestoreAdminUidCache = new Map<string, { isAdmin: boolean; expiresAt: number }>();
+
+async function resolveIsAdminStatus(
+  uid: string,
+  email: string | undefined,
+  idToken: string,
+  decoded: Record<string, unknown>
+): Promise<boolean> {
+  if (isAdminEmail(email)) return true;
+  if (decoded.admin === true || decoded.role === 'admin') return true;
+  if (!uid || !idToken || !firebaseProjectId) return false;
+
+  const cached = firestoreAdminUidCache.get(uid);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.isAdmin;
+  }
+
+  try {
+    const dbName = firestoreDatabaseId || '(default)';
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(dbName)}/documents/admins/${encodeURIComponent(uid)}`;
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${idToken}` },
+      signal: AbortSignal.timeout(3_500),
+    });
+    const isAdminDoc = res.ok;
+    firestoreAdminUidCache.set(uid, {
+      isAdmin: isAdminDoc,
+      expiresAt: Date.now() + (isAdminDoc ? 60_000 : 10_000),
+    });
+    return isAdminDoc;
+  } catch {
+    return false;
+  }
+}
+
 async function extractOptionalAuth(req: AuthenticatedRequest): Promise<void> {
   try {
     if (!adminApp) return;
@@ -619,6 +742,13 @@ async function extractOptionalAuth(req: AuthenticatedRequest): Promise<void> {
       req.uid = decoded.uid;
       req.userEmail = decoded.email;
       req.emailVerified = Boolean(decoded.email_verified);
+      req.authToken = match[1];
+      req.isAdmin = await resolveIsAdminStatus(
+        decoded.uid,
+        decoded.email,
+        match[1],
+        decoded as unknown as Record<string, unknown>
+      );
     }
   } catch {
     // Public fallback if token invalid
@@ -645,6 +775,13 @@ async function requireFirebaseAuth(req: AuthenticatedRequest, res: Response, nex
     req.uid = decoded.uid;
     req.userEmail = decoded.email;
     req.emailVerified = Boolean(decoded.email_verified);
+    req.authToken = match[1];
+    req.isAdmin = await resolveIsAdminStatus(
+      decoded.uid,
+      decoded.email,
+      match[1],
+      decoded as unknown as Record<string, unknown>
+    );
     next();
   } catch {
     res.status(401).json({ error: 'Invalid or expired authentication token.' });
@@ -2489,82 +2626,92 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.status(403).json({ error: 'Only verified administrators can update YouTube publishing settings.' });
       return;
     }
-    const body = (req.body || {}) as Record<string, unknown>;
-    const currentFlags = readYouTubePublishingFlags();
-    const nextAutoPublish =
-      typeof body.autoPublishYouTube === 'boolean'
-        ? body.autoPublishYouTube
-        : typeof body.autoPublishEnabled === 'boolean'
-        ? body.autoPublishEnabled
-        : currentFlags.autoPublishYouTube;
+    try {
+      let rawBody: unknown = req.body;
+      if (typeof rawBody === 'string') {
+        try {
+          rawBody = JSON.parse(rawBody);
+        } catch {
+          rawBody = {};
+        }
+      }
+      const body = (rawBody && typeof rawBody === 'object' ? rawBody : {}) as Record<string, unknown>;
+      const currentFlags = readYouTubePublishingFlags();
+      const nextAutoPublish =
+        typeof body.autoPublishYouTube === 'boolean'
+          ? body.autoPublishYouTube
+          : typeof body.autoPublishEnabled === 'boolean'
+          ? body.autoPublishEnabled
+          : currentFlags.autoPublishYouTube;
 
-    writeYouTubePublishingFlags({
-      autoPublishYouTube: nextAutoPublish,
-      updatedAt: new Date().toISOString(),
-      updatedBy: req.userEmail || 'admin',
-    });
+      const flagsPersisted = writeYouTubePublishingFlags({
+        autoPublishYouTube: nextAutoPublish,
+        updatedAt: new Date().toISOString(),
+        updatedBy: req.userEmail || 'admin',
+      });
 
-    const existing = readStoredYouTubeConfig();
-    const nextCfg: StoredYouTubeAdminConfig = {
-      apiKey:
-        typeof body.apiKey === 'string' && body.apiKey.trim()
-          ? body.apiKey.trim()
-          : body.clearApiKey === true
+      const existing = readStoredYouTubeConfig();
+      const cleanApiKey = sanitizeCredentialInput(body.apiKey);
+      const cleanOauthClientId = sanitizeCredentialInput(body.oauthClientId);
+      const cleanOauthSecret = sanitizeCredentialInput(body.oauthClientSecret);
+      const cleanRefreshToken = sanitizeCredentialInput(body.refreshToken);
+      const cleanHandle = normalizeYouTubeHandle(body.officialHandle);
+
+      const nextCfg: StoredYouTubeAdminConfig = {
+        apiKey: cleanApiKey ? cleanApiKey : body.clearApiKey === true ? '' : existing.apiKey,
+        oauthClientId: cleanOauthClientId
+          ? cleanOauthClientId
+          : body.clearOauthClientId === true
           ? ''
-          : existing.apiKey,
-      oauthClientId:
-        typeof body.oauthClientId === 'string' && body.oauthClientId.trim()
-          ? body.oauthClientId.trim()
           : existing.oauthClientId,
-      oauthClientSecret:
-        typeof body.oauthClientSecret === 'string' && body.oauthClientSecret.trim()
-          ? body.oauthClientSecret.trim()
+        oauthClientSecret: cleanOauthSecret
+          ? cleanOauthSecret
           : body.clearOauthClientSecret === true
           ? ''
           : existing.oauthClientSecret,
-      refreshToken:
-        typeof body.refreshToken === 'string' && body.refreshToken.trim()
-          ? body.refreshToken.trim()
+        refreshToken: cleanRefreshToken
+          ? cleanRefreshToken
           : body.clearRefreshToken === true
           ? ''
           : existing.refreshToken,
-      officialHandle:
-        typeof body.officialHandle === 'string' && body.officialHandle.trim()
-          ? body.officialHandle.trim().startsWith('@')
-            ? body.officialHandle.trim()
-            : `@${body.officialHandle.trim()}`
-          : existing.officialHandle,
-      updatedAt: new Date().toISOString(),
-      updatedBy: req.userEmail || 'admin',
-    };
-    writeStoredYouTubeConfig(nextCfg);
-    if (
-      nextCfg.officialHandle &&
-      existing.officialHandle &&
-      nextCfg.officialHandle.toLowerCase() !== existing.officialHandle.toLowerCase()
-    ) {
-      officialYouTubeSession = null;
-    }
-    officialVideosCache.expiresAt = 0;
-    officialVideosCache.videos = [];
-    ytDiscoverCache.clear();
+        officialHandle: cleanHandle ? cleanHandle : existing.officialHandle,
+        updatedAt: new Date().toISOString(),
+        updatedBy: req.userEmail || 'admin',
+      };
+      const cfgPersisted = writeStoredYouTubeConfig(nextCfg);
+      if (
+        nextCfg.officialHandle &&
+        existing.officialHandle &&
+        nextCfg.officialHandle.toLowerCase() !== existing.officialHandle.toLowerCase()
+      ) {
+        officialYouTubeSession = null;
+      }
+      officialVideosCache.expiresAt = 0;
+      officialVideosCache.videos = [];
+      ytDiscoverCache.clear();
 
-    const effective = getEffectiveYouTubeConfig();
-    res.json({
-      ok: true,
-      autoPublishYouTube: effective.autoPublishYouTube,
-      autoPublishEnabled: effective.autoPublishYouTube,
-      officialHandle: effective.officialHandle,
-      oauthClientId: effective.oauthClientId,
-      oauthClientIdMasked: maskSecretKey(effective.oauthClientId),
-      apiKeyMasked: maskSecretKey(effective.apiKey),
-      hasOauthClientId: Boolean(effective.oauthClientId),
-      hasApiKey: Boolean(effective.apiKey),
-      hasOauthClientSecret: Boolean(effective.oauthClientSecret),
-      hasRefreshToken: Boolean(effective.refreshToken),
-      updatedAt: effective.updatedAt || '',
-      updatedBy: effective.updatedBy || '',
-    });
+      const effective = getEffectiveYouTubeConfig();
+      res.json({
+        ok: true,
+        persistedToDisk: Boolean(flagsPersisted && cfgPersisted),
+        autoPublishYouTube: effective.autoPublishYouTube,
+        autoPublishEnabled: effective.autoPublishYouTube,
+        officialHandle: effective.officialHandle,
+        oauthClientId: effective.oauthClientId,
+        oauthClientIdMasked: maskSecretKey(effective.oauthClientId),
+        apiKeyMasked: maskSecretKey(effective.apiKey),
+        hasOauthClientId: Boolean(effective.oauthClientId),
+        hasApiKey: Boolean(effective.apiKey),
+        hasOauthClientSecret: Boolean(effective.oauthClientSecret),
+        hasRefreshToken: Boolean(effective.refreshToken),
+        updatedAt: effective.updatedAt || '',
+        updatedBy: effective.updatedBy || '',
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to save YouTube configuration on the server.',
+      });
+    }
   });
 
   app.post('/api/admin/youtube/test', requireFirebaseAuth, adminRateLimiter, async (req: AuthenticatedRequest, res: Response) => {
@@ -2576,24 +2723,46 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     if (!cfg.apiKey) {
       res.status(400).json({
         ok: false,
+        error: 'YouTube Data API Key is not configured.',
         message: 'YouTube Data API Key is not configured.',
       });
       return;
     }
-    const handleBare = (cfg.officialHandle || '@ZedvevoVideos').replace(/^@/, '');
+    const handleBare = (normalizeYouTubeHandle(cfg.officialHandle) || '@ZedvevoVideos').replace(/^@/, '');
     try {
       const testUrl = new URL('https://www.googleapis.com/youtube/v3/channels');
       testUrl.searchParams.set('part', 'snippet,statistics');
       testUrl.searchParams.set('forHandle', handleBare);
       testUrl.searchParams.set('key', cfg.apiKey);
-      const ytRes = await fetch(testUrl.toString(), { signal: AbortSignal.timeout(8_000) });
-      const data = await ytRes.json().catch(() => ({}));
+
+      let ytRes = await fetch(testUrl.toString(), { signal: AbortSignal.timeout(8_000) });
+      let data = await ytRes.json().catch(() => ({}));
+
+      // If key has HTTP Referrer restrictions, retry once with the caller's origin/referer
+      const callerReferer =
+        (typeof req.headers.referer === 'string' && req.headers.referer) ||
+        (typeof req.headers.origin === 'string' && `${req.headers.origin.replace(/\/$/, '')}/`) ||
+        (req.get('host') ? `${req.protocol}://${req.get('host')}/` : '');
+      const errMsg = String(data?.error?.message || '');
+      if (ytRes.status === 403 && /referer/i.test(errMsg) && callerReferer) {
+        ytRes = await fetch(testUrl.toString(), {
+          headers: { Referer: callerReferer },
+          signal: AbortSignal.timeout(8_000),
+        });
+        data = await ytRes.json().catch(() => ({}));
+      }
+
       if (!ytRes.ok) {
+        const ytErr = String(data?.error?.message || `YouTube Data API returned HTTP ${ytRes.status}.`);
+        const helpfulMsg =
+          ytRes.status === 403 && /referer/i.test(ytErr)
+            ? `YouTube API key blocked server requests due to HTTP Referer restriction (${ytErr}). In Google Cloud Console, set Application restrictions to "None" for this server key or allow this origin.`
+            : ytErr;
         res.json({
           ok: false,
           httpStatus: ytRes.status,
           oauthClientConfigured: Boolean(cfg.oauthClientId),
-          message: data?.error?.message || `YouTube Data API returned HTTP ${ytRes.status}.`,
+          message: helpfulMsg,
         });
         return;
       }
@@ -2611,9 +2780,11 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           : `YouTube Data API v3 key verified (OAuth Client ID ${cfg.oauthClientId ? 'ready' : 'not set'}).`,
       });
     } catch (err) {
+      const msg = err instanceof Error ? `YouTube API connection error: ${err.message}` : 'Unable to reach YouTube Data API.';
       res.status(502).json({
         ok: false,
-        message: err instanceof Error ? `YouTube API connection error: ${err.message}` : 'Unable to reach YouTube Data API.',
+        error: msg,
+        message: msg,
       });
     }
   });

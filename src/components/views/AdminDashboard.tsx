@@ -501,7 +501,10 @@ export const AdminDashboard: React.FC = () => {
           setYtOfficialHandleInput(res.officialHandle || '@ZedvevoVideos');
           setYtOauthClientIdInput(res.oauthClientId || '');
         })
-        .catch(() => {});
+        .catch((err) => {
+          const msg = err instanceof Error ? err.message : 'Unable to load YouTube configuration from server.';
+          setYtTestResult({ ok: false, message: msg });
+        });
     } else if (tab === 'finance') {
       void loadLipilaLedger();
       void loadLipilaGatewayConfig();
@@ -584,6 +587,7 @@ export const AdminDashboard: React.FC = () => {
   const handleSaveYouTubeConfig = async (e: React.FormEvent) => {
     e.preventDefault();
     setYtConfigSaving(true);
+    setYtTestResult(null);
     try {
       const saved = await saveAdminYouTubeConfig({
         autoPublishEnabled: ytAutoPublish,
@@ -594,6 +598,8 @@ export const AdminDashboard: React.FC = () => {
         refreshToken: ytRefreshTokenInput.trim() || undefined,
       });
       setYtAdminConfig(saved);
+      setYtOfficialHandleInput(saved.officialHandle || '@ZedvevoVideos');
+      setYtOauthClientIdInput(saved.oauthClientId || '');
       setYtApiKeyInput('');
       setYtOauthSecretInput('');
       setYtRefreshTokenInput('');
@@ -603,7 +609,7 @@ export const AdminDashboard: React.FC = () => {
           ok: false,
           message: err instanceof Error ? err.message : 'YouTube connection test failed.',
         })),
-        syncYouTubeApisRealtime(),
+        syncYouTubeApisRealtime().catch(() => {}),
       ]);
       setYtTestResult(testRes);
       setStatusMessage(
@@ -612,7 +618,9 @@ export const AdminDashboard: React.FC = () => {
           : `YouTube API config saved, check live test: ${testRes.message}`
       );
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : 'Failed to save YouTube configuration.');
+      const msg = err instanceof Error ? err.message : 'Failed to save YouTube configuration.';
+      setYtTestResult({ ok: false, message: msg });
+      setStatusMessage(msg);
     } finally {
       setYtConfigSaving(false);
     }
@@ -626,7 +634,9 @@ export const AdminDashboard: React.FC = () => {
       setYtTestResult(res);
       setStatusMessage(res.message);
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : 'YouTube connection test failed.');
+      const msg = err instanceof Error ? err.message : 'YouTube connection test failed.';
+      setYtTestResult({ ok: false, message: msg });
+      setStatusMessage(msg);
     } finally {
       setYtTesting(false);
     }
@@ -1973,7 +1983,11 @@ export const AdminDashboard: React.FC = () => {
                     : 'bg-amber-50 text-amber-800 border-amber-200'
                 }`}
               >
-                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                {ytTestResult.ok ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                ) : (
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                )}
                 <p className="font-bold">{ytTestResult.message}</p>
               </div>
             )}

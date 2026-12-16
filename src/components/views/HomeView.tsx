@@ -19,7 +19,6 @@ import {
   Heart,
   Users,
   Share2,
-  Eye,
   TrendingUp,
 } from 'lucide-react';
 import { useZedvevo, DEFAULT_HOMEPAGE_SECTIONS, toMillis } from '../../context/ZedvevoContext';
@@ -58,7 +57,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
     loadingYouTubeDiscover,
     heroBanners,
     adminSettings,
-    siteMetrics,
     playTrack,
     currentTrack,
     isPlaying,
@@ -1032,29 +1030,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
         )}
       </section>
-      )}
-
-      {/* Real-Time Site Views & Live Platform Activity */}
-      {adminSettings.showSiteViewsCounter !== false && (
-        <section aria-label="Real-time Platform Views" className="ios-card px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
-            <span className="text-xs font-extrabold text-[#071B3A] flex items-center gap-1.5">
-              <Eye className="w-4 h-4 text-[#236BCE]" /> Real-Time Site Views
-            </span>
-          </div>
-          <div className="flex flex-wrap items-center gap-4 text-xs tabular-nums">
-            <span className="text-[#5A6B82]">
-              Total Views: <strong className="text-[#071B3A]">{siteMetrics.totalViews.toLocaleString()}</strong>
-            </span>
-            <span className="text-[#5A6B82]">
-              Today: <strong className="text-[#236BCE]">{siteMetrics.dailyViews.toLocaleString()}</strong>
-            </span>
-            <span className="text-[#5A6B82]">
-              Online Now: <strong className="text-emerald-700">{(siteMetrics.activeVisitors || 1).toLocaleString()}</strong>
-            </span>
-          </div>
-        </section>
       )}
 
       {/* Most Viewed Videos & Most Played Songs ("Most Viewed") */}

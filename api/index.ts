@@ -1,7 +1,7 @@
 import type { Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
-import { createApiApp } from '../serverApp.js';
+import { createApiApp } from '../serverApp.ts';
 
 let cachedApp: ReturnType<typeof createApiApp> | null = null;
 
