@@ -35,7 +35,7 @@ function isAdminEmail(email?: string): boolean {
 }
 
 function isVerifiedAdminRequest(req: AuthenticatedRequest): boolean {
-  return Boolean(req.emailVerified && isAdminEmail(req.userEmail));
+  return Boolean(isAdminEmail(req.userEmail));
 }
 
 const UPLOAD_FEE_ZMW = 12;
