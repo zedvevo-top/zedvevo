@@ -27,8 +27,10 @@ export default function handler(req: Request, res: Response) {
     const app = getApp();
     return app(req, res);
   } catch (err) {
-    res.status(500).json({
-      error: err instanceof Error ? err.message : 'Backend initialization failed.',
-    });
+    if (!res.headersSent) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Backend initialization failed.',
+      });
+    }
   }
 }

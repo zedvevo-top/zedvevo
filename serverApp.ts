@@ -398,14 +398,21 @@ function slugifySharePart(text: string): string {
   return cleaned || 'release';
 }
 
+let inMemoryShareMeta: Record<string, ShareMetaRecord> | null = null;
+
 function readShareMetaStore(): Record<string, ShareMetaRecord> {
   try {
-    if (!fs.existsSync(SHARE_META_FILE)) return {};
-    const parsed = JSON.parse(fs.readFileSync(SHARE_META_FILE, 'utf8')) as Record<string, ShareMetaRecord>;
-    return parsed && typeof parsed === 'object' ? parsed : {};
+    if (fs.existsSync(SHARE_META_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(SHARE_META_FILE, 'utf8')) as Record<string, ShareMetaRecord>;
+      if (parsed && typeof parsed === 'object') {
+        inMemoryShareMeta = parsed;
+        return parsed;
+      }
+    }
   } catch {
-    return {};
+    // Fall back to in-memory copy
   }
+  return inMemoryShareMeta ? { ...inMemoryShareMeta } : {};
 }
 
 function writeShareMetaStore(store: Record<string, ShareMetaRecord>) {
@@ -417,9 +424,15 @@ function writeShareMetaStore(store: Record<string, ShareMetaRecord>) {
     }
     store = trimmed;
   }
-  const tmp = `${SHARE_META_FILE}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(store, null, 2), { mode: 0o600 });
-  fs.renameSync(tmp, SHARE_META_FILE);
+  inMemoryShareMeta = { ...store };
+  try {
+    ensureDataDir();
+    const tmp = `${SHARE_META_FILE}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(store, null, 2), { mode: 0o600 });
+    fs.renameSync(tmp, SHARE_META_FILE);
+  } catch (err) {
+    console.warn('Unable to persist share metadata to disk; using in-memory store:', err);
+  }
 }
 
 function escapeHtmlAttr(value: string): string {
@@ -509,25 +522,37 @@ interface LipilaLedgerStore {
   webhooks: LipilaWebhookLog[];
 }
 
+let inMemoryLedger: LipilaLedgerStore | null = null;
+
 function readLedger(): LipilaLedgerStore {
   try {
-    if (!fs.existsSync(LEDGER_FILE)) {
-      return { transactions: {}, webhooks: [] };
+    if (fs.existsSync(LEDGER_FILE)) {
+      const raw = JSON.parse(fs.readFileSync(LEDGER_FILE, 'utf8')) as Partial<LipilaLedgerStore>;
+      const store: LipilaLedgerStore = {
+        transactions: raw.transactions && typeof raw.transactions === 'object' ? raw.transactions : {},
+        webhooks: Array.isArray(raw.webhooks) ? raw.webhooks : [],
+      };
+      inMemoryLedger = store;
+      return store;
     }
-    const raw = JSON.parse(fs.readFileSync(LEDGER_FILE, 'utf8')) as Partial<LipilaLedgerStore>;
-    return {
-      transactions: raw.transactions && typeof raw.transactions === 'object' ? raw.transactions : {},
-      webhooks: Array.isArray(raw.webhooks) ? raw.webhooks : [],
-    };
   } catch {
-    return { transactions: {}, webhooks: [] };
+    // Fall back to in-memory copy
   }
+  return inMemoryLedger
+    ? { transactions: { ...inMemoryLedger.transactions }, webhooks: [...inMemoryLedger.webhooks] }
+    : { transactions: {}, webhooks: [] };
 }
 
 function writeLedger(store: LipilaLedgerStore) {
-  const tmpFile = `${LEDGER_FILE}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify(store, null, 2), { mode: 0o600 });
-  fs.renameSync(tmpFile, LEDGER_FILE);
+  inMemoryLedger = { transactions: { ...store.transactions }, webhooks: [...store.webhooks] };
+  try {
+    ensureDataDir();
+    const tmpFile = `${LEDGER_FILE}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmpFile, JSON.stringify(store, null, 2), { mode: 0o600 });
+    fs.renameSync(tmpFile, LEDGER_FILE);
+  } catch (err) {
+    console.warn('Unable to persist Lipila ledger to disk; using in-memory store:', err);
+  }
 }
 
 interface UploadAuthTokenPayload {
@@ -759,7 +784,32 @@ async function extractOptionalAuth(req: AuthenticatedRequest): Promise<void> {
   }
 }
 
-async function requireFirebaseAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+function safeAsync(
+  fn: (req: AuthenticatedRequest, res: Response, next: NextFunction) => Promise<unknown> | unknown
+) {
+  return (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const result = fn(req, res, next);
+      if (result && typeof (result as Promise<unknown>).catch === 'function') {
+        (result as Promise<unknown>).catch((err) => {
+          if (!res.headersSent) {
+            next(err);
+          } else {
+            console.error('[async-route-error]', req.method, req.originalUrl, err);
+          }
+        });
+      }
+    } catch (err) {
+      if (!res.headersSent) {
+        next(err);
+      } else {
+        console.error('[route-error]', req.method, req.originalUrl, err);
+      }
+    }
+  };
+}
+
+const requireFirebaseAuth = safeAsync(async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   let verified = false;
   try {
     if (!adminApp) {
@@ -797,7 +847,7 @@ async function requireFirebaseAuth(req: AuthenticatedRequest, res: Response, nex
   if (verified) {
     next();
   }
-}
+});
 
 const ALLOWED_UPLOAD_TYPES: Record<string, { ext: string; category: 'audio' | 'video' | 'image' }> = {
   'audio/mpeg': { ext: '.mp3', category: 'audio' },
@@ -1081,7 +1131,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     return officialYouTubeSession?.accessToken || '';
   }
 
-  app.get('/api/integrations/status', async (req: AuthenticatedRequest, res: Response) => {
+  app.get('/api/integrations/status', safeAsync(async (req: AuthenticatedRequest, res: Response) => {
     await extractOptionalAuth(req);
     const isAdminCaller = isVerifiedAdminRequest(req);
     const lipilaCfg = getEffectiveLipilaConfig();
@@ -1148,7 +1198,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         configured: Boolean(process.env.ADSTERRA_API_KEY),
       },
     });
-  });
+  }));
 
   app.post('/api/upload', requireFirebaseAuth, uploadRateLimiter, (req: AuthenticatedRequest, res: Response) => {
     upload.single('file')(req, res, (err: unknown) => {
@@ -1213,7 +1263,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
   }
 
-  app.post('/api/audio/generate-default-jingle', requireFirebaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/audio/generate-default-jingle', requireFirebaseAuth, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
     if (!isVerifiedAdminRequest(req)) {
       res.status(403).json({ error: 'Only verified administrators can generate the official jingle.' });
       return;
@@ -1260,9 +1310,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     } catch {
       res.status(500).json({ error: 'Failed to synthesize studio jingle with FFmpeg.' });
     }
-  });
+  }));
 
-  app.post('/api/audio/process-jingle', requireFirebaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/audio/process-jingle', requireFirebaseAuth, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
     const {
       originalAudioUrl,
       coverUrl,
@@ -1423,7 +1473,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
       res.status(500).json({ error: 'Server audio processing failed while mixing the Zedvevo jingle. Your K12 payment receipt remains valid to retry without paying again.' });
     }
-  });
+  }));
 
   app.get('/api/audio/download', (req: Request, res: Response) => {
     const fileParam = typeof req.query.file === 'string' ? req.query.file : '';
@@ -1524,7 +1574,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     };
   }
 
-  app.post('/api/payments/lipila/initiate', requireFirebaseAuth, paymentRateLimiter, async (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/payments/lipila/initiate', requireFirebaseAuth, paymentRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
     const lipilaCfg = getEffectiveLipilaConfig();
     if (!lipilaCfg.enabled) {
       res.status(503).json({
@@ -1719,9 +1769,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     } catch {
       res.status(502).json({ error: 'Unable to reach Lipila.io gateway at this time. Please retry shortly.' });
     }
-  });
+  }));
 
-  app.get('/api/payments/lipila/status/:referenceId', requireFirebaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+  app.get('/api/payments/lipila/status/:referenceId', requireFirebaseAuth, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
     const referenceId = String(req.params.referenceId || '').trim();
     if (!referenceId) {
       res.status(400).json({ error: 'Payment reference is required.' });
@@ -1858,7 +1908,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       method: tx.paymentMethod,
       message: gw.message,
     });
-  });
+  }));
 
   app.post('/api/payments/lipila/consume-video-proof', requireFirebaseAuth, (req: AuthenticatedRequest, res: Response) => {
     const { uploadAuthToken } = req.body || {};
@@ -1878,7 +1928,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     res.json({ ok: true, paymentReference: check.payload.paymentReference });
   });
 
-  app.post('/api/payments/lipila/webhook', async (req: Request, res: Response) => {
+  app.post('/api/payments/lipila/webhook', safeAsync(async (req: Request, res: Response) => {
     const lipilaCfg = getEffectiveLipilaConfig();
     const webhookSecret = lipilaCfg.webhookSecret;
     if (webhookSecret) {
@@ -1955,7 +2005,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
     writeLedger(ledger);
     res.json({ received: true });
-  });
+  }));
 
   app.get('/api/admin/lipila/config', requireFirebaseAuth, adminRateLimiter, (req: AuthenticatedRequest, res: Response) => {
     if (!isVerifiedAdminRequest(req)) {
@@ -2213,7 +2263,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     });
   });
 
-  app.post('/api/payments/lipila/reconcile/:referenceId', requireFirebaseAuth, paymentRateLimiter, async (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/payments/lipila/reconcile/:referenceId', requireFirebaseAuth, paymentRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
     if (!isVerifiedAdminRequest(req)) {
       res.status(403).json({ error: 'Only verified administrators can reconcile Lipila payments.' });
       return;
@@ -2258,7 +2308,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
     writeLedger(ledger);
     res.json({ transaction: tx });
-  });
+  }));
 
   function formatIsoDuration(iso?: string): string {
     if (!iso) return '';
@@ -2567,7 +2617,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
   });
 
-  app.get('/api/youtube/official/status', async (req: AuthenticatedRequest, res: Response) => {
+  app.get('/api/youtube/official/status', safeAsync(async (req: AuthenticatedRequest, res: Response) => {
     await extractOptionalAuth(req);
     const token = await refreshOfficialTokenIfNeeded();
     const isAdminCaller = isVerifiedAdminRequest(req);
@@ -2616,7 +2666,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       verifiedAt: isAdminCaller ? officialYouTubeSession?.verifiedAt || '' : '',
       connectedByEmail: isAdminCaller ? officialYouTubeSession?.connectedByEmail || '' : '',
     });
-  });
+  }));
 
   app.get('/api/admin/youtube/config', requireFirebaseAuth, adminRateLimiter, (req: AuthenticatedRequest, res: Response) => {
     try {
@@ -3023,7 +3073,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
   });
 
-  app.post('/api/youtube/lookup', requireFirebaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/youtube/lookup', requireFirebaseAuth, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
     const rawInput = typeof req.body?.input === 'string' ? req.body.input : '';
     const videoId = extractYouTubeId(rawInput);
     if (!videoId) {
@@ -3087,7 +3137,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     } catch {
       res.status(502).json({ error: 'Failed to look up video metadata.' });
     }
-  });
+  }));
 
   const centralVideoUpload = multer({
     storage,
@@ -3441,7 +3491,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     });
   });
 
-  app.post('/api/youtube/central-retry', requireFirebaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/youtube/central-retry', requireFirebaseAuth, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
     if (!isVerifiedAdminRequest(req)) {
       res.status(403).json({ error: 'Only verified administrators can retry failed publishing jobs.' });
       return;
@@ -3491,7 +3541,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     } catch {
       res.status(502).json({ error: 'Failed to process queued video retry.' });
     }
-  });
+  }));
 
   app.post('/api/share/register', requireFirebaseAuth, shareRateLimiter, (req: AuthenticatedRequest, res: Response) => {
     const body = (req.body || {}) as Record<string, unknown>;
@@ -3611,7 +3661,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     return null;
   }
 
-  app.get('/api/share/meta', async (req: Request, res: Response) => {
+  app.get('/api/share/meta', safeAsync(async (req: Request, res: Response) => {
     const type = req.query.type === 'video' || req.query.type === 'post' || req.query.type === 'song' ? req.query.type : null;
     const key = typeof req.query.key === 'string' ? req.query.key : '';
     if (!type || !key) {
@@ -3624,7 +3674,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
     res.json(meta);
-  });
+  }));
 
   interface SiteMetricsStore {
     totalViews: number;
@@ -3634,22 +3684,36 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     updatedAt: string;
   }
 
+  let inMemorySiteMetrics: SiteMetricsStore | null = null;
+
   function readSiteMetricsStore(): SiteMetricsStore {
     const today = new Date().toISOString().split('T')[0];
     try {
       if (fs.existsSync(SITE_METRICS_FILE)) {
         const parsed = JSON.parse(fs.readFileSync(SITE_METRICS_FILE, 'utf8')) as Partial<SiteMetricsStore>;
         const dayMatch = parsed.dayKey === today;
-        return {
+        const store: SiteMetricsStore = {
           totalViews: typeof parsed.totalViews === 'number' && Number.isFinite(parsed.totalViews) ? parsed.totalViews : 0,
           dailyViews: dayMatch && typeof parsed.dailyViews === 'number' && Number.isFinite(parsed.dailyViews) ? parsed.dailyViews : 0,
           dayKey: today,
           recentSessions: parsed.recentSessions && typeof parsed.recentSessions === 'object' ? parsed.recentSessions : {},
           updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
         };
+        inMemorySiteMetrics = store;
+        return store;
       }
     } catch {
       // Fallback
+    }
+    if (inMemorySiteMetrics) {
+      const dayMatch = inMemorySiteMetrics.dayKey === today;
+      return {
+        totalViews: inMemorySiteMetrics.totalViews,
+        dailyViews: dayMatch ? inMemorySiteMetrics.dailyViews : 0,
+        dayKey: today,
+        recentSessions: { ...inMemorySiteMetrics.recentSessions },
+        updatedAt: inMemorySiteMetrics.updatedAt,
+      };
     }
     return {
       totalViews: 0,
@@ -3661,8 +3725,15 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   }
 
   function writeSiteMetricsStore(store: SiteMetricsStore) {
+    inMemorySiteMetrics = {
+      ...store,
+      recentSessions: { ...store.recentSessions },
+    };
     try {
-      fs.writeFileSync(SITE_METRICS_FILE, JSON.stringify(store, null, 2));
+      ensureDataDir();
+      const tmp = `${SITE_METRICS_FILE}.${process.pid}.${Date.now()}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(store, null, 2));
+      fs.renameSync(tmp, SITE_METRICS_FILE);
     } catch {
       // Non-fatal
     }
