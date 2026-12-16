@@ -1089,7 +1089,9 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
 
     let adminFlag = Boolean(
-      user.email && user.emailVerified && SUPER_ADMIN_EMAILS.has(user.email.trim().toLowerCase())
+      user.email &&
+        (user.emailVerified || SUPER_ADMIN_EMAILS.has(user.email.trim().toLowerCase())) &&
+        SUPER_ADMIN_EMAILS.has(user.email.trim().toLowerCase())
     );
     if (!adminFlag) {
       const adminSnap = await getDoc(doc(db, 'admins', user.uid)).catch(() => null);
