@@ -570,6 +570,46 @@ export async function testAdminLipilaConnection() {
   return data as { ok: boolean; reachable: boolean; authenticated: boolean; message: string; endpoint?: string };
 }
 
+async function parseAdminApiResponse<T = Record<string, unknown>>(
+  res: Response,
+  fallbackMessage: string
+): Promise<T> {
+  const rawText = await res.text().catch(() => '');
+  let parsed: Record<string, unknown> | null = null;
+  if (rawText) {
+    try {
+      const candidate = JSON.parse(rawText);
+      if (candidate && typeof candidate === 'object') {
+        parsed = candidate as Record<string, unknown>;
+      }
+    } catch {
+      parsed = null;
+    }
+  }
+  if (!res.ok) {
+    const jsonErr =
+      (typeof parsed?.error === 'string' && parsed.error.trim()) ||
+      (typeof parsed?.message === 'string' && parsed.message.trim()) ||
+      '';
+    if (jsonErr) {
+      throw new Error(jsonErr);
+    }
+    const stripped = rawText
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 220);
+    throw new Error(
+      stripped
+        ? `${fallbackMessage} (HTTP ${res.status}: ${stripped}).`
+        : `${fallbackMessage} (HTTP ${res.status}).`
+    );
+  }
+  return (parsed ?? {}) as T;
+}
+
 async function fetchWithAdminTokenRetry(
   url: string,
   initFactory: (token: string) => RequestInit
@@ -591,11 +631,7 @@ export async function fetchAdminYouTubeConfig(): Promise<YouTubeAdminConfig> {
   const res = await fetchWithAdminTokenRetry('/api/admin/youtube/config', (token) => ({
     headers: { Authorization: `Bearer ${token}` },
   }));
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data.error || data.message || `Failed to load YouTube publishing configuration (HTTP ${res.status}).`);
-  }
-  return data as YouTubeAdminConfig;
+  return parseAdminApiResponse<YouTubeAdminConfig>(res, 'Failed to load YouTube publishing configuration');
 }
 
 export async function saveAdminYouTubeConfig(
@@ -626,11 +662,10 @@ export async function saveAdminYouTubeConfig(
     },
     body: JSON.stringify(body),
   }));
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data.error || data.message || `Failed to update YouTube configuration (HTTP ${res.status}).`);
-  }
-  return data as YouTubeAdminConfig & { ok: boolean };
+  return parseAdminApiResponse<YouTubeAdminConfig & { ok: boolean }>(
+    res,
+    'Failed to update YouTube configuration'
+  );
 }
 
 export async function testAdminYouTubeConnection() {
@@ -638,11 +673,7 @@ export async function testAdminYouTubeConnection() {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}` },
   }));
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data.error || data.message || `YouTube API connection test failed (HTTP ${res.status}).`);
-  }
-  return data as {
+  return parseAdminApiResponse<{
     ok: boolean;
     httpStatus?: number;
     oauthClientConfigured?: boolean;
@@ -651,7 +682,7 @@ export async function testAdminYouTubeConnection() {
     videoCount?: number;
     subscriberCount?: number;
     message: string;
-  };
+  }>(res, 'YouTube API connection test failed');
 }
 
 export async function fetchAdminStorageStats() {

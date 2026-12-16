@@ -37,6 +37,21 @@ export async function createServerApp() {
     });
   }
 
+  app.use((err: unknown, req: Request, res: Response, next: express.NextFunction) => {
+    if (res.headersSent) {
+      next(err);
+      return;
+    }
+    if (req.path.startsWith('/api/')) {
+      console.error('[server-api-error]', req.method, req.originalUrl, err);
+      res.status(500).json({
+        error: err instanceof Error && err.message ? err.message : 'Internal server error.',
+      });
+      return;
+    }
+    next(err);
+  });
+
   return app;
 }
 

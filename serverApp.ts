@@ -57,8 +57,12 @@ function resolveWritableRuntimeDir(): string {
   );
   const preferred = isServerless ? '/tmp/zedvevo' : process.cwd();
   try {
-    fs.mkdirSync(path.resolve(preferred, '.zedvevo-data'), { recursive: true });
-    fs.mkdirSync(path.resolve(preferred, 'uploads'), { recursive: true });
+    const preferredDataDir = path.resolve(preferred, '.zedvevo-data');
+    const preferredUploadsDir = path.resolve(preferred, 'uploads');
+    fs.mkdirSync(preferredDataDir, { recursive: true });
+    fs.mkdirSync(preferredUploadsDir, { recursive: true });
+    fs.accessSync(preferredDataDir, fs.constants.W_OK);
+    fs.accessSync(preferredUploadsDir, fs.constants.W_OK);
     return preferred;
   } catch {
     const fallback = '/tmp/zedvevo';
@@ -756,6 +760,7 @@ async function extractOptionalAuth(req: AuthenticatedRequest): Promise<void> {
 }
 
 async function requireFirebaseAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  let verified = false;
   try {
     if (!adminApp) {
       res.status(503).json({ error: 'Authentication service is not configured.' });
@@ -782,9 +787,15 @@ async function requireFirebaseAuth(req: AuthenticatedRequest, res: Response, nex
       match[1],
       decoded as unknown as Record<string, unknown>
     );
-    next();
+    verified = true;
   } catch {
-    res.status(401).json({ error: 'Invalid or expired authentication token.' });
+    if (!res.headersSent) {
+      res.status(401).json({ error: 'Invalid or expired authentication token.' });
+    }
+    return;
+  }
+  if (verified) {
+    next();
   }
 }
 
@@ -2416,6 +2427,10 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   }
 
   const ytDiscoverCache = new Map<string, { expiresAt: number; videos: DiscoveredYouTubeVideo[] }>();
+  const officialVideosCache: { expiresAt: number; videos: DiscoveredYouTubeVideo[] } = {
+    expiresAt: 0,
+    videos: [],
+  };
 
   app.get('/api/youtube/discover', async (req: Request, res: Response) => {
     const rawQ = typeof req.query.q === 'string' ? req.query.q.trim() : '';
@@ -2600,34 +2615,46 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   });
 
   app.get('/api/admin/youtube/config', requireFirebaseAuth, adminRateLimiter, (req: AuthenticatedRequest, res: Response) => {
-    if (!isVerifiedAdminRequest(req)) {
-      res.status(403).json({ error: 'Only verified administrators can read YouTube publishing settings.' });
-      return;
+    try {
+      if (!isVerifiedAdminRequest(req)) {
+        res.status(403).json({ error: 'Only verified administrators can read YouTube publishing settings.' });
+        return;
+      }
+      const cfg = getEffectiveYouTubeConfig();
+      res.json({
+        autoPublishYouTube: cfg.autoPublishYouTube,
+        autoPublishEnabled: cfg.autoPublishYouTube,
+        officialHandle: cfg.officialHandle,
+        oauthClientId: cfg.oauthClientId,
+        oauthClientIdMasked: maskSecretKey(cfg.oauthClientId),
+        apiKeyMasked: maskSecretKey(cfg.apiKey),
+        hasOauthClientId: Boolean(cfg.oauthClientId),
+        hasApiKey: Boolean(cfg.apiKey),
+        hasOauthClientSecret: Boolean(cfg.oauthClientSecret),
+        hasRefreshToken: Boolean(cfg.refreshToken),
+        updatedAt: cfg.updatedAt || '',
+        updatedBy: cfg.updatedBy || '',
+      });
+    } catch (err) {
+      console.error('[youtube/config] Failed to read config:', err);
+      if (!res.headersSent) {
+        res.status(500).json({
+          error: err instanceof Error && err.message ? err.message : 'Failed to load YouTube configuration on the server.',
+        });
+      }
     }
-    const cfg = getEffectiveYouTubeConfig();
-    res.json({
-      autoPublishYouTube: cfg.autoPublishYouTube,
-      autoPublishEnabled: cfg.autoPublishYouTube,
-      officialHandle: cfg.officialHandle,
-      oauthClientId: cfg.oauthClientId,
-      oauthClientIdMasked: maskSecretKey(cfg.oauthClientId),
-      apiKeyMasked: maskSecretKey(cfg.apiKey),
-      hasOauthClientId: Boolean(cfg.oauthClientId),
-      hasApiKey: Boolean(cfg.apiKey),
-      hasOauthClientSecret: Boolean(cfg.oauthClientSecret),
-      hasRefreshToken: Boolean(cfg.refreshToken),
-      updatedAt: cfg.updatedAt || '',
-      updatedBy: cfg.updatedBy || '',
-    });
   });
 
   app.post('/api/admin/youtube/config', requireFirebaseAuth, adminRateLimiter, (req: AuthenticatedRequest, res: Response) => {
-    if (!isVerifiedAdminRequest(req)) {
-      res.status(403).json({ error: 'Only verified administrators can update YouTube publishing settings.' });
-      return;
-    }
     try {
+      if (!isVerifiedAdminRequest(req)) {
+        res.status(403).json({ error: 'Only verified administrators can update YouTube publishing settings.' });
+        return;
+      }
       let rawBody: unknown = req.body;
+      if (Buffer.isBuffer(rawBody)) {
+        rawBody = rawBody.toString('utf8');
+      }
       if (typeof rawBody === 'string') {
         try {
           rawBody = JSON.parse(rawBody);
@@ -2708,9 +2735,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         updatedBy: effective.updatedBy || '',
       });
     } catch (err) {
-      res.status(500).json({
-        error: err instanceof Error ? err.message : 'Failed to save YouTube configuration on the server.',
-      });
+      console.error('[youtube/config] Failed to save config:', err);
+      if (!res.headersSent) {
+        res.status(500).json({
+          error: err instanceof Error && err.message ? err.message : 'Failed to save YouTube configuration on the server.',
+        });
+      }
     }
   });
 
@@ -2834,11 +2864,6 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     officialYouTubeSession = null;
     res.json({ connected: false, channelVerified: false });
   });
-
-  const officialVideosCache: { expiresAt: number; videos: DiscoveredYouTubeVideo[] } = {
-    expiresAt: 0,
-    videos: [],
-  };
 
   app.get('/api/youtube/official/videos', async (req: Request, res: Response) => {
     const forceRefresh = req.query.refresh === 'true';
@@ -3778,6 +3803,40 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     } catch {
       next();
     }
+  });
+
+  app.use('/api', (_req: Request, res: Response) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
+
+  app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) {
+      next(err);
+      return;
+    }
+    const errObj = err as { status?: number; statusCode?: number; type?: string; message?: string } | null;
+    const status =
+      typeof errObj?.status === 'number'
+        ? errObj.status
+        : typeof errObj?.statusCode === 'number'
+        ? errObj.statusCode
+        : 500;
+    const message =
+      errObj?.type === 'entity.parse.failed'
+        ? 'Invalid JSON request payload.'
+        : errObj?.type === 'entity.too.large'
+        ? 'Request payload is too large.'
+        : err instanceof Error && err.message
+        ? err.message
+        : 'Internal server error.';
+    if (status >= 500) {
+      console.error('[api-error]', req.method, req.originalUrl, err);
+    }
+    if (req.path.startsWith('/api/') || req.path === '/api' || req.path.startsWith('/uploads/')) {
+      res.status(status).json({ error: message });
+      return;
+    }
+    next(err);
   });
 
   return app;

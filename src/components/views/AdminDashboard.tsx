@@ -571,14 +571,16 @@ export const AdminDashboard: React.FC = () => {
       const res = await saveAdminYouTubeConfig(nextVal);
       setYtAdminConfig(res);
       setYtAutoPublish(Boolean(res.autoPublishYouTube ?? res.autoPublishEnabled));
-      await syncYouTubeApisRealtime();
+      await syncYouTubeApisRealtime().catch(() => {});
       setStatusMessage(
         res.autoPublishEnabled
           ? 'Automatic YouTube publishing to @ZedvevoVideos is now ENABLED and synced live.'
           : 'Automatic YouTube publishing is now PAUSED (videos will still save locally on Zedvevo).'
       );
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : 'Failed to update YouTube auto-publish setting.');
+      const msg = err instanceof Error ? err.message : 'Failed to update YouTube auto-publish setting.';
+      setYtTestResult({ ok: false, message: msg });
+      setStatusMessage(msg);
     } finally {
       setYtConfigSaving(false);
     }
