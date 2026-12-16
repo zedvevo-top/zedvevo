@@ -884,11 +884,15 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
   // Guard pre-parsed request bodies on Vercel Serverless Node runtime
   app.use((req: Request, _res: Response, next: NextFunction) => {
-    const tagged = req as Request & { _body?: boolean };
-    if (req.body !== undefined && typeof req.body === 'object' && req.body !== null && !Buffer.isBuffer(req.body)) {
-      tagged._body = true;
+    try {
+      const tagged = req as Request & { _body?: boolean };
+      if (req.body !== undefined && typeof req.body === 'object' && req.body !== null && !Buffer.isBuffer(req.body)) {
+        tagged._body = true;
+      }
+      next();
+    } catch (err) {
+      next(err);
     }
-    next();
   });
   app.use(express.json({ limit: '1mb' }));
 
