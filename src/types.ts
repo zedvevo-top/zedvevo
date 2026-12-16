@@ -742,6 +742,8 @@ export interface AdminSettings {
   requireUploadFee?: boolean;
   enableYouTubeDiscovery?: boolean;
   showSiteViewsCounter?: boolean;
+  showHeroBanner?: boolean;
+  showMostViewedHome?: boolean;
   updatedAt?: unknown;
 }
 

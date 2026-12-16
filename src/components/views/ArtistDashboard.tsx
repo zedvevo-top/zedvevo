@@ -68,7 +68,6 @@ function newUploadSessionId(prefix: 'song' | 'video'): string {
 export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: navigateAppTab }) => {
   const {
     firebaseUser,
-    needsEmailVerification,
     currentProfile,
     profiles,
     tracks,
@@ -86,8 +85,6 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
     uploadProcessingJobs,
     jingleSettings,
     openAuthModal,
-    resendVerificationEmail,
-    refreshAuthVerification,
     sendPasswordReset,
     updateMyAccountRole,
     updateMyProfile,
@@ -321,31 +318,15 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
     );
   }
 
-  if (needsEmailVerification || !currentProfile) {
+  if (!currentProfile) {
     return (
       <div className="max-w-md mx-auto px-4 py-16 text-center space-y-4">
-        <div className="ios-card p-8 space-y-4">
-          <AlertCircle className="w-10 h-10 text-[#236BCE] mx-auto" />
-          <h2 className="font-display text-xl font-extrabold text-[#071B3A]">Email Verification Required</h2>
+        <div className="ios-card p-8 space-y-3">
+          <RefreshCw className="w-8 h-8 text-[#236BCE] mx-auto animate-spin" />
+          <h2 className="font-display text-lg font-extrabold text-[#071B3A]">Loading Studio...</h2>
           <p className="text-xs text-[#5A6B82]">
-            Please verify <strong className="text-[#071B3A]">{firebaseUser.email}</strong> via the link sent to your inbox before accessing the Artist &amp; Creator Studio.
+            Preparing your Artist &amp; Creator Studio for <strong>{firebaseUser.email}</strong>.
           </p>
-          <div className="flex flex-wrap gap-2 justify-center">
-            <button
-              type="button"
-              onClick={() => void refreshAuthVerification()}
-              className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold px-5 py-2.5 rounded-2xl text-xs inline-flex items-center gap-1.5"
-            >
-              <RefreshCw className="w-3.5 h-3.5" /> I Verified My Email
-            </button>
-            <button
-              type="button"
-              onClick={() => void resendVerificationEmail()}
-              className="bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] font-bold px-5 py-2.5 rounded-2xl text-xs"
-            >
-              Resend Verification Email
-            </button>
-          </div>
         </div>
       </div>
     );

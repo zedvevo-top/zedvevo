@@ -917,6 +917,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   return (
     <div className="max-w-7xl mx-auto px-4 pt-4 pb-36 space-y-8">
       {/* Hero Sliding Banner */}
+      {adminSettings.showHeroBanner !== false && (
       <section aria-label="Featured Showcase">
         {activeBanner ? (
           <div className="relative h-64 md:h-88 rounded-[28px] overflow-hidden shadow-xl bg-[#071B3A]">
@@ -1031,6 +1032,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
         )}
       </section>
+      )}
 
       {/* Real-Time Site Views & Live Platform Activity */}
       {adminSettings.showSiteViewsCounter !== false && (
@@ -1056,7 +1058,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       )}
 
       {/* Most Viewed Videos & Most Played Songs ("Most Viewed") */}
-      {(mostViewedVideos.length > 0 || trendingMusic.length > 0) && (
+      {adminSettings.showMostViewedHome !== false && (mostViewedVideos.length > 0 || trendingMusic.length > 0) && (
         <section className="space-y-3.5">
           <div className="flex items-center justify-between">
             <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">

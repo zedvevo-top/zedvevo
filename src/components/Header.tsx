@@ -28,7 +28,6 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenSearch }) => {
   const {
     firebaseUser,
-    needsEmailVerification,
     currentProfile,
     isAdmin,
     notifications,
@@ -349,14 +348,6 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                 </div>
               )}
             </div>
-          ) : firebaseUser && needsEmailVerification ? (
-            <button
-              type="button"
-              onClick={() => openAuthModal('login')}
-              className="bg-[#236BCE] hover:bg-[#1D5BB3] text-white font-semibold text-xs px-4 py-2.5 rounded-2xl shadow-sm flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
-            >
-              Verify Email
-            </button>
           ) : (
             <div className="flex items-center gap-1.5 shrink-0">
               <button

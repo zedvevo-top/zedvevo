@@ -56,6 +56,11 @@ import {
   testAdminYouTubeConnection,
   fetchAdminStorageStats,
 } from '../../services/uploadService';
+import {
+  getAdminFirebaseLogs,
+  clearAdminFirebaseLogs,
+  FirestoreErrorInfo,
+} from '../../firebase';
 import { SandboxedAdCodeFrame } from '../AdSlot';
 import {
   AccountRole,
@@ -80,6 +85,7 @@ export const AdminDashboard: React.FC = () => {
     isAdmin,
     profiles,
     allUsers,
+    artistProfiles,
     tracks,
     allTracksAdmin,
     albums,
@@ -210,6 +216,9 @@ export const AdminDashboard: React.FC = () => {
   const [sysAllowComments, setSysAllowComments] = useState(adminSettings.allowComments !== false);
   const [sysEnableYouTubeDiscovery, setSysEnableYouTubeDiscovery] = useState(adminSettings.enableYouTubeDiscovery !== false);
   const [sysShowSiteViewsCounter, setSysShowSiteViewsCounter] = useState(adminSettings.showSiteViewsCounter !== false);
+  const [sysShowHeroBanner, setSysShowHeroBanner] = useState(adminSettings.showHeroBanner !== false);
+  const [sysShowMostViewedHome, setSysShowMostViewedHome] = useState(adminSettings.showMostViewedHome !== false);
+  const [firebaseDiagLogs, setFirebaseDiagLogs] = useState<FirestoreErrorInfo[]>(() => getAdminFirebaseLogs());
   const [sysOpsSaving, setSysOpsSaving] = useState(false);
 
   // Lipila Admin Gateway Config state (keys write-only & masked)
@@ -408,6 +417,8 @@ export const AdminDashboard: React.FC = () => {
     setSysAllowComments(adminSettings.allowComments !== false);
     setSysEnableYouTubeDiscovery(adminSettings.enableYouTubeDiscovery !== false);
     setSysShowSiteViewsCounter(adminSettings.showSiteViewsCounter !== false);
+    setSysShowHeroBanner(adminSettings.showHeroBanner !== false);
+    setSysShowMostViewedHome(adminSettings.showMostViewedHome !== false);
   }, [adminSettings]);
 
   useEffect(() => {
@@ -493,6 +504,8 @@ export const AdminDashboard: React.FC = () => {
     } else if (tab === 'finance') {
       void loadLipilaLedger();
       void loadLipilaGatewayConfig();
+    } else if (tab === 'system_ops') {
+      setFirebaseDiagLogs(getAdminFirebaseLogs());
     }
   }, [tab, isAdmin]);
 
@@ -1492,6 +1505,8 @@ export const AdminDashboard: React.FC = () => {
                   allowComments: sysAllowComments,
                   enableYouTubeDiscovery: sysEnableYouTubeDiscovery,
                   showSiteViewsCounter: sysShowSiteViewsCounter,
+                  showHeroBanner: sysShowHeroBanner,
+                  showMostViewedHome: sysShowMostViewedHome,
                   announcementText: announcementText.trim(),
                   songPublishFeeZmw: Number(songFee) || 12,
                   annualPlanFeeZmw: Number(annualFee) || 100,
@@ -1512,7 +1527,7 @@ export const AdminDashboard: React.FC = () => {
                   <Power className="w-5 h-5 text-[#236BCE]" /> Master System Operations Control
                 </h3>
                 <p className="text-xs text-[#5A6B82]">
-                  Control every public platform feature in real time — registrations, uploads, feed, comments, YouTube discovery, site views counter, and maintenance mode.
+                  Control every public platform feature in real time — registrations, uploads, feed, comments, YouTube discovery, site views counter, homepage views below hero banner, and maintenance mode.
                 </p>
               </div>
               <span
@@ -1570,10 +1585,22 @@ export const AdminDashboard: React.FC = () => {
                   setter: setSysEnableYouTubeDiscovery,
                 },
                 {
+                  label: 'Homepage Hero Slide Banner',
+                  desc: 'Show or hide the top sliding hero banner carousel on the homepage.',
+                  value: sysShowHeroBanner,
+                  setter: setSysShowHeroBanner,
+                },
+                {
                   label: 'Public Real-Time Site Views Bar',
-                  desc: 'Display live site views and active visitors bar on the public homepage.',
+                  desc: 'Display live site views and active visitors bar directly below the hero banner.',
                   value: sysShowSiteViewsCounter,
                   setter: setSysShowSiteViewsCounter,
+                },
+                {
+                  label: 'Most Viewed & Most Played (Below Hero)',
+                  desc: 'Toggle ON or OFF the Most Viewed & Most Played home section below the hero slide banner.',
+                  value: sysShowMostViewedHome,
+                  setter: setSysShowMostViewedHome,
                 },
               ].map((toggle) => (
                 <div
@@ -1667,7 +1694,7 @@ export const AdminDashboard: React.FC = () => {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-[11px] text-[#5A6B82] flex items-center gap-1.5">
                 <Activity className="w-3.5 h-3.5 text-[#236BCE]" />
-                Changes propagate immediately via Firestore real-time listeners to all active users.
+                Changes propagate immediately to all active visitors and listeners.
               </p>
               <button
                 type="submit"
@@ -1678,6 +1705,63 @@ export const AdminDashboard: React.FC = () => {
               </button>
             </div>
           </form>
+
+          {/* ADMIN-ONLY FIREBASE & SYSTEM DIAGNOSTICS */}
+          <div className="ios-card p-6 md:p-8 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E8EEF6] pb-4">
+              <div>
+                <h3 className="font-display font-extrabold text-base text-[#071B3A] flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-[#236BCE]" /> System &amp; Firebase Diagnostics (Admin Only)
+                </h3>
+                <p className="text-xs text-[#5A6B82]">
+                  Internal database permission and connectivity diagnostics are hidden from public users and visible strictly to verified admins here.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setFirebaseDiagLogs(getAdminFirebaseLogs())}
+                  className="px-3 py-1.5 rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] text-xs font-bold text-[#071B3A] inline-flex items-center gap-1.5"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" /> Refresh
+                </button>
+                {firebaseDiagLogs.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearAdminFirebaseLogs();
+                      setFirebaseDiagLogs([]);
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-xs font-bold text-amber-800"
+                  >
+                    Clear Buffer
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {firebaseDiagLogs.length === 0 ? (
+              <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 font-semibold flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0" /> No database diagnostic warnings recorded during this session.
+              </div>
+            ) : (
+              <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                {firebaseDiagLogs.map((entry, idx) => (
+                  <div key={`${entry.timestamp || idx}-${entry.path || 'unknown'}`} className="p-3 rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] text-xs space-y-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-extrabold text-[#071B3A] uppercase">
+                        {entry.operationType} · {entry.path || 'global'}
+                      </span>
+                      <span className="text-[11px] text-[#5A6B82]">
+                        {entry.timestamp ? new Date(entry.timestamp).toLocaleString() : 'Recent'}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-amber-800 font-medium break-all">{entry.error}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -2983,7 +3067,70 @@ export const AdminDashboard: React.FC = () => {
 
       {/* HOMEPAGE MANAGER & BANNERS */}
       {tab === 'homepage' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="space-y-6">
+          <div className="ios-card p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="font-bold text-base text-[#071B3A]">Home Views &amp; Hero Slide Banner Visibility</h3>
+                <p className="text-xs text-[#5A6B82]">
+                  Instantly toggle ON or OFF the Hero Slide Banner and the Home Views displayed directly down below it.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  adminSaveSettings({
+                    showHeroBanner: sysShowHeroBanner,
+                    showSiteViewsCounter: sysShowSiteViewsCounter,
+                    showMostViewedHome: sysShowMostViewedHome,
+                  }).then(() => setStatusMessage('Homepage visibility toggles updated live.'))
+                }
+                className="bg-[#071B3A] hover:bg-[#102D52] text-white text-xs font-bold px-4 py-2 rounded-xl"
+              >
+                Save Visibility Toggles
+              </button>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {[
+                {
+                  label: 'Hero Slide Banner',
+                  desc: 'Top homepage banner carousel',
+                  value: sysShowHeroBanner,
+                  setter: setSysShowHeroBanner,
+                },
+                {
+                  label: 'Real-Time Site Views Bar',
+                  desc: 'Live site views & visitors bar below hero',
+                  value: sysShowSiteViewsCounter,
+                  setter: setSysShowSiteViewsCounter,
+                },
+                {
+                  label: 'Most Viewed & Most Played',
+                  desc: 'Most watched videos & played songs below hero',
+                  value: sysShowMostViewedHome,
+                  setter: setSysShowMostViewedHome,
+                },
+              ].map((item) => (
+                <div key={item.label} className="p-3.5 rounded-2xl bg-[#F5F7FA] border border-[#DCE6F2] flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-xs font-extrabold text-[#071B3A]">{item.label}</p>
+                    <p className="text-[11px] text-[#5A6B82] truncate">{item.desc}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => item.setter(!item.value)}
+                    className={`px-3 py-1 rounded-xl text-xs font-extrabold shrink-0 ${
+                      item.value ? 'bg-emerald-600 text-white' : 'bg-white border border-[#DCE6F2] text-[#5A6B82]'
+                    }`}
+                  >
+                    {item.value ? 'ON' : 'OFF'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <div className="ios-card p-6 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-base text-[#071B3A]">Homepage Section Order & Visibility</h3>
@@ -3114,6 +3261,7 @@ export const AdminDashboard: React.FC = () => {
               ))}
             </div>
           </div>
+        </div>
         </div>
       )}
 
@@ -3727,23 +3875,123 @@ export const AdminDashboard: React.FC = () => {
 
       {/* USERS, ARTISTS & CREATORS MANAGEMENT */}
       {tab === 'users' && (() => {
-        const artistCount = profiles.filter((p) => p.role === 'artist').length;
-        const verifiedArtistCount = profiles.filter((p) => p.role === 'artist' && p.verified).length;
-        const creatorCount = profiles.filter((p) => p.role === 'creator').length;
-        const labelCount = profiles.filter((p) => p.role === 'label').length;
-        const listenerCount = profiles.filter((p) => p.role === 'listener').length;
+        const mergedMap = new Map<
+          string,
+          {
+            uid: string;
+            displayName: string;
+            email: string;
+            role: AccountRole;
+            verified: boolean;
+            featured: boolean;
+            suspended: boolean;
+            followersCount: number;
+            avatarUrl?: string;
+            genre?: string;
+            city?: string;
+            hasPublicProfile: boolean;
+            hasUserDoc: boolean;
+          }
+        >();
 
-        const filteredProfiles = profiles.filter((p) => {
+        profiles.forEach((p) => {
+          mergedMap.set(p.uid, {
+            uid: p.uid,
+            displayName: p.displayName || 'Zedvevo Member',
+            email: p.contactEmail || '',
+            role: p.role || 'listener',
+            verified: Boolean(p.verified),
+            featured: Boolean(p.featured),
+            suspended: false,
+            followersCount: p.followersCount || 0,
+            avatarUrl: p.avatarUrl,
+            genre: p.genre,
+            city: p.city,
+            hasPublicProfile: true,
+            hasUserDoc: false,
+          });
+        });
+
+        allUsers.forEach((u) => {
+          const existing = mergedMap.get(u.uid);
+          if (existing) {
+            mergedMap.set(u.uid, {
+              ...existing,
+              displayName: existing.displayName || u.displayName || u.email || 'Zedvevo Member',
+              email: u.email || existing.email,
+              role: u.role || existing.role,
+              suspended: Boolean(u.suspended),
+              hasUserDoc: true,
+            });
+          } else {
+            mergedMap.set(u.uid, {
+              uid: u.uid,
+              displayName: u.displayName || u.email?.split('@')[0] || 'Zedvevo Member',
+              email: u.email || '',
+              role: u.role || 'listener',
+              verified: false,
+              featured: false,
+              suspended: Boolean(u.suspended),
+              followersCount: 0,
+              hasPublicProfile: false,
+              hasUserDoc: true,
+            });
+          }
+        });
+
+        artistProfiles.forEach((a) => {
+          const existing = mergedMap.get(a.uid);
+          if (existing) {
+            mergedMap.set(a.uid, {
+              ...existing,
+              displayName: existing.displayName || a.artistName || 'Zedvevo Artist',
+              verified: existing.verified || Boolean(a.verified),
+              followersCount: Math.max(existing.followersCount, a.followersCount || 0),
+              avatarUrl: existing.avatarUrl || a.avatarUrl,
+              genre: existing.genre || a.genre,
+              city: existing.city || a.city,
+            });
+          } else {
+            mergedMap.set(a.uid, {
+              uid: a.uid,
+              displayName: a.artistName || 'Zedvevo Artist',
+              email: '',
+              role: 'artist',
+              verified: Boolean(a.verified),
+              featured: false,
+              suspended: false,
+              followersCount: a.followersCount || 0,
+              avatarUrl: a.avatarUrl,
+              genre: a.genre,
+              city: a.city,
+              hasPublicProfile: false,
+              hasUserDoc: false,
+            });
+          }
+        });
+
+        const directoryUsers = Array.from(mergedMap.values()).sort((a, b) =>
+          a.displayName.localeCompare(b.displayName)
+        );
+
+        const artistCount = directoryUsers.filter((p) => p.role === 'artist').length;
+        const verifiedArtistCount = directoryUsers.filter((p) => p.role === 'artist' && p.verified).length;
+        const creatorCount = directoryUsers.filter((p) => p.role === 'creator').length;
+        const labelCount = directoryUsers.filter((p) => p.role === 'label').length;
+        const influencerCount = directoryUsers.filter((p) => p.role === 'influencer').length;
+        const listenerCount = directoryUsers.filter((p) => p.role === 'listener').length;
+
+        const filteredDirectory = directoryUsers.filter((p) => {
           if (userRoleFilter !== 'all' && p.role !== userRoleFilter) return false;
           const q = userSearch.trim().toLowerCase();
           if (!q) return true;
-          const priv = allUsers.find((u) => u.uid === p.uid);
           return (
             p.displayName.toLowerCase().includes(q) ||
             p.role.toLowerCase().includes(q) ||
             (p.genre || '').toLowerCase().includes(q) ||
             (p.city || '').toLowerCase().includes(q) ||
-            (priv?.email || '').toLowerCase().includes(q)
+            p.email.toLowerCase().includes(q) ||
+            p.uid.toLowerCase().includes(q)
           );
         });
 
@@ -3751,12 +3999,12 @@ export const AdminDashboard: React.FC = () => {
         <div className="space-y-4">
           <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
             <div className="ios-card p-4">
-              <p className="text-[11px] font-bold text-[#5A6B82]">Artists</p>
-              <p className="text-2xl font-extrabold text-[#071B3A] tabular-nums">{artistCount}</p>
+              <p className="text-[11px] font-bold text-[#5A6B82]">Total Registered</p>
+              <p className="text-2xl font-extrabold text-[#071B3A] tabular-nums">{directoryUsers.length}</p>
             </div>
             <div className="ios-card p-4">
-              <p className="text-[11px] font-bold text-[#5A6B82]">Verified Artists</p>
-              <p className="text-2xl font-extrabold text-emerald-700 tabular-nums">{verifiedArtistCount}</p>
+              <p className="text-[11px] font-bold text-[#5A6B82]">Artists ({verifiedArtistCount} Verified)</p>
+              <p className="text-2xl font-extrabold text-[#071B3A] tabular-nums">{artistCount}</p>
             </div>
             <div className="ios-card p-4">
               <p className="text-[11px] font-bold text-[#5A6B82]">Content Creators</p>
@@ -3776,10 +4024,10 @@ export const AdminDashboard: React.FC = () => {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="font-bold text-base text-[#071B3A]">
-                  Artist Management, Creators, Labels &amp; Members ({filteredProfiles.length})
+                  Registered Accounts, Artists, Creators &amp; Labels ({filteredDirectory.length})
                 </h3>
                 <p className="text-xs text-[#5A6B82]">
-                  Manage artist verification, featured status, account roles, catalog performance, and account suspensions.
+                  Every registered Zedvevo account across private user records and creator profiles — assign roles, verify, feature, or suspend directly.
                 </p>
               </div>
               <div className="flex items-center gap-2 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-1.5 w-full sm:w-72">
@@ -3788,7 +4036,7 @@ export const AdminDashboard: React.FC = () => {
                   type="text"
                   value={userSearch}
                   onChange={(e) => setUserSearch(e.target.value)}
-                  placeholder="Search artist, email, genre, city..."
+                  placeholder="Search name, email, uid, genre, city..."
                   className="w-full bg-transparent text-xs text-[#142238] focus:outline-none"
                 />
               </div>
@@ -3797,11 +4045,11 @@ export const AdminDashboard: React.FC = () => {
             <div className="flex flex-wrap gap-1.5">
               {(
                 [
-                  { id: 'all', label: `All (${profiles.length})` },
+                  { id: 'all', label: `All (${directoryUsers.length})` },
                   { id: 'artist', label: `Artists (${artistCount})` },
                   { id: 'creator', label: `Creators (${creatorCount})` },
                   { id: 'label', label: `Record Labels (${labelCount})` },
-                  { id: 'influencer', label: 'Influencers' },
+                  { id: 'influencer', label: `Influencers (${influencerCount})` },
                   { id: 'listener', label: `Listeners (${listenerCount})` },
                 ] as const
               ).map((rf) => (
@@ -3820,11 +4068,10 @@ export const AdminDashboard: React.FC = () => {
               ))}
             </div>
 
-            {filteredProfiles.length === 0 ? (
-              <p className="py-8 text-center text-xs text-[#5A6B82]">No matching profiles found.</p>
+            {filteredDirectory.length === 0 ? (
+              <p className="py-8 text-center text-xs text-[#5A6B82]">No matching users found.</p>
             ) : (
-              filteredProfiles.map((p) => {
-                const priv = allUsers.find((u) => u.uid === p.uid);
+              filteredDirectory.map((p) => {
                 const userSongs = masterTracks.filter((t) => t.artistId === p.uid);
                 const userVideos = videos.filter((v) => v.artistId === p.uid);
                 const userPlays = userSongs.reduce((s, t) => s + (t.plays || 0), 0);
@@ -3853,12 +4100,17 @@ export const AdminDashboard: React.FC = () => {
                               Featured
                             </span>
                           )}
+                          {!p.hasPublicProfile && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">
+                              Profile Incomplete
+                            </span>
+                          )}
                         </p>
                         <p className="text-xs text-[#5A6B82] truncate">
-                          {priv?.email || 'Public profile'}
+                          {p.email || `UID: ${p.uid}`}
                           {p.genre ? ` · ${p.genre}` : ''}
                           {p.city ? ` · ${p.city}` : ''}
-                          {priv?.suspended ? ' · Suspended' : ''}
+                          {p.suspended ? ' · Suspended' : ''}
                         </p>
                         <p className="text-[11px] text-[#236BCE] font-semibold tabular-nums mt-0.5">
                           {p.followersCount.toLocaleString()} followers · {userSongs.length} songs ({userPlays.toLocaleString()} plays) · {userVideos.length} videos ({userViews.toLocaleString()} views)
@@ -3868,7 +4120,12 @@ export const AdminDashboard: React.FC = () => {
                     <div className="flex flex-wrap items-center gap-2">
                       <select
                         value={p.role}
-                        onChange={(e) => adminSetUserRole(p.uid, e.target.value as AccountRole)}
+                        onChange={(e) => {
+                          const nextRole = e.target.value as AccountRole;
+                          void adminSetUserRole(p.uid, nextRole).then(() =>
+                            setStatusMessage(`Updated role for ${p.displayName} to ${nextRole}.`)
+                          );
+                        }}
                         className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-2.5 py-1.5 text-xs font-bold text-[#071B3A]"
                       >
                         <option value="listener">Music Listener / Fan</option>
@@ -3879,7 +4136,7 @@ export const AdminDashboard: React.FC = () => {
                       </select>
                       <button
                         type="button"
-                        onClick={() => adminVerifyArtist(p.uid, !p.verified)}
+                        onClick={() => void adminVerifyArtist(p.uid, !p.verified)}
                         className={`px-3 py-1 rounded-xl text-xs font-bold inline-flex items-center gap-1 ${
                           p.verified ? 'bg-emerald-50 text-emerald-700' : 'bg-[#F5F7FA] text-[#071B3A]'
                         }`}
@@ -3888,24 +4145,22 @@ export const AdminDashboard: React.FC = () => {
                       </button>
                       <button
                         type="button"
-                        onClick={() => adminSetProfileFeatured(p.uid, !p.featured)}
+                        onClick={() => void adminSetProfileFeatured(p.uid, !p.featured)}
                         className={`px-3 py-1 rounded-xl text-xs font-bold inline-flex items-center gap-1 ${
                           p.featured ? 'bg-[#236BCE] text-white' : 'bg-[#F5F7FA] text-[#071B3A]'
                         }`}
                       >
                         <Star className="w-3.5 h-3.5" /> {p.featured ? 'Featured' : 'Feature'}
                       </button>
-                      {priv && (
-                        <button
-                          type="button"
-                          onClick={() => adminSetUserSuspended(p.uid, !priv.suspended)}
-                          className={`px-3 py-1 rounded-xl text-xs font-bold inline-flex items-center gap-1 ${
-                            priv.suspended ? 'bg-amber-100 text-amber-800' : 'bg-[#F5F7FA] text-[#5A6B82]'
-                          }`}
-                        >
-                          <Ban className="w-3.5 h-3.5" /> {priv.suspended ? 'Unsuspend' : 'Suspend'}
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => void adminSetUserSuspended(p.uid, !p.suspended)}
+                        className={`px-3 py-1 rounded-xl text-xs font-bold inline-flex items-center gap-1 ${
+                          p.suspended ? 'bg-amber-100 text-amber-800' : 'bg-[#F5F7FA] text-[#5A6B82]'
+                        }`}
+                      >
+                        <Ban className="w-3.5 h-3.5" /> {p.suspended ? 'Unsuspend' : 'Suspend'}
+                      </button>
                     </div>
                   </div>
                 );

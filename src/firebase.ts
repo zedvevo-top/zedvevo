@@ -23,6 +23,7 @@ export interface FirestoreErrorInfo {
   error: string;
   operationType: OperationType;
   path: string | null;
+  timestamp?: string;
   authInfo: {
     userId?: string | null;
     email?: string | null;
@@ -36,13 +37,35 @@ export interface FirestoreErrorInfo {
   };
 }
 
-export function handleFirestoreError(
+let isAdminDiagnosticMode = false;
+const adminFirebaseLogs: FirestoreErrorInfo[] = [];
+
+export function setFirebaseAdminDiagnosticMode(enabled: boolean): void {
+  isAdminDiagnosticMode = Boolean(enabled);
+}
+
+export function getIsAdminDiagnosticMode(): boolean {
+  return isAdminDiagnosticMode;
+}
+
+export function getAdminFirebaseLogs(): FirestoreErrorInfo[] {
+  return [...adminFirebaseLogs];
+}
+
+export function clearAdminFirebaseLogs(): void {
+  adminFirebaseLogs.length = 0;
+}
+
+function buildErrorInfo(
   error: unknown,
   operationType: OperationType,
   path: string | null
-): never {
-  const errInfo: FirestoreErrorInfo = {
+): FirestoreErrorInfo {
+  return {
     error: error instanceof Error ? error.message : String(error),
+    operationType,
+    path,
+    timestamp: new Date().toISOString(),
     authInfo: {
       userId: auth.currentUser?.uid,
       email: auth.currentUser?.email,
@@ -55,11 +78,43 @@ export function handleFirestoreError(
           email: provider.email,
         })) || [],
     },
-    operationType,
-    path,
   };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
+}
+
+export function recordAdminFirebaseError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): FirestoreErrorInfo {
+  const errInfo = buildErrorInfo(error, operationType, path);
+  adminFirebaseLogs.unshift(errInfo);
+  if (adminFirebaseLogs.length > 50) {
+    adminFirebaseLogs.length = 50;
+  }
+  if (isAdminDiagnosticMode) {
+    console.error('Admin Firestore Diagnostic:', JSON.stringify(errInfo));
+  }
+  return errInfo;
+}
+
+export function reportFirestoreListenerError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): void {
+  recordAdminFirebaseError(error, operationType, path);
+}
+
+export function handleFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): never {
+  const errInfo = recordAdminFirebaseError(error, operationType, path);
+  if (isAdminDiagnosticMode) {
+    throw new Error(JSON.stringify(errInfo));
+  }
+  throw new Error('Unable to save changes right now. Please try again.');
 }
 
 async function testConnection() {
@@ -67,7 +122,7 @@ async function testConnection() {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+      recordAdminFirebaseError(error, OperationType.GET, 'test/connection');
     }
   }
 }

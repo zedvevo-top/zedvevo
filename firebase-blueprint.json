@@ -772,6 +772,8 @@
         "requireUploadFee": { "type": "boolean" },
         "enableYouTubeDiscovery": { "type": "boolean" },
         "showSiteViewsCounter": { "type": "boolean" },
+        "showHeroBanner": { "type": "boolean" },
+        "showMostViewedHome": { "type": "boolean" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["songPublishFeeZmw", "annualPlanFeeZmw", "platformCommissionPct", "updatedAt"]

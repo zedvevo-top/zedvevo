@@ -2,11 +2,11 @@ import React, { createContext, useContext, useState, useEffect, useRef, useMemo 
 import {
   User,
   onAuthStateChanged,
-  signInWithPopup,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
-  sendEmailVerification,
   sendPasswordResetEmail,
+  GoogleAuthProvider,
+  signInWithPopup,
   updateProfile,
   reauthenticateWithCredential,
   EmailAuthProvider,
@@ -14,7 +14,6 @@ import {
   updatePassword,
   verifyBeforeUpdateEmail,
   signOut,
-  GoogleAuthProvider,
 } from 'firebase/auth';
 import {
   collection,
@@ -32,7 +31,14 @@ import {
   increment,
   writeBatch,
 } from 'firebase/firestore';
-import { auth, db, handleFirestoreError, OperationType } from '../firebase';
+import {
+  auth,
+  db,
+  handleFirestoreError,
+  reportFirestoreListenerError,
+  setFirebaseAdminDiagnosticMode,
+  OperationType,
+} from '../firebase';
 import {
   AccountRole,
   ArtistProfile,
@@ -208,6 +214,8 @@ const DEFAULT_SETTINGS: AdminSettings = {
   requireUploadFee: true,
   enableYouTubeDiscovery: true,
   showSiteViewsCounter: true,
+  showHeroBanner: true,
+  showMostViewedHome: true,
 };
 
 const DEFAULT_JINGLE_SETTINGS: JingleSettings = {
@@ -234,7 +242,6 @@ interface PendingRegistrationDraft {
 interface ZedvevoContextType {
   authReady: boolean;
   firebaseUser: User | null;
-  needsEmailVerification: boolean;
   isAuthModalOpen: boolean;
   authModalMode: 'login' | 'register';
   openAuthModal: (mode?: 'login' | 'register') => void;
@@ -346,7 +353,6 @@ interface ZedvevoContextType {
 
   // Auth & Profile
   signInWithEmail: (email: string, password: string) => Promise<void>;
-  signInWithGoogle: () => Promise<void>;
   signUpWithEmail: (params: {
     email: string;
     password: string;
@@ -361,8 +367,6 @@ interface ZedvevoContextType {
   }) => Promise<void>;
   sendPasswordReset: (email: string) => Promise<void>;
   setOrUpdateAccountPassword: (newPassword: string, currentPassword?: string) => Promise<void>;
-  resendVerificationEmail: () => Promise<void>;
-  refreshAuthVerification: () => Promise<boolean>;
   signOutUser: () => Promise<void>;
   updateMyAccountRole: (role: AccountRole) => Promise<void>;
   updateMyProfile: (
@@ -936,8 +940,6 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   };
 
-  const needsEmailVerification = Boolean(firebaseUser && !firebaseUser.emailVerified);
-
   const openAuthModal = (mode: 'login' | 'register' = 'login') => {
     setAuthModalMode(mode);
     setIsAuthModalOpen(true);
@@ -1006,7 +1008,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
-      } else if (user.email && user.emailVerified && existingData.email !== user.email) {
+      } else if (user.email && existingData.email !== user.email) {
         await updateDoc(userDocRef, {
           email: user.email,
           updatedAt: serverTimestamp(),
@@ -1085,6 +1087,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       adminFlag = Boolean(adminSnap?.exists());
     }
     setIsAdmin(adminFlag);
+    setFirebaseAdminDiagnosticMode(adminFlag);
     return adminFlag;
   };
 
@@ -1120,6 +1123,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
       if (!user) {
+        setFirebaseAdminDiagnosticMode(false);
         setCurrentProfile(null);
         setCurrentPrivateUser(null);
         setIsAdmin(false);
@@ -1155,19 +1159,10 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return;
       }
 
-      if (!user.emailVerified) {
-        setCurrentProfile(null);
-        setCurrentPrivateUser(null);
-        setIsAdmin(false);
-        setIsAuthModalOpen(true);
-        setAuthReady(true);
-        return;
-      }
-
       try {
         await bootstrapVerifiedUserDocs(user);
       } catch (error) {
-        handleFirestoreError(error, OperationType.WRITE, `users/${user.uid}`);
+        reportFirestoreListenerError(error, OperationType.WRITE, `users/${user.uid}`);
       } finally {
         setAuthReady(true);
       }
@@ -1176,23 +1171,19 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return () => unsubscribe();
   }, []);
 
+  useEffect(() => {
+    setFirebaseAdminDiagnosticMode(isAdmin);
+  }, [isAdmin]);
+
   // Public Catalog Live Listeners
   useEffect(() => {
     const unsubs: Array<() => void> = [];
 
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'publicProfiles'), where('role', 'in', ['listener', 'artist', 'creator', 'label', 'influencer']), limit(300)),
-        (snap) => setProfiles(snap.docs.map((d) => d.data() as PublicProfile)),
-        (err) => handleFirestoreError(err, OperationType.LIST, 'publicProfiles')
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
-        query(collection(db, 'artist_profiles'), where('followersCount', '>=', 0), limit(200)),
+        query(collection(db, 'artist_profiles'), where('followersCount', '>=', 0), limit(500)),
         (snap) => setArtistProfiles(snap.docs.map((d) => d.data() as ArtistProfile)),
-        () => {}
+        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'artist_profiles')
       )
     );
 
@@ -1208,7 +1199,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         },
         (err) => {
           setLoadingCatalog(false);
-          handleFirestoreError(err, OperationType.LIST, 'musicTracks');
+          reportFirestoreListenerError(err, OperationType.LIST, 'musicTracks');
         }
       )
     );
@@ -1222,7 +1213,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
           setRawPublicAlbums(list);
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'albums')
+        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'albums')
       )
     );
 
@@ -1235,7 +1226,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
           setRawPublicPlaylists(list);
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'playlists')
+        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'playlists')
       )
     );
 
@@ -1248,7 +1239,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
           setRawPublicVideos(list);
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'videos')
+        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'videos')
       )
     );
 
@@ -1261,7 +1252,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
           setFeedPosts(list);
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'feedPosts')
+        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'feedPosts')
       )
     );
 
@@ -1269,7 +1260,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       onSnapshot(
         query(collection(db, 'weekly_top_songs'), where('rank', '>=', 1), where('rank', '<=', 5), limit(15)),
         (snap) => setWeeklyTopSongsStored(snap.docs.map((d) => d.data() as WeeklyTopSongEntry)),
-        (err) => handleFirestoreError(err, OperationType.LIST, 'weekly_top_songs')
+        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'weekly_top_songs')
       )
     );
 
@@ -1357,9 +1348,9 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
   }, []);
 
-  // Record atomic Firestore site view once per day for verified sessions
+  // Record atomic Firestore site view once per day for signed-in sessions
   useEffect(() => {
-    if (!authReady || !firebaseUser || !firebaseUser.emailVerified) return;
+    if (!authReady || !firebaseUser) return;
     const todayKey = new Date().toISOString().split('T')[0];
     try {
       if (sessionStorage.getItem('zedvevo_fs_view_day') === todayKey) return;
@@ -1390,7 +1381,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         });
       })
       .catch(() => {});
-  }, [authReady, firebaseUser?.uid, firebaseUser?.emailVerified]);
+  }, [authReady, firebaseUser?.uid]);
 
   const siteMetrics = useMemo<SiteMetrics>(() => {
     const todayKey = new Date().toISOString().split('T')[0];
@@ -1532,9 +1523,24 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   }, [loadingCatalog, videos.length, tracks.length, feedPosts.length, officialZedvevoVideos.length]);
 
-  // Role-aware Podcasts, Hero Banners, Advertisements listeners
+  // Role-aware Profiles, Podcasts, Hero Banners, Advertisements listeners
   useEffect(() => {
     const unsubs: Array<() => void> = [];
+
+    const profilesQ = isAdmin
+      ? query(collection(db, 'publicProfiles'), limit(1000))
+      : query(
+          collection(db, 'publicProfiles'),
+          where('role', 'in', ['listener', 'artist', 'creator', 'label', 'influencer']),
+          limit(500)
+        );
+    unsubs.push(
+      onSnapshot(
+        profilesQ,
+        (snap) => setProfiles(snap.docs.map((d) => d.data() as PublicProfile)),
+        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'publicProfiles')
+      )
+    );
 
     const podcastsQ = isAdmin
       ? query(collection(db, 'podcasts'), limit(200))
@@ -1548,7 +1554,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
           setRawPodcasts(list);
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'podcasts')
+        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'podcasts')
       )
     );
 
@@ -1564,7 +1570,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
           setRawPodcastEpisodes(list);
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'podcast_episodes')
+        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'podcast_episodes')
       )
     );
 
@@ -1575,7 +1581,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       onSnapshot(
         bannersQ,
         (snap) => setHeroBanners(snap.docs.map((d) => d.data() as HeroBanner)),
-        (err) => handleFirestoreError(err, OperationType.LIST, 'heroBanners')
+        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'heroBanners')
       )
     );
 
@@ -1586,7 +1592,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       onSnapshot(
         adsQ,
         (snap) => setAdvertisements(snap.docs.map((d) => d.data() as AdvertisementItem)),
-        (err) => handleFirestoreError(err, OperationType.LIST, 'advertisements')
+        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'advertisements')
       )
     );
 
@@ -1597,7 +1603,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       onSnapshot(
         legacyAdsQ,
         (snap) => setAds(snap.docs.map((d) => d.data() as AdCampaign)),
-        (err) => handleFirestoreError(err, OperationType.LIST, 'advertisingCampaigns')
+        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'advertisingCampaigns')
       )
     );
 
@@ -1608,7 +1614,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   // Authenticated User Listeners
   useEffect(() => {
-    if (!authReady || !firebaseUser || !firebaseUser.emailVerified) return;
+    if (!authReady || !firebaseUser) return;
     const uid = firebaseUser.uid;
     const unsubs: Array<() => void> = [];
 
@@ -1618,7 +1624,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         (snap) => {
           if (snap.exists()) setCurrentProfile(snap.data() as PublicProfile);
         },
-        (err) => handleFirestoreError(err, OperationType.GET, `publicProfiles/${uid}`)
+        (err) => reportFirestoreListenerError(err, OperationType.GET, `publicProfiles/${uid}`)
       )
     );
 
@@ -1628,7 +1634,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         (snap) => {
           if (snap.exists()) setCurrentPrivateUser(snap.data() as UserPrivate);
         },
-        (err) => handleFirestoreError(err, OperationType.GET, `users/${uid}`)
+        (err) => reportFirestoreListenerError(err, OperationType.GET, `users/${uid}`)
       )
     );
 
@@ -1653,7 +1659,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
           setMyTracks(list);
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'musicTracks')
+        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'musicTracks')
       )
     );
 
@@ -1666,7 +1672,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
           setMyAlbums(list);
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'albums')
+        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'albums')
       )
     );
 
@@ -1679,7 +1685,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
           setMyPlaylists(list);
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'playlists')
+        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'playlists')
       )
     );
 
@@ -1692,7 +1698,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
           setMyVideos(list);
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'videos')
+        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'videos')
       )
     );
 
@@ -1702,7 +1708,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         (snap) => {
           setFollowedArtistIds(new Set(snap.docs.map((d) => (d.data() as { artistId: string }).artistId)));
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'artistFollowers')
+        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'artistFollowers')
       )
     );
 
@@ -1712,7 +1718,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         (snap) => {
           setLegacyLikedTrackIds(new Set(snap.docs.map((d) => (d.data() as { trackId: string }).trackId)));
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'trackLikes')
+        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'trackLikes')
       )
     );
 
@@ -1720,7 +1726,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       onSnapshot(
         query(collection(db, 'likes'), where('userId', '==', uid), limit(200)),
         (snap) => setUnifiedLikes(snap.docs.map((d) => d.data() as UnifiedLike)),
-        (err) => handleFirestoreError(err, OperationType.LIST, 'likes')
+        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'likes')
       )
     );
 
@@ -1733,7 +1739,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
           setNotifications(list);
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'notifications')
+        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'notifications')
       )
     );
 
@@ -1746,7 +1752,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             .sort((a, b) => toMillis(b.playedAt) - toMillis(a.playedAt));
           setStreamingHistory(list);
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'streamingHistory')
+        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'streamingHistory')
       )
     );
 
@@ -1759,7 +1765,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             .sort((a, b) => toMillis(b.watchedAt) - toMillis(a.watchedAt));
           setWatchHistory(list);
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'watchHistory')
+        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'watchHistory')
       )
     );
 
@@ -1767,7 +1773,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       onSnapshot(
         query(collection(db, 'videoLikes'), where('userId', '==', uid), limit(60)),
         (snap) => setLikedVideoBookmarks(snap.docs.map((d) => d.data() as VideoBookmark)),
-        (err) => handleFirestoreError(err, OperationType.LIST, 'videoLikes')
+        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'videoLikes')
       )
     );
 
@@ -1775,7 +1781,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       onSnapshot(
         query(collection(db, 'savedVideos'), where('userId', '==', uid), limit(60)),
         (snap) => setSavedVideoBookmarks(snap.docs.map((d) => d.data() as VideoBookmark)),
-        (err) => handleFirestoreError(err, OperationType.LIST, 'savedVideos')
+        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'savedVideos')
       )
     );
 
@@ -1786,7 +1792,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           const ids = snap.docs.map((d) => (d.data() as SavedPost).postId);
           setSavedPostIds(new Set(ids));
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'savedPosts')
+        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'savedPosts')
       )
     );
 
@@ -1794,7 +1800,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       onSnapshot(
         isAdmin ? query(collection(db, 'payments'), limit(60)) : query(collection(db, 'payments'), where('userId', '==', uid), limit(30)),
         (snap) => setPayments(snap.docs.map((d) => d.data() as PaymentRecord)),
-        (err) => handleFirestoreError(err, OperationType.LIST, 'payments')
+        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'payments')
       )
     );
 
@@ -1802,7 +1808,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       onSnapshot(
         isAdmin ? query(collection(db, 'withdrawals'), limit(60)) : query(collection(db, 'withdrawals'), where('artistId', '==', uid), limit(30)),
         (snap) => setWithdrawals(snap.docs.map((d) => d.data() as WithdrawalRequest)),
-        (err) => handleFirestoreError(err, OperationType.LIST, 'withdrawals')
+        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'withdrawals')
       )
     );
 
@@ -1817,7 +1823,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
           setAudioProcessingJobs(list);
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'audioProcessingJobs')
+        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'audioProcessingJobs')
       )
     );
 
@@ -1832,7 +1838,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
           setDownloadRecords(list);
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'downloadRecords')
+        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'downloadRecords')
       )
     );
 
@@ -1847,7 +1853,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
           setYoutubeUploadJobs(list);
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'youtube_upload_jobs')
+        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'youtube_upload_jobs')
       )
     );
 
@@ -1862,7 +1868,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
           setYoutubeUploadHistory(list);
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'youtube_upload_history')
+        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'youtube_upload_history')
       )
     );
 
@@ -1875,7 +1881,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
           setUploadRecords(list);
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'uploads')
+        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'uploads')
       )
     );
 
@@ -1890,7 +1896,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
           setUploadPayments(list);
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'upload_payments')
+        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'upload_payments')
       )
     );
 
@@ -1905,7 +1911,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
           setUploadProcessingJobs(list);
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'upload_processing_jobs')
+        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'upload_processing_jobs')
       )
     );
 
@@ -1922,14 +1928,14 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
               }));
             }
           },
-          (err) => handleFirestoreError(err, OperationType.GET, 'adminSettings/global')
+          (err) => reportFirestoreListenerError(err, OperationType.GET, 'adminSettings/global')
         )
       );
       unsubs.push(
         onSnapshot(
-          query(collection(db, 'users'), limit(300)),
+          query(collection(db, 'users'), limit(1000)),
           (snap) => setAllUsers(snap.docs.map((d) => d.data() as UserPrivate)),
-          (err) => handleFirestoreError(err, OperationType.LIST, 'users')
+          (err) => reportFirestoreListenerError(err, OperationType.LIST, 'users')
         )
       );
       unsubs.push(
@@ -1941,7 +1947,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
               .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
             setAllTracksAdmin(list);
           },
-          (err) => handleFirestoreError(err, OperationType.LIST, 'musicTracks')
+          (err) => reportFirestoreListenerError(err, OperationType.LIST, 'musicTracks')
         )
       );
       unsubs.push(
@@ -1953,7 +1959,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
               .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
             setAdminLogs(list);
           },
-          (err) => handleFirestoreError(err, OperationType.LIST, 'adminLogs')
+          (err) => reportFirestoreListenerError(err, OperationType.LIST, 'adminLogs')
         )
       );
       unsubs.push(
@@ -1965,7 +1971,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
               .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
             setAdAnalyticsEvents(list);
           },
-          (err) => handleFirestoreError(err, OperationType.LIST, 'advertisement_analytics')
+          (err) => reportFirestoreListenerError(err, OperationType.LIST, 'advertisement_analytics')
         )
       );
       unsubs.push(
@@ -1977,7 +1983,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
               .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
             setReports(list);
           },
-          (err) => handleFirestoreError(err, OperationType.LIST, 'reports')
+          (err) => reportFirestoreListenerError(err, OperationType.LIST, 'reports')
         )
       );
     }
@@ -1986,7 +1992,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       onSnapshot(
         query(collection(db, 'socialConnections'), where('userId', '==', uid), limit(10)),
         (snap) => setSocialConnections(snap.docs.map((d) => d.data() as SocialConnection)),
-        (err) => handleFirestoreError(err, OperationType.LIST, 'socialConnections')
+        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'socialConnections')
       )
     );
 
@@ -2273,10 +2279,10 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const formatFirebaseAuthError = (err: unknown): string => {
     const code = (err as { code?: string } | null)?.code || '';
     if (code === 'auth/operation-not-allowed') {
-      return 'Email/Password login must be enabled in Firebase Console (Authentication → Sign-in method → Email/Password).';
+      return 'Email & password sign-in is currently unavailable. Please contact support.';
     }
     if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
-      return 'Invalid email or password. If this account previously used Google Sign-In, click "Send Password Setup / Reset Email" below to set your email password.';
+      return 'Invalid email or password. If you previously signed up with Google, tap "Send Password Setup / Reset Email" below to set your email password.';
     }
     if (code === 'auth/email-already-in-use') {
       return 'An account with this email already exists. Switch to Sign In or use Forgot Password to set your password.';
@@ -2285,38 +2291,22 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return 'Too many login attempts. Wait a few minutes or reset your password to continue.';
     }
     if (code === 'auth/user-disabled') {
-      return 'This account has been disabled in Firebase Authentication.';
+      return 'This account has been suspended. Please contact Zedvevo support.';
     }
-    return err instanceof Error ? err.message : 'Unable to complete authentication.';
+    if (code === 'auth/weak-password') {
+      return 'Password must be at least 6 characters.';
+    }
+    if (code === 'auth/invalid-email') {
+      return 'Please enter a valid email address.';
+    }
+    return 'Unable to complete sign in. Please check your details and try again.';
   };
 
   const signInWithEmail = async (email: string, password: string) => {
     try {
       const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
-      if (!cred.user.emailVerified) {
-        await cred.user.reload().catch(() => {});
-      }
-      if (cred.user.emailVerified) {
-        setIsAuthModalOpen(false);
-      } else {
-        setIsAuthModalOpen(true);
-      }
-    } catch (err) {
-      throw new Error(formatFirebaseAuthError(err));
-    }
-  };
-
-  const signInWithGoogle = async () => {
-    try {
-      const provider = new GoogleAuthProvider();
-      provider.setCustomParameters({ prompt: 'select_account' });
-      const cred = await signInWithPopup(auth, provider);
-      if (cred.user.emailVerified) {
-        await bootstrapVerifiedUserDocs(cred.user);
-        setIsAuthModalOpen(false);
-      } else {
-        setIsAuthModalOpen(true);
-      }
+      await bootstrapVerifiedUserDocs(cred.user);
+      setIsAuthModalOpen(false);
     } catch (err) {
       throw new Error(formatFirebaseAuthError(err));
     }
@@ -2375,8 +2365,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         // Ignore storage failure
       }
 
-      await sendEmailVerification(cred.user);
-      setIsAuthModalOpen(true);
+      await bootstrapVerifiedUserDocs(cred.user);
+      setIsAuthModalOpen(false);
     } catch (err) {
       throw new Error(formatFirebaseAuthError(err));
     }
@@ -2419,26 +2409,6 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
       throw new Error(formatFirebaseAuthError(err));
     }
-  };
-
-  const resendVerificationEmail = async () => {
-    const user = auth.currentUser;
-    if (!user) throw new Error('Sign in first to resend verification email.');
-    await sendEmailVerification(user);
-  };
-
-  const refreshAuthVerification = async (): Promise<boolean> => {
-    const user = auth.currentUser;
-    if (!user) return false;
-    await user.reload();
-    const refreshed = auth.currentUser;
-    if (refreshed && refreshed.emailVerified) {
-      setFirebaseUser(refreshed);
-      await bootstrapVerifiedUserDocs(refreshed);
-      setIsAuthModalOpen(false);
-      return true;
-    }
-    return false;
   };
 
   const signOutUser = async () => {
@@ -2643,7 +2613,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return updated;
       });
 
-      if (auth.currentUser?.emailVerified) {
+      if (auth.currentUser) {
         const now = Date.now();
         const cooldownMs = 20 * 60 * 1000;
         const lastCounted = playedTrackCooldownRef.current[normalized.id] || 0;
@@ -2718,7 +2688,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return updated;
     });
 
-    if (auth.currentUser?.emailVerified) {
+    if (auth.currentUser) {
       updateDoc(doc(db, 'podcast_episodes', episode.id), {
         plays: increment(1),
         updatedAt: serverTimestamp(),
@@ -3268,7 +3238,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const toggleSavePost = async (postId: string) => {
-    if (!firebaseUser || !firebaseUser.emailVerified) {
+    if (!firebaseUser) {
       openAuthModal('login');
       return;
     }
@@ -3393,14 +3363,14 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       isPublished: true,
     });
 
-    if (params.type === 'post' && firebaseUser?.emailVerified) {
+    if (params.type === 'post' && firebaseUser) {
       updateDoc(doc(db, 'feedPosts', params.id), {
         reposts: increment(1),
         updatedAt: serverTimestamp(),
       }).catch(() => {});
     }
 
-    if (params.targetUserId && firebaseUser?.emailVerified && currentProfile && params.targetUserId !== firebaseUser.uid) {
+    if (params.targetUserId && firebaseUser && currentProfile && params.targetUserId !== firebaseUser.uid) {
       const notifId = makeId('notif');
       setDoc(doc(db, 'notifications', notifId), {
         id: notifId,
@@ -3441,7 +3411,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     reason: string;
     details?: string;
   }) => {
-    if (!firebaseUser || !firebaseUser.emailVerified || !currentProfile) {
+    if (!firebaseUser || !currentProfile) {
       openAuthModal('login');
       throw new Error('Please sign in to submit a moderation report.');
     }
@@ -3497,7 +3467,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   // Real Social Graph: Optimistic Follow / Unfollow + Rollback + Followers/Following lists + Notification
   const toggleFollowArtist = async (artistId: string) => {
-    if (!firebaseUser || !firebaseUser.emailVerified || !currentProfile) {
+    if (!firebaseUser || !currentProfile) {
       openAuthModal('login');
       return;
     }
@@ -3791,7 +3761,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       document.body.removeChild(link);
       setTimeout(() => URL.revokeObjectURL(objectUrl), 4000);
 
-      if (auth.currentUser?.emailVerified) {
+      if (auth.currentUser) {
         updateDoc(doc(db, 'musicTracks', track.id), {
           downloads: increment(1),
           updatedAt: serverTimestamp(),
@@ -3909,7 +3879,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const recordVideoView = async (videoId: string) => {
-    if (!auth.currentUser?.emailVerified) return;
+    if (!auth.currentUser) return;
     updateDoc(doc(db, 'videos', videoId), {
       views: increment(1),
       updatedAt: serverTimestamp(),
@@ -4167,7 +4137,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setIsPlaying(false);
     }
 
-    if (auth.currentUser?.emailVerified) {
+    if (auth.currentUser) {
       if (target.kind === 'zedvevo') {
         const vid = videos.find((v) => v.id === target.id);
         if (vid) {
@@ -4495,7 +4465,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       // Ignore storage errors
     }
 
-    if (!auth.currentUser?.emailVerified) return;
+    if (!auth.currentUser) return;
     updateDoc(doc(db, 'advertisements', ad.id), {
       impressions: increment(1),
       updatedAt: serverTimestamp(),
@@ -4517,7 +4487,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const recordAdClick = async (ad: AdvertisementItem) => {
-    if (!auth.currentUser?.emailVerified) return;
+    if (!auth.currentUser) return;
     updateDoc(doc(db, 'advertisements', ad.id), {
       clicks: increment(1),
       updatedAt: serverTimestamp(),
@@ -4853,7 +4823,23 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const adminVerifyArtist = async (uid: string, verified: boolean) => {
     try {
-      await updateDoc(doc(db, 'publicProfiles', uid), { verified, updatedAt: serverTimestamp() });
+      const pubRec = profiles.find((p) => p.uid === uid);
+      if (pubRec) {
+        await updateDoc(doc(db, 'publicProfiles', uid), { verified, updatedAt: serverTimestamp() });
+      } else {
+        const userRec = allUsers.find((u) => u.uid === uid);
+        const artRec = artistProfiles.find((a) => a.uid === uid);
+        await setDoc(doc(db, 'publicProfiles', uid), {
+          uid,
+          displayName: userRec?.displayName || artRec?.artistName || 'Zedvevo Member',
+          role: userRec?.role || 'listener',
+          verified,
+          followersCount: artRec?.followersCount ?? 0,
+          followingCount: artRec?.followingCount ?? 0,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
       logAdminAction(verified ? 'Verified Creator' : 'Unverified Creator', 'user', uid);
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `publicProfiles/${uid}`);
@@ -4862,7 +4848,24 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const adminSetProfileFeatured = async (uid: string, featured: boolean) => {
     try {
-      await updateDoc(doc(db, 'publicProfiles', uid), { featured, updatedAt: serverTimestamp() });
+      const pubRec = profiles.find((p) => p.uid === uid);
+      if (pubRec) {
+        await updateDoc(doc(db, 'publicProfiles', uid), { featured, updatedAt: serverTimestamp() });
+      } else {
+        const userRec = allUsers.find((u) => u.uid === uid);
+        const artRec = artistProfiles.find((a) => a.uid === uid);
+        await setDoc(doc(db, 'publicProfiles', uid), {
+          uid,
+          displayName: userRec?.displayName || artRec?.artistName || 'Zedvevo Member',
+          role: userRec?.role || 'listener',
+          verified: artRec?.verified ?? false,
+          featured,
+          followersCount: artRec?.followersCount ?? 0,
+          followingCount: artRec?.followingCount ?? 0,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
       logAdminAction(featured ? 'Featured Creator' : 'Unfeatured Creator', 'user', uid);
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `publicProfiles/${uid}`);
@@ -4871,7 +4874,23 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const adminSetUserSuspended = async (uid: string, suspended: boolean) => {
     try {
-      await updateDoc(doc(db, 'users', uid), { suspended, updatedAt: serverTimestamp() });
+      const userRec = allUsers.find((u) => u.uid === uid);
+      if (userRec) {
+        await updateDoc(doc(db, 'users', uid), { suspended, updatedAt: serverTimestamp() });
+      } else {
+        const pubRec = profiles.find((p) => p.uid === uid);
+        const artRec = artistProfiles.find((a) => a.uid === uid);
+        await setDoc(doc(db, 'users', uid), {
+          uid,
+          email: pubRec?.contactEmail || `${uid}@zedvevo.user`,
+          displayName: pubRec?.displayName || artRec?.artistName || 'Zedvevo Member',
+          role: pubRec?.role || 'listener',
+          isSubscribed: false,
+          suspended,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
       logAdminAction(suspended ? 'Suspended User' : 'Activated User', 'user', uid);
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
@@ -4880,10 +4899,70 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const adminSetUserRole = async (uid: string, role: AccountRole) => {
     try {
+      const userRec = allUsers.find((u) => u.uid === uid);
+      const pubRec = profiles.find((p) => p.uid === uid);
+      const artRec = artistProfiles.find((a) => a.uid === uid);
+      const fallbackName =
+        pubRec?.displayName ||
+        userRec?.displayName ||
+        artRec?.artistName ||
+        'Zedvevo Member';
+      const fallbackEmail = userRec?.email || pubRec?.contactEmail || `${uid}@zedvevo.user`;
+
       const batch = writeBatch(db);
-      batch.update(doc(db, 'users', uid), { role, updatedAt: serverTimestamp() });
-      batch.update(doc(db, 'publicProfiles', uid), { role, updatedAt: serverTimestamp() });
+      const userRef = doc(db, 'users', uid);
+      if (userRec) {
+        batch.update(userRef, { role, updatedAt: serverTimestamp() });
+      } else {
+        batch.set(userRef, {
+          uid,
+          email: fallbackEmail,
+          displayName: fallbackName,
+          role,
+          isSubscribed: false,
+          suspended: false,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      const pubRef = doc(db, 'publicProfiles', uid);
+      if (pubRec) {
+        batch.update(pubRef, { role, updatedAt: serverTimestamp() });
+      } else {
+        batch.set(pubRef, {
+          uid,
+          displayName: fallbackName,
+          role,
+          verified: artRec?.verified ?? false,
+          followersCount: artRec?.followersCount ?? 0,
+          followingCount: artRec?.followingCount ?? 0,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
       await batch.commit();
+
+      if (role !== 'listener' && !artRec) {
+        await setDoc(
+          doc(db, 'artist_profiles', uid),
+          cleanObject({
+            uid,
+            artistName: fallbackName,
+            genre: pubRec?.genre || 'Music',
+            country: pubRec?.country || 'Zambia',
+            city: pubRec?.city || 'Lusaka',
+            bio: pubRec?.bio || '',
+            avatarUrl: pubRec?.avatarUrl || '',
+            verified: pubRec?.verified ?? false,
+            followersCount: pubRec?.followersCount ?? 0,
+            followingCount: pubRec?.followingCount ?? 0,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          })
+        ).catch(() => {});
+      }
+
       logAdminAction(`Changed User Role to ${role}`, 'user', uid);
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
@@ -5430,6 +5509,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         requireUploadFee: settings.requireUploadFee ?? adminSettings.requireUploadFee ?? true,
         enableYouTubeDiscovery: settings.enableYouTubeDiscovery ?? adminSettings.enableYouTubeDiscovery ?? true,
         showSiteViewsCounter: settings.showSiteViewsCounter ?? adminSettings.showSiteViewsCounter ?? true,
+        showHeroBanner: settings.showHeroBanner ?? adminSettings.showHeroBanner ?? true,
+        showMostViewedHome: settings.showMostViewedHome ?? adminSettings.showMostViewedHome ?? true,
         updatedAt: serverTimestamp(),
       });
       await setDoc(doc(db, 'adminSettings', 'global'), mergedData);
@@ -5457,6 +5538,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         requireUploadFee: mergedData.requireUploadFee,
         enableYouTubeDiscovery: mergedData.enableYouTubeDiscovery,
         showSiteViewsCounter: mergedData.showSiteViewsCounter,
+        showHeroBanner: mergedData.showHeroBanner,
+        showMostViewedHome: mergedData.showMostViewedHome,
         updatedAt: serverTimestamp(),
       });
       await setDoc(doc(db, 'publicConfig', 'global'), publicSafeConfig);
@@ -5519,7 +5602,6 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       value={{
         authReady,
         firebaseUser,
-        needsEmailVerification,
         isAuthModalOpen,
         authModalMode,
         openAuthModal,
@@ -5611,12 +5693,9 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         playbackError,
         clearPlaybackError,
         signInWithEmail,
-        signInWithGoogle,
         signUpWithEmail,
         sendPasswordReset,
         setOrUpdateAccountPassword,
-        resendVerificationEmail,
-        refreshAuthVerification,
         signOutUser,
         updateMyAccountRole,
         updateMyProfile,

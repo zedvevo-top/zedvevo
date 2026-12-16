@@ -474,7 +474,7 @@ service cloud.firestore {
           'primaryColor', 'secondaryColor', 'accentColor', 'announcementText', 'homepageSections', 'navLabels',
           'maintenanceMode', 'maintenanceMessage', 'allowRegistrations', 'allowSongUploads', 'allowVideoUploads',
           'allowFeedPosts', 'allowComments', 'requireUploadFee', 'enableYouTubeDiscovery', 'showSiteViewsCounter',
-          'updatedAt'
+          'showHeroBanner', 'showMostViewedHome', 'updatedAt'
         ])
         && (!('appName' in data) || (data.appName is string && data.appName.size() <= 80))
         && (!('appDescription' in data) || (data.appDescription is string && data.appDescription.size() <= 400))
@@ -498,6 +498,8 @@ service cloud.firestore {
         && (!('requireUploadFee' in data) || data.requireUploadFee is bool)
         && (!('enableYouTubeDiscovery' in data) || data.enableYouTubeDiscovery is bool)
         && (!('showSiteViewsCounter' in data) || data.showSiteViewsCounter is bool)
+        && (!('showHeroBanner' in data) || data.showHeroBanner is bool)
+        && (!('showMostViewedHome' in data) || data.showMostViewedHome is bool)
         && data.updatedAt is timestamp;
     }
 
@@ -816,7 +818,7 @@ service cloud.firestore {
           'officialYouTubeStatus', 'autoPublishYouTube', 'lipilaEnabled',
           'maintenanceMode', 'maintenanceMessage', 'allowRegistrations', 'allowSongUploads', 'allowVideoUploads',
           'allowFeedPosts', 'allowComments', 'requireUploadFee', 'enableYouTubeDiscovery', 'showSiteViewsCounter',
-          'updatedAt'
+          'showHeroBanner', 'showMostViewedHome', 'updatedAt'
         ])
         && (data.songPublishFeeZmw is int || data.songPublishFeeZmw is float) && data.songPublishFeeZmw >= 0
         && (data.annualPlanFeeZmw is int || data.annualPlanFeeZmw is float) && data.annualPlanFeeZmw >= 0
@@ -847,6 +849,8 @@ service cloud.firestore {
         && (!('requireUploadFee' in data) || data.requireUploadFee is bool)
         && (!('enableYouTubeDiscovery' in data) || data.enableYouTubeDiscovery is bool)
         && (!('showSiteViewsCounter' in data) || data.showSiteViewsCounter is bool)
+        && (!('showHeroBanner' in data) || data.showHeroBanner is bool)
+        && (!('showMostViewedHome' in data) || data.showMostViewedHome is bool)
         && data.updatedAt is timestamp;
     }
 
@@ -878,22 +882,27 @@ service cloud.firestore {
     // Public profiles (no PII)
     match /publicProfiles/{userId} {
       allow get: if isValidId(userId);
-      allow list: if resource.data.role in ['listener', 'artist', 'creator', 'label', 'influencer'];
+      allow list: if isAdmin() || resource.data.role in ['listener', 'artist', 'creator', 'label', 'influencer'];
       allow create: if isValidId(userId)
-        && isVerifiedUser()
-        && isOwner(userId)
+        && isSignedIn()
         && isValidPublicProfile(incoming())
         && incoming().uid == userId
-        && incoming().verified == false
-        && incoming().followersCount == 0
-        && incoming().followingCount == 0
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(userId)
+            && incoming().verified == false
+            && incoming().followersCount == 0
+            && incoming().followingCount == 0
+          )
+        );
       allow update: if isValidId(userId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidPublicProfile(incoming())
         && incoming().uid == existing().uid
-        && incoming().createdAt == existing().createdAt
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
         && incoming().updatedAt == request.time
         && (
           isAdmin() ||
@@ -937,17 +946,22 @@ service cloud.firestore {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
       allow create: if isValidId(userId)
-        && isVerifiedUser()
-        && isOwner(userId)
+        && isSignedIn()
         && isValidUserPrivate(incoming())
         && incoming().uid == userId
-        && incoming().email == request.auth.token.email
-        && incoming().isSubscribed == false
-        && incoming().suspended == false
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(userId)
+            && incoming().email == request.auth.token.email
+            && incoming().isSubscribed == false
+            && incoming().suspended == false
+          )
+        );
       allow update: if isValidId(userId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidUserPrivate(incoming())
         && incoming().uid == userId
         && incoming().updatedAt == request.time
@@ -981,13 +995,13 @@ service cloud.firestore {
         || resource.data.artistId > ''
         || resource.data.followerId > '';
       allow create: if isValidId(followId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidArtistFollower(incoming())
         && followId == (request.auth.uid + '_' + incoming().artistId)
         && exists(/databases/$(database)/documents/publicProfiles/$(incoming().artistId))
         && incoming().createdAt == request.time;
       allow delete: if isValidId(followId)
-        && isVerifiedUser()
+        && isSignedIn()
         && (existing().followerId == request.auth.uid || isAdmin());
     }
 
@@ -996,7 +1010,7 @@ service cloud.firestore {
       allow get: if isValidId(trackId) && (existing().isPublished == true || (isSignedIn() && (existing().artistId == request.auth.uid || isAdmin())));
       allow list: if resource.data.isPublished == true || (isSignedIn() && (resource.data.artistId == request.auth.uid || isAdmin()));
       allow create: if isValidId(trackId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidMusicTrack(incoming())
         && incoming().id == trackId
         && incoming().artistId == request.auth.uid
@@ -1007,7 +1021,7 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(trackId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidMusicTrack(incoming())
         && incoming().id == existing().id
         && incoming().artistId == existing().artistId
@@ -1053,7 +1067,7 @@ service cloud.firestore {
             )
           )
         );
-      allow delete: if isValidId(trackId) && isVerifiedUser() && (existing().artistId == request.auth.uid || isAdmin());
+      allow delete: if isValidId(trackId) && isSignedIn() && (existing().artistId == request.auth.uid || isAdmin());
     }
 
     // Albums
@@ -1061,14 +1075,14 @@ service cloud.firestore {
       allow get: if isValidId(albumId) && (existing().isPublished == true || (isSignedIn() && (existing().artistId == request.auth.uid || isAdmin())));
       allow list: if resource.data.isPublished == true || (isSignedIn() && (resource.data.artistId == request.auth.uid || isAdmin()));
       allow create: if isValidId(albumId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidAlbumItem(incoming())
         && incoming().id == albumId
         && incoming().artistId == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(albumId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidAlbumItem(incoming())
         && incoming().id == existing().id
         && incoming().artistId == existing().artistId
@@ -1088,7 +1102,7 @@ service cloud.firestore {
             )
           )
         );
-      allow delete: if isValidId(albumId) && isVerifiedUser() && (existing().artistId == request.auth.uid || isAdmin());
+      allow delete: if isValidId(albumId) && isSignedIn() && (existing().artistId == request.auth.uid || isAdmin());
     }
 
     // Playlists
@@ -1096,7 +1110,7 @@ service cloud.firestore {
       allow get: if isValidId(playlistId) && (existing().isPublic == true || (isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin())));
       allow list: if resource.data.isPublic == true || (isSignedIn() && (resource.data.ownerId == request.auth.uid || isAdmin()));
       allow create: if isValidId(playlistId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidPlaylistItem(incoming())
         && incoming().id == playlistId
         && incoming().ownerId == request.auth.uid
@@ -1104,7 +1118,7 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(playlistId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidPlaylistItem(incoming())
         && incoming().id == existing().id
         && incoming().ownerId == existing().ownerId
@@ -1117,7 +1131,7 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'coverUrl', 'description', 'trackIds', 'isPublic', 'updatedAt'])
           )
         );
-      allow delete: if isValidId(playlistId) && isVerifiedUser() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow delete: if isValidId(playlistId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
     }
 
     // Podcasts by Zedvevo
@@ -1131,7 +1145,7 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(podcastId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidPodcastShow(incoming())
         && incoming().id == existing().id
         && incoming().createdAt == existing().createdAt
@@ -1164,7 +1178,7 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(episodeId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidPodcastEpisode(incoming())
         && incoming().id == existing().id
         && incoming().podcastId == existing().podcastId
@@ -1204,14 +1218,14 @@ service cloud.firestore {
       allow get: if isValidId(jobId) && isSignedIn() && (existing().artistId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.artistId == request.auth.uid || isAdmin());
       allow create: if isValidId(jobId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidYouTubeUploadJob(incoming())
         && incoming().id == jobId
         && (incoming().artistId == request.auth.uid || isAdmin())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(jobId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidYouTubeUploadJob(incoming())
         && incoming().id == existing().id
         && incoming().artistId == existing().artistId
@@ -1226,7 +1240,7 @@ service cloud.firestore {
       allow get: if isValidId(historyId) && isSignedIn() && (existing().artistId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.artistId == request.auth.uid || isAdmin());
       allow create: if isValidId(historyId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidYouTubeUploadHistory(incoming())
         && incoming().id == historyId
         && (incoming().artistId == request.auth.uid || isAdmin())
@@ -1239,13 +1253,13 @@ service cloud.firestore {
       allow get: if isValidId(likeId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
       allow create: if isValidId(likeId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidUnifiedLike(incoming())
         && incoming().id == likeId
         && likeId == (incoming().targetType + '_' + incoming().targetId + '_' + request.auth.uid)
         && incoming().createdAt == request.time;
       allow delete: if isValidId(likeId)
-        && isVerifiedUser()
+        && isSignedIn()
         && (existing().userId == request.auth.uid || isAdmin());
     }
 
@@ -1260,7 +1274,7 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(adId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidAdvertisement(incoming())
         && incoming().id == existing().id
         && incoming().createdAt == existing().createdAt
@@ -1277,7 +1291,7 @@ service cloud.firestore {
     match /advertisement_analytics/{eventId} {
       allow get, list: if isAdmin();
       allow create: if isValidId(eventId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidAdAnalyticEvent(incoming())
         && incoming().id == eventId
         && incoming().createdAt == request.time;
@@ -1301,14 +1315,14 @@ service cloud.firestore {
       allow get: if isValidId(jobId) && isSignedIn() && (existing().artistId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.artistId == request.auth.uid || isAdmin());
       allow create: if isValidId(jobId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidAudioProcessingJob(incoming())
         && incoming().id == jobId
         && (incoming().artistId == request.auth.uid || isAdmin())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(jobId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidAudioProcessingJob(incoming())
         && incoming().id == existing().id
         && incoming().artistId == existing().artistId
@@ -1323,7 +1337,7 @@ service cloud.firestore {
       allow get: if isValidId(recordId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
       allow create: if isValidId(recordId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidDownloadRecord(incoming())
         && incoming().id == recordId
         && incoming().userId == request.auth.uid
@@ -1336,13 +1350,13 @@ service cloud.firestore {
       allow get: if isValidId(entryId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
       allow create: if isValidId(entryId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidStreamingHistory(incoming())
         && incoming().id == entryId
         && incoming().userId == request.auth.uid
         && incoming().playedAt == request.time;
       allow update: if isValidId(entryId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidStreamingHistory(incoming())
         && incoming().id == existing().id
         && incoming().userId == existing().userId
@@ -1356,13 +1370,13 @@ service cloud.firestore {
       allow get: if isValidId(entryId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
       allow create: if isValidId(entryId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidWatchHistory(incoming())
         && incoming().id == entryId
         && incoming().userId == request.auth.uid
         && incoming().watchedAt == request.time;
       allow update: if isValidId(entryId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidWatchHistory(incoming())
         && incoming().id == existing().id
         && incoming().userId == existing().userId
@@ -1376,11 +1390,11 @@ service cloud.firestore {
       allow get: if isValidId(likeId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
       allow create: if isValidId(likeId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidVideoBookmark(incoming())
         && likeId == (incoming().videoId + '_' + request.auth.uid)
         && incoming().createdAt == request.time;
-      allow delete: if isValidId(likeId) && isVerifiedUser() && (existing().userId == request.auth.uid || isAdmin());
+      allow delete: if isValidId(likeId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
     }
 
     // Saved Videos
@@ -1388,11 +1402,11 @@ service cloud.firestore {
       allow get: if isValidId(saveId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
       allow create: if isValidId(saveId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidVideoBookmark(incoming())
         && saveId == (incoming().videoId + '_' + request.auth.uid)
         && incoming().createdAt == request.time;
-      allow delete: if isValidId(saveId) && isVerifiedUser() && (existing().userId == request.auth.uid || isAdmin());
+      allow delete: if isValidId(saveId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
     }
 
     // Admin Logs
@@ -1412,12 +1426,12 @@ service cloud.firestore {
       allow get: if isValidId(likeId) && (isOwner(existing().userId) || isAdmin());
       allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
       allow create: if isValidId(likeId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidTrackLike(incoming())
         && likeId == (incoming().trackId + '_' + request.auth.uid)
         && exists(/databases/$(database)/documents/musicTracks/$(incoming().trackId))
         && incoming().createdAt == request.time;
-      allow delete: if isValidId(likeId) && isVerifiedUser() && (existing().userId == request.auth.uid || isAdmin());
+      allow delete: if isValidId(likeId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
     }
 
     // Videos
@@ -1425,7 +1439,7 @@ service cloud.firestore {
       allow get: if isValidId(videoId) && (existing().isPublished == true || (isSignedIn() && (existing().artistId == request.auth.uid || isAdmin())));
       allow list: if resource.data.isPublished == true || (isSignedIn() && (resource.data.artistId == request.auth.uid || isAdmin()));
       allow create: if isValidId(videoId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidVideoItem(incoming())
         && incoming().id == videoId
         && (incoming().artistId == request.auth.uid || isAdmin())
@@ -1435,7 +1449,7 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(videoId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidVideoItem(incoming())
         && incoming().id == existing().id
         && incoming().artistId == existing().artistId
@@ -1465,19 +1479,19 @@ service cloud.firestore {
             && incoming().commentsCount == existing().commentsCount + 1
           )
         );
-      allow delete: if isValidId(videoId) && isVerifiedUser() && (existing().artistId == request.auth.uid || isAdmin());
+      allow delete: if isValidId(videoId) && isSignedIn() && (existing().artistId == request.auth.uid || isAdmin());
 
       match /comments/{commentId} {
         allow get: if isValidId(videoId) && isValidId(commentId);
         allow list: if resource.data.videoId == videoId;
         allow create: if isValidId(videoId)
           && isValidId(commentId)
-          && isVerifiedUser()
+          && isSignedIn()
           && isValidVideoComment(incoming())
           && incoming().id == commentId
           && incoming().videoId == videoId
           && incoming().createdAt == request.time;
-        allow delete: if isValidId(videoId) && isValidId(commentId) && isVerifiedUser() && (existing().userId == request.auth.uid || isAdmin());
+        allow delete: if isValidId(videoId) && isValidId(commentId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
       }
     }
 
@@ -1486,7 +1500,7 @@ service cloud.firestore {
       allow get: if isValidId(postId);
       allow list: if resource.data.isSponsored in [true, false];
       allow create: if isValidId(postId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidFeedPost(incoming())
         && incoming().id == postId
         && incoming().userId == request.auth.uid
@@ -1497,7 +1511,7 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(postId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidFeedPost(incoming())
         && incoming().id == existing().id
         && incoming().userId == existing().userId
@@ -1525,20 +1539,20 @@ service cloud.firestore {
             && incoming().reposts == existing().reposts + 1
           )
         );
-      allow delete: if isValidId(postId) && isVerifiedUser() && (existing().userId == request.auth.uid || isAdmin());
+      allow delete: if isValidId(postId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
 
       match /comments/{commentId} {
         allow get: if isValidId(postId) && isValidId(commentId);
         allow list: if resource.data.postId == postId;
         allow create: if isValidId(postId)
           && isValidId(commentId)
-          && isVerifiedUser()
+          && isSignedIn()
           && isValidFeedComment(incoming())
           && incoming().id == commentId
           && incoming().postId == postId
           && exists(/databases/$(database)/documents/feedPosts/$(postId))
           && incoming().createdAt == request.time;
-        allow delete: if isValidId(postId) && isValidId(commentId) && isVerifiedUser() && (existing().userId == request.auth.uid || isAdmin());
+        allow delete: if isValidId(postId) && isValidId(commentId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
       }
     }
 
@@ -1548,7 +1562,7 @@ service cloud.firestore {
       allow list: if resource.data.active == true || isAdmin();
       allow create: if isValidId(campaignId) && isAdmin() && isValidAdCampaign(incoming()) && incoming().id == campaignId && incoming().createdAt == request.time && incoming().updatedAt == request.time;
       allow update: if isValidId(campaignId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidAdCampaign(incoming())
         && incoming().id == existing().id
         && incoming().createdAt == existing().createdAt
@@ -1574,7 +1588,7 @@ service cloud.firestore {
       allow get: if isValidId(paymentId) && (isOwner(existing().userId) || isAdmin());
       allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
       allow create: if isValidId(paymentId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidPaymentRecord(incoming())
         && incoming().id == paymentId
         && incoming().userId == request.auth.uid
@@ -1597,7 +1611,7 @@ service cloud.firestore {
       allow get: if isValidId(withdrawalId) && (isOwner(existing().artistId) || isAdmin());
       allow list: if isSignedIn() && (resource.data.artistId == request.auth.uid || isAdmin());
       allow create: if isValidId(withdrawalId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidWithdrawal(incoming())
         && incoming().id == withdrawalId
         && incoming().artistId == request.auth.uid
@@ -1620,7 +1634,7 @@ service cloud.firestore {
       allow get: if isValidId(notifId) && (isOwner(existing().userId) || isAdmin());
       allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
       allow create: if isValidId(notifId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidNotification(incoming())
         && incoming().id == notifId
         && (
@@ -1631,7 +1645,7 @@ service cloud.firestore {
         && incoming().read == false
         && incoming().createdAt == request.time;
       allow update: if isValidId(notifId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidNotification(incoming())
         && incoming().id == existing().id
         && incoming().userId == existing().userId
@@ -1666,22 +1680,27 @@ service cloud.firestore {
     // Artist Profiles (Canonical artist registration directory)
     match /artist_profiles/{artistId} {
       allow get: if isValidId(artistId);
-      allow list: if resource.data.followersCount >= 0;
+      allow list: if isAdmin() || resource.data.followersCount >= 0;
       allow create: if isValidId(artistId)
-        && isVerifiedUser()
-        && isOwner(artistId)
+        && isSignedIn()
         && isValidArtistProfile(incoming())
         && incoming().uid == artistId
-        && incoming().verified == false
-        && incoming().followersCount == 0
-        && incoming().followingCount == 0
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(artistId)
+            && incoming().verified == false
+            && incoming().followersCount == 0
+            && incoming().followingCount == 0
+          )
+        );
       allow update: if isValidId(artistId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidArtistProfile(incoming())
         && incoming().uid == existing().uid
-        && incoming().createdAt == existing().createdAt
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
         && incoming().updatedAt == request.time
         && (
           isAdmin() ||
@@ -1708,12 +1727,12 @@ service cloud.firestore {
         || resource.data.artistId > ''
         || resource.data.followerId > '';
       allow create: if isValidId(followId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidArtistFollower(incoming())
         && followId == (request.auth.uid + '_' + incoming().artistId)
         && incoming().createdAt == request.time;
       allow delete: if isValidId(followId)
-        && isVerifiedUser()
+        && isSignedIn()
         && (existing().followerId == request.auth.uid || isAdmin());
     }
 
@@ -1722,7 +1741,7 @@ service cloud.firestore {
       allow get: if isValidId(uploadId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
       allow create: if isValidId(uploadId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidUploadRecord(incoming())
         && incoming().id == uploadId
         && incoming().userId == request.auth.uid
@@ -1730,7 +1749,7 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(uploadId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidUploadRecord(incoming())
         && incoming().id == existing().id
         && incoming().userId == existing().userId
@@ -1745,7 +1764,7 @@ service cloud.firestore {
       allow get: if isValidId(paymentId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
       allow create: if isValidId(paymentId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidUploadPayment(incoming())
         && incoming().id == paymentId
         && incoming().userId == request.auth.uid
@@ -1755,7 +1774,7 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(paymentId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidUploadPayment(incoming())
         && incoming().id == existing().id
         && incoming().userId == existing().userId
@@ -1794,7 +1813,7 @@ service cloud.firestore {
       allow get: if isValidId(txId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
       allow create: if isValidId(txId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidLipilaTransaction(incoming())
         && incoming().id == txId
         && incoming().userId == request.auth.uid
@@ -1803,7 +1822,7 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(txId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidLipilaTransaction(incoming())
         && incoming().id == existing().id
         && incoming().userId == existing().userId
@@ -1833,14 +1852,14 @@ service cloud.firestore {
       allow get: if isValidId(jobId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
       allow create: if isValidId(jobId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidUploadProcessingJob(incoming())
         && incoming().id == jobId
         && incoming().userId == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(jobId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidUploadProcessingJob(incoming())
         && incoming().id == existing().id
         && incoming().userId == existing().userId
@@ -1861,7 +1880,7 @@ service cloud.firestore {
       allow get: if isValidId(connId) && (isOwner(existing().userId) || isAdmin());
       allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
       allow create, update: if isValidId(connId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidSocialConnection(incoming())
         && incoming().userId == request.auth.uid
         && connId == (request.auth.uid + '_' + incoming().platform)
@@ -1874,12 +1893,12 @@ service cloud.firestore {
       allow get: if isValidId(saveId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
       allow create: if isValidId(saveId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidSavedPost(incoming())
         && incoming().id == saveId
         && saveId == (incoming().postId + '_' + request.auth.uid)
         && incoming().createdAt == request.time;
-      allow delete: if isValidId(saveId) && isVerifiedUser() && (existing().userId == request.auth.uid || isAdmin());
+      allow delete: if isValidId(saveId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
     }
 
     // Content Moderation Reports
@@ -1887,7 +1906,7 @@ service cloud.firestore {
       allow get: if isValidId(reportId) && isSignedIn() && (existing().reporterId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.reporterId == request.auth.uid || isAdmin());
       allow create: if isValidId(reportId)
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidContentReport(incoming())
         && incoming().id == reportId
         && incoming().reporterId == request.auth.uid
@@ -1910,12 +1929,12 @@ service cloud.firestore {
       allow list: if isAdmin();
       allow create: if isValidId(metricId)
         && metricId == 'global'
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidSiteMetrics(incoming())
         && incoming().updatedAt == request.time;
       allow update: if isValidId(metricId)
         && metricId == 'global'
-        && isVerifiedUser()
+        && isSignedIn()
         && isValidSiteMetrics(incoming())
         && incoming().updatedAt == request.time
         && (

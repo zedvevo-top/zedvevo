@@ -1,5 +1,6 @@
 import React from 'react';
 import { AlertTriangle, RotateCcw } from 'lucide-react';
+import { getIsAdminDiagnosticMode } from '../firebase';
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -13,6 +14,13 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
   }
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    if (!getIsAdminDiagnosticMode()) {
+      return {
+        hasError: true,
+        message: 'Something went wrong while loading this view. Please reload Zedvevo to continue.',
+      };
+    }
+
     let readable = error.message || 'An unexpected error occurred.';
     try {
       const parsed = JSON.parse(error.message);
@@ -20,7 +28,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
         readable = `${parsed.error} (${parsed.operationType || 'operation'} on ${parsed.path || 'database'})`;
       }
     } catch {
-      // Keep plain error message
+      // Keep plain error message for admin
     }
     return { hasError: true, message: readable };
   }

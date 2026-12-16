@@ -31,7 +31,6 @@ interface ProfileViewProps {
 export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
   const {
     firebaseUser,
-    needsEmailVerification,
     currentProfile,
     isAdmin,
     openAuthModal,
@@ -40,8 +39,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
     changeUserEmailSecurely,
     sendPasswordReset,
     setOrUpdateAccountPassword,
-    resendVerificationEmail,
-    refreshAuthVerification,
     fetchProfileFollowers,
     fetchProfileFollowing,
     toggleFollowArtist,
@@ -147,31 +144,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
     );
   }
 
-  if (needsEmailVerification || !currentProfile) {
+  if (!currentProfile) {
     return (
       <div className="max-w-md mx-auto px-4 py-16 text-center space-y-4">
-        <div className="ios-card p-8 space-y-4">
-          <AlertCircle className="w-10 h-10 text-[#236BCE] mx-auto" />
-          <h2 className="font-display text-xl font-extrabold text-[#071B3A]">Verify Your Email</h2>
+        <div className="ios-card p-8 space-y-3">
+          <RefreshCw className="w-8 h-8 text-[#236BCE] mx-auto animate-spin" />
+          <h2 className="font-display text-lg font-extrabold text-[#071B3A]">Loading your profile...</h2>
           <p className="text-xs text-[#5A6B82]">
-            A verification link was sent to <strong className="text-[#071B3A]">{firebaseUser.email}</strong>. Click the link in your inbox, then refresh below to activate your profile.
+            Preparing your Zedvevo profile for <strong>{firebaseUser.email}</strong>.
           </p>
-          <div className="flex flex-wrap gap-2 justify-center">
-            <button
-              type="button"
-              onClick={() => void refreshAuthVerification()}
-              className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold px-5 py-2.5 rounded-2xl text-xs inline-flex items-center gap-1.5"
-            >
-              <RefreshCw className="w-3.5 h-3.5" /> I Verified My Email
-            </button>
-            <button
-              type="button"
-              onClick={() => void resendVerificationEmail()}
-              className="bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] font-bold px-5 py-2.5 rounded-2xl text-xs"
-            >
-              Resend Email
-            </button>
-          </div>
         </div>
       </div>
     );
@@ -844,12 +825,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
         <p className="text-xs text-[#5A6B82]">
           Current sign-in email: <strong className="text-[#071B3A]">{firebaseUser.email}</strong>
           {' · '}
-          <span className={firebaseUser.emailVerified ? 'text-emerald-700 font-bold' : 'text-amber-700 font-bold'}>
-            {firebaseUser.emailVerified ? 'Verified' : 'Pending Verification'}
-          </span>
-          {' · '}
           <span className="font-semibold text-[#071B3A]">
-            {isPasswordProvider ? 'Email & Password Enabled' : 'Google Sign-In (Link a Password Below)'}
+            {isPasswordProvider ? 'Email & Password Enabled' : 'Link an Email Password Below'}
           </span>
         </p>
 
