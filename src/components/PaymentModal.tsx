@@ -325,7 +325,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3.5 flex items-start gap-2.5 text-xs text-amber-900">
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
             <span>
-              Lipila payment credentials are not configured on the server yet. Real Mobile Money verification requires server-side Lipila API keys.
+              Gateway payment credentials are not configured on the server yet. Real Mobile Money verification requires server-side API keys.
             </span>
           </div>
         )}

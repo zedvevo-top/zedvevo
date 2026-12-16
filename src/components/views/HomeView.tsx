@@ -20,6 +20,7 @@ import {
   Users,
   Share2,
   TrendingUp,
+  Trophy,
 } from 'lucide-react';
 import { useZedvevo, DEFAULT_HOMEPAGE_SECTIONS, toMillis } from '../../context/ZedvevoContext';
 import { YouTubeChannelVideo } from '../../types';
@@ -71,6 +72,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
     firebaseUser,
     openAuthModal,
     loadingCatalog,
+    awardsCampaigns,
+    awardNominees,
   } = useZedvevo();
 
   const [bannerIdx, setBannerIdx] = useState(0);
@@ -1025,12 +1028,54 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 >
                   Listen to Podcasts
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('awards')}
+                  className="bg-amber-400 hover:bg-amber-300 text-[#071B3A] font-extrabold text-xs md:text-sm px-5 py-2.5 rounded-2xl inline-flex items-center gap-1.5 shadow-lg transition-colors"
+                >
+                  <Trophy className="w-4 h-4" /> Local Awards
+                </button>
               </div>
             </div>
           </div>
         )}
       </section>
       )}
+
+      {/* Local Awards Live Spotlight Strip */}
+      {(() => {
+        const featuredAward =
+          awardsCampaigns.find((c) => c.status === 'active') || awardsCampaigns[0] || null;
+        return (
+          <section className="rounded-[24px] bg-gradient-to-r from-[#071B3A] via-[#102D52] to-[#236BCE] text-white p-5 md:p-6 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-start sm:items-center gap-3.5">
+              <div className="w-12 h-12 rounded-2xl bg-amber-400/20 border border-amber-300/40 flex items-center justify-center shrink-0">
+                <Trophy className="w-6 h-6 text-amber-300" />
+              </div>
+              <div className="space-y-0.5">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#8FB8FF]">
+                  {featuredAward ? `Local Awards · ${featuredAward.status.toUpperCase()}` : 'Zedvevo Local Awards'}
+                </p>
+                <h3 className="font-display text-base md:text-lg font-extrabold">
+                  {featuredAward?.title || 'Vote for Your Favorite Local Artists & Register Now'}
+                </h3>
+                <p className="text-xs text-blue-100">
+                  {featuredAward
+                    ? `${awardNominees.filter((n) => n.campaignId === featuredAward.id && n.status === 'approved').length} nominees · ${(featuredAward.totalVotes || 0).toLocaleString()} votes · Vote instantly without login`
+                    : 'Celebrate top Zambian artists & creators with verified Mobile Money voting.'}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab('awards')}
+              className="bg-white text-[#071B3A] hover:bg-blue-50 font-extrabold text-xs px-5 py-3 rounded-2xl inline-flex items-center justify-center gap-2 shrink-0 shadow transition-colors"
+            >
+              <Trophy className="w-4 h-4 text-[#236BCE]" /> Open Local Awards
+            </button>
+          </section>
+        );
+      })()}
 
       {/* Most Viewed Videos & Most Played Songs ("Most Viewed") */}
       {adminSettings.showMostViewedHome !== false && (mostViewedVideos.length > 0 || trendingMusic.length > 0) && (

@@ -5146,7 +5146,7 @@ export const AdminDashboard: React.FC = () => {
               {/* Server Lipila Ledger */}
               <div className="space-y-2.5">
                 <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#5A6B82]">
-                  Live Server Lipila Transactions ({lipilaTransactions.length})
+                  Live Server Payment Transactions ({lipilaTransactions.length})
                 </h4>
                 <div className="divide-y divide-[#DCE6F2] max-h-96 overflow-y-auto border border-[#DCE6F2] rounded-2xl px-3">
                   {lipilaTransactions
@@ -5277,7 +5277,7 @@ export const AdminDashboard: React.FC = () => {
 
                 <div className="space-y-2">
                   <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#5A6B82]">
-                    Lipila Webhook Callback Logs ({lipilaWebhooks.length})
+                    Gateway Webhook Callback Logs ({lipilaWebhooks.length})
                   </h4>
                   <div className="divide-y divide-[#DCE6F2] max-h-40 overflow-y-auto border border-[#DCE6F2] rounded-2xl px-3">
                     {lipilaWebhooks.slice(0, 15).map((wh) => (
@@ -5303,10 +5303,10 @@ export const AdminDashboard: React.FC = () => {
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <h3 className="font-display font-extrabold text-base text-[#071B3A] flex items-center gap-2">
-                    <Key className="w-4 h-4 text-[#236BCE]" /> Lipila Gateway Settings (Encrypted)
+                    <Key className="w-4 h-4 text-[#236BCE]" /> Payment Gateway Settings (Encrypted)
                   </h3>
                   <p className="text-xs text-[#5A6B82]">
-                    Configure live Lipila Mobile Money credentials. API keys &amp; secrets are AES-256-GCM encrypted on the server and never exposed to the browser.
+                    Configure live Mobile Money credentials. API keys &amp; secrets are AES-256-GCM encrypted on the server and never exposed to the browser.
                   </p>
                 </div>
                 <label className="flex items-center gap-2 text-xs font-bold text-[#071B3A] shrink-0 cursor-pointer">
@@ -5408,7 +5408,7 @@ export const AdminDashboard: React.FC = () => {
               <div className="space-y-2.5 pt-1 border-t border-[#DCE6F2]">
                 <div>
                   <div className="flex items-center justify-between text-[11px] mb-1">
-                    <span className="font-bold text-[#071B3A]">Lipila API Key</span>
+                    <span className="font-bold text-[#071B3A]">Gateway API Key</span>
                     <span className={lipilaConfig?.hasApiKey ? 'text-emerald-700 font-bold' : 'text-amber-700 font-bold'}>
                       {lipilaConfig?.hasApiKey ? `Saved (${lipilaConfig.apiKeyMasked})` : 'Not set'}
                     </span>
@@ -5418,7 +5418,7 @@ export const AdminDashboard: React.FC = () => {
                     autoComplete="new-password"
                     value={lipilaApiKeyInput}
                     onChange={(e) => setLipilaApiKeyInput(e.target.value)}
-                    placeholder={lipilaConfig?.hasApiKey ? 'Leave blank to keep existing API key' : 'Enter Lipila API Key'}
+                    placeholder={lipilaConfig?.hasApiKey ? 'Leave blank to keep existing API key' : 'Enter API Key'}
                     className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
                   />
                 </div>

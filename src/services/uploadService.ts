@@ -1,5 +1,19 @@
 import { auth } from '../firebase';
-import type { LipilaAdminConfig, ServerStorageStats, YouTubeAdminConfig } from '../types';
+import type {
+  AdminLog,
+  AwardReceipt,
+  AwardRegistration,
+  AwardTransaction,
+  AwardVote,
+  AwardWebhookEvent,
+  AwardsCampaign,
+  AwardCategory,
+  AwardNominee,
+  LipilaAdminConfig,
+  MobileMoneyNetwork,
+  ServerStorageStats,
+  YouTubeAdminConfig,
+} from '../types';
 
 export const DEFAULT_YOUTUBE_OAUTH_CLIENT_ID =
   '879962308730-p7nagm1fp266gtsue6n8utitbo8ikcfe.apps.googleusercontent.com';
@@ -711,6 +725,220 @@ export async function resolveShareMetadata(type: 'video' | 'post' | 'song', slug
   );
   if (!res.ok) return null;
   return await res.json().catch(() => null);
+}
+
+// --- Local Awards Client API Services ---
+
+export async function uploadAwardNomineePhoto(file: File): Promise<{ url: string; filename: string; mimeType: string; size: number }> {
+  const formData = new FormData();
+  formData.append('file', file);
+  const res = await fetch('/api/awards/upload-photo', {
+    method: 'POST',
+    body: formData,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || 'Failed to upload nominee image.');
+  }
+  return data as { url: string; filename: string; mimeType: string; size: number };
+}
+
+export interface AwardNomineeRegisterResponse {
+  ok?: boolean;
+  configured?: boolean;
+  free: boolean;
+  approved: boolean;
+  status: string;
+  paymentReference: string;
+  nomineeId?: string;
+  providerTransactionId?: string;
+  amount: number;
+  currency: string;
+  method?: MobileMoneyNetwork;
+  phoneNumber?: string;
+  merchantAccount?: string;
+  merchantInstructions?: string;
+  receipt?: AwardReceipt;
+  message?: string;
+  error?: string;
+}
+
+export async function registerAwardNomineeApi(payload: {
+  campaignId: string;
+  categoryId: string;
+  fullName: string;
+  phoneNumber: string;
+  email?: string;
+  bio?: string;
+  photoUrl?: string;
+  promoImageUrl?: string;
+  location: string;
+  socialLinks?: Record<string, string>;
+  paymentMethod?: MobileMoneyNetwork;
+}): Promise<AwardNomineeRegisterResponse> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (auth.currentUser) {
+    try {
+      headers.Authorization = `Bearer ${await auth.currentUser.getIdToken()}`;
+    } catch {
+      // Public unauthenticated submission is supported
+    }
+  }
+  const res = await fetch('/api/awards/nominees/register', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json().catch(() => ({}))) as AwardNomineeRegisterResponse;
+  if (!res.ok) {
+    throw new Error(data.error || 'Could not submit nominee registration.');
+  }
+  return data;
+}
+
+export async function pollAwardNomineeRegistrationStatus(referenceId: string): Promise<{
+  ok: boolean;
+  status: string;
+  verified: boolean;
+  approved: boolean;
+  nomineeId?: string;
+  receipt?: AwardReceipt;
+  message: string;
+}> {
+  const res = await fetch(`/api/awards/nominees/status/${encodeURIComponent(referenceId)}`);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok && !data.status) {
+    throw new Error(data.message || data.error || 'Failed to check nomination payment status.');
+  }
+  return data;
+}
+
+export interface AwardVoteInitiateResponse {
+  ok?: boolean;
+  configured?: boolean;
+  free: boolean;
+  verified: boolean;
+  status: string;
+  paymentReference: string;
+  providerTransactionId?: string;
+  voteQuantity: number;
+  unitPriceZmw: number;
+  amount: number;
+  currency: string;
+  method?: MobileMoneyNetwork;
+  phoneNumber?: string;
+  merchantAccount?: string;
+  merchantInstructions?: string;
+  receipt?: AwardReceipt;
+  message?: string;
+  error?: string;
+}
+
+export async function initiatePublicAwardVoteApi(payload: {
+  campaignId: string;
+  categoryId: string;
+  nomineeId: string;
+  voteQuantity: number;
+  phoneNumber?: string;
+  paymentMethod?: MobileMoneyNetwork;
+  voterName?: string;
+}): Promise<AwardVoteInitiateResponse> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (auth.currentUser) {
+    try {
+      headers.Authorization = `Bearer ${await auth.currentUser.getIdToken()}`;
+    } catch {
+      // No login required for public voting
+    }
+  }
+  const res = await fetch('/api/awards/vote/initiate', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json().catch(() => ({}))) as AwardVoteInitiateResponse;
+  if (!res.ok) {
+    throw new Error(data.error || 'Unable to initiate voting checkout.');
+  }
+  return data;
+}
+
+export async function pollPublicAwardVoteStatus(referenceId: string): Promise<{
+  ok: boolean;
+  status: string;
+  verified: boolean;
+  receipt?: AwardReceipt;
+  message: string;
+}> {
+  const res = await fetch(`/api/awards/vote/status/${encodeURIComponent(referenceId)}`);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok && !data.status) {
+    throw new Error(data.message || data.error || 'Unable to verify vote payment.');
+  }
+  return data;
+}
+
+export async function fetchAwardReceiptApi(referenceId: string): Promise<AwardReceipt | null> {
+  const res = await fetch(`/api/awards/receipt/${encodeURIComponent(referenceId)}`);
+  if (!res.ok) return null;
+  return (await res.json().catch(() => null)) as AwardReceipt | null;
+}
+
+export async function fetchAdminAwardsLedger(): Promise<{
+  campaigns: AwardsCampaign[];
+  categories: AwardCategory[];
+  nominees: AwardNominee[];
+  transactions: AwardTransaction[];
+  payments: AwardTransaction[];
+  votes: AwardVote[];
+  registrations: AwardRegistration[];
+  webhooks: AwardWebhookEvent[];
+  auditLogs: AdminLog[];
+}> {
+  const res = await fetchWithAdminTokenRetry('/api/admin/awards/transactions', (token) => ({
+    headers: { Authorization: `Bearer ${token}` },
+  }));
+  return parseAdminApiResponse(res, 'Failed to load Local Awards transactions ledger');
+}
+
+export async function reconcileAwardTransactionApi(referenceId: string) {
+  const res = await fetchWithAdminTokenRetry(`/api/admin/awards/reconcile/${encodeURIComponent(referenceId)}`, (token) => ({
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  }));
+  return parseAdminApiResponse<{
+    ok: boolean;
+    status: string;
+    verified: boolean;
+    approved?: boolean;
+    receipt?: AwardReceipt;
+    message: string;
+  }>(res, 'Failed to reconcile award transaction');
+}
+
+export async function downloadAdminAwardsCsvReport(campaignId?: string, kind?: string): Promise<void> {
+  const qs = new URLSearchParams();
+  if (campaignId) qs.set('campaignId', campaignId);
+  if (kind) qs.set('kind', kind);
+  const res = await fetchWithAdminTokenRetry(
+    `/api/admin/awards/export${qs.toString() ? `?${qs.toString()}` : ''}`,
+    (token) => ({
+      headers: { Authorization: `Bearer ${token}` },
+    })
+  );
+  if (!res.ok) {
+    const errData = await res.json().catch(() => ({}));
+    throw new Error(errData.error || 'Failed to export awards CSV report.');
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `zedvevo-awards-report-${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
 }
 
 

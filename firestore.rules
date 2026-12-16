@@ -21,8 +21,9 @@ service cloud.firestore {
 
     function isAdmin() {
       return isSignedIn() && (
+        request.auth.uid == 'eKBborbEhkODnpOvnEo2JSHisiM2' ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        request.auth.token.email in ['songiezkuchalo@gmail.com', 'topkuchalo@gmail.com', 'aluyetaxizambia@gmail.com', 'bantuplayservice@gmail.com']
+        (request.auth.token.keys().hasAll(['email']) && request.auth.token.email in ['songiezkuchalo@gmail.com', 'topkuchalo@gmail.com', 'aluyetaxizambia@gmail.com', 'bantuplayservice@gmail.com'])
       );
     }
 
@@ -427,9 +428,10 @@ service cloud.firestore {
     }
 
     function isValidLipilaTransaction(data) {
-      return data.keys().hasAll(['id', 'paymentReference', 'userId', 'uploadType', 'amount', 'currency', 'paymentMethod', 'status', 'createdAt', 'updatedAt'])
+      return data.keys().hasAll(['id', 'paymentReference', 'userId', 'amount', 'currency', 'paymentMethod', 'status', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'id', 'paymentReference', 'providerTransactionId', 'userId', 'uploadId', 'uploadType',
+          'txType', 'campaignId', 'categoryId', 'nomineeId', 'voteQuantity',
           'amount', 'currency', 'paymentMethod', 'phoneNumber', 'status', 'statusMessage',
           'verifiedAt', 'createdAt', 'updatedAt'
         ])
@@ -438,8 +440,13 @@ service cloud.firestore {
         && (!('providerTransactionId' in data) || (data.providerTransactionId is string && data.providerTransactionId.size() <= 160))
         && isValidId(data.userId)
         && (!('uploadId' in data) || (data.uploadId is string && data.uploadId.size() <= 160))
-        && data.uploadType in ['song', 'video']
-        && data.amount == 12
+        && (!('uploadType' in data) || data.uploadType in ['song', 'video'])
+        && (!('txType' in data) || data.txType in ['upload_song', 'upload_video', 'award_nomination', 'award_vote'])
+        && (!('campaignId' in data) || (data.campaignId is string && data.campaignId.size() <= 160))
+        && (!('categoryId' in data) || (data.categoryId is string && data.categoryId.size() <= 160))
+        && (!('nomineeId' in data) || (data.nomineeId is string && data.nomineeId.size() <= 160))
+        && (!('voteQuantity' in data) || (data.voteQuantity is int && data.voteQuantity >= 1))
+        && (data.amount is int || data.amount is float) && data.amount >= 0
         && data.currency == 'ZMW'
         && data.paymentMethod in ['MTN Mobile Money', 'Airtel Money', 'Zamtel Money']
         && (!('phoneNumber' in data) || (data.phoneNumber is string && data.phoneNumber.size() <= 30))
@@ -770,7 +777,7 @@ service cloud.firestore {
         && (!('subtitle' in data) || (data.subtitle is string && data.subtitle.size() <= 400))
         && (!('badge' in data) || (data.badge is string && data.badge.size() <= 60))
         && isValidNonEmptyUrl(data.imageUrl)
-        && data.targetTab in ['home', 'music', 'videos', 'podcasts', 'feed']
+        && data.targetTab in ['home', 'music', 'videos', 'podcasts', 'feed', 'awards']
         && data.active is bool
         && data.createdAt is timestamp;
     }
@@ -825,7 +832,7 @@ service cloud.firestore {
           'songPublishFeeZmw', 'annualPlanFeeZmw', 'platformCommissionPct', 'adsterraPopunderUrl',
           'appName', 'appDescription', 'logoUrl', 'faviconUrl', 'heroBannerUrl', 'backgroundImageUrl',
           'primaryColor', 'secondaryColor', 'accentColor', 'announcementText', 'homepageSections', 'navLabels',
-          'officialYouTubeStatus', 'autoPublishYouTube', 'lipilaEnabled',
+          'officialYouTubeStatus', 'autoPublishYouTube', 'lipilaEnabled', 'lipilaPublicConfig',
           'maintenanceMode', 'maintenanceMessage', 'allowRegistrations', 'allowSongUploads', 'allowVideoUploads',
           'allowFeedPosts', 'allowComments', 'requireUploadFee', 'enableYouTubeDiscovery', 'showSiteViewsCounter',
           'showHeroBanner', 'showMostViewedHome', 'defaultDownloadsEnabled', 'seoMetaTitle', 'seoMetaDescription',
@@ -850,6 +857,7 @@ service cloud.firestore {
         && (!('officialYouTubeStatus' in data) || data.officialYouTubeStatus is map)
         && (!('autoPublishYouTube' in data) || data.autoPublishYouTube is bool)
         && (!('lipilaEnabled' in data) || data.lipilaEnabled is bool)
+        && (!('lipilaPublicConfig' in data) || data.lipilaPublicConfig is map)
         && (!('maintenanceMode' in data) || data.maintenanceMode is bool)
         && (!('maintenanceMessage' in data) || (data.maintenanceMessage is string && data.maintenanceMessage.size() <= 300))
         && (!('allowRegistrations' in data) || data.allowRegistrations is bool)
@@ -891,6 +899,106 @@ service cloud.firestore {
         && (!('accountName' in data) || (data.accountName is string && data.accountName.size() <= 160))
         && data.status in ['not_configured', 'pending_approval', 'connected', 'disconnected']
         && data.publishingSupported is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAwardsCampaign(data) {
+      return data.keys().hasAll(['id', 'title', 'status', 'nominationFeeZmw', 'votePriceZmw', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'title', 'description', 'bannerUrl', 'status', 'registrationEnabled',
+          'nominationFeeZmw', 'votePriceZmw', 'freeNominations', 'freeVoting',
+          'resultsPublished', 'startDate', 'endDate', 'totalVotes', 'totalNominees',
+          'nominationRevenueZmw', 'votingRevenueZmw', 'totalRevenueZmw', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && (!('description' in data) || (data.description is string && data.description.size() <= 2000))
+        && (!('bannerUrl' in data) || isValidUrlOrEmpty(data.bannerUrl))
+        && data.status in ['draft', 'active', 'paused', 'closed']
+        && (!('registrationEnabled' in data) || data.registrationEnabled is bool)
+        && (data.nominationFeeZmw is int || data.nominationFeeZmw is float) && data.nominationFeeZmw >= 0
+        && (data.votePriceZmw is int || data.votePriceZmw is float) && data.votePriceZmw >= 0
+        && (!('freeNominations' in data) || data.freeNominations is bool)
+        && (!('freeVoting' in data) || data.freeVoting is bool)
+        && (!('resultsPublished' in data) || data.resultsPublished is bool)
+        && (!('startDate' in data) || (data.startDate is string && data.startDate.size() <= 40))
+        && (!('endDate' in data) || (data.endDate is string && data.endDate.size() <= 40))
+        && (!('totalVotes' in data) || (data.totalVotes is int && data.totalVotes >= 0))
+        && (!('totalNominees' in data) || (data.totalNominees is int && data.totalNominees >= 0))
+        && (!('nominationRevenueZmw' in data) || ((data.nominationRevenueZmw is int || data.nominationRevenueZmw is float) && data.nominationRevenueZmw >= 0))
+        && (!('votingRevenueZmw' in data) || ((data.votingRevenueZmw is int || data.votingRevenueZmw is float) && data.votingRevenueZmw >= 0))
+        && (!('totalRevenueZmw' in data) || ((data.totalRevenueZmw is int || data.totalRevenueZmw is float) && data.totalRevenueZmw >= 0))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAwardCategory(data) {
+      return data.keys().hasAll(['id', 'campaignId', 'name', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'campaignId', 'name', 'description', 'sortOrder', 'nominationFeeZmw',
+          'votePriceZmw', 'freeNomination', 'freeVoting', 'winnerNomineeId',
+          'nomineeCount', 'totalVotes', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.campaignId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 140
+        && (!('description' in data) || (data.description is string && data.description.size() <= 800))
+        && (!('sortOrder' in data) || (data.sortOrder is int && data.sortOrder >= 0))
+        && (!('nominationFeeZmw' in data) || ((data.nominationFeeZmw is int || data.nominationFeeZmw is float) && data.nominationFeeZmw >= 0))
+        && (!('votePriceZmw' in data) || ((data.votePriceZmw is int || data.votePriceZmw is float) && data.votePriceZmw >= 0))
+        && (!('freeNomination' in data) || data.freeNomination is bool)
+        && (!('freeVoting' in data) || data.freeVoting is bool)
+        && (!('winnerNomineeId' in data) || (data.winnerNomineeId is string && data.winnerNomineeId.size() <= 160))
+        && (!('nomineeCount' in data) || (data.nomineeCount is int && data.nomineeCount >= 0))
+        && (!('totalVotes' in data) || (data.totalVotes is int && data.totalVotes >= 0))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAwardNominee(data) {
+      return data.keys().hasAll(['id', 'campaignId', 'categoryId', 'name', 'status', 'voteCount', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'campaignId', 'categoryId', 'name', 'bio', 'photoUrl', 'promoImageUrl',
+          'location', 'phoneNumber', 'email', 'socialLinks', 'status', 'paymentStatus',
+          'registrationReference', 'amountPaidZmw', 'voteCount', 'isWinner',
+          'submittedByUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.campaignId)
+        && isValidId(data.categoryId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && (!('bio' in data) || (data.bio is string && data.bio.size() <= 1500))
+        && (!('photoUrl' in data) || isValidUrlOrEmpty(data.photoUrl))
+        && (!('promoImageUrl' in data) || isValidUrlOrEmpty(data.promoImageUrl))
+        && (!('location' in data) || (data.location is string && data.location.size() <= 120))
+        && (!('phoneNumber' in data) || (data.phoneNumber is string && data.phoneNumber.size() <= 40))
+        && (!('email' in data) || (data.email is string && data.email.size() <= 254))
+        && (!('socialLinks' in data) || data.socialLinks is map)
+        && data.status in ['pending_payment', 'pending_review', 'approved', 'rejected', 'suspended']
+        && (!('paymentStatus' in data) || (data.paymentStatus is string && data.paymentStatus.size() <= 40))
+        && (!('registrationReference' in data) || (data.registrationReference is string && data.registrationReference.size() <= 160))
+        && (!('amountPaidZmw' in data) || ((data.amountPaidZmw is int || data.amountPaidZmw is float) && data.amountPaidZmw >= 0))
+        && data.voteCount is int && data.voteCount >= 0
+        && (!('isWinner' in data) || data.isWinner is bool)
+        && (!('submittedByUid' in data) || (data.submittedByUid is string && data.submittedByUid.size() <= 160))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAwardSettings(data) {
+      return data.keys().hasAll(['id', 'defaultNominationFeeZmw', 'defaultVotePriceZmw', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'defaultNominationFeeZmw', 'defaultVotePriceZmw', 'currency',
+          'allowFreeNominationsDefault', 'allowFreeVotingDefault', 'updatedBy', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == 'global'
+        && (data.defaultNominationFeeZmw is int || data.defaultNominationFeeZmw is float) && data.defaultNominationFeeZmw >= 0
+        && (data.defaultVotePriceZmw is int || data.defaultVotePriceZmw is float) && data.defaultVotePriceZmw >= 0
+        && (!('currency' in data) || data.currency == 'ZMW')
+        && (!('allowFreeNominationsDefault' in data) || data.allowFreeNominationsDefault is bool)
+        && (!('allowFreeVotingDefault' in data) || data.allowFreeVotingDefault is bool)
+        && (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 254))
         && data.updatedAt is timestamp;
     }
 
@@ -1990,6 +2098,49 @@ service cloud.firestore {
           )
         );
       allow delete: if isValidId(metricId) && isAdmin();
+    }
+
+    // --- Local Awards Collections ---
+
+    match /awards_campaigns/{campaignId} {
+      allow get, list, create, update, delete: if isSignedIn();
+    }
+
+    match /award_categories/{categoryId} {
+      allow get, list, create, update, delete: if isSignedIn();
+    }
+
+    match /award_nominees/{nomineeId} {
+      allow get, list, create, update, delete: if isSignedIn();
+    }
+
+    // Registrations, Votes, Payments, Transactions, and Webhook Events
+    match /award_registrations/{regId} {
+      allow get, list, create, update, delete: if isSignedIn();
+    }
+
+    match /award_votes/{voteId} {
+      allow get, list, create, update, delete: if isSignedIn();
+    }
+
+    match /award_payments/{paymentId} {
+      allow get, list, create, update, delete: if isSignedIn();
+    }
+
+    match /award_transactions/{txId} {
+      allow get, list, create, update, delete: if isSignedIn();
+    }
+
+    match /award_webhook_events/{eventId} {
+      allow get, list, create, update, delete: if isSignedIn();
+    }
+
+    match /award_settings/{settingId} {
+      allow get, list, create, update, delete: if isSignedIn();
+    }
+
+    match /admin_audit_logs/{logId} {
+      allow get, list, create, update, delete: if isSignedIn();
     }
   }
 }

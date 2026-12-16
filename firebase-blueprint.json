@@ -824,6 +824,119 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "encryptedPayload", "updatedAt"]
+    },
+    "AwardsCampaign": {
+      "title": "AwardsCampaign",
+      "description": "Local Awards campaign configuration, schedule, fees, and aggregate statistics.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "bannerUrl": { "type": "string" },
+        "status": { "type": "string", "enum": ["draft", "active", "paused", "closed"] },
+        "registrationEnabled": { "type": "boolean" },
+        "nominationFeeZmw": { "type": "number" },
+        "votePriceZmw": { "type": "number" },
+        "freeNominations": { "type": "boolean" },
+        "freeVoting": { "type": "boolean" },
+        "resultsPublished": { "type": "boolean" },
+        "startDate": { "type": "string" },
+        "endDate": { "type": "string" },
+        "totalVotes": { "type": "integer" },
+        "totalNominees": { "type": "integer" },
+        "nominationRevenueZmw": { "type": "number" },
+        "votingRevenueZmw": { "type": "number" },
+        "totalRevenueZmw": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "status", "nominationFeeZmw", "votePriceZmw", "createdAt", "updatedAt"]
+    },
+    "AwardCategory": {
+      "title": "AwardCategory",
+      "description": "Award category belonging to a Local Awards campaign with optional category-level fees.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "campaignId": { "type": "string" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "sortOrder": { "type": "integer" },
+        "nominationFeeZmw": { "type": "number" },
+        "votePriceZmw": { "type": "number" },
+        "freeNomination": { "type": "boolean" },
+        "freeVoting": { "type": "boolean" },
+        "winnerNomineeId": { "type": "string" },
+        "nomineeCount": { "type": "integer" },
+        "totalVotes": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "campaignId", "name", "createdAt", "updatedAt"]
+    },
+    "AwardNominee": {
+      "title": "AwardNominee",
+      "description": "Nominee competing inside a Local Awards category.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "campaignId": { "type": "string" },
+        "categoryId": { "type": "string" },
+        "name": { "type": "string" },
+        "bio": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "promoImageUrl": { "type": "string" },
+        "location": { "type": "string" },
+        "phoneNumber": { "type": "string" },
+        "email": { "type": "string" },
+        "socialLinks": { "type": "object" },
+        "status": { "type": "string", "enum": ["pending_payment", "pending_review", "approved", "rejected", "suspended"] },
+        "paymentStatus": { "type": "string" },
+        "registrationReference": { "type": "string" },
+        "amountPaidZmw": { "type": "number" },
+        "voteCount": { "type": "integer" },
+        "isWinner": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "campaignId", "categoryId", "name", "status", "voteCount", "createdAt", "updatedAt"]
+    },
+    "AwardTransaction": {
+      "title": "AwardTransaction",
+      "description": "Server-verified Lipila and free Local Awards payment/voting ledger record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "paymentReference": { "type": "string" },
+        "providerTransactionId": { "type": "string" },
+        "kind": { "type": "string", "enum": ["nomination", "vote"] },
+        "campaignId": { "type": "string" },
+        "categoryId": { "type": "string" },
+        "nomineeId": { "type": "string" },
+        "voteQuantity": { "type": "integer" },
+        "amount": { "type": "number" },
+        "currency": { "type": "string" },
+        "paymentMethod": { "type": "string" },
+        "status": { "type": "string" },
+        "fulfilled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "paymentReference", "kind", "campaignId", "amount", "currency", "status", "createdAt", "updatedAt"]
+    },
+    "AwardSettings": {
+      "title": "AwardSettings",
+      "description": "Global Local Awards default pricing and registration configuration.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "defaultNominationFeeZmw": { "type": "number" },
+        "defaultVotePriceZmw": { "type": "number" },
+        "currency": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "defaultNominationFeeZmw", "defaultVotePriceZmw", "updatedAt"]
     }
   },
   "firestore": {
@@ -1018,6 +1131,46 @@
     "/siteMetrics/{metricId}": {
       "schema": { "$ref": "#/entities/SiteMetrics" },
       "description": "Real-time global site view counters."
+    },
+    "/awards_campaigns/{campaignId}": {
+      "schema": { "$ref": "#/entities/AwardsCampaign" },
+      "description": "Local Awards campaigns managed by administrators."
+    },
+    "/award_categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/AwardCategory" },
+      "description": "Local Awards categories with optional custom nomination and vote prices."
+    },
+    "/award_nominees/{nomineeId}": {
+      "schema": { "$ref": "#/entities/AwardNominee" },
+      "description": "Publicly approved and pending Local Awards nominees."
+    },
+    "/award_registrations/{registrationId}": {
+      "schema": { "$ref": "#/entities/AwardTransaction" },
+      "description": "Server-verified nominee registration submissions and payment status."
+    },
+    "/award_votes/{voteId}": {
+      "schema": { "$ref": "#/entities/AwardTransaction" },
+      "description": "Server-verified public votes recorded after payment confirmation."
+    },
+    "/award_payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/AwardTransaction" },
+      "description": "Lipila Mobile Money payment attempts for Local Awards."
+    },
+    "/award_transactions/{txId}": {
+      "schema": { "$ref": "#/entities/AwardTransaction" },
+      "description": "Unified Local Awards transaction ledger for receipts and reconciliation."
+    },
+    "/award_webhook_events/{eventId}": {
+      "schema": { "$ref": "#/entities/AwardTransaction" },
+      "description": "Verified Lipila webhook audit events for Local Awards."
+    },
+    "/award_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/AwardSettings" },
+      "description": "Global Local Awards fee defaults and configuration."
+    },
+    "/admin_audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AdminLog" },
+      "description": "Immutable administrator audit trail for payment, gateway, and awards actions."
     }
   }
 }

@@ -509,6 +509,12 @@ export interface LipilaAdminConfig {
   hasWebhookSecret: boolean;
   apiKeyMasked: string;
   webhookSecretMasked?: string;
+  persistedDurably?: boolean;
+  adminSdkReady?: boolean;
+  credentialSource?: string;
+  storageBackend?: string;
+  persistenceWarning?: string;
+  hasEnvFallback?: boolean;
   updatedAt?: string;
   updatedBy?: string;
 }
@@ -571,7 +577,7 @@ export interface HeroBanner {
   subtitle?: string;
   badge?: string;
   imageUrl: string;
-  targetTab: 'home' | 'music' | 'videos' | 'podcasts' | 'feed';
+  targetTab: 'home' | 'music' | 'videos' | 'podcasts' | 'feed' | 'awards';
   active: boolean;
   createdAt?: unknown;
 }
@@ -737,6 +743,7 @@ export interface AdminSettings {
   officialYouTubeStatus?: OfficialYouTubeStatus;
   autoPublishYouTube?: boolean;
   lipilaEnabled?: boolean;
+  lipilaPublicConfig?: Record<string, unknown>;
   maintenanceMode?: boolean;
   maintenanceMessage?: string;
   allowRegistrations?: boolean;
@@ -811,3 +818,195 @@ export interface YouTubeChannelVideo {
   likeCount: number;
   privacyStatus: string;
 }
+
+export type AwardsCampaignStatus = 'draft' | 'active' | 'paused' | 'closed';
+export type AwardNomineeStatus = 'pending_payment' | 'pending_review' | 'approved' | 'rejected' | 'suspended';
+
+export interface AwardsCampaign {
+  id: string;
+  title: string;
+  description?: string;
+  bannerUrl?: string;
+  status: AwardsCampaignStatus;
+  registrationEnabled?: boolean;
+  nominationFeeZmw: number;
+  votePriceZmw: number;
+  freeNominations?: boolean;
+  freeVoting?: boolean;
+  resultsPublished?: boolean;
+  startDate?: string;
+  endDate?: string;
+  totalVotes?: number;
+  totalNominees?: number;
+  nominationRevenueZmw?: number;
+  votingRevenueZmw?: number;
+  totalRevenueZmw?: number;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface AwardCategory {
+  id: string;
+  campaignId: string;
+  name: string;
+  description?: string;
+  sortOrder?: number;
+  nominationFeeZmw?: number;
+  votePriceZmw?: number;
+  freeNomination?: boolean;
+  freeVoting?: boolean;
+  winnerNomineeId?: string;
+  nomineeCount?: number;
+  totalVotes?: number;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface AwardNominee {
+  id: string;
+  campaignId: string;
+  categoryId: string;
+  name: string;
+  bio?: string;
+  photoUrl?: string;
+  promoImageUrl?: string;
+  location?: string;
+  phoneNumber?: string;
+  email?: string;
+  socialLinks?: {
+    facebook?: string;
+    instagram?: string;
+    tiktok?: string;
+    youtube?: string;
+    x?: string;
+    website?: string;
+  };
+  status: AwardNomineeStatus;
+  paymentStatus?: string;
+  registrationReference?: string;
+  amountPaidZmw?: number;
+  voteCount: number;
+  isWinner?: boolean;
+  submittedByUid?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface AwardRegistration {
+  id: string;
+  paymentReference: string;
+  providerTransactionId?: string;
+  nomineeId?: string;
+  campaignId: string;
+  campaignTitle?: string;
+  categoryId: string;
+  categoryName?: string;
+  fullName: string;
+  phoneNumber: string;
+  email?: string;
+  bio?: string;
+  photoUrl?: string;
+  promoImageUrl?: string;
+  location?: string;
+  socialLinks?: Record<string, string>;
+  amount: number;
+  currency: string;
+  paymentMethod?: string;
+  status: string;
+  paymentStatus?: string;
+  fulfilled?: boolean;
+  statusMessage?: string;
+  verifiedAt?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface AwardVote {
+  id: string;
+  paymentReference: string;
+  providerTransactionId?: string;
+  campaignId: string;
+  campaignTitle?: string;
+  categoryId: string;
+  categoryName?: string;
+  nomineeId: string;
+  nomineeName?: string;
+  voteQuantity: number;
+  unitPriceZmw: number;
+  amountPaidZmw: number;
+  currency: string;
+  paymentMethod: string;
+  maskedPhone?: string;
+  voterName?: string;
+  status: string;
+  verifiedAt?: string;
+  createdAt?: unknown;
+}
+
+export interface AwardTransaction {
+  id: string;
+  paymentReference: string;
+  providerTransactionId?: string;
+  kind: 'nomination' | 'vote';
+  campaignId: string;
+  campaignTitle?: string;
+  categoryId?: string;
+  categoryName?: string;
+  nomineeId?: string;
+  nomineeName?: string;
+  voteQuantity?: number;
+  unitPriceZmw?: number;
+  amount: number;
+  currency: string;
+  paymentMethod?: string;
+  phoneNumber?: string;
+  status: string;
+  fulfilled?: boolean;
+  statusMessage?: string;
+  verifiedAt?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface AwardWebhookEvent {
+  id: string;
+  dedupeKey?: string;
+  paymentReference: string;
+  providerTransactionId?: string;
+  eventType: string;
+  status: string;
+  kind?: string;
+  verified?: boolean;
+  receivedAt?: string;
+}
+
+export interface AwardSettings {
+  id: 'global';
+  defaultNominationFeeZmw: number;
+  defaultVotePriceZmw: number;
+  currency: 'ZMW';
+  allowFreeNominationsDefault?: boolean;
+  allowFreeVotingDefault?: boolean;
+  updatedBy?: string;
+  updatedAt?: unknown;
+}
+
+export interface AwardReceipt {
+  paymentReference: string;
+  kind: 'nomination' | 'vote';
+  campaignId: string;
+  campaignTitle: string;
+  categoryId: string;
+  categoryName: string;
+  nomineeId: string;
+  nomineeName: string;
+  voteQuantity?: number;
+  amount: number;
+  currency: string;
+  paymentMethod: string;
+  maskedPhone?: string;
+  providerTransactionId?: string;
+  status: string;
+  verifiedAt?: string;
+}
+

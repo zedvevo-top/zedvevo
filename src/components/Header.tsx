@@ -16,6 +16,7 @@ import {
   Library,
   LayoutGrid,
   Megaphone,
+  Trophy,
 } from 'lucide-react';
 import { useZedvevo } from '../context/ZedvevoContext';
 
@@ -52,6 +53,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
     { id: 'videos', label: navLabels.videos || 'Videos', icon: Video },
     { id: 'podcasts', label: navLabels.podcasts || 'Podcasts', icon: Mic },
     { id: 'artists', label: navLabels.artists || 'Artists', icon: Users },
+    { id: 'awards', label: navLabels.awards || 'Local Awards', icon: Trophy },
     { id: 'library', label: navLabels.library || 'Library', icon: Library },
     { id: 'profile', label: navLabels.profile || 'Profile', icon: User },
   ];
@@ -295,6 +297,17 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                       className="w-full text-left px-4 py-2.5 text-xs font-semibold text-[#071B3A] hover:bg-[#F5F7FA] flex items-center gap-2.5"
                     >
                       <Library className="w-4 h-4 text-[#102D52]" /> My Library & Downloads
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab('awards');
+                        setShowProfileMenu(false);
+                      }}
+                      className="w-full text-left px-4 py-2.5 text-xs font-semibold text-[#071B3A] hover:bg-[#F5F7FA] flex items-center gap-2.5"
+                    >
+                      <Trophy className="w-4 h-4 text-[#236BCE]" /> {navLabels.awards || 'Local Awards'}
                     </button>
 
                     <button

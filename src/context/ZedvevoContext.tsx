@@ -90,6 +90,13 @@ import {
   YouTubeChannelVideo,
   SocialConnection,
   IntegrationStatus,
+  AwardsCampaign,
+  AwardCategory,
+  AwardNominee,
+  AwardRegistration,
+  AwardVote,
+  AwardTransaction,
+  AwardSettings,
 } from '../types';
 import {
   computeFileSha256,
@@ -108,6 +115,7 @@ import {
   registerShareMetadata,
   resolveShareMetadata,
   JingleProcessingResult,
+  fetchAdminAwardsLedger,
 } from '../services/uploadService';
 
 function cleanObject<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
@@ -238,6 +246,7 @@ const DEFAULT_SETTINGS: AdminSettings = {
     videos: 'Videos',
     podcasts: 'Podcasts',
     artists: 'Artists',
+    awards: 'Local Awards',
     library: 'Library',
     profile: 'Profile',
   },
@@ -269,6 +278,15 @@ const DEFAULT_JINGLE_SETTINGS: JingleSettings = {
   position: 'beginning',
   offsetSec: 0,
   volume: 0.72,
+};
+
+const DEFAULT_AWARD_SETTINGS: AwardSettings = {
+  id: 'global',
+  defaultNominationFeeZmw: 20,
+  defaultVotePriceZmw: 5,
+  currency: 'ZMW',
+  allowFreeNominationsDefault: false,
+  allowFreeVotingDefault: false,
 };
 
 interface PendingRegistrationDraft {
@@ -358,10 +376,19 @@ interface ZedvevoContextType {
   downloadProgress: Record<string, number>;
   recentTrackIds: string[];
 
-  // Deep-link route target from /video/:slug, /post/:slug, /song/:slug
+  // Deep-link route target from /video/:slug, /post/:slug, /song/:slug, or ?tab=awards
   sharedRoutePostId: string | null;
-  sharedRouteTab: 'feed' | 'music' | 'videos' | null;
+  sharedRouteTab: 'feed' | 'music' | 'videos' | 'awards' | null;
   clearSharedRoute: () => void;
+
+  // Local Awards State
+  awardsCampaigns: AwardsCampaign[];
+  awardCategories: AwardCategory[];
+  awardNominees: AwardNominee[];
+  awardSettings: AwardSettings;
+  awardRegistrations: AwardRegistration[];
+  awardVotes: AwardVote[];
+  awardTransactions: AwardTransaction[];
 
   // Public video discovery / cinema player
   youtubeDiscoverVideos: YouTubeChannelVideo[];
@@ -695,7 +722,7 @@ interface ZedvevoContextType {
     subtitle: string;
     badge: string;
     imageUrl: string;
-    targetTab: 'home' | 'music' | 'videos' | 'podcasts' | 'feed';
+    targetTab: 'home' | 'music' | 'videos' | 'podcasts' | 'feed' | 'awards';
   }) => Promise<void>;
   adminDeleteHeroBanner: (id: string) => Promise<void>;
   adminCreateAdCampaign: (data: {
@@ -770,6 +797,18 @@ interface ZedvevoContextType {
     trackId?: string
   ) => Promise<void>;
   adminUpdateWithdrawalStatus: (withdrawalId: string, status: 'processing' | 'paid' | 'rejected') => Promise<void>;
+
+  // Local Awards Admin Actions
+  adminSaveAwardsCampaign: (data: Partial<AwardsCampaign> & { title: string }) => Promise<string>;
+  adminSetCampaignStatus: (campaignId: string, status: AwardsCampaign['status']) => Promise<void>;
+  adminDeleteAwardsCampaign: (campaignId: string) => Promise<void>;
+  adminSaveAwardCategory: (data: Partial<AwardCategory> & { campaignId: string; name: string }) => Promise<string>;
+  adminDeleteAwardCategory: (categoryId: string) => Promise<void>;
+  adminSaveAwardNominee: (data: Partial<AwardNominee> & { campaignId: string; categoryId: string; name: string }) => Promise<string>;
+  adminSetAwardNomineeStatus: (nomineeId: string, status: AwardNominee['status']) => Promise<void>;
+  adminDeleteAwardNominee: (nomineeId: string) => Promise<void>;
+  adminAnnounceAwardWinners: (campaignId: string, categoryWinnersMap?: Record<string, string>) => Promise<void>;
+  adminSaveAwardSettings: (updates: Partial<AwardSettings>) => Promise<void>;
 }
 
 const ZedvevoContext = createContext<ZedvevoContextType | undefined>(undefined);
@@ -842,7 +881,14 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [savedPostIds, setSavedPostIds] = useState<Set<string>>(new Set());
   const [reports, setReports] = useState<ContentReport[]>([]);
   const [sharedRoutePostId, setSharedRoutePostId] = useState<string | null>(null);
-  const [sharedRouteTab, setSharedRouteTab] = useState<'feed' | 'music' | 'videos' | null>(null);
+  const [sharedRouteTab, setSharedRouteTab] = useState<'feed' | 'music' | 'videos' | 'awards' | null>(null);
+  const [awardsCampaigns, setAwardsCampaigns] = useState<AwardsCampaign[]>([]);
+  const [awardCategories, setAwardCategories] = useState<AwardCategory[]>([]);
+  const [awardNominees, setAwardNominees] = useState<AwardNominee[]>([]);
+  const [awardSettings, setAwardSettings] = useState<AwardSettings>(DEFAULT_AWARD_SETTINGS);
+  const [awardRegistrations, setAwardRegistrations] = useState<AwardRegistration[]>([]);
+  const [awardVotes, setAwardVotes] = useState<AwardVote[]>([]);
+  const [awardTransactions, setAwardTransactions] = useState<AwardTransaction[]>([]);
   const [adminLogs, setAdminLogs] = useState<AdminLog[]>([]);
   const [adminsList, setAdminsList] = useState<AdminRecord[]>([]);
   const [downloadProgress, setDownloadProgress] = useState<Record<string, number>>({});
@@ -1165,6 +1211,18 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const adminSnap = await getDoc(doc(db, 'admins', user.uid)).catch(() => null);
       adminFlag = Boolean(adminSnap?.exists());
     }
+    if (adminFlag) {
+      await setDoc(
+        doc(db, 'admins', user.uid),
+        {
+          uid: user.uid,
+          email: user.email || '',
+          role: 'super_admin',
+          createdAt: serverTimestamp(),
+        },
+        { merge: true }
+      ).catch(() => {});
+    }
     setIsAdmin(adminFlag);
     setFirebaseAdminDiagnosticMode(adminFlag);
     return adminFlag;
@@ -1252,6 +1310,9 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setAdAnalyticsEvents([]);
         setAdminLogs([]);
         setSocialConnections([]);
+        setAwardRegistrations([]);
+        setAwardVotes([]);
+        setAwardTransactions([]);
         setAuthReady(true);
         return;
       }
@@ -1544,8 +1605,13 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const videoSlugOrId = params.get('shareVideo') || (videoMatch ? decodeURIComponent(videoMatch[1]) : '');
       const postSlugOrId = params.get('sharePost') || (postMatch ? decodeURIComponent(postMatch[1]) : '');
       const songSlugOrId = params.get('shareSong') || (songMatch ? decodeURIComponent(songMatch[1]) : '');
+      const tabParam = params.get('tab');
+      const receiptParam = params.get('awardReceipt');
 
       if (!videoSlugOrId && !postSlugOrId && !songSlugOrId) {
+        if (tabParam === 'awards' || receiptParam) {
+          setSharedRouteTab('awards');
+        }
         handledDeepLinkRef.current = true;
         return;
       }
@@ -1701,6 +1767,60 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         legacyAdsQ,
         (snap) => setAds(snap.docs.map((d) => d.data() as AdCampaign)),
         (err) => reportFirestoreListenerError(err, OperationType.LIST, 'advertisingCampaigns')
+      )
+    );
+
+    // Local Awards public/role-aware real-time listeners
+    if (!isAdmin) {
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'awards_campaigns'), where('status', 'in', ['active', 'paused', 'closed']), limit(50)),
+          (snap) => {
+            const list = snap.docs
+              .map((d) => d.data() as AwardsCampaign)
+              .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+            setAwardsCampaigns(list);
+          },
+          (err) => reportFirestoreListenerError(err, OperationType.LIST, 'awards_campaigns')
+        )
+      );
+
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'award_categories'), limit(300)),
+          (snap) => {
+            const list = snap.docs
+              .map((d) => d.data() as AwardCategory)
+              .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.name.localeCompare(b.name));
+            setAwardCategories(list);
+          },
+          (err) => reportFirestoreListenerError(err, OperationType.LIST, 'award_categories')
+        )
+      );
+
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'award_nominees'), where('status', '==', 'approved'), limit(500)),
+          (snap) => {
+            const list = snap.docs
+              .map((d) => d.data() as AwardNominee)
+              .sort((a, b) => (b.voteCount ?? 0) - (a.voteCount ?? 0) || a.name.localeCompare(b.name));
+            setAwardNominees(list);
+          },
+          (err) => reportFirestoreListenerError(err, OperationType.LIST, 'award_nominees')
+        )
+      );
+    }
+
+    unsubs.push(
+      onSnapshot(
+        doc(db, 'award_settings', 'global'),
+        (snap) => {
+          if (snap.exists()) {
+            setAwardSettings({ ...DEFAULT_AWARD_SETTINGS, ...(snap.data() as AwardSettings) });
+          }
+        },
+        () => {}
       )
     );
 
@@ -2090,6 +2210,26 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           (err) => reportFirestoreListenerError(err, OperationType.LIST, 'admins')
         )
       );
+      const loadAdminAwardsLedger = async () => {
+        try {
+          const res = await fetchAdminAwardsLedger();
+          if (res) {
+            setAwardsCampaigns(res.campaigns || []);
+            setAwardCategories(res.categories || []);
+            setAwardNominees(res.nominees || []);
+            setAwardRegistrations(res.registrations || []);
+            setAwardVotes(res.votes || []);
+            setAwardTransactions(res.transactions || []);
+          }
+        } catch {
+          // Ignore
+        }
+      };
+      void loadAdminAwardsLedger();
+      const interval = setInterval(() => {
+        void loadAdminAwardsLedger();
+      }, 30000);
+      unsubs.push(() => clearInterval(interval));
     }
 
     unsubs.push(
@@ -4616,19 +4756,18 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const logAdminAction = async (action: string, targetType: string, targetId?: string, details?: string) => {
     if (!firebaseUser || !isAdmin) return;
     const id = makeId('log');
-    setDoc(
-      doc(db, 'adminLogs', id),
-      cleanObject({
-        id,
-        adminId: firebaseUser.uid,
-        adminEmail: firebaseUser.email || 'admin',
-        action,
-        targetType,
-        targetId,
-        details,
-        createdAt: serverTimestamp(),
-      })
-    ).catch(() => {});
+    const payload = cleanObject({
+      id,
+      adminId: firebaseUser.uid,
+      adminEmail: firebaseUser.email || 'admin',
+      action,
+      targetType,
+      targetId,
+      details,
+      createdAt: serverTimestamp(),
+    });
+    setDoc(doc(db, 'adminLogs', id), payload).catch(() => {});
+    setDoc(doc(db, 'admin_audit_logs', id), payload).catch(() => {});
   };
 
   const requestAdminYouTubeOAuthToken = async (clientId: string): Promise<string | null> => {
@@ -5279,7 +5418,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     subtitle: string;
     badge: string;
     imageUrl: string;
-    targetTab: 'home' | 'music' | 'videos' | 'podcasts' | 'feed';
+    targetTab: 'home' | 'music' | 'videos' | 'podcasts' | 'feed' | 'awards';
   }) => {
     const id = makeId('banner');
     try {
@@ -5715,6 +5854,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           officialYouTubeStatus: settings.officialYouTubeStatus ?? baseSettings.officialYouTubeStatus,
           autoPublishYouTube: settings.autoPublishYouTube ?? baseSettings.autoPublishYouTube,
           lipilaEnabled: settings.lipilaEnabled ?? baseSettings.lipilaEnabled,
+          lipilaPublicConfig: settings.lipilaPublicConfig ?? baseSettings.lipilaPublicConfig,
           maintenanceMode: settings.maintenanceMode ?? baseSettings.maintenanceMode ?? false,
           maintenanceMessage: (settings.maintenanceMessage ?? baseSettings.maintenanceMessage ?? '').slice(0, 300),
           allowRegistrations: settings.allowRegistrations ?? baseSettings.allowRegistrations ?? true,
@@ -5854,6 +5994,291 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   };
 
+  // Local Awards Admin CRUD & Winner Publishing Actions
+  const adminSaveAwardsCampaign = async (
+    data: Partial<AwardsCampaign> & { title: string }
+  ): Promise<string> => {
+    if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    const isEdit = Boolean(data.id);
+    const id = data.id || makeId('camp');
+    const nominationFeeZmw = Math.max(
+      0,
+      Number.isFinite(Number(data.nominationFeeZmw)) ? Number(data.nominationFeeZmw) : awardSettings.defaultNominationFeeZmw ?? 20
+    );
+    const votePriceZmw = Math.max(
+      0,
+      Number.isFinite(Number(data.votePriceZmw)) ? Number(data.votePriceZmw) : awardSettings.defaultVotePriceZmw ?? 5
+    );
+    const payload = cleanObjectDeep(
+      {
+        id,
+        title: data.title.trim().slice(0, 160),
+        description: (data.description ?? '').trim().slice(0, 2000),
+        bannerUrl: (data.bannerUrl ?? '').trim(),
+        status: data.status || 'active',
+        registrationEnabled: data.registrationEnabled !== false,
+        nominationFeeZmw,
+        votePriceZmw,
+        freeNominations: Boolean(data.freeNominations),
+        freeVoting: Boolean(data.freeVoting),
+        resultsPublished: Boolean(data.resultsPublished),
+        startDate: data.startDate ? String(data.startDate).slice(0, 40) : undefined,
+        endDate: data.endDate ? String(data.endDate).slice(0, 40) : undefined,
+        totalVotes: Math.max(0, Math.round(Number(data.totalVotes ?? 0))),
+        totalNominees: Math.max(0, Math.round(Number(data.totalNominees ?? 0))),
+        nominationRevenueZmw: Math.max(0, Number(data.nominationRevenueZmw ?? 0)),
+        votingRevenueZmw: Math.max(0, Number(data.votingRevenueZmw ?? 0)),
+        totalRevenueZmw: Math.max(0, Number(data.totalRevenueZmw ?? 0)),
+        updatedAt: serverTimestamp(),
+      },
+      new Set(['description', 'bannerUrl'])
+    );
+
+    try {
+      if (isEdit) {
+        const updatePayload = { ...payload };
+        delete updatePayload.id;
+        await updateDoc(doc(db, 'awards_campaigns', id), updatePayload);
+        logAdminAction('Updated Awards Campaign', 'awards_campaign', id, data.title);
+      } else {
+        await setDoc(doc(db, 'awards_campaigns', id), {
+          ...payload,
+          createdAt: serverTimestamp(),
+        });
+        logAdminAction('Created Awards Campaign', 'awards_campaign', id, data.title);
+      }
+      return id;
+    } catch (error) {
+      handleFirestoreError(error, isEdit ? OperationType.UPDATE : OperationType.CREATE, `awards_campaigns/${id}`);
+      throw error;
+    }
+  };
+
+  const adminSetCampaignStatus = async (campaignId: string, status: AwardsCampaign['status']) => {
+    if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    try {
+      await updateDoc(doc(db, 'awards_campaigns', campaignId), {
+        status,
+        updatedAt: serverTimestamp(),
+      });
+      logAdminAction(`Set Campaign Status: ${status}`, 'awards_campaign', campaignId);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `awards_campaigns/${campaignId}`);
+    }
+  };
+
+  const adminDeleteAwardsCampaign = async (campaignId: string) => {
+    if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    try {
+      await deleteDoc(doc(db, 'awards_campaigns', campaignId));
+      logAdminAction('Deleted Awards Campaign', 'awards_campaign', campaignId);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `awards_campaigns/${campaignId}`);
+    }
+  };
+
+  const adminSaveAwardCategory = async (
+    data: Partial<AwardCategory> & { campaignId: string; name: string }
+  ): Promise<string> => {
+    if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    const isEdit = Boolean(data.id);
+    const id = data.id || makeId('cat');
+    const raw: Record<string, unknown> = {
+      id,
+      campaignId: data.campaignId,
+      name: data.name.trim().slice(0, 140),
+      description: (data.description ?? '').trim().slice(0, 800),
+      sortOrder: Math.max(0, Math.round(Number(data.sortOrder ?? 0))),
+      freeNomination: Boolean(data.freeNomination),
+      freeVoting: Boolean(data.freeVoting),
+      nomineeCount: Math.max(0, Math.round(Number(data.nomineeCount ?? 0))),
+      totalVotes: Math.max(0, Math.round(Number(data.totalVotes ?? 0))),
+      updatedAt: serverTimestamp(),
+    };
+    if (data.nominationFeeZmw !== undefined && data.nominationFeeZmw !== null && String(data.nominationFeeZmw) !== '') {
+      raw.nominationFeeZmw = Math.max(0, Number(data.nominationFeeZmw));
+    }
+    if (data.votePriceZmw !== undefined && data.votePriceZmw !== null && String(data.votePriceZmw) !== '') {
+      raw.votePriceZmw = Math.max(0, Number(data.votePriceZmw));
+    }
+    if (data.winnerNomineeId) {
+      raw.winnerNomineeId = data.winnerNomineeId;
+    }
+
+    const payload = cleanObjectDeep(raw, new Set(['description']));
+    try {
+      if (isEdit) {
+        const updatePayload = { ...payload };
+        delete updatePayload.id;
+        delete updatePayload.campaignId;
+        await updateDoc(doc(db, 'award_categories', id), updatePayload);
+        logAdminAction('Updated Award Category', 'award_category', id, data.name);
+      } else {
+        await setDoc(doc(db, 'award_categories', id), {
+          ...payload,
+          createdAt: serverTimestamp(),
+        });
+        logAdminAction('Created Award Category', 'award_category', id, data.name);
+      }
+      return id;
+    } catch (error) {
+      handleFirestoreError(error, isEdit ? OperationType.UPDATE : OperationType.CREATE, `award_categories/${id}`);
+      throw error;
+    }
+  };
+
+  const adminDeleteAwardCategory = async (categoryId: string) => {
+    if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    try {
+      await deleteDoc(doc(db, 'award_categories', categoryId));
+      logAdminAction('Deleted Award Category', 'award_category', categoryId);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `award_categories/${categoryId}`);
+    }
+  };
+
+  const adminSaveAwardNominee = async (
+    data: Partial<AwardNominee> & { campaignId: string; categoryId: string; name: string }
+  ): Promise<string> => {
+    if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    const isEdit = Boolean(data.id);
+    const id = data.id || makeId('nom');
+    const socialLinksClean = cleanObjectDeep((data.socialLinks || {}) as Record<string, unknown>);
+    const raw: Record<string, unknown> = {
+      id,
+      campaignId: data.campaignId,
+      categoryId: data.categoryId,
+      name: data.name.trim().slice(0, 120),
+      bio: (data.bio ?? '').trim().slice(0, 1500),
+      photoUrl: (data.photoUrl ?? '').trim(),
+      promoImageUrl: (data.promoImageUrl ?? '').trim(),
+      location: (data.location ?? '').trim().slice(0, 120),
+      phoneNumber: (data.phoneNumber ?? '').trim().slice(0, 40),
+      email: (data.email ?? '').trim().slice(0, 254),
+      socialLinks: socialLinksClean,
+      status: data.status || 'approved',
+      paymentStatus: data.paymentStatus || (isEdit ? undefined : 'admin_added'),
+      registrationReference: data.registrationReference,
+      amountPaidZmw: data.amountPaidZmw !== undefined ? Math.max(0, Number(data.amountPaidZmw)) : undefined,
+      voteCount: Math.max(0, Math.round(Number(data.voteCount ?? 0))),
+      isWinner: Boolean(data.isWinner),
+      submittedByUid: data.submittedByUid || firebaseUser.uid,
+      updatedAt: serverTimestamp(),
+    };
+    const payload = cleanObjectDeep(raw, new Set(['bio', 'photoUrl', 'promoImageUrl', 'location', 'phoneNumber', 'email']));
+    try {
+      if (isEdit) {
+        const updatePayload = { ...payload };
+        delete updatePayload.id;
+        await updateDoc(doc(db, 'award_nominees', id), updatePayload);
+        logAdminAction('Updated Award Nominee', 'award_nominee', id, data.name);
+      } else {
+        await setDoc(doc(db, 'award_nominees', id), {
+          ...payload,
+          createdAt: serverTimestamp(),
+        });
+        logAdminAction('Added Award Nominee', 'award_nominee', id, data.name);
+      }
+      return id;
+    } catch (error) {
+      handleFirestoreError(error, isEdit ? OperationType.UPDATE : OperationType.CREATE, `award_nominees/${id}`);
+      throw error;
+    }
+  };
+
+  const adminSetAwardNomineeStatus = async (nomineeId: string, status: AwardNominee['status']) => {
+    if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    try {
+      await updateDoc(doc(db, 'award_nominees', nomineeId), {
+        status,
+        updatedAt: serverTimestamp(),
+      });
+      logAdminAction(`Set Nominee Status: ${status}`, 'award_nominee', nomineeId);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `award_nominees/${nomineeId}`);
+    }
+  };
+
+  const adminDeleteAwardNominee = async (nomineeId: string) => {
+    if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    try {
+      await deleteDoc(doc(db, 'award_nominees', nomineeId));
+      logAdminAction('Deleted Award Nominee', 'award_nominee', nomineeId);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `award_nominees/${nomineeId}`);
+    }
+  };
+
+  const adminAnnounceAwardWinners = async (
+    campaignId: string,
+    categoryWinnersMap?: Record<string, string>
+  ) => {
+    if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    try {
+      const batch = writeBatch(db);
+      const cats = awardCategories.filter((c) => c.campaignId === campaignId);
+      const noms = awardNominees.filter((n) => n.campaignId === campaignId && n.status === 'approved');
+      const winnerNomineeIds = new Set<string>();
+
+      cats.forEach((cat) => {
+        const explicitWinner = categoryWinnersMap?.[cat.id] || cat.winnerNomineeId;
+        const catNominees = noms
+          .filter((n) => n.categoryId === cat.id)
+          .sort((a, b) => (b.voteCount ?? 0) - (a.voteCount ?? 0));
+        const selectedWinnerId = explicitWinner || catNominees[0]?.id;
+        if (selectedWinnerId) {
+          winnerNomineeIds.add(selectedWinnerId);
+          batch.update(doc(db, 'award_categories', cat.id), {
+            winnerNomineeId: selectedWinnerId,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      });
+
+      awardNominees
+        .filter((n) => n.campaignId === campaignId)
+        .forEach((nom) => {
+          const shouldWin = winnerNomineeIds.has(nom.id);
+          if (Boolean(nom.isWinner) !== shouldWin) {
+            batch.update(doc(db, 'award_nominees', nom.id), {
+              isWinner: shouldWin,
+              updatedAt: serverTimestamp(),
+            });
+          }
+        });
+
+      batch.update(doc(db, 'awards_campaigns', campaignId), {
+        resultsPublished: true,
+        updatedAt: serverTimestamp(),
+      });
+
+      await batch.commit();
+      logAdminAction('Published Award Winners', 'awards_campaign', campaignId, `${winnerNomineeIds.size} winners`);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `awards_campaigns/${campaignId}`);
+    }
+  };
+
+  const adminSaveAwardSettings = async (updates: Partial<AwardSettings>) => {
+    if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    const next: Record<string, unknown> = cleanObjectDeep({
+      id: 'global',
+      defaultNominationFeeZmw: Math.max(0, Number(updates.defaultNominationFeeZmw ?? awardSettings.defaultNominationFeeZmw ?? 20)),
+      defaultVotePriceZmw: Math.max(0, Number(updates.defaultVotePriceZmw ?? awardSettings.defaultVotePriceZmw ?? 5)),
+      currency: 'ZMW',
+      allowFreeNominationsDefault: Boolean(updates.allowFreeNominationsDefault ?? awardSettings.allowFreeNominationsDefault),
+      allowFreeVotingDefault: Boolean(updates.allowFreeVotingDefault ?? awardSettings.allowFreeVotingDefault),
+      updatedBy: firebaseUser.email || firebaseUser.uid,
+      updatedAt: serverTimestamp(),
+    });
+    try {
+      await setDoc(doc(db, 'award_settings', 'global'), next);
+      logAdminAction('Saved Global Award Settings', 'award_settings', 'global');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'award_settings/global');
+    }
+  };
+
   return (
     <ZedvevoContext.Provider
       value={{
@@ -5923,6 +6348,13 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         sharedRoutePostId,
         sharedRouteTab,
         clearSharedRoute,
+        awardsCampaigns,
+        awardCategories,
+        awardNominees,
+        awardSettings,
+        awardRegistrations,
+        awardVotes,
+        awardTransactions,
         youtubeDiscoverVideos,
         loadingYouTubeDiscover,
         youtubeDiscoverQuery,
@@ -6062,6 +6494,16 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         adminSaveSettings,
         adminUpdatePaymentStatus,
         adminUpdateWithdrawalStatus,
+        adminSaveAwardsCampaign,
+        adminSetCampaignStatus,
+        adminDeleteAwardsCampaign,
+        adminSaveAwardCategory,
+        adminDeleteAwardCategory,
+        adminSaveAwardNominee,
+        adminSetAwardNomineeStatus,
+        adminDeleteAwardNominee,
+        adminAnnounceAwardWinners,
+        adminSaveAwardSettings,
       }}
     >
       {children}

@@ -16,6 +16,7 @@ import { FeedView } from './components/views/FeedView';
 import { ArtistDashboard } from './components/views/ArtistDashboard';
 import { AdminDashboard } from './components/views/AdminDashboard';
 import { ProfileView } from './components/views/ProfileView';
+import { LocalAwardsView } from './components/views/LocalAwardsView';
 import { SearchView } from './components/SearchView';
 
 function ZedvevoAppContent() {
@@ -147,6 +148,7 @@ function ZedvevoAppContent() {
             onClearHighlight={clearSharedRoute}
           />
         )}
+        {activeTab === 'awards' && <LocalAwardsView />}
         {activeTab === 'artist_dashboard' && <ArtistDashboard setActiveTab={setActiveTab} />}
         {activeTab === 'admin_dashboard' && isAdmin && <AdminDashboard />}
         {activeTab === 'profile' && <ProfileView setActiveTab={setActiveTab} />}

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Home, Music, Video, Mic, Users, Library, User } from 'lucide-react';
+import { Home, Music, Video, Mic, Users, Library, User, Trophy } from 'lucide-react';
 import { useZedvevo } from '../context/ZedvevoContext';
 
 interface BottomNavProps {
@@ -15,6 +15,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({ activeTab, setActiveTab })
     { id: 'home', label: labels.home || 'Home', icon: Home },
     { id: 'music', label: labels.music || 'Music', icon: Music },
     { id: 'videos', label: labels.videos || 'Videos', icon: Video },
+    { id: 'awards', label: labels.awards || 'Awards', icon: Trophy },
     { id: 'podcasts', label: labels.podcasts || 'Podcasts', icon: Mic },
     { id: 'artists', label: labels.artists || 'Artists', icon: Users },
     { id: 'library', label: labels.library || 'Library', icon: Library },
