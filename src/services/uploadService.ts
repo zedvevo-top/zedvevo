@@ -1,4 +1,5 @@
 import { auth } from '../firebase';
+import type { YouTubeAdminConfig } from '../types';
 
 export interface UploadedMediaResult {
   url: string;
@@ -569,7 +570,7 @@ export async function testAdminLipilaConnection() {
   return data as { ok: boolean; reachable: boolean; authenticated: boolean; message: string; endpoint?: string };
 }
 
-export async function fetchAdminYouTubeConfig() {
+export async function fetchAdminYouTubeConfig(): Promise<YouTubeAdminConfig> {
   const user = auth.currentUser;
   if (!user) throw new Error('Administrator authentication required.');
   const token = await user.getIdToken();
@@ -578,24 +579,65 @@ export async function fetchAdminYouTubeConfig() {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'Failed to load YouTube publishing configuration.');
-  return data as { autoPublishEnabled: boolean; updatedAt?: string };
+  return data as YouTubeAdminConfig;
 }
 
-export async function saveAdminYouTubeConfig(autoPublishEnabled: boolean) {
+export async function saveAdminYouTubeConfig(
+  payload:
+    | boolean
+    | {
+        autoPublishEnabled?: boolean;
+        autoPublishYouTube?: boolean;
+        officialHandle?: string;
+        oauthClientId?: string;
+        apiKey?: string;
+        oauthClientSecret?: string;
+        refreshToken?: string;
+      }
+): Promise<YouTubeAdminConfig & { ok: boolean }> {
   const user = auth.currentUser;
   if (!user) throw new Error('Administrator authentication required.');
   const token = await user.getIdToken();
+  const body =
+    typeof payload === 'boolean'
+      ? { autoPublishYouTube: payload, autoPublishEnabled: payload }
+      : {
+          ...payload,
+          autoPublishYouTube: payload.autoPublishYouTube ?? payload.autoPublishEnabled,
+        };
   const res = await fetch('/api/admin/youtube/config', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify({ autoPublishEnabled }),
+    body: JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || 'Failed to update YouTube auto-publish setting.');
-  return data as { ok: boolean; autoPublishEnabled: boolean; updatedAt?: string };
+  if (!res.ok) throw new Error(data.error || 'Failed to update YouTube configuration.');
+  return data as YouTubeAdminConfig & { ok: boolean };
+}
+
+export async function testAdminYouTubeConnection() {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Administrator authentication required.');
+  const token = await user.getIdToken();
+  const res = await fetch('/api/admin/youtube/test', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'YouTube API connection test failed.');
+  return data as {
+    ok: boolean;
+    httpStatus?: number;
+    oauthClientConfigured?: boolean;
+    channelId?: string;
+    channelTitle?: string;
+    videoCount?: number;
+    subscriberCount?: number;
+    message: string;
+  };
 }
 
 export async function fetchAdminStorageStats() {

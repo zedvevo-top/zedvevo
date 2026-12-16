@@ -50,6 +50,7 @@ import {
   testAdminLipilaConnection,
   fetchAdminYouTubeConfig,
   saveAdminYouTubeConfig,
+  testAdminYouTubeConnection,
   fetchAdminStorageStats,
 } from '../../services/uploadService';
 import { SandboxedAdCodeFrame } from '../AdSlot';
@@ -68,6 +69,7 @@ import {
   ServerStorageStats,
   VideoComment,
   WeeklyTopSongEntry,
+  YouTubeAdminConfig,
 } from '../../types';
 
 export const AdminDashboard: React.FC = () => {
@@ -160,6 +162,18 @@ export const AdminDashboard: React.FC = () => {
   const [retryingJobId, setRetryingJobId] = useState<string | null>(null);
   const [ytAutoPublish, setYtAutoPublish] = useState(true);
   const [ytConfigSaving, setYtConfigSaving] = useState(false);
+  const [ytAdminConfig, setYtAdminConfig] = useState<YouTubeAdminConfig | null>(null);
+  const [ytOfficialHandleInput, setYtOfficialHandleInput] = useState('@ZedvevoVideos');
+  const [ytOauthClientIdInput, setYtOauthClientIdInput] = useState('');
+  const [ytApiKeyInput, setYtApiKeyInput] = useState('');
+  const [ytOauthSecretInput, setYtOauthSecretInput] = useState('');
+  const [ytRefreshTokenInput, setYtRefreshTokenInput] = useState('');
+  const [ytTesting, setYtTesting] = useState(false);
+  const [ytTestResult, setYtTestResult] = useState<{
+    ok: boolean;
+    message: string;
+    oauthClientConfigured?: boolean;
+  } | null>(null);
 
   // Server Storage Stats & Broadcast Notification state
   const [storageStats, setStorageStats] = useState<ServerStorageStats | null>(null);
@@ -440,7 +454,12 @@ export const AdminDashboard: React.FC = () => {
       void loadStorageStats();
     } else if (tab === 'youtube_central') {
       void fetchAdminYouTubeConfig()
-        .then((res) => setYtAutoPublish(Boolean(res.autoPublishEnabled)))
+        .then((res) => {
+          setYtAdminConfig(res);
+          setYtAutoPublish(Boolean(res.autoPublishYouTube ?? res.autoPublishEnabled));
+          setYtOfficialHandleInput(res.officialHandle || '@ZedvevoVideos');
+          setYtOauthClientIdInput(res.oauthClientId || '');
+        })
         .catch(() => {});
     } else if (tab === 'finance') {
       void loadLipilaLedger();
@@ -502,7 +521,8 @@ export const AdminDashboard: React.FC = () => {
     try {
       const nextVal = !ytAutoPublish;
       const res = await saveAdminYouTubeConfig(nextVal);
-      setYtAutoPublish(Boolean(res.autoPublishEnabled));
+      setYtAdminConfig(res);
+      setYtAutoPublish(Boolean(res.autoPublishYouTube ?? res.autoPublishEnabled));
       setStatusMessage(
         res.autoPublishEnabled
           ? 'Automatic YouTube publishing to @ZedvevoVideos is now ENABLED.'
@@ -512,6 +532,44 @@ export const AdminDashboard: React.FC = () => {
       setStatusMessage(err instanceof Error ? err.message : 'Failed to update YouTube auto-publish setting.');
     } finally {
       setYtConfigSaving(false);
+    }
+  };
+
+  const handleSaveYouTubeConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setYtConfigSaving(true);
+    try {
+      const saved = await saveAdminYouTubeConfig({
+        autoPublishEnabled: ytAutoPublish,
+        officialHandle: ytOfficialHandleInput.trim() || '@ZedvevoVideos',
+        oauthClientId: ytOauthClientIdInput.trim() || undefined,
+        apiKey: ytApiKeyInput.trim() || undefined,
+        oauthClientSecret: ytOauthSecretInput.trim() || undefined,
+        refreshToken: ytRefreshTokenInput.trim() || undefined,
+      });
+      setYtAdminConfig(saved);
+      setYtApiKeyInput('');
+      setYtOauthSecretInput('');
+      setYtRefreshTokenInput('');
+      setStatusMessage('YouTube API & OAuth settings encrypted and saved on server (admin-only).');
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : 'Failed to save YouTube configuration.');
+    } finally {
+      setYtConfigSaving(false);
+    }
+  };
+
+  const handleTestYouTube = async () => {
+    setYtTesting(true);
+    setYtTestResult(null);
+    try {
+      const res = await testAdminYouTubeConnection();
+      setYtTestResult(res);
+      setStatusMessage(res.message);
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : 'YouTube connection test failed.');
+    } finally {
+      setYtTesting(false);
     }
   };
 
@@ -1270,6 +1328,142 @@ export const AdminDashboard: React.FC = () => {
                 )}
               </div>
             </div>
+
+          {/* Admin-Only YouTube Data API & OAuth Credentials */}
+          <form onSubmit={handleSaveYouTubeConfig} className="ios-card p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h4 className="font-display font-extrabold text-base text-[#071B3A] flex items-center gap-2">
+                  <Key className="w-4 h-4 text-[#236BCE]" /> YouTube API &amp; OAuth Credentials (Admin Only)
+                </h4>
+                <p className="text-xs text-[#5A6B82]">
+                  Encrypted server-side configuration powering live YouTube catalog sync, discovery, and @ZedvevoVideos OAuth publishing. Never visible to non-admin users.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2 shrink-0 text-[11px] font-bold">
+                <span
+                  className={`px-2.5 py-1 rounded-lg ${
+                    ytAdminConfig?.hasApiKey ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'
+                  }`}
+                >
+                  API Key: {ytAdminConfig?.hasApiKey ? `Connected (${ytAdminConfig.apiKeyMasked})` : 'Not set'}
+                </span>
+                <span
+                  className={`px-2.5 py-1 rounded-lg ${
+                    ytAdminConfig?.hasOauthClientId ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'
+                  }`}
+                >
+                  OAuth Client: {ytAdminConfig?.hasOauthClientId ? `Connected (${ytAdminConfig.oauthClientIdMasked})` : 'Not set'}
+                </span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">YouTube OAuth Client ID</label>
+                <input
+                  type="text"
+                  value={ytOauthClientIdInput}
+                  onChange={(e) => setYtOauthClientIdInput(e.target.value)}
+                  placeholder="Google OAuth Client ID"
+                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238] font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Official YouTube Handle</label>
+                <input
+                  type="text"
+                  value={ytOfficialHandleInput}
+                  onChange={(e) => setYtOfficialHandleInput(e.target.value)}
+                  placeholder="@ZedvevoVideos"
+                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div>
+                <div className="flex items-center justify-between text-[11px] mb-1">
+                  <span className="font-bold text-[#071B3A]">YouTube Data API Key</span>
+                  <span className={ytAdminConfig?.hasApiKey ? 'text-emerald-700 font-bold' : 'text-amber-700 font-bold'}>
+                    {ytAdminConfig?.hasApiKey ? `Saved (${ytAdminConfig.apiKeyMasked})` : 'Not set'}
+                  </span>
+                </div>
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  value={ytApiKeyInput}
+                  onChange={(e) => setYtApiKeyInput(e.target.value)}
+                  placeholder={ytAdminConfig?.hasApiKey ? 'Leave blank to keep existing API key' : 'Enter YouTube API Key'}
+                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                />
+              </div>
+              <div>
+                <div className="flex items-center justify-between text-[11px] mb-1">
+                  <span className="font-bold text-[#071B3A]">OAuth Client Secret</span>
+                  <span className={ytAdminConfig?.hasOauthClientSecret ? 'text-emerald-700 font-bold' : 'text-[#5A6B82]'}>
+                    {ytAdminConfig?.hasOauthClientSecret ? 'Saved' : 'Optional'}
+                  </span>
+                </div>
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  value={ytOauthSecretInput}
+                  onChange={(e) => setYtOauthSecretInput(e.target.value)}
+                  placeholder={ytAdminConfig?.hasOauthClientSecret ? 'Leave blank to keep' : 'Optional Client Secret'}
+                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                />
+              </div>
+              <div>
+                <div className="flex items-center justify-between text-[11px] mb-1">
+                  <span className="font-bold text-[#071B3A]">Channel Refresh Token</span>
+                  <span className={ytAdminConfig?.hasRefreshToken ? 'text-emerald-700 font-bold' : 'text-[#5A6B82]'}>
+                    {ytAdminConfig?.hasRefreshToken ? 'Saved' : 'Optional'}
+                  </span>
+                </div>
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  value={ytRefreshTokenInput}
+                  onChange={(e) => setYtRefreshTokenInput(e.target.value)}
+                  placeholder={ytAdminConfig?.hasRefreshToken ? 'Leave blank to keep' : 'Optional Refresh Token'}
+                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                />
+              </div>
+            </div>
+
+            {ytTestResult && (
+              <div
+                className={`rounded-xl p-3 text-xs border flex items-start gap-2 ${
+                  ytTestResult.ok
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                    : 'bg-amber-50 text-amber-800 border-amber-200'
+                }`}
+              >
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                <p className="font-bold">{ytTestResult.message}</p>
+              </div>
+            )}
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="submit"
+                disabled={ytConfigSaving}
+                className="bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold py-2.5 px-4 rounded-xl text-xs"
+              >
+                {ytConfigSaving ? 'Encrypting & Saving...' : 'Save YouTube Config'}
+              </button>
+              <button
+                type="button"
+                disabled={ytTesting}
+                onClick={handleTestYouTube}
+                className="bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] font-bold py-2.5 px-4 rounded-xl text-xs inline-flex items-center gap-1.5"
+              >
+                <Wifi className="w-3.5 h-3.5 text-[#236BCE]" />
+                {ytTesting ? 'Testing...' : 'Test YouTube Connection'}
+              </button>
+            </div>
+          </form>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <div className="ios-card p-6 space-y-3">
@@ -3575,7 +3769,11 @@ export const AdminDashboard: React.FC = () => {
                     <div className="flex items-center justify-between text-[11px] mb-1">
                       <span className="font-bold text-[#071B3A]">Webhook Secret</span>
                       <span className={lipilaConfig?.hasWebhookSecret ? 'text-emerald-700 font-bold' : 'text-[#5A6B82]'}>
-                        {lipilaConfig?.hasWebhookSecret ? 'Saved' : 'Optional'}
+                        {lipilaConfig?.hasWebhookSecret
+                          ? lipilaConfig.webhookSecretMasked
+                            ? `Saved (${lipilaConfig.webhookSecretMasked})`
+                            : 'Saved'
+                          : 'Optional'}
                       </span>
                     </div>
                     <input

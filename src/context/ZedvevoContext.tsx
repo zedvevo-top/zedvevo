@@ -86,6 +86,7 @@ import {
   authorizeOfficialYouTubeChannel,
   disconnectOfficialYouTube,
   fetchOfficialZedvevoVideos,
+  fetchAdminYouTubeConfig,
   uploadVideoToOfficialZedvevo,
   retryOfficialYouTubeUpload,
   CentralUploadError,
@@ -4356,16 +4357,92 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     ).catch(() => {});
   };
 
+  const requestAdminYouTubeOAuthToken = async (clientId: string): Promise<string | null> => {
+    if (typeof window === 'undefined' || !clientId) return null;
+    type GisOAuth2 = {
+      initTokenClient: (config: {
+        client_id: string;
+        scope: string;
+        prompt?: string;
+        callback: (resp: { access_token?: string; error?: string; error_description?: string }) => void;
+        error_callback?: (err: { type?: string; message?: string }) => void;
+      }) => { requestAccessToken: (overrideConfig?: { prompt?: string }) => void };
+    };
+    const getGis = () =>
+      (window as unknown as { google?: { accounts?: { oauth2?: GisOAuth2 } } }).google?.accounts?.oauth2;
+
+    if (!getGis()) {
+      await new Promise<void>((resolve, reject) => {
+        const existing = document.querySelector('script[src="https://accounts.google.com/gsi/client"]');
+        if (existing) {
+          existing.addEventListener('load', () => resolve(), { once: true });
+          existing.addEventListener('error', () => reject(new Error('GIS load failed')), { once: true });
+          setTimeout(() => resolve(), 1200);
+          return;
+        }
+        const script = document.createElement('script');
+        script.src = 'https://accounts.google.com/gsi/client';
+        script.async = true;
+        script.defer = true;
+        script.onload = () => resolve();
+        script.onerror = () => reject(new Error('Failed to load Google Identity Services'));
+        document.head.appendChild(script);
+      });
+    }
+
+    const oauth2 = getGis();
+    if (!oauth2) return null;
+
+    return new Promise<string>((resolve, reject) => {
+      const client = oauth2.initTokenClient({
+        client_id: clientId,
+        scope: 'https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/youtube.upload',
+        prompt: 'select_account consent',
+        callback: (resp) => {
+          if (resp?.access_token) {
+            resolve(resp.access_token);
+          } else {
+            reject(new Error(resp?.error_description || resp?.error || 'Google did not grant YouTube OAuth permission.'));
+          }
+        },
+        error_callback: (err) => {
+          reject(new Error(err?.message || err?.type || 'YouTube OAuth popup was closed or blocked.'));
+        },
+      });
+      client.requestAccessToken({ prompt: 'select_account consent' });
+    });
+  };
+
   const adminConnectOfficialYouTube = async (): Promise<OfficialYouTubeStatus> => {
     if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
-    const ytProvider = new GoogleAuthProvider();
-    ytProvider.addScope('https://www.googleapis.com/auth/youtube.readonly');
-    ytProvider.addScope('https://www.googleapis.com/auth/youtube.upload');
-    ytProvider.setCustomParameters({ prompt: 'select_account consent' });
+    let ytAccessToken: string | undefined;
 
-    const result = await signInWithPopup(auth, ytProvider);
-    const credential = GoogleAuthProvider.credentialFromResult(result);
-    const ytAccessToken = credential?.accessToken;
+    try {
+      const ytCfg = await fetchAdminYouTubeConfig().catch(() => null);
+      if (ytCfg?.oauthClientId) {
+        const gisToken = await requestAdminYouTubeOAuthToken(ytCfg.oauthClientId);
+        if (gisToken) {
+          ytAccessToken = gisToken;
+        }
+      }
+    } catch (gisErr) {
+      const msg = gisErr instanceof Error ? gisErr.message : '';
+      if (msg && !msg.includes('Failed to load Google Identity Services')) {
+        throw gisErr;
+      }
+    }
+
+    if (!ytAccessToken) {
+      const ytProvider = new GoogleAuthProvider();
+      ytProvider.addScope('https://www.googleapis.com/auth/youtube.readonly');
+      ytProvider.addScope('https://www.googleapis.com/auth/youtube.upload');
+      ytProvider.setCustomParameters({ prompt: 'select_account consent' });
+
+      const result = await signInWithPopup(auth, ytProvider);
+      const credential = GoogleAuthProvider.credentialFromResult(result);
+      ytAccessToken = credential?.accessToken;
+    }
+
     if (!ytAccessToken) {
       throw new Error('Google did not grant YouTube OAuth access permission.');
     }

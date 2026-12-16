@@ -508,6 +508,22 @@ export interface LipilaAdminConfig {
   hasApiSecret: boolean;
   hasWebhookSecret: boolean;
   apiKeyMasked: string;
+  webhookSecretMasked?: string;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export interface YouTubeAdminConfig {
+  autoPublishYouTube: boolean;
+  autoPublishEnabled: boolean;
+  officialHandle: string;
+  oauthClientId?: string;
+  oauthClientIdMasked: string;
+  apiKeyMasked: string;
+  hasOauthClientId: boolean;
+  hasApiKey: boolean;
+  hasOauthClientSecret: boolean;
+  hasRefreshToken: boolean;
   updatedAt?: string;
   updatedBy?: string;
 }

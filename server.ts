@@ -40,8 +40,14 @@ const LEDGER_FILE = path.resolve(DATA_DIR, 'lipila-ledger.json');
 const SIGNING_KEY_FILE = path.resolve(DATA_DIR, 'signing.key');
 const LIPILA_CONFIG_FILE = path.resolve(DATA_DIR, 'lipila-config.enc.json');
 const YT_SETTINGS_FILE = path.resolve(DATA_DIR, 'youtube-settings.json');
+const YT_CONFIG_FILE = path.resolve(DATA_DIR, 'youtube-config.enc.json');
 const SHARE_META_FILE = path.resolve(DATA_DIR, 'share-meta.json');
 const PUBLIC_SHARE_BASE_URL = (process.env.PUBLIC_SHARE_BASE_URL || 'https://zedvevo.xyz').replace(/\/$/, '');
+
+const DEFAULT_LIPILA_API_KEY = 'lsk_01a25d62-702d-7c67-9727-abcce7a487b8';
+const DEFAULT_LIPILA_WEBHOOK_SECRET = 'ADhCAjfX7jSl8fKG8CWpurNsM5Q63O7IoUd6eJwa4MM=';
+const DEFAULT_YOUTUBE_OAUTH_CLIENT_ID = '879962308730-p7nagm1fp266gtsue6n8utitbo8ikcfe.apps.googleusercontent.com';
+const DEFAULT_YOUTUBE_API_KEY = 'AIzaSyCnyyeomfbxhW1nywi9MAHytudCZdK7CEI';
 
 function getUploadSigningSecret(): string {
   const fromEnv =
@@ -156,9 +162,9 @@ function getEffectiveLipilaConfig(): EffectiveLipilaConfig {
   return {
     enabled: typeof stored.enabled === 'boolean' ? stored.enabled : true,
     apiUrl: (stored.apiUrl || process.env.LIPILA_BASE_URL || 'https://lipila-prod.herokuapp.com/api/v1').replace(/\/$/, ''),
-    apiKey: stored.apiKey || process.env.LIPILA_API_KEY || '',
+    apiKey: stored.apiKey || process.env.LIPILA_API_KEY || DEFAULT_LIPILA_API_KEY,
     apiSecret: stored.apiSecret || process.env.LIPILA_API_SECRET || '',
-    webhookSecret: stored.webhookSecret || process.env.LIPILA_WEBHOOK_SECRET || '',
+    webhookSecret: stored.webhookSecret || process.env.LIPILA_WEBHOOK_SECRET || DEFAULT_LIPILA_WEBHOOK_SECRET,
     webhookUrl: stored.webhookUrl || '',
     merchantId: stored.merchantId || process.env.LIPILA_MERCHANT_ID || '',
     merchantChatId: stored.merchantChatId || process.env.LIPILA_MERCHANT_CHAT_ID || '',
@@ -167,6 +173,43 @@ function getEffectiveLipilaConfig(): EffectiveLipilaConfig {
     updatedAt: stored.updatedAt,
     updatedBy: stored.updatedBy,
   };
+}
+
+interface StoredYouTubeAdminConfig {
+  apiKey?: string;
+  oauthClientId?: string;
+  oauthClientSecret?: string;
+  refreshToken?: string;
+  officialHandle?: string;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+interface EffectiveYouTubeConfig {
+  apiKey: string;
+  oauthClientId: string;
+  oauthClientSecret: string;
+  refreshToken: string;
+  officialHandle: string;
+  autoPublishYouTube: boolean;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+function readStoredYouTubeConfig(): StoredYouTubeAdminConfig {
+  try {
+    if (!fs.existsSync(YT_CONFIG_FILE)) return {};
+    const dec = decryptConfigJson<StoredYouTubeAdminConfig>(fs.readFileSync(YT_CONFIG_FILE, 'utf8'));
+    return dec && typeof dec === 'object' ? dec : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeStoredYouTubeConfig(cfg: StoredYouTubeAdminConfig) {
+  const tmpFile = `${YT_CONFIG_FILE}.tmp`;
+  fs.writeFileSync(tmpFile, encryptConfigJson(cfg), { mode: 0o600 });
+  fs.renameSync(tmpFile, YT_CONFIG_FILE);
 }
 
 interface YouTubePublishingFlags {
@@ -193,6 +236,21 @@ function writeYouTubePublishingFlags(flags: YouTubePublishingFlags) {
   const tmp = `${YT_SETTINGS_FILE}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(flags, null, 2), { mode: 0o600 });
   fs.renameSync(tmp, YT_SETTINGS_FILE);
+}
+
+function getEffectiveYouTubeConfig(): EffectiveYouTubeConfig {
+  const stored = readStoredYouTubeConfig();
+  const flags = readYouTubePublishingFlags();
+  return {
+    apiKey: stored.apiKey || process.env.YOUTUBE_API_KEY || DEFAULT_YOUTUBE_API_KEY,
+    oauthClientId: stored.oauthClientId || process.env.YOUTUBE_OAUTH_CLIENT_ID || DEFAULT_YOUTUBE_OAUTH_CLIENT_ID,
+    oauthClientSecret: stored.oauthClientSecret || process.env.YOUTUBE_OAUTH_CLIENT_SECRET || '',
+    refreshToken: stored.refreshToken || process.env.YOUTUBE_OFFICIAL_REFRESH_TOKEN || '',
+    officialHandle: (stored.officialHandle || process.env.YOUTUBE_OFFICIAL_HANDLE || '@ZedvevoVideos').trim(),
+    autoPublishYouTube: flags.autoPublishYouTube,
+    updatedAt: stored.updatedAt || flags.updatedAt,
+    updatedBy: stored.updatedBy || flags.updatedBy,
+  };
 }
 
 interface ShareMetaRecord {
@@ -638,7 +696,8 @@ export async function createServerApp() {
     res.status(404).json({ error: 'Media file not found on server.' });
   });
 
-  const OFFICIAL_YT_HANDLE = (process.env.YOUTUBE_OFFICIAL_HANDLE || '@ZedvevoVideos').trim();
+  const ytInitialCfg = getEffectiveYouTubeConfig();
+  const OFFICIAL_YT_HANDLE = ytInitialCfg.officialHandle || '@ZedvevoVideos';
   const OFFICIAL_YT_HANDLE_BARE = OFFICIAL_YT_HANDLE.replace(/^@/, '');
 
   interface OfficialYouTubeSession {
@@ -666,10 +725,10 @@ export async function createServerApp() {
     ) {
       return officialYouTubeSession.accessToken;
     }
-    const refreshToken =
-      officialYouTubeSession?.refreshToken || process.env.YOUTUBE_OFFICIAL_REFRESH_TOKEN || '';
-    const clientId = process.env.YOUTUBE_OAUTH_CLIENT_ID || firebaseOAuthClientId || '';
-    const clientSecret = process.env.YOUTUBE_OAUTH_CLIENT_SECRET || '';
+    const ytCfg = getEffectiveYouTubeConfig();
+    const refreshToken = officialYouTubeSession?.refreshToken || ytCfg.refreshToken || '';
+    const clientId = ytCfg.oauthClientId || firebaseOAuthClientId || '';
+    const clientSecret = ytCfg.oauthClientSecret || '';
 
     if (refreshToken && clientId && clientSecret) {
       try {
@@ -737,10 +796,12 @@ export async function createServerApp() {
     }
 
     // Look up the public @ZedvevoVideos channel ID to verify actual ownership/management
-    const apiKey = process.env.YOUTUBE_API_KEY || '';
+    const ytCfg = getEffectiveYouTubeConfig();
+    const apiKey = ytCfg.apiKey || '';
+    const handleBare = (ytCfg.officialHandle || OFFICIAL_YT_HANDLE).replace(/^@/, '');
     const officialLookupUrl = new URL('https://www.googleapis.com/youtube/v3/channels');
     officialLookupUrl.searchParams.set('part', 'id,snippet,contentDetails,statistics');
-    officialLookupUrl.searchParams.set('forHandle', OFFICIAL_YT_HANDLE_BARE);
+    officialLookupUrl.searchParams.set('forHandle', handleBare);
     if (apiKey) officialLookupUrl.searchParams.set('key', apiKey);
 
     const officialRes = await fetch(officialLookupUrl.toString(), {
@@ -821,20 +882,21 @@ export async function createServerApp() {
       return;
     }
 
+    const ytCfg = getEffectiveYouTubeConfig();
     res.json({
       lipila: {
         configured: lipilaConfigured,
         provider: 'Lipila.io',
       },
       youtube: {
-        oauthClientConfigured: Boolean(firebaseOAuthClientId || process.env.YOUTUBE_OAUTH_CLIENT_ID),
-        apiKeyConfigured: Boolean(process.env.YOUTUBE_API_KEY),
+        oauthClientConfigured: Boolean(ytCfg.oauthClientId || firebaseOAuthClientId),
+        apiKeyConfigured: Boolean(ytCfg.apiKey),
         autoPublishEnabled: ytFlags.autoPublishYouTube,
       },
       officialYouTube: {
         connected: Boolean(officialYouTubeSession?.accessToken),
         channelVerified: Boolean(officialYouTubeSession?.channelId),
-        channelHandle: `@${OFFICIAL_YT_HANDLE_BARE}`,
+        channelHandle: ytCfg.officialHandle || `@${OFFICIAL_YT_HANDLE_BARE}`,
         channelTitle: officialYouTubeSession?.channelTitle || 'Zedvevo Videos',
       },
       facebook: {
@@ -1694,6 +1756,7 @@ export async function createServerApp() {
       hasApiSecret: Boolean(cfg.apiSecret),
       hasWebhookSecret: Boolean(cfg.webhookSecret),
       apiKeyMasked: maskSecretKey(cfg.apiKey),
+      webhookSecretMasked: maskSecretKey(cfg.webhookSecret),
       updatedAt: cfg.updatedAt || '',
       updatedBy: cfg.updatedBy || '',
     });
@@ -1790,6 +1853,7 @@ export async function createServerApp() {
       hasApiSecret: Boolean(effective.apiSecret),
       hasWebhookSecret: Boolean(effective.webhookSecret),
       apiKeyMasked: maskSecretKey(effective.apiKey),
+      webhookSecretMasked: maskSecretKey(effective.webhookSecret),
       updatedAt: effective.updatedAt || '',
       updatedBy: effective.updatedBy || '',
     });
@@ -2161,7 +2225,7 @@ export async function createServerApp() {
 
     const ytToken =
       typeof req.headers['x-youtube-access-token'] === 'string' ? req.headers['x-youtube-access-token'].trim() : '';
-    const apiKey = process.env.YOUTUBE_API_KEY || '';
+    const apiKey = getEffectiveYouTubeConfig().apiKey || '';
 
     try {
       // 1. Prefer official YouTube Data API v3 when API key or OAuth token is present
@@ -2284,29 +2348,74 @@ export async function createServerApp() {
     await extractOptionalAuth(req);
     const token = await refreshOfficialTokenIfNeeded();
     const isAdminCaller = isAdminEmail(req.userEmail);
-    const ytFlags = readYouTubePublishingFlags();
+    const ytCfg = getEffectiveYouTubeConfig();
+    const handleBare = (ytCfg.officialHandle || OFFICIAL_YT_HANDLE).replace(/^@/, '');
+
+    let channelTitle = officialYouTubeSession?.channelTitle || 'Zedvevo Videos';
+    let avatarUrl = officialYouTubeSession?.avatarUrl || '';
+    let subscriberCount = officialYouTubeSession?.subscriberCount || 0;
+    let videoCount = officialYouTubeSession?.videoCount || 0;
+    let channelId = officialYouTubeSession?.channelId || '';
+
+    if (!channelId && ytCfg.apiKey) {
+      try {
+        const chUrl = new URL('https://www.googleapis.com/youtube/v3/channels');
+        chUrl.searchParams.set('part', 'snippet,statistics');
+        chUrl.searchParams.set('forHandle', handleBare);
+        chUrl.searchParams.set('key', ytCfg.apiKey);
+        const chRes = await fetch(chUrl.toString(), { signal: AbortSignal.timeout(4500) });
+        if (chRes.ok) {
+          const chData = await chRes.json();
+          const ch = Array.isArray(chData?.items) ? chData.items[0] : null;
+          if (ch) {
+            channelId = ch.id || '';
+            channelTitle = ch.snippet?.title || channelTitle;
+            avatarUrl = ch.snippet?.thumbnails?.high?.url || ch.snippet?.thumbnails?.default?.url || avatarUrl;
+            subscriberCount = Number(ch.statistics?.subscriberCount || 0);
+            videoCount = Number(ch.statistics?.videoCount || 0);
+          }
+        }
+      } catch {
+        // Ignore transient YouTube API lookup errors
+      }
+    }
+
     res.json({
       connected: Boolean(token && officialYouTubeSession?.channelId),
       channelVerified: Boolean(officialYouTubeSession?.channelId),
-      autoPublishYouTube: ytFlags.autoPublishYouTube,
-      channelId: isAdminCaller ? officialYouTubeSession?.channelId || '' : '',
-      channelHandle: isAdminCaller ? `@${OFFICIAL_YT_HANDLE_BARE}` : '',
-      channelTitle: officialYouTubeSession?.channelTitle || 'Zedvevo Videos',
-      avatarUrl: officialYouTubeSession?.avatarUrl || '',
-      subscriberCount: officialYouTubeSession?.subscriberCount || 0,
-      videoCount: officialYouTubeSession?.videoCount || 0,
+      autoPublishYouTube: ytCfg.autoPublishYouTube,
+      channelId: isAdminCaller ? channelId : '',
+      channelHandle: isAdminCaller ? `@${handleBare}` : '',
+      channelTitle,
+      avatarUrl,
+      subscriberCount,
+      videoCount,
       verifiedAt: isAdminCaller ? officialYouTubeSession?.verifiedAt || '' : '',
       connectedByEmail: isAdminCaller ? officialYouTubeSession?.connectedByEmail || '' : '',
     });
   });
 
-  // Admin-Only YouTube Auto-Publishing Config
+  // Admin-Only YouTube API, OAuth & Auto-Publishing Config (Never returned to non-admins)
   app.get('/api/admin/youtube/config', requireFirebaseAuth, adminRateLimiter, (req: AuthenticatedRequest, res: Response) => {
     if (!isAdminEmail(req.userEmail)) {
       res.status(403).json({ error: 'Only verified administrators can read YouTube publishing settings.' });
       return;
     }
-    res.json(readYouTubePublishingFlags());
+    const cfg = getEffectiveYouTubeConfig();
+    res.json({
+      autoPublishYouTube: cfg.autoPublishYouTube,
+      autoPublishEnabled: cfg.autoPublishYouTube,
+      officialHandle: cfg.officialHandle,
+      oauthClientId: cfg.oauthClientId,
+      oauthClientIdMasked: maskSecretKey(cfg.oauthClientId),
+      apiKeyMasked: maskSecretKey(cfg.apiKey),
+      hasOauthClientId: Boolean(cfg.oauthClientId),
+      hasApiKey: Boolean(cfg.apiKey),
+      hasOauthClientSecret: Boolean(cfg.oauthClientSecret),
+      hasRefreshToken: Boolean(cfg.refreshToken),
+      updatedAt: cfg.updatedAt || '',
+      updatedBy: cfg.updatedBy || '',
+    });
   });
 
   app.post('/api/admin/youtube/config', requireFirebaseAuth, adminRateLimiter, (req: AuthenticatedRequest, res: Response) => {
@@ -2314,17 +2423,124 @@ export async function createServerApp() {
       res.status(403).json({ error: 'Only verified administrators can update YouTube publishing settings.' });
       return;
     }
-    const current = readYouTubePublishingFlags();
-    const next: YouTubePublishingFlags = {
-      autoPublishYouTube:
-        typeof req.body?.autoPublishYouTube === 'boolean'
-          ? req.body.autoPublishYouTube
-          : current.autoPublishYouTube,
+    const body = (req.body || {}) as Record<string, unknown>;
+    const currentFlags = readYouTubePublishingFlags();
+    const nextAutoPublish =
+      typeof body.autoPublishYouTube === 'boolean'
+        ? body.autoPublishYouTube
+        : typeof body.autoPublishEnabled === 'boolean'
+        ? body.autoPublishEnabled
+        : currentFlags.autoPublishYouTube;
+
+    writeYouTubePublishingFlags({
+      autoPublishYouTube: nextAutoPublish,
+      updatedAt: new Date().toISOString(),
+      updatedBy: req.userEmail || 'admin',
+    });
+
+    const existing = readStoredYouTubeConfig();
+    const nextCfg: StoredYouTubeAdminConfig = {
+      apiKey:
+        typeof body.apiKey === 'string' && body.apiKey.trim()
+          ? body.apiKey.trim()
+          : body.clearApiKey === true
+          ? ''
+          : existing.apiKey,
+      oauthClientId:
+        typeof body.oauthClientId === 'string' && body.oauthClientId.trim()
+          ? body.oauthClientId.trim()
+          : existing.oauthClientId,
+      oauthClientSecret:
+        typeof body.oauthClientSecret === 'string' && body.oauthClientSecret.trim()
+          ? body.oauthClientSecret.trim()
+          : body.clearOauthClientSecret === true
+          ? ''
+          : existing.oauthClientSecret,
+      refreshToken:
+        typeof body.refreshToken === 'string' && body.refreshToken.trim()
+          ? body.refreshToken.trim()
+          : body.clearRefreshToken === true
+          ? ''
+          : existing.refreshToken,
+      officialHandle:
+        typeof body.officialHandle === 'string' && body.officialHandle.trim()
+          ? body.officialHandle.trim().startsWith('@')
+            ? body.officialHandle.trim()
+            : `@${body.officialHandle.trim()}`
+          : existing.officialHandle,
       updatedAt: new Date().toISOString(),
       updatedBy: req.userEmail || 'admin',
     };
-    writeYouTubePublishingFlags(next);
-    res.json(next);
+    writeStoredYouTubeConfig(nextCfg);
+    officialVideosCache.expiresAt = 0;
+
+    const effective = getEffectiveYouTubeConfig();
+    res.json({
+      ok: true,
+      autoPublishYouTube: effective.autoPublishYouTube,
+      autoPublishEnabled: effective.autoPublishYouTube,
+      officialHandle: effective.officialHandle,
+      oauthClientId: effective.oauthClientId,
+      oauthClientIdMasked: maskSecretKey(effective.oauthClientId),
+      apiKeyMasked: maskSecretKey(effective.apiKey),
+      hasOauthClientId: Boolean(effective.oauthClientId),
+      hasApiKey: Boolean(effective.apiKey),
+      hasOauthClientSecret: Boolean(effective.oauthClientSecret),
+      hasRefreshToken: Boolean(effective.refreshToken),
+      updatedAt: effective.updatedAt || '',
+      updatedBy: effective.updatedBy || '',
+    });
+  });
+
+  app.post('/api/admin/youtube/test', requireFirebaseAuth, adminRateLimiter, async (req: AuthenticatedRequest, res: Response) => {
+    if (!isAdminEmail(req.userEmail)) {
+      res.status(403).json({ error: 'Only verified administrators can test YouTube API connectivity.' });
+      return;
+    }
+    const cfg = getEffectiveYouTubeConfig();
+    if (!cfg.apiKey) {
+      res.status(400).json({
+        ok: false,
+        message: 'YouTube Data API Key is not configured.',
+      });
+      return;
+    }
+    const handleBare = (cfg.officialHandle || '@ZedvevoVideos').replace(/^@/, '');
+    try {
+      const testUrl = new URL('https://www.googleapis.com/youtube/v3/channels');
+      testUrl.searchParams.set('part', 'snippet,statistics');
+      testUrl.searchParams.set('forHandle', handleBare);
+      testUrl.searchParams.set('key', cfg.apiKey);
+      const ytRes = await fetch(testUrl.toString(), { signal: AbortSignal.timeout(10_000) });
+      const data = await ytRes.json().catch(() => ({}));
+      if (!ytRes.ok) {
+        res.json({
+          ok: false,
+          httpStatus: ytRes.status,
+          oauthClientConfigured: Boolean(cfg.oauthClientId),
+          message: data?.error?.message || `YouTube Data API returned HTTP ${ytRes.status}.`,
+        });
+        return;
+      }
+      const ch = Array.isArray(data?.items) ? data.items[0] : null;
+      res.json({
+        ok: true,
+        httpStatus: ytRes.status,
+        oauthClientConfigured: Boolean(cfg.oauthClientId),
+        channelId: ch?.id || '',
+        channelTitle: ch?.snippet?.title || cfg.officialHandle,
+        videoCount: Number(ch?.statistics?.videoCount || 0),
+        subscriberCount: Number(ch?.statistics?.subscriberCount || 0),
+        message: ch
+          ? `Connected to YouTube Data API v3 · Verified @${handleBare} (${Number(ch?.statistics?.videoCount || 0).toLocaleString()} videos).`
+          : `YouTube Data API v3 key verified (OAuth Client ID ${cfg.oauthClientId ? 'ready' : 'not set'}).`,
+      });
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        message: err instanceof Error ? `YouTube API connection error: ${err.message}` : 'Unable to reach YouTube Data API.',
+      });
+    }
   });
 
   // Admin-Only Authorization of Official @ZedvevoVideos Channel
@@ -2389,7 +2605,9 @@ export async function createServerApp() {
     }
 
     const token = await refreshOfficialTokenIfNeeded();
-    const apiKey = process.env.YOUTUBE_API_KEY || '';
+    const ytCfg = getEffectiveYouTubeConfig();
+    const apiKey = ytCfg.apiKey || '';
+    const handleBare = (ytCfg.officialHandle || OFFICIAL_YT_HANDLE).replace(/^@/, '');
     const authHeaders: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
 
     try {
@@ -2399,7 +2617,7 @@ export async function createServerApp() {
       if ((token || apiKey) && !uploadsPlaylistId) {
         const chUrl = new URL('https://www.googleapis.com/youtube/v3/channels');
         chUrl.searchParams.set('part', 'snippet,contentDetails');
-        chUrl.searchParams.set('forHandle', OFFICIAL_YT_HANDLE_BARE);
+        chUrl.searchParams.set('forHandle', handleBare);
         if (!token && apiKey) chUrl.searchParams.set('key', apiKey);
         const chRes = await fetch(chUrl.toString(), { headers: authHeaders });
         if (chRes.ok) {
@@ -2539,7 +2757,7 @@ export async function createServerApp() {
     }
 
     const officialToken = await refreshOfficialTokenIfNeeded();
-    const apiKey = process.env.YOUTUBE_API_KEY || '';
+    const apiKey = getEffectiveYouTubeConfig().apiKey || '';
 
     try {
       if (officialToken || apiKey) {
