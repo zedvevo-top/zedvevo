@@ -27,6 +27,7 @@ const ADMIN_EMAILS = new Set([
   'songiezkuchalo@gmail.com',
   'topkuchalo@gmail.com',
   'aluyetaxizambia@gmail.com',
+  'bantuplayservice@gmail.com',
 ]);
 
 function isAdminEmail(email?: string): boolean {
@@ -774,9 +775,11 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     res.status(404).json({ error: 'Media file not found on server.' });
   });
 
-  const ytInitialCfg = getEffectiveYouTubeConfig();
-  const OFFICIAL_YT_HANDLE = ytInitialCfg.officialHandle || '@ZedvevoVideos';
-  const OFFICIAL_YT_HANDLE_BARE = OFFICIAL_YT_HANDLE.replace(/^@/, '');
+  function getOfficialYtHandle(): { handle: string; bare: string } {
+    const raw = (getEffectiveYouTubeConfig().officialHandle || '@ZedvevoVideos').trim();
+    const handle = raw.startsWith('@') ? raw : `@${raw}`;
+    return { handle, bare: handle.replace(/^@/, '') };
+  }
 
   interface OfficialYouTubeSession {
     accessToken: string;
@@ -824,7 +827,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
     const ytCfg = getEffectiveYouTubeConfig();
     const apiKey = ytCfg.apiKey || '';
-    const handleBare = (ytCfg.officialHandle || OFFICIAL_YT_HANDLE).replace(/^@/, '');
+    const { handle: activeHandle, bare: handleBare } = getOfficialYtHandle();
     const officialLookupUrl = new URL('https://www.googleapis.com/youtube/v3/channels');
     officialLookupUrl.searchParams.set('part', 'id,snippet,contentDetails,statistics');
     officialLookupUrl.searchParams.set('forHandle', handleBare);
@@ -840,7 +843,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const matchedChannel = mineChannels.find((ch: { id?: string; snippet?: { customUrl?: string } }) => {
       if (officialChannel?.id && ch.id === officialChannel.id) return true;
       const custom = (ch.snippet?.customUrl || '').trim().toLowerCase();
-      return custom === `@${OFFICIAL_YT_HANDLE_BARE.toLowerCase()}` || custom === OFFICIAL_YT_HANDLE_BARE.toLowerCase();
+      return custom === `@${handleBare.toLowerCase()}` || custom === handleBare.toLowerCase();
     });
 
     if (!matchedChannel) {
@@ -849,7 +852,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return {
         ok: false,
         status: 403,
-        error: `Connected Google account manages "${signedInTitle}" (${signedInCustom}), not ${OFFICIAL_YT_HANDLE}. Please sign in with the Google / Brand Account that owns ${OFFICIAL_YT_HANDLE}.`,
+        error: `Connected Google account manages "${signedInTitle}" (${signedInCustom}), not ${activeHandle}. Please sign in with the Google / Brand Account that owns ${activeHandle}.`,
       };
     }
 
@@ -857,10 +860,10 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       ok: true,
       session: {
         accessToken: ytToken,
-        refreshToken: process.env.YOUTUBE_OFFICIAL_REFRESH_TOKEN || '',
+        refreshToken: ytCfg.refreshToken || '',
         expiresAt: Date.now() + 55 * 60 * 1000,
         channelId: matchedChannel.id,
-        channelHandle: `@${OFFICIAL_YT_HANDLE_BARE}`,
+        channelHandle: activeHandle,
         channelTitle: matchedChannel.snippet?.title || 'Zedvevo Videos',
         avatarUrl:
           matchedChannel.snippet?.thumbnails?.high?.url ||
@@ -973,7 +976,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       officialYouTube: {
         connected: Boolean(officialYouTubeSession?.accessToken),
         channelVerified: Boolean(officialYouTubeSession?.channelId),
-        channelHandle: ytCfg.officialHandle || `@${OFFICIAL_YT_HANDLE_BARE}`,
+        channelHandle: getOfficialYtHandle().handle,
         channelTitle: officialYouTubeSession?.channelTitle || 'Zedvevo Videos',
       },
       facebook: {
@@ -2413,7 +2416,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const token = await refreshOfficialTokenIfNeeded();
     const isAdminCaller = isVerifiedAdminRequest(req);
     const ytCfg = getEffectiveYouTubeConfig();
-    const handleBare = (ytCfg.officialHandle || OFFICIAL_YT_HANDLE).replace(/^@/, '');
+    const handleBare = getOfficialYtHandle().bare;
 
     let channelTitle = officialYouTubeSession?.channelTitle || 'Zedvevo Videos';
     let avatarUrl = officialYouTubeSession?.avatarUrl || '';
@@ -2535,7 +2538,16 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       updatedBy: req.userEmail || 'admin',
     };
     writeStoredYouTubeConfig(nextCfg);
+    if (
+      nextCfg.officialHandle &&
+      existing.officialHandle &&
+      nextCfg.officialHandle.toLowerCase() !== existing.officialHandle.toLowerCase()
+    ) {
+      officialYouTubeSession = null;
+    }
     officialVideosCache.expiresAt = 0;
+    officialVideosCache.videos = [];
+    ytDiscoverCache.clear();
 
     const effective = getEffectiveYouTubeConfig();
     res.json({
@@ -2623,6 +2635,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         return;
       }
       officialYouTubeSession = result.session;
+      officialVideosCache.expiresAt = 0;
+      officialVideosCache.videos = [];
+      ytDiscoverCache.clear();
       res.json({
         connected: true,
         channelVerified: true,
@@ -2656,9 +2671,10 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
   app.get('/api/youtube/official/videos', async (req: Request, res: Response) => {
     const forceRefresh = req.query.refresh === 'true';
+    const { handle: activeHandle, bare: handleBare } = getOfficialYtHandle();
     if (!forceRefresh && officialVideosCache.expiresAt > Date.now() && officialVideosCache.videos.length > 0) {
       res.json({
-        channelHandle: `@${OFFICIAL_YT_HANDLE_BARE}`,
+        channelHandle: activeHandle,
         source: 'cache',
         videos: officialVideosCache.videos,
       });
@@ -2668,7 +2684,6 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const token = await refreshOfficialTokenIfNeeded();
     const ytCfg = getEffectiveYouTubeConfig();
     const apiKey = ytCfg.apiKey || '';
-    const handleBare = (ytCfg.officialHandle || OFFICIAL_YT_HANDLE).replace(/^@/, '');
     const authHeaders: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
 
     try {
@@ -2768,7 +2783,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             officialVideosCache.expiresAt = Date.now() + 3 * 60 * 1000;
             officialVideosCache.videos = formattedAll;
             res.json({
-              channelHandle: `@${OFFICIAL_YT_HANDLE_BARE}`,
+              channelHandle: activeHandle,
               source: 'youtube_api_v3',
               videos: formattedAll,
             });
@@ -2777,7 +2792,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         }
       }
 
-      const chPageRes = await fetch(`https://www.youtube.com/@${OFFICIAL_YT_HANDLE_BARE}/videos?hl=en`, {
+      const chPageRes = await fetch(`https://www.youtube.com/@${handleBare}/videos?hl=en`, {
         headers: {
           'User-Agent':
             'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
@@ -2795,14 +2810,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         officialVideosCache.expiresAt = Date.now() + 3 * 60 * 1000;
         officialVideosCache.videos = discovered;
         res.json({
-          channelHandle: `@${OFFICIAL_YT_HANDLE_BARE}`,
+          channelHandle: activeHandle,
           source: 'official_channel_live',
           videos: discovered,
         });
         return;
       }
 
-      res.json({ channelHandle: `@${OFFICIAL_YT_HANDLE_BARE}`, source: 'unavailable', videos: [] });
+      res.json({ channelHandle: activeHandle, source: 'unavailable', videos: [] });
     } catch {
       res.status(502).json({ error: 'Failed to retrieve videos from official Zedvevo Videos channel.', videos: [] });
     }
@@ -3035,7 +3050,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         privacyStatus: ytVideo.status?.privacyStatus || params.privacyStatus,
         publishedAt: ytVideo.snippet?.publishedAt || new Date().toISOString(),
         channelId: officialYouTubeSession?.channelId || '',
-        channelHandle: `@${OFFICIAL_YT_HANDLE_BARE}`,
+        channelHandle: getOfficialYtHandle().handle,
         channelTitle: officialYouTubeSession?.channelTitle || 'Zedvevo Videos',
       },
     };
@@ -3145,7 +3160,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             }
           }
           res.status(503).json({
-            error: `Official ${OFFICIAL_YT_HANDLE} publishing channel is not authorized by an administrator yet. Video queued for admin retry (your K12 payment receipt is preserved).`,
+            error: `Official ${getOfficialYtHandle().handle} publishing channel is not authorized by an administrator yet. Video queued for admin retry (your K12 payment receipt is preserved).`,
             retryFileUrl: `/uploads/${retryName}`,
             fileHash,
           });
@@ -3241,7 +3256,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
     const ytToken = await refreshOfficialTokenIfNeeded();
     if (!ytToken || !officialYouTubeSession?.channelId) {
-      res.status(503).json({ error: `Connect and verify ${OFFICIAL_YT_HANDLE} in Admin Settings before retrying.` });
+      res.status(503).json({ error: `Connect and verify ${getOfficialYtHandle().handle} in Admin Settings before retrying.` });
       return;
     }
 

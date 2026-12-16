@@ -22,7 +22,7 @@ service cloud.firestore {
     function isAdmin() {
       return isVerifiedUser() && (
         exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        request.auth.token.email in ['songiezkuchalo@gmail.com', 'topkuchalo@gmail.com', 'aluyetaxizambia@gmail.com']
+        request.auth.token.email in ['songiezkuchalo@gmail.com', 'topkuchalo@gmail.com', 'aluyetaxizambia@gmail.com', 'bantuplayservice@gmail.com']
       );
     }
 
@@ -474,7 +474,7 @@ service cloud.firestore {
           'primaryColor', 'secondaryColor', 'accentColor', 'announcementText', 'homepageSections', 'navLabels',
           'maintenanceMode', 'maintenanceMessage', 'allowRegistrations', 'allowSongUploads', 'allowVideoUploads',
           'allowFeedPosts', 'allowComments', 'requireUploadFee', 'enableYouTubeDiscovery', 'showSiteViewsCounter',
-          'showHeroBanner', 'showMostViewedHome', 'updatedAt'
+          'showHeroBanner', 'showMostViewedHome', 'youtubeSyncVersion', 'updatedAt'
         ])
         && (!('appName' in data) || (data.appName is string && data.appName.size() <= 80))
         && (!('appDescription' in data) || (data.appDescription is string && data.appDescription.size() <= 400))
@@ -500,6 +500,7 @@ service cloud.firestore {
         && (!('showSiteViewsCounter' in data) || data.showSiteViewsCounter is bool)
         && (!('showHeroBanner' in data) || data.showHeroBanner is bool)
         && (!('showMostViewedHome' in data) || data.showMostViewedHome is bool)
+        && (!('youtubeSyncVersion' in data) || data.youtubeSyncVersion is int)
         && data.updatedAt is timestamp;
     }
 
@@ -818,7 +819,7 @@ service cloud.firestore {
           'officialYouTubeStatus', 'autoPublishYouTube', 'lipilaEnabled',
           'maintenanceMode', 'maintenanceMessage', 'allowRegistrations', 'allowSongUploads', 'allowVideoUploads',
           'allowFeedPosts', 'allowComments', 'requireUploadFee', 'enableYouTubeDiscovery', 'showSiteViewsCounter',
-          'showHeroBanner', 'showMostViewedHome', 'updatedAt'
+          'showHeroBanner', 'showMostViewedHome', 'youtubeSyncVersion', 'updatedAt'
         ])
         && (data.songPublishFeeZmw is int || data.songPublishFeeZmw is float) && data.songPublishFeeZmw >= 0
         && (data.annualPlanFeeZmw is int || data.annualPlanFeeZmw is float) && data.annualPlanFeeZmw >= 0
@@ -851,6 +852,7 @@ service cloud.firestore {
         && (!('showSiteViewsCounter' in data) || data.showSiteViewsCounter is bool)
         && (!('showHeroBanner' in data) || data.showHeroBanner is bool)
         && (!('showMostViewedHome' in data) || data.showMostViewedHome is bool)
+        && (!('youtubeSyncVersion' in data) || data.youtubeSyncVersion is int)
         && data.updatedAt is timestamp;
     }
 

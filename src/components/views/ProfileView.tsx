@@ -20,7 +20,7 @@ import {
   MessageSquare,
   Play,
 } from 'lucide-react';
-import { useZedvevo } from '../../context/ZedvevoContext';
+import { useZedvevo, SUPER_ADMIN_EMAILS } from '../../context/ZedvevoContext';
 import { uploadDeviceFile } from '../../services/uploadService';
 import { PublicProfile } from '../../types';
 
@@ -285,8 +285,36 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
     }
   };
 
+  const needsSuperAdminEmailActivation = Boolean(
+    firebaseUser.email &&
+      !firebaseUser.emailVerified &&
+      SUPER_ADMIN_EMAILS.has(firebaseUser.email.trim().toLowerCase()) &&
+      !isAdmin
+  );
+
   return (
     <div className="max-w-4xl mx-auto px-4 py-6 space-y-6 pb-36">
+      {needsSuperAdminEmailActivation && (
+        <div className="rounded-2xl bg-[#EDF3FC] border border-[#C6DAFA] p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <p className="text-xs font-extrabold text-[#071B3A] flex items-center gap-1.5">
+              <ShieldCheck className="w-4 h-4 text-[#236BCE]" /> Super Admin Activation Available ({firebaseUser.email})
+            </p>
+            <p className="text-[11px] text-[#5A6B82]">
+              Confirm email ownership once via a password link to unlock Super Admin controls.
+            </p>
+            {resetMsg && <p className="text-[11px] font-bold text-emerald-700">{resetMsg}</p>}
+          </div>
+          <button
+            type="button"
+            onClick={handlePasswordReset}
+            className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold px-4 py-2 rounded-xl text-xs shrink-0"
+          >
+            Send Admin Activation Link
+          </button>
+        </div>
+      )}
+
       {/* Summary Header Card */}
       <div className="ios-card overflow-hidden">
         <div

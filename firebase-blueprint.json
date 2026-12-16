@@ -774,6 +774,7 @@
         "showSiteViewsCounter": { "type": "boolean" },
         "showHeroBanner": { "type": "boolean" },
         "showMostViewedHome": { "type": "boolean" },
+        "youtubeSyncVersion": { "type": "integer" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["songPublishFeeZmw", "annualPlanFeeZmw", "platformCommissionPct", "updatedAt"]

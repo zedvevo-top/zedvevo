@@ -744,6 +744,7 @@ export interface AdminSettings {
   showSiteViewsCounter?: boolean;
   showHeroBanner?: boolean;
   showMostViewedHome?: boolean;
+  youtubeSyncVersion?: number;
   updatedAt?: unknown;
 }
 

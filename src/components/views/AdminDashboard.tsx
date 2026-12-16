@@ -117,6 +117,7 @@ export const AdminDashboard: React.FC = () => {
     adminDisconnectOfficialYouTube,
     adminRetryYouTubeJob,
     fetchOfficialChannelVideos,
+    syncYouTubeApisRealtime,
     fetchPostComments,
     fetchVideoComments,
     adminSetTrackFlags,
@@ -534,9 +535,10 @@ export const AdminDashboard: React.FC = () => {
     setStatusMessage('');
     try {
       const res = await adminConnectOfficialYouTube();
+      await syncYouTubeApisRealtime();
       setStatusMessage(
         res.channelVerified
-          ? `Connected and verified official @ZedvevoVideos channel (${res.channelTitle || 'Zedvevo Videos'}).`
+          ? `Connected and verified official @ZedvevoVideos channel (${res.channelTitle || 'Zedvevo Videos'}). Live videos synced in real time.`
           : 'Official YouTube account connected.'
       );
     } catch (err) {
@@ -550,7 +552,8 @@ export const AdminDashboard: React.FC = () => {
     setYtSyncing(true);
     try {
       const vids = await fetchOfficialChannelVideos(true);
-      setStatusMessage(`Synced ${vids.length} videos from Official Zedvevo Videos.`);
+      await syncYouTubeApisRealtime();
+      setStatusMessage(`Synced ${vids.length} videos from Official Zedvevo Videos in real time.`);
     } catch (err) {
       setStatusMessage(err instanceof Error ? err.message : 'Channel video sync failed.');
     } finally {
@@ -565,9 +568,10 @@ export const AdminDashboard: React.FC = () => {
       const res = await saveAdminYouTubeConfig(nextVal);
       setYtAdminConfig(res);
       setYtAutoPublish(Boolean(res.autoPublishYouTube ?? res.autoPublishEnabled));
+      await syncYouTubeApisRealtime();
       setStatusMessage(
         res.autoPublishEnabled
-          ? 'Automatic YouTube publishing to @ZedvevoVideos is now ENABLED.'
+          ? 'Automatic YouTube publishing to @ZedvevoVideos is now ENABLED and synced live.'
           : 'Automatic YouTube publishing is now PAUSED (videos will still save locally on Zedvevo).'
       );
     } catch (err) {
@@ -593,7 +597,20 @@ export const AdminDashboard: React.FC = () => {
       setYtApiKeyInput('');
       setYtOauthSecretInput('');
       setYtRefreshTokenInput('');
-      setStatusMessage('YouTube API & OAuth settings encrypted and saved on server (admin-only).');
+
+      const [testRes] = await Promise.all([
+        testAdminYouTubeConnection().catch((err) => ({
+          ok: false,
+          message: err instanceof Error ? err.message : 'YouTube connection test failed.',
+        })),
+        syncYouTubeApisRealtime(),
+      ]);
+      setYtTestResult(testRes);
+      setStatusMessage(
+        testRes.ok
+          ? `YouTube API & OAuth saved and active in real time: ${testRes.message}`
+          : `YouTube API config saved, check live test: ${testRes.message}`
+      );
     } catch (err) {
       setStatusMessage(err instanceof Error ? err.message : 'Failed to save YouTube configuration.');
     } finally {

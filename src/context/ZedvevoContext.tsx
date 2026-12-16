@@ -121,6 +121,13 @@ function makeId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
+export const SUPER_ADMIN_EMAILS = new Set([
+  'songiezkuchalo@gmail.com',
+  'topkuchalo@gmail.com',
+  'aluyetaxizambia@gmail.com',
+  'bantuplayservice@gmail.com',
+]);
+
 export function makeContentSlug(title: string, id: string): string {
   const base = (title || 'item')
     .toLowerCase()
@@ -573,8 +580,10 @@ interface ZedvevoContextType {
     accountDetails: string
   ) => Promise<void>;
   refreshOfficialYouTubeStatus: () => Promise<OfficialYouTubeStatus>;
+  refreshIntegrationsStatus: () => Promise<void>;
+  syncYouTubeApisRealtime: () => Promise<void>;
   fetchOfficialChannelVideos: (refresh?: boolean) => Promise<YouTubeChannelVideo[]>;
-  searchYouTubeDiscover: (queryText?: string) => Promise<YouTubeChannelVideo[]>;
+  searchYouTubeDiscover: (queryText?: string, refresh?: boolean) => Promise<YouTubeChannelVideo[]>;
   openVideoInPlayer: (target: { kind: 'zedvevo'; id: string } | { kind: 'youtube'; video: YouTubeChannelVideo } | null) => void;
   clearSelectedPlayVideo: () => void;
   lookupYouTubeVideo: (input: string) => Promise<{
@@ -918,13 +927,18 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   };
 
-  const searchYouTubeDiscover = async (queryText = 'Zambian music video official'): Promise<YouTubeChannelVideo[]> => {
+  const searchYouTubeDiscover = async (
+    queryText = 'Zambian music video official',
+    refresh = false
+  ): Promise<YouTubeChannelVideo[]> => {
     const cleanQ = queryText.trim() || 'Zambian music video official';
     setYoutubeDiscoverQuery(cleanQ);
     setLoadingYouTubeDiscover(true);
     setYoutubeDiscoverError('');
     try {
-      const res = await fetch(`/api/youtube/discover?q=${encodeURIComponent(cleanQ)}`);
+      const res = await fetch(
+        `/api/youtube/discover?q=${encodeURIComponent(cleanQ)}${refresh ? '&refresh=true' : ''}`
+      );
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(data.error || 'Could not load videos right now.');
@@ -1074,13 +1088,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
     }
 
-    const adminEmailAllowlist = new Set([
-      'songiezkuchalo@gmail.com',
-      'topkuchalo@gmail.com',
-      'aluyetaxizambia@gmail.com',
-    ]);
     let adminFlag = Boolean(
-      user.email && user.emailVerified && adminEmailAllowlist.has(user.email.trim().toLowerCase())
+      user.email && user.emailVerified && SUPER_ADMIN_EMAILS.has(user.email.trim().toLowerCase())
     );
     if (!adminFlag) {
       const adminSnap = await getDoc(doc(db, 'admins', user.uid)).catch(() => null);
@@ -1091,25 +1100,27 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return adminFlag;
   };
 
-  useEffect(() => {
-    const loadIntegrationState = async () => {
-      try {
-        const headers: Record<string, string> = {};
-        if (auth.currentUser) {
-          const token = await auth.currentUser.getIdToken().catch(() => '');
-          if (token) headers.Authorization = `Bearer ${token}`;
-        }
-        const res = await fetch('/api/integrations/status', { headers });
-        if (res.ok) {
-          const data = await res.json();
-          setIntegrationsStatus(data);
-        }
-      } catch {
-        // Ignore initial fetch errors
+  const refreshIntegrationsStatus = async (): Promise<void> => {
+    try {
+      const headers: Record<string, string> = {};
+      if (auth.currentUser) {
+        const token = await auth.currentUser.getIdToken().catch(() => '');
+        if (token) headers.Authorization = `Bearer ${token}`;
       }
-    };
+      const res = await fetch('/api/integrations/status', { headers });
+      if (res.ok) {
+        const data = await res.json();
+        setIntegrationsStatus(data);
+      }
+    } catch {
+      // Ignore transient fetch errors
+    }
+  };
 
-    void loadIntegrationState();
+  const lastYoutubeSyncVersionRef = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    void refreshIntegrationsStatus();
     refreshOfficialYouTubeStatus().catch(() => {});
   }, [firebaseUser?.uid, isAdmin]);
 
@@ -1117,6 +1128,22 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     fetchOfficialChannelVideos().catch(() => {});
     searchYouTubeDiscover('Zambian music video official');
   }, []);
+
+  useEffect(() => {
+    const nextVersion = adminSettings.youtubeSyncVersion;
+    if (typeof nextVersion !== 'number' || nextVersion <= 0) return;
+    if (lastYoutubeSyncVersionRef.current === undefined) {
+      lastYoutubeSyncVersionRef.current = nextVersion;
+      return;
+    }
+    if (lastYoutubeSyncVersionRef.current === nextVersion) return;
+    lastYoutubeSyncVersionRef.current = nextVersion;
+
+    void refreshIntegrationsStatus();
+    refreshOfficialYouTubeStatus().catch(() => {});
+    fetchOfficialChannelVideos(true).catch(() => {});
+    void searchYouTubeDiscover(youtubeDiscoverQuery || 'Zambian music video official', true);
+  }, [adminSettings.youtubeSyncVersion]);
 
   // Auth listener & user bootstrap + verified email sync
   useEffect(() => {
@@ -5511,6 +5538,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         showSiteViewsCounter: settings.showSiteViewsCounter ?? adminSettings.showSiteViewsCounter ?? true,
         showHeroBanner: settings.showHeroBanner ?? adminSettings.showHeroBanner ?? true,
         showMostViewedHome: settings.showMostViewedHome ?? adminSettings.showMostViewedHome ?? true,
+        youtubeSyncVersion: settings.youtubeSyncVersion ?? adminSettings.youtubeSyncVersion,
         updatedAt: serverTimestamp(),
       });
       await setDoc(doc(db, 'adminSettings', 'global'), mergedData);
@@ -5540,6 +5568,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         showSiteViewsCounter: mergedData.showSiteViewsCounter,
         showHeroBanner: mergedData.showHeroBanner,
         showMostViewedHome: mergedData.showMostViewedHome,
+        youtubeSyncVersion: mergedData.youtubeSyncVersion,
         updatedAt: serverTimestamp(),
       });
       await setDoc(doc(db, 'publicConfig', 'global'), publicSafeConfig);
@@ -5548,6 +5577,20 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       logAdminAction('Saved Platform Branding & System Operations', 'adminSettings', 'global');
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, 'adminSettings/global');
+    }
+  };
+
+  const syncYouTubeApisRealtime = async (): Promise<void> => {
+    await Promise.all([
+      refreshIntegrationsStatus(),
+      refreshOfficialYouTubeStatus().catch(() => null),
+      fetchOfficialChannelVideos(true).catch(() => []),
+      searchYouTubeDiscover(youtubeDiscoverQuery || 'Zambian music video official', true),
+    ]);
+    if (firebaseUser && isAdmin) {
+      const nextVer = Date.now();
+      lastYoutubeSyncVersionRef.current = nextVer;
+      await adminSaveSettings({ youtubeSyncVersion: nextVer }).catch(() => {});
     }
   };
 
@@ -5751,6 +5794,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         initiateLipilaPayment,
         requestWithdrawal,
         refreshOfficialYouTubeStatus,
+        refreshIntegrationsStatus,
+        syncYouTubeApisRealtime,
         fetchOfficialChannelVideos,
         searchYouTubeDiscover,
         openVideoInPlayer,
