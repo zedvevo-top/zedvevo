@@ -19,6 +19,8 @@ import {
   Heart,
   Users,
   Share2,
+  Eye,
+  TrendingUp,
 } from 'lucide-react';
 import { useZedvevo, DEFAULT_HOMEPAGE_SECTIONS, toMillis } from '../../context/ZedvevoContext';
 import { YouTubeChannelVideo } from '../../types';
@@ -56,6 +58,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
     loadingYouTubeDiscover,
     heroBanners,
     adminSettings,
+    siteMetrics,
     playTrack,
     currentTrack,
     isPlaying,
@@ -112,9 +115,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   const mergedChannelAndDiscover = [
     ...officialZedvevoVideos,
-    ...youtubeDiscoverVideos.filter(
-      (d) => !officialZedvevoVideos.some((o) => o.youtubeId === d.youtubeId)
-    ),
+    ...(adminSettings.enableYouTubeDiscovery === false
+      ? []
+      : youtubeDiscoverVideos.filter(
+          (d) => !officialZedvevoVideos.some((o) => o.youtubeId === d.youtubeId)
+        )),
   ];
 
   const popularVideoCards: HomeVideoCard[] = [
@@ -142,6 +147,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       })),
   ];
 
+  const mostViewedVideos = [...popularVideoCards].sort((a, b) => (b.views || 0) - (a.views || 0));
   const top5Chart = (weeklyTop5.length > 0 ? weeklyTop5 : computedWeeklyRankings).slice(0, 5);
   const trendingMusic = [...tracks].sort((a, b) => b.plays - a.plays || b.likes - a.likes);
   const latestReleases = [...tracks].sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
@@ -1025,6 +1031,85 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
         )}
       </section>
+
+      {/* Real-Time Site Views & Live Platform Activity */}
+      {adminSettings.showSiteViewsCounter !== false && (
+        <section aria-label="Real-time Platform Views" className="ios-card px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+            <span className="text-xs font-extrabold text-[#071B3A] flex items-center gap-1.5">
+              <Eye className="w-4 h-4 text-[#236BCE]" /> Real-Time Site Views
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-4 text-xs tabular-nums">
+            <span className="text-[#5A6B82]">
+              Total Views: <strong className="text-[#071B3A]">{siteMetrics.totalViews.toLocaleString()}</strong>
+            </span>
+            <span className="text-[#5A6B82]">
+              Today: <strong className="text-[#236BCE]">{siteMetrics.dailyViews.toLocaleString()}</strong>
+            </span>
+            <span className="text-[#5A6B82]">
+              Online Now: <strong className="text-emerald-700">{(siteMetrics.activeVisitors || 1).toLocaleString()}</strong>
+            </span>
+          </div>
+        </section>
+      )}
+
+      {/* Most Viewed Videos & Most Played Songs ("Most Viewed") */}
+      {(mostViewedVideos.length > 0 || trendingMusic.length > 0) && (
+        <section className="space-y-3.5">
+          <div className="flex items-center justify-between">
+            <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
+              <TrendingUp className="w-5 h-5 text-[#236BCE]" /> Most Viewed &amp; Most Played
+            </h3>
+            <button
+              type="button"
+              onClick={() => setActiveTab('videos')}
+              className="text-xs font-bold text-[#236BCE] hover:text-[#071B3A] flex items-center gap-1"
+            >
+              Explore All <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div className="flex gap-4 overflow-x-auto pb-2 no-scrollbar">
+            {mostViewedVideos.slice(0, 8).map((card, index) => (
+              <button
+                key={`mv_${card.key}`}
+                type="button"
+                onClick={() => {
+                  openVideoInPlayer(
+                    card.kind === 'zedvevo'
+                      ? { kind: 'zedvevo', id: card.id }
+                      : { kind: 'youtube', video: card.video }
+                  );
+                  setActiveTab('videos');
+                }}
+                className="min-w-[235px] max-w-[250px] shrink-0 text-left ios-card overflow-hidden card-3d group"
+              >
+                <div className="relative aspect-video bg-[#071B3A] overflow-hidden">
+                  <img
+                    src={card.thumbnailUrl}
+                    alt={card.title}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                  />
+                  <span className="absolute top-2 left-2 px-2 py-0.5 rounded-lg bg-[#071B3A]/90 text-white text-[10px] font-extrabold tabular-nums">
+                    #{index + 1} Most Viewed
+                  </span>
+                  {card.duration && (
+                    <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/75 text-white text-[10px] font-bold tabular-nums">
+                      {card.duration}
+                    </span>
+                  )}
+                </div>
+                <div className="p-3">
+                  <h4 className="font-bold text-xs text-[#071B3A] line-clamp-1">{card.title}</h4>
+                  <p className="text-[11px] text-[#5A6B82] truncate mt-0.5 tabular-nums">{card.subtitle}</p>
+                </div>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Homepage Hero & Top Ad Placements */}
       <AdSlot placement="home_above" />

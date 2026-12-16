@@ -70,12 +70,14 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
     clearSelectedPlayVideo,
     searchYouTubeDiscover,
     uploadVideoRecord,
+    adminSettings,
+    isAdmin,
   } = useZedvevo();
 
   const [selectedVideoId, setSelectedVideoId] = useState<string | null>(null);
   const [selectedCinemaVideo, setSelectedCinemaVideo] = useState<YouTubeChannelVideo | null>(null);
   const [videoFeedTab, setVideoFeedTab] = useState<
-    'discover' | 'trending' | 'latest' | 'following' | 'music_videos' | 'artist_videos' | 'recommended' | 'channels' | 'history' | 'liked' | 'saved'
+    'discover' | 'most_viewed' | 'trending' | 'latest' | 'following' | 'music_videos' | 'artist_videos' | 'recommended' | 'channels' | 'history' | 'liked' | 'saved'
   >('discover');
   const [selectedChannelFilter, setSelectedChannelFilter] = useState<string>('All');
   const [searchInput, setSearchInput] = useState('');
@@ -119,11 +121,13 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
   const combinedExternalFeed = useMemo(() => {
     const map = new Map<string, YouTubeChannelVideo>();
     officialZedvevoVideos.forEach((v) => map.set(v.youtubeId, v));
-    youtubeDiscoverVideos.forEach((v) => {
-      if (!map.has(v.youtubeId)) map.set(v.youtubeId, v);
-    });
+    if (adminSettings.enableYouTubeDiscovery !== false) {
+      youtubeDiscoverVideos.forEach((v) => {
+        if (!map.has(v.youtubeId)) map.set(v.youtubeId, v);
+      });
+    }
     return Array.from(map.values());
-  }, [officialZedvevoVideos, youtubeDiscoverVideos]);
+  }, [officialZedvevoVideos, youtubeDiscoverVideos, adminSettings.enableYouTubeDiscovery]);
 
   const activeVideo: VideoItem | null = selectedCinemaVideo
     ? null
@@ -303,7 +307,7 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
   }, [profiles, followedArtistIds]);
 
   let catalogVideos = [...videos];
-  if (videoFeedTab === 'trending') {
+  if (videoFeedTab === 'trending' || videoFeedTab === 'most_viewed') {
     catalogVideos.sort((a, b) => b.views - a.views);
   } else if (videoFeedTab === 'latest') {
     catalogVideos.sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
@@ -335,7 +339,7 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
       items = items.filter((vid) => vid.channelTitle.toLowerCase() === selectedChannelFilter.toLowerCase());
     } else if (videoFeedTab === 'following') {
       items = items.filter((vid) => followedProfileNames.has((vid.channelTitle || '').toLowerCase()));
-    } else if (videoFeedTab === 'trending') {
+    } else if (videoFeedTab === 'trending' || videoFeedTab === 'most_viewed') {
       items.sort((a, b) => (b.viewCount || 0) - (a.viewCount || 0));
     } else if (videoFeedTab === 'latest') {
       items.sort((a, b) => Date.parse(b.publishedAt || '') - Date.parse(a.publishedAt || ''));
@@ -736,21 +740,27 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
             </div>
           )}
 
-          <form onSubmit={handleAddVideoComment} className="flex gap-2">
-            <input
-              type="text"
-              value={commentInput}
-              onChange={(e) => setCommentInput(e.target.value)}
-              placeholder={replyingTo ? `Reply to @${replyingTo.userName}...` : 'Add a comment on this video...'}
-              className="flex-1 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3.5 py-2 text-xs text-[#071B3A] focus:outline-none focus:ring-2 focus:ring-[#236BCE] min-h-[42px]"
-            />
-            <button
-              type="submit"
-              className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold text-xs px-4 py-2 rounded-xl min-h-[42px]"
-            >
-              {replyingTo ? 'Send Reply' : 'Post Comment'}
-            </button>
-          </form>
+          {adminSettings.allowComments === false && !isAdmin ? (
+            <p className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2.5">
+              Video comments are temporarily paused by the administrator.
+            </p>
+          ) : (
+            <form onSubmit={handleAddVideoComment} className="flex gap-2">
+              <input
+                type="text"
+                value={commentInput}
+                onChange={(e) => setCommentInput(e.target.value)}
+                placeholder={replyingTo ? `Reply to @${replyingTo.userName}...` : 'Add a comment on this video...'}
+                className="flex-1 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3.5 py-2 text-xs text-[#071B3A] focus:outline-none focus:ring-2 focus:ring-[#236BCE] min-h-[42px]"
+              />
+              <button
+                type="submit"
+                className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold text-xs px-4 py-2 rounded-xl min-h-[42px]"
+              >
+                {replyingTo ? 'Send Reply' : 'Post Comment'}
+              </button>
+            </form>
+          )}
 
           {loadingComments ? (
             <p className="text-xs text-[#5A6B82]">Loading comments...</p>
@@ -828,6 +838,7 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
         {(
           [
             { id: 'discover', label: `All Videos (${videos.length + combinedExternalFeed.length})` },
+            { id: 'most_viewed', label: 'Most Viewed' },
             { id: 'trending', label: 'Trending Videos' },
             { id: 'latest', label: 'Latest Uploads' },
             { id: 'following', label: 'Followed Creators' },

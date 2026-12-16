@@ -762,9 +762,32 @@
         "officialYouTubeStatus": { "type": "object" },
         "autoPublishYouTube": { "type": "boolean" },
         "lipilaEnabled": { "type": "boolean" },
+        "maintenanceMode": { "type": "boolean" },
+        "maintenanceMessage": { "type": "string", "maxLength": 300 },
+        "allowRegistrations": { "type": "boolean" },
+        "allowSongUploads": { "type": "boolean" },
+        "allowVideoUploads": { "type": "boolean" },
+        "allowFeedPosts": { "type": "boolean" },
+        "allowComments": { "type": "boolean" },
+        "requireUploadFee": { "type": "boolean" },
+        "enableYouTubeDiscovery": { "type": "boolean" },
+        "showSiteViewsCounter": { "type": "boolean" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["songPublishFeeZmw", "annualPlanFeeZmw", "platformCommissionPct", "updatedAt"]
+    },
+    "SiteMetrics": {
+      "title": "SiteMetrics",
+      "description": "Real-time platform site views counter.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "totalViews": { "type": "integer" },
+        "dailyViews": { "type": "integer" },
+        "dayKey": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "totalViews", "dailyViews", "dayKey", "updatedAt"]
     },
     "SocialConnection": {
       "title": "SocialConnection",
@@ -965,6 +988,10 @@
     "/reports/{reportId}": {
       "schema": { "$ref": "#/entities/ContentReport" },
       "description": "User-submitted moderation reports."
+    },
+    "/siteMetrics/{metricId}": {
+      "schema": { "$ref": "#/entities/SiteMetrics" },
+      "description": "Real-time global site view counters."
     }
   }
 }

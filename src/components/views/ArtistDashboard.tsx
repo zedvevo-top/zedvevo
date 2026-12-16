@@ -111,6 +111,8 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
     labelRemoveManagedArtist,
     openVideoInPlayer,
     playTrack,
+    adminSettings,
+    isAdmin,
   } = useZedvevo();
 
   const [studioTab, setStudioTab] = useState<StudioTab>(
@@ -520,6 +522,10 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
   const handleMusicUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setMusicStatusMsg(null);
+    if (adminSettings.allowSongUploads === false && !isAdmin) {
+      setMusicStatusMsg({ type: 'warning', text: 'Song uploads are currently paused by the Zedvevo administrator.' });
+      return;
+    }
     if (!songTitle.trim()) {
       setMusicStatusMsg({ type: 'warning', text: 'Please enter a song title.' });
       return;
@@ -720,6 +726,11 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
     e.preventDefault();
     setVideoStatusMsg(null);
     setPublishedVideoTarget(null);
+
+    if (adminSettings.allowVideoUploads === false && !isAdmin) {
+      setVideoStatusMsg({ type: 'warning', text: 'Video uploads are currently paused by the Zedvevo administrator.' });
+      return;
+    }
 
     if (!videoTitle.trim()) {
       setVideoStatusMsg({ type: 'warning', text: 'Please enter a video title.' });

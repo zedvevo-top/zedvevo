@@ -703,6 +703,15 @@ export interface OfficialYouTubeStatus {
   connectedByEmail?: string;
 }
 
+export interface SiteMetrics {
+  id?: string;
+  totalViews: number;
+  dailyViews: number;
+  dayKey: string;
+  activeVisitors?: number;
+  updatedAt?: unknown;
+}
+
 export interface AdminSettings {
   songPublishFeeZmw: number;
   annualPlanFeeZmw: number;
@@ -723,6 +732,16 @@ export interface AdminSettings {
   officialYouTubeStatus?: OfficialYouTubeStatus;
   autoPublishYouTube?: boolean;
   lipilaEnabled?: boolean;
+  maintenanceMode?: boolean;
+  maintenanceMessage?: string;
+  allowRegistrations?: boolean;
+  allowSongUploads?: boolean;
+  allowVideoUploads?: boolean;
+  allowFeedPosts?: boolean;
+  allowComments?: boolean;
+  requireUploadFee?: boolean;
+  enableYouTubeDiscovery?: boolean;
+  showSiteViewsCounter?: boolean;
   updatedAt?: unknown;
 }
 

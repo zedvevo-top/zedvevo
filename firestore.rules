@@ -472,6 +472,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'appName', 'appDescription', 'logoUrl', 'faviconUrl', 'heroBannerUrl', 'backgroundImageUrl',
           'primaryColor', 'secondaryColor', 'accentColor', 'announcementText', 'homepageSections', 'navLabels',
+          'maintenanceMode', 'maintenanceMessage', 'allowRegistrations', 'allowSongUploads', 'allowVideoUploads',
+          'allowFeedPosts', 'allowComments', 'requireUploadFee', 'enableYouTubeDiscovery', 'showSiteViewsCounter',
           'updatedAt'
         ])
         && (!('appName' in data) || (data.appName is string && data.appName.size() <= 80))
@@ -486,6 +488,27 @@ service cloud.firestore {
         && (!('announcementText' in data) || (data.announcementText is string && data.announcementText.size() <= 300))
         && (!('homepageSections' in data) || (data.homepageSections is list && data.homepageSections.size() <= 25))
         && (!('navLabels' in data) || data.navLabels is map)
+        && (!('maintenanceMode' in data) || data.maintenanceMode is bool)
+        && (!('maintenanceMessage' in data) || (data.maintenanceMessage is string && data.maintenanceMessage.size() <= 300))
+        && (!('allowRegistrations' in data) || data.allowRegistrations is bool)
+        && (!('allowSongUploads' in data) || data.allowSongUploads is bool)
+        && (!('allowVideoUploads' in data) || data.allowVideoUploads is bool)
+        && (!('allowFeedPosts' in data) || data.allowFeedPosts is bool)
+        && (!('allowComments' in data) || data.allowComments is bool)
+        && (!('requireUploadFee' in data) || data.requireUploadFee is bool)
+        && (!('enableYouTubeDiscovery' in data) || data.enableYouTubeDiscovery is bool)
+        && (!('showSiteViewsCounter' in data) || data.showSiteViewsCounter is bool)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSiteMetrics(data) {
+      return data.keys().hasAll(['id', 'totalViews', 'dailyViews', 'dayKey', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'totalViews', 'dailyViews', 'dayKey', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == 'global'
+        && data.totalViews is int && data.totalViews >= 0
+        && data.dailyViews is int && data.dailyViews >= 0
+        && data.dayKey is string && data.dayKey.size() >= 4 && data.dayKey.size() <= 20
         && data.updatedAt is timestamp;
     }
 
@@ -790,7 +813,10 @@ service cloud.firestore {
           'songPublishFeeZmw', 'annualPlanFeeZmw', 'platformCommissionPct', 'adsterraPopunderUrl',
           'appName', 'appDescription', 'logoUrl', 'faviconUrl', 'heroBannerUrl', 'backgroundImageUrl',
           'primaryColor', 'secondaryColor', 'accentColor', 'announcementText', 'homepageSections', 'navLabels',
-          'officialYouTubeStatus', 'autoPublishYouTube', 'lipilaEnabled', 'updatedAt'
+          'officialYouTubeStatus', 'autoPublishYouTube', 'lipilaEnabled',
+          'maintenanceMode', 'maintenanceMessage', 'allowRegistrations', 'allowSongUploads', 'allowVideoUploads',
+          'allowFeedPosts', 'allowComments', 'requireUploadFee', 'enableYouTubeDiscovery', 'showSiteViewsCounter',
+          'updatedAt'
         ])
         && (data.songPublishFeeZmw is int || data.songPublishFeeZmw is float) && data.songPublishFeeZmw >= 0
         && (data.annualPlanFeeZmw is int || data.annualPlanFeeZmw is float) && data.annualPlanFeeZmw >= 0
@@ -811,6 +837,16 @@ service cloud.firestore {
         && (!('officialYouTubeStatus' in data) || data.officialYouTubeStatus is map)
         && (!('autoPublishYouTube' in data) || data.autoPublishYouTube is bool)
         && (!('lipilaEnabled' in data) || data.lipilaEnabled is bool)
+        && (!('maintenanceMode' in data) || data.maintenanceMode is bool)
+        && (!('maintenanceMessage' in data) || (data.maintenanceMessage is string && data.maintenanceMessage.size() <= 300))
+        && (!('allowRegistrations' in data) || data.allowRegistrations is bool)
+        && (!('allowSongUploads' in data) || data.allowSongUploads is bool)
+        && (!('allowVideoUploads' in data) || data.allowVideoUploads is bool)
+        && (!('allowFeedPosts' in data) || data.allowFeedPosts is bool)
+        && (!('allowComments' in data) || data.allowComments is bool)
+        && (!('requireUploadFee' in data) || data.requireUploadFee is bool)
+        && (!('enableYouTubeDiscovery' in data) || data.enableYouTubeDiscovery is bool)
+        && (!('showSiteViewsCounter' in data) || data.showSiteViewsCounter is bool)
         && data.updatedAt is timestamp;
     }
 
@@ -1866,6 +1902,34 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
       allow delete: if isValidId(reportId) && isAdmin();
+    }
+
+    // Real-time Site Views Counter
+    match /siteMetrics/{metricId} {
+      allow get: if isValidId(metricId) && metricId == 'global';
+      allow list: if isAdmin();
+      allow create: if isValidId(metricId)
+        && metricId == 'global'
+        && isVerifiedUser()
+        && isValidSiteMetrics(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(metricId)
+        && metricId == 'global'
+        && isVerifiedUser()
+        && isValidSiteMetrics(incoming())
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['totalViews', 'dailyViews', 'dayKey', 'updatedAt'])
+            && incoming().totalViews == existing().totalViews + 1
+            && (
+              incoming().dailyViews == existing().dailyViews + 1 ||
+              (incoming().dayKey != existing().dayKey && incoming().dailyViews == 1)
+            )
+          )
+        );
+      allow delete: if isValidId(metricId) && isAdmin();
     }
   }
 }

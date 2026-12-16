@@ -73,6 +73,8 @@ export const FeedView: React.FC<FeedViewProps> = ({
     duration,
     seekTo,
     togglePlay,
+    adminSettings,
+    isAdmin,
   } = useZedvevo();
 
   const [newContent, setNewContent] = useState('');
@@ -297,7 +299,11 @@ export const FeedView: React.FC<FeedViewProps> = ({
 
       {/* Create Post Box */}
       <div className="ios-card p-5">
-        {firebaseUser && currentProfile ? (
+        {adminSettings.allowFeedPosts === false && !isAdmin ? (
+          <p className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3">
+            New community feed posts are temporarily paused by the administrator.
+          </p>
+        ) : firebaseUser && currentProfile ? (
           <form onSubmit={handlePostSubmit} className="space-y-4">
             <div className="flex items-start gap-3">
               {currentProfile.avatarUrl ? (
@@ -769,32 +775,38 @@ export const FeedView: React.FC<FeedViewProps> = ({
                         </button>
                       </div>
                     )}
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        value={commentInput}
-                        onChange={(e) => setCommentInput(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            void handleAddComment(post.id);
+                    {adminSettings.allowComments === false && !isAdmin ? (
+                      <p className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                        Comments are temporarily paused by the administrator.
+                      </p>
+                    ) : (
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          value={commentInput}
+                          onChange={(e) => setCommentInput(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              void handleAddComment(post.id);
+                            }
+                          }}
+                          placeholder={
+                            replyingTo && replyingTo.postId === post.id
+                              ? `Reply to @${replyingTo.userName}...`
+                              : 'Write a comment...'
                           }
-                        }}
-                        placeholder={
-                          replyingTo && replyingTo.postId === post.id
-                            ? `Reply to @${replyingTo.userName}...`
-                            : 'Write a comment...'
-                        }
-                        className="flex-1 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-[#236BCE] min-h-[40px]"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => void handleAddComment(post.id)}
-                        className="bg-[#071B3A] text-white text-xs font-bold px-4 py-2 rounded-xl min-h-[40px]"
-                      >
-                        {replyingTo && replyingTo.postId === post.id ? 'Send Reply' : 'Comment'}
-                      </button>
-                    </div>
+                          className="flex-1 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-[#236BCE] min-h-[40px]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void handleAddComment(post.id)}
+                          className="bg-[#071B3A] text-white text-xs font-bold px-4 py-2 rounded-xl min-h-[40px]"
+                        >
+                          {replyingTo && replyingTo.postId === post.id ? 'Send Reply' : 'Comment'}
+                        </button>
+                      </div>
+                    )}
                     {comments.length === 0 ? (
                       <p className="text-xs text-[#5A6B82]">No comments yet. Start the conversation.</p>
                     ) : (

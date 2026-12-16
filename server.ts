@@ -6,7 +6,6 @@ import crypto from 'crypto';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import multer from 'multer';
-import { createServer as createViteServer } from 'vite';
 import { initializeApp, getApps, getApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 
@@ -30,18 +29,40 @@ const UPLOAD_FEE_ZMW = 12;
 const ALLOWED_MOBILE_MONEY_METHODS = ['MTN Mobile Money', 'Airtel Money', 'Zamtel Money'] as const;
 type MobileMoneyMethod = (typeof ALLOWED_MOBILE_MONEY_METHODS)[number];
 
-const RUNTIME_BASE_DIR = process.env.VERCEL ? '/tmp/zedvevo' : process.cwd();
-const UPLOADS_DIR = path.resolve(RUNTIME_BASE_DIR, 'uploads');
-fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+function resolveWritableRuntimeDir(): string {
+  const isServerless = Boolean(
+    process.env.VERCEL ||
+      process.env.VERCEL_ENV ||
+      process.env.AWS_LAMBDA_FUNCTION_NAME ||
+      process.env.LAMBDA_TASK_ROOT
+  );
+  const preferred = isServerless ? '/tmp/zedvevo' : process.cwd();
+  try {
+    fs.mkdirSync(path.resolve(preferred, '.zedvevo-data'), { recursive: true });
+    fs.mkdirSync(path.resolve(preferred, 'uploads'), { recursive: true });
+    return preferred;
+  } catch {
+    const fallback = '/tmp/zedvevo';
+    try {
+      fs.mkdirSync(path.resolve(fallback, '.zedvevo-data'), { recursive: true });
+      fs.mkdirSync(path.resolve(fallback, 'uploads'), { recursive: true });
+    } catch {
+      // Best effort
+    }
+    return fallback;
+  }
+}
 
+const RUNTIME_BASE_DIR = resolveWritableRuntimeDir();
+const UPLOADS_DIR = path.resolve(RUNTIME_BASE_DIR, 'uploads');
 const DATA_DIR = path.resolve(RUNTIME_BASE_DIR, '.zedvevo-data');
-fs.mkdirSync(DATA_DIR, { recursive: true });
 const LEDGER_FILE = path.resolve(DATA_DIR, 'lipila-ledger.json');
 const SIGNING_KEY_FILE = path.resolve(DATA_DIR, 'signing.key');
 const LIPILA_CONFIG_FILE = path.resolve(DATA_DIR, 'lipila-config.enc.json');
 const YT_SETTINGS_FILE = path.resolve(DATA_DIR, 'youtube-settings.json');
 const YT_CONFIG_FILE = path.resolve(DATA_DIR, 'youtube-config.enc.json');
 const SHARE_META_FILE = path.resolve(DATA_DIR, 'share-meta.json');
+const SITE_METRICS_FILE = path.resolve(DATA_DIR, 'site-metrics.json');
 const PUBLIC_SHARE_BASE_URL = (process.env.PUBLIC_SHARE_BASE_URL || 'https://zedvevo.xyz').replace(/\/$/, '');
 
 const DEFAULT_LIPILA_API_KEY = 'lsk_01a25d62-702d-7c67-9727-abcce7a487b8';
@@ -534,17 +555,28 @@ function classifyLipilaGatewayStatus(rawStatus: unknown, rawMessage: unknown): L
 }
 
 // Load Firebase projectId (for ID token verification only — no IAM required)
-let firebaseProjectId = '';
-let firebaseOAuthClientId = '';
+let firebaseProjectId = process.env.FIREBASE_PROJECT_ID || 'plenary-cat-4c43l';
+let firebaseOAuthClientId =
+  process.env.FIREBASE_OAUTH_CLIENT_ID || '1064288291317-di0q9vtvggptrd4ulhv9g2h5dmi60l63.apps.googleusercontent.com';
 try {
-  const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
-  if (fs.existsSync(configPath)) {
-    const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-    firebaseProjectId = parsed.projectId || '';
-    firebaseOAuthClientId = parsed.oAuthClientId || '';
+  const candidatePaths = [
+    path.resolve(process.cwd(), 'firebase-applet-config.json'),
+    path.resolve(path.dirname(new URL(import.meta.url).pathname), 'firebase-applet-config.json'),
+  ];
+  for (const configPath of candidatePaths) {
+    if (fs.existsSync(configPath)) {
+      const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+      if (parsed.projectId && parsed.projectId !== 'remixed-project-id') {
+        firebaseProjectId = parsed.projectId;
+      }
+      if (parsed.oAuthClientId) {
+        firebaseOAuthClientId = parsed.oAuthClientId;
+      }
+      break;
+    }
   }
 } catch {
-  // Handled gracefully if config is missing
+  // Use built-in fallback config gracefully
 }
 
 const adminApp =
@@ -3355,6 +3387,91 @@ export async function createServerApp() {
     res.json(meta);
   });
 
+  interface SiteMetricsStore {
+    totalViews: number;
+    dailyViews: number;
+    dayKey: string;
+    recentSessions: Record<string, number>;
+    updatedAt: string;
+  }
+
+  function readSiteMetricsStore(): SiteMetricsStore {
+    const today = new Date().toISOString().split('T')[0];
+    try {
+      if (fs.existsSync(SITE_METRICS_FILE)) {
+        const parsed = JSON.parse(fs.readFileSync(SITE_METRICS_FILE, 'utf8')) as Partial<SiteMetricsStore>;
+        const dayMatch = parsed.dayKey === today;
+        return {
+          totalViews: typeof parsed.totalViews === 'number' && Number.isFinite(parsed.totalViews) ? parsed.totalViews : 0,
+          dailyViews: dayMatch && typeof parsed.dailyViews === 'number' && Number.isFinite(parsed.dailyViews) ? parsed.dailyViews : 0,
+          dayKey: today,
+          recentSessions: parsed.recentSessions && typeof parsed.recentSessions === 'object' ? parsed.recentSessions : {},
+          updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
+        };
+      }
+    } catch {
+      // Fallback to fresh metrics
+    }
+    return {
+      totalViews: 0,
+      dailyViews: 0,
+      dayKey: today,
+      recentSessions: {},
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  function writeSiteMetricsStore(store: SiteMetricsStore) {
+    try {
+      fs.writeFileSync(SITE_METRICS_FILE, JSON.stringify(store, null, 2));
+    } catch {
+      // Non-fatal in read-only edge fallbacks
+    }
+  }
+
+  function pruneAndFormatSiteMetrics(store: SiteMetricsStore) {
+    const now = Date.now();
+    const cutoff = now - 15 * 60 * 1000;
+    const pruned: Record<string, number> = {};
+    for (const [k, ts] of Object.entries(store.recentSessions)) {
+      if (typeof ts === 'number' && ts >= cutoff) {
+        pruned[k] = ts;
+      }
+    }
+    store.recentSessions = pruned;
+    return {
+      totalViews: store.totalViews,
+      dailyViews: store.dailyViews,
+      dayKey: store.dayKey,
+      activeVisitors: Object.keys(pruned).length,
+      updatedAt: store.updatedAt,
+    };
+  }
+
+  app.get('/api/analytics/site-views', (_req: Request, res: Response) => {
+    const store = readSiteMetricsStore();
+    const formatted = pruneAndFormatSiteMetrics(store);
+    res.json(formatted);
+  });
+
+  app.post('/api/analytics/site-views', (req: Request, res: Response) => {
+    const store = readSiteMetricsStore();
+    const rawSessionId = typeof req.body?.sessionId === 'string' ? req.body.sessionId.trim().slice(0, 64) : '';
+    const ipHint = (req.headers['x-forwarded-for'] || req.ip || 'anon').toString().split(',')[0].trim();
+    const sessionKey = rawSessionId || crypto.createHash('sha256').update(ipHint).digest('hex').slice(0, 16);
+    const incrementView = req.body?.increment !== false;
+
+    if (incrementView) {
+      store.totalViews += 1;
+      store.dailyViews += 1;
+    }
+    store.recentSessions[sessionKey] = Date.now();
+    store.updatedAt = new Date().toISOString();
+    const formatted = pruneAndFormatSiteMetrics(store);
+    writeSiteMetricsStore(store);
+    res.json(formatted);
+  });
+
   function buildShareHtmlTags(meta: ShareMetaRecord, origin: string, canonicalPath: string): string {
     const statText =
       typeof meta.views === 'number'
@@ -3394,14 +3511,21 @@ export async function createServerApp() {
   }
 
   // Vite dev middleware or production static build with SSR Open Graph & Twitter card injection
-  const isProd = process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL);
+  const isProd =
+    process.env.NODE_ENV === 'production' ||
+    Boolean(process.env.VERCEL || process.env.VERCEL_ENV || process.env.AWS_LAMBDA_FUNCTION_NAME);
   const distDir = path.resolve(process.cwd(), 'dist');
-  const viteServer = !isProd
-    ? await createViteServer({
-        server: { middlewareMode: true },
-        appType: 'spa',
-      })
-    : null;
+  let viteServer: {
+    transformIndexHtml: (url: string, html: string) => Promise<string>;
+    middlewares: express.RequestHandler;
+  } | null = null;
+  if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
+    viteServer = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+  }
 
   app.get(['/video/:slug', '/post/:slug', '/song/:slug', '/'], async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -3469,7 +3593,7 @@ export async function createServerApp() {
   return app;
 }
 
-if (!process.env.VERCEL) {
+if (!process.env.VERCEL && !process.env.VERCEL_ENV) {
   createServerApp().then((app) => {
     app.listen(PORT, '0.0.0.0', () => {
       console.log(`Zedvevo server running on http://0.0.0.0:${PORT}`);

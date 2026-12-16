@@ -37,6 +37,9 @@ import {
   Copy,
   Wifi,
   AlertTriangle,
+  Power,
+  Crown,
+  Activity,
 } from 'lucide-react';
 import { useZedvevo, DEFAULT_HOMEPAGE_SECTIONS, toMillis } from '../../context/ZedvevoContext';
 import {
@@ -97,6 +100,9 @@ export const AdminDashboard: React.FC = () => {
     heroBanners,
     uploadPayments,
     adminSettings,
+    siteMetrics,
+    officialZedvevoVideos,
+    youtubeDiscoverVideos,
     jingleSettings,
     audioProcessingJobs,
     downloadRecords,
@@ -141,6 +147,7 @@ export const AdminDashboard: React.FC = () => {
 
   const [tab, setTab] = useState<
     | 'overview'
+    | 'system_ops'
     | 'youtube_central'
     | 'podcasts'
     | 'top5'
@@ -191,6 +198,19 @@ export const AdminDashboard: React.FC = () => {
   const [expandedVideoCommentsId, setExpandedVideoCommentsId] = useState<string | null>(null);
   const [videoCommentsMap, setVideoCommentsMap] = useState<Record<string, VideoComment[]>>({});
   const [userSearch, setUserSearch] = useState('');
+  const [userRoleFilter, setUserRoleFilter] = useState<'all' | 'artist' | 'creator' | 'label' | 'influencer' | 'listener'>('all');
+
+  // System Operations Control state
+  const [sysMaintenanceMode, setSysMaintenanceMode] = useState(Boolean(adminSettings.maintenanceMode));
+  const [sysMaintenanceMessage, setSysMaintenanceMessage] = useState(adminSettings.maintenanceMessage || '');
+  const [sysAllowRegistrations, setSysAllowRegistrations] = useState(adminSettings.allowRegistrations !== false);
+  const [sysAllowSongUploads, setSysAllowSongUploads] = useState(adminSettings.allowSongUploads !== false);
+  const [sysAllowVideoUploads, setSysAllowVideoUploads] = useState(adminSettings.allowVideoUploads !== false);
+  const [sysAllowFeedPosts, setSysAllowFeedPosts] = useState(adminSettings.allowFeedPosts !== false);
+  const [sysAllowComments, setSysAllowComments] = useState(adminSettings.allowComments !== false);
+  const [sysEnableYouTubeDiscovery, setSysEnableYouTubeDiscovery] = useState(adminSettings.enableYouTubeDiscovery !== false);
+  const [sysShowSiteViewsCounter, setSysShowSiteViewsCounter] = useState(adminSettings.showSiteViewsCounter !== false);
+  const [sysOpsSaving, setSysOpsSaving] = useState(false);
 
   // Lipila Admin Gateway Config state (keys write-only & masked)
   const [lipilaConfig, setLipilaConfig] = useState<LipilaAdminConfig | null>(null);
@@ -379,6 +399,15 @@ export const AdminDashboard: React.FC = () => {
     setAnnualFee(String(adminSettings.annualPlanFeeZmw));
     setCommission(String(adminSettings.platformCommissionPct));
     setPopunderUrl(adminSettings.adsterraPopunderUrl || '');
+    setSysMaintenanceMode(Boolean(adminSettings.maintenanceMode));
+    setSysMaintenanceMessage(adminSettings.maintenanceMessage || '');
+    setSysAllowRegistrations(adminSettings.allowRegistrations !== false);
+    setSysAllowSongUploads(adminSettings.allowSongUploads !== false);
+    setSysAllowVideoUploads(adminSettings.allowVideoUploads !== false);
+    setSysAllowFeedPosts(adminSettings.allowFeedPosts !== false);
+    setSysAllowComments(adminSettings.allowComments !== false);
+    setSysEnableYouTubeDiscovery(adminSettings.enableYouTubeDiscovery !== false);
+    setSysShowSiteViewsCounter(adminSettings.showSiteViewsCounter !== false);
   }, [adminSettings]);
 
   useEffect(() => {
@@ -1036,7 +1065,9 @@ export const AdminDashboard: React.FC = () => {
   };
 
   const navTabs = [
-    { id: 'overview', label: 'Overview', icon: Shield },
+    { id: 'overview', label: 'Overview & Analytics', icon: Shield },
+    { id: 'system_ops', label: 'System Operations', icon: Power },
+    { id: 'users', label: 'Artists & Users', icon: Users },
     { id: 'youtube_central', label: 'Official YouTube', icon: Video },
     { id: 'reports', label: openReportsCount > 0 ? `Reports (${openReportsCount})` : 'Moderation & Reports', icon: Flag },
     { id: 'podcasts', label: 'Podcasts', icon: Podcast },
@@ -1046,7 +1077,6 @@ export const AdminDashboard: React.FC = () => {
     { id: 'homepage', label: 'Homepage & Banners', icon: Layout },
     { id: 'jingle', label: 'Jingle & Audio Mixer', icon: Volume2 },
     { id: 'content', label: 'Music, Videos & Feed', icon: Music },
-    { id: 'users', label: 'Users & Roles', icon: Users },
     { id: 'finance', label: 'Payments & Lipila', icon: DollarSign },
     { id: 'logs', label: 'Audit Logs', icon: History },
   ] as const;
@@ -1091,8 +1121,96 @@ export const AdminDashboard: React.FC = () => {
       </div>
 
       {/* OVERVIEW */}
-      {tab === 'overview' && (
+      {tab === 'overview' && (() => {
+        const mergedMostViewedVideos = [
+          ...videos.map((v) => ({
+            id: v.id,
+            title: v.title,
+            creator: v.artistName,
+            views: v.views || 0,
+            likes: v.likes || 0,
+            source: v.sourceType === 'youtube' ? 'Zedvevo · YT' : 'Zedvevo Video',
+          })),
+          ...officialZedvevoVideos
+            .filter((yt) => !videos.some((v) => v.youtubeId === yt.youtubeId))
+            .map((yt) => ({
+              id: `yt_${yt.youtubeId}`,
+              title: yt.title,
+              creator: yt.channelTitle || 'Zedvevo Videos',
+              views: yt.viewCount || 0,
+              likes: yt.likeCount || 0,
+              source: 'Official @ZedvevoVideos',
+            })),
+          ...youtubeDiscoverVideos
+            .filter((yt) => !videos.some((v) => v.youtubeId === yt.youtubeId) && !officialZedvevoVideos.some((o) => o.youtubeId === yt.youtubeId))
+            .map((yt) => ({
+              id: `yt_${yt.youtubeId}`,
+              title: yt.title,
+              creator: yt.channelTitle || 'YouTube',
+              views: yt.viewCount || 0,
+              likes: yt.likeCount || 0,
+              source: 'YouTube Discovery',
+            })),
+        ].sort((a, b) => b.views - a.views);
+
+        const mostPlayedTracks = [...masterTracks].sort((a, b) => (b.plays || 0) - (a.plays || 0));
+        const totalSongPlays = masterTracks.reduce((acc, t) => acc + (t.plays || 0), 0);
+        const totalCatalogVideoViews = videos.reduce((acc, v) => acc + (v.views || 0), 0);
+        const topArtistsByImpact = profiles
+          .filter((p) => p.role === 'artist' || p.role === 'creator' || p.role === 'label')
+          .map((p) => {
+            const artistSongs = masterTracks.filter((t) => t.artistId === p.uid);
+            const artistVideos = videos.filter((v) => v.artistId === p.uid);
+            const playsSum = artistSongs.reduce((s, t) => s + (t.plays || 0), 0);
+            const viewsSum = artistVideos.reduce((s, v) => s + (v.views || 0), 0);
+            return {
+              profile: p,
+              songsCount: artistSongs.length,
+              videosCount: artistVideos.length,
+              totalEngagement: playsSum + viewsSum + (p.followersCount || 0),
+              playsSum,
+              viewsSum,
+            };
+          })
+          .sort((a, b) => b.totalEngagement - a.totalEngagement);
+
+        return (
         <div className="space-y-6">
+          {/* Real-Time Site Views & Live Platform Telemetry */}
+          <div className="bg-gradient-to-r from-[#071B3A] to-[#1D5BB3] rounded-3xl p-5 md:p-6 text-white shadow-lg flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#93C5FD] flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" /> Real-Time Site Views
+              </p>
+              <h3 className="font-display text-2xl md:text-3xl font-extrabold tabular-nums">
+                {siteMetrics.totalViews.toLocaleString()} Total Site Views
+              </h3>
+              <p className="text-xs text-blue-100/90">
+                Live platform traffic, active audience sessions, and catalog streams across Zedvevo.
+              </p>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 shrink-0">
+              <div className="bg-white/10 border border-white/15 rounded-2xl px-4 py-3">
+                <p className="text-[10px] font-bold uppercase text-blue-200">Today&apos;s Views</p>
+                <p className="text-xl font-extrabold tabular-nums mt-0.5">{siteMetrics.dailyViews.toLocaleString()}</p>
+              </div>
+              <div className="bg-white/10 border border-white/15 rounded-2xl px-4 py-3">
+                <p className="text-[10px] font-bold uppercase text-blue-200">Active Now</p>
+                <p className="text-xl font-extrabold text-emerald-300 tabular-nums mt-0.5">
+                  {(siteMetrics.activeVisitors || 1).toLocaleString()}
+                </p>
+              </div>
+              <div className="bg-white/10 border border-white/15 rounded-2xl px-4 py-3">
+                <p className="text-[10px] font-bold uppercase text-blue-200">Total Plays</p>
+                <p className="text-xl font-extrabold tabular-nums mt-0.5">{totalSongPlays.toLocaleString()}</p>
+              </div>
+              <div className="bg-white/10 border border-white/15 rounded-2xl px-4 py-3">
+                <p className="text-[10px] font-bold uppercase text-blue-200">Video Views</p>
+                <p className="text-xl font-extrabold tabular-nums mt-0.5">{totalCatalogVideoViews.toLocaleString()}</p>
+              </div>
+            </div>
+          </div>
+
           <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
             <div className="ios-card p-5">
               <span className="text-xs text-[#5A6B82] font-semibold">Registered Profiles</span>
@@ -1129,6 +1247,112 @@ export const AdminDashboard: React.FC = () => {
                 {openReportsCount}
               </h3>
             </button>
+          </div>
+
+          {/* Most Viewed Videos & Most Played Songs */}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="ios-card p-6 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="font-display font-extrabold text-sm text-[#071B3A] flex items-center gap-2">
+                  <Eye className="w-4 h-4 text-[#236BCE]" /> Most Viewed Videos
+                </h3>
+                <span className="text-[11px] font-bold text-[#5A6B82]">Live Rank</span>
+              </div>
+              {mergedMostViewedVideos.length === 0 ? (
+                <p className="text-xs text-[#5A6B82]">No videos recorded yet.</p>
+              ) : (
+                <div className="divide-y divide-[#DCE6F2]">
+                  {mergedMostViewedVideos.slice(0, 6).map((item, idx) => (
+                    <div key={item.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
+                      <div className="min-w-0">
+                        <p className="font-bold text-[#071B3A] truncate">
+                          <span className="text-[#236BCE] mr-1.5">#{idx + 1}</span>
+                          {item.title}
+                        </p>
+                        <p className="text-[11px] text-[#5A6B82] truncate">
+                          {item.creator} · {item.source}
+                        </p>
+                      </div>
+                      <span className="font-extrabold text-[#071B3A] tabular-nums shrink-0">
+                        {item.views.toLocaleString()} views
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="ios-card p-6 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="font-display font-extrabold text-sm text-[#071B3A] flex items-center gap-2">
+                  <Music className="w-4 h-4 text-[#236BCE]" /> Most Played Songs
+                </h3>
+                <span className="text-[11px] font-bold text-[#5A6B82]">Live Streams</span>
+              </div>
+              {mostPlayedTracks.length === 0 ? (
+                <p className="text-xs text-[#5A6B82]">No songs published yet.</p>
+              ) : (
+                <div className="divide-y divide-[#DCE6F2]">
+                  {mostPlayedTracks.slice(0, 6).map((t, idx) => (
+                    <div key={t.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
+                      <div className="min-w-0">
+                        <p className="font-bold text-[#071B3A] truncate">
+                          <span className="text-[#236BCE] mr-1.5">#{idx + 1}</span>
+                          {t.title}
+                        </p>
+                        <p className="text-[11px] text-[#5A6B82] truncate">
+                          {t.artistName} · {t.likes.toLocaleString()} likes
+                        </p>
+                      </div>
+                      <span className="font-extrabold text-[#071B3A] tabular-nums shrink-0">
+                        {t.plays.toLocaleString()} plays
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="ios-card p-6 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="font-display font-extrabold text-sm text-[#071B3A] flex items-center gap-2">
+                  <Crown className="w-4 h-4 text-[#236BCE]" /> Top Artists &amp; Creators
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUserRoleFilter('artist');
+                    setTab('users');
+                  }}
+                  className="text-[11px] font-bold text-[#236BCE] hover:underline"
+                >
+                  Manage All
+                </button>
+              </div>
+              {topArtistsByImpact.length === 0 ? (
+                <p className="text-xs text-[#5A6B82]">No artists or creators registered yet.</p>
+              ) : (
+                <div className="divide-y divide-[#DCE6F2]">
+                  {topArtistsByImpact.slice(0, 6).map((row, idx) => (
+                    <div key={row.profile.uid} className="py-2.5 flex items-center justify-between gap-2 text-xs">
+                      <div className="min-w-0">
+                        <p className="font-bold text-[#071B3A] truncate flex items-center gap-1">
+                          <span className="text-[#236BCE] mr-1">#{idx + 1}</span>
+                          {row.profile.displayName}
+                          {row.profile.verified && <CheckCircle2 className="w-3 h-3 text-[#236BCE] shrink-0" />}
+                        </p>
+                        <p className="text-[11px] text-[#5A6B82] truncate capitalize">
+                          {row.profile.role} · {row.songsCount} songs · {row.videosCount} videos
+                        </p>
+                      </div>
+                      <span className="font-extrabold text-[#071B3A] tabular-nums shrink-0">
+                        {row.profile.followersCount.toLocaleString()} fans
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -1246,6 +1470,214 @@ export const AdminDashboard: React.FC = () => {
               </button>
             </form>
           </div>
+        </div>
+        );
+      })()}
+
+      {/* SYSTEM OPERATIONS CONTROL CENTER */}
+      {tab === 'system_ops' && (
+        <div className="space-y-6">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setSysOpsSaving(true);
+              try {
+                await adminSaveSettings({
+                  maintenanceMode: sysMaintenanceMode,
+                  maintenanceMessage: sysMaintenanceMessage.trim(),
+                  allowRegistrations: sysAllowRegistrations,
+                  allowSongUploads: sysAllowSongUploads,
+                  allowVideoUploads: sysAllowVideoUploads,
+                  allowFeedPosts: sysAllowFeedPosts,
+                  allowComments: sysAllowComments,
+                  enableYouTubeDiscovery: sysEnableYouTubeDiscovery,
+                  showSiteViewsCounter: sysShowSiteViewsCounter,
+                  announcementText: announcementText.trim(),
+                  songPublishFeeZmw: Number(songFee) || 12,
+                  annualPlanFeeZmw: Number(annualFee) || 100,
+                  platformCommissionPct: Number(commission) || 20,
+                });
+                setStatusMessage('System operations configuration saved and applied live across Zedvevo.');
+              } catch (err) {
+                setStatusMessage(err instanceof Error ? err.message : 'Failed to save system operations.');
+              } finally {
+                setSysOpsSaving(false);
+              }
+            }}
+            className="ios-card p-6 md:p-8 space-y-6"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E8EEF6] pb-4">
+              <div>
+                <h3 className="font-display font-extrabold text-lg text-[#071B3A] flex items-center gap-2">
+                  <Power className="w-5 h-5 text-[#236BCE]" /> Master System Operations Control
+                </h3>
+                <p className="text-xs text-[#5A6B82]">
+                  Control every public platform feature in real time — registrations, uploads, feed, comments, YouTube discovery, site views counter, and maintenance mode.
+                </p>
+              </div>
+              <span
+                className={`px-3 py-1 rounded-xl text-xs font-extrabold ${
+                  sysMaintenanceMode ? 'bg-amber-100 text-amber-800' : 'bg-emerald-50 text-emerald-700'
+                }`}
+              >
+                {sysMaintenanceMode ? 'Maintenance Mode ACTIVE' : 'All Systems Live'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {[
+                {
+                  label: 'Maintenance Mode (Admin Bypass)',
+                  desc: 'Temporarily lock public access while keeping admin access active.',
+                  value: sysMaintenanceMode,
+                  setter: setSysMaintenanceMode,
+                  danger: true,
+                },
+                {
+                  label: 'Allow New Registrations',
+                  desc: 'Allow new listeners, artists, creators, and labels to create accounts.',
+                  value: sysAllowRegistrations,
+                  setter: setSysAllowRegistrations,
+                },
+                {
+                  label: 'Allow Song Uploads',
+                  desc: 'Enable artists to publish new songs with FFmpeg jingle mastering.',
+                  value: sysAllowSongUploads,
+                  setter: setSysAllowSongUploads,
+                },
+                {
+                  label: 'Allow Video Uploads',
+                  desc: 'Enable artists and creators to publish music videos & device videos.',
+                  value: sysAllowVideoUploads,
+                  setter: setSysAllowVideoUploads,
+                },
+                {
+                  label: 'Allow Community Feed Posts',
+                  desc: 'Enable users to publish photos, videos, and music posts in Feed.',
+                  value: sysAllowFeedPosts,
+                  setter: setSysAllowFeedPosts,
+                },
+                {
+                  label: 'Allow Comments & Replies',
+                  desc: 'Enable user comments and replies on videos and community feed posts.',
+                  value: sysAllowComments,
+                  setter: setSysAllowComments,
+                },
+                {
+                  label: 'YouTube Discovery & Search',
+                  desc: 'Show YouTube music discovery results and search across Home & Videos.',
+                  value: sysEnableYouTubeDiscovery,
+                  setter: setSysEnableYouTubeDiscovery,
+                },
+                {
+                  label: 'Public Real-Time Site Views Bar',
+                  desc: 'Display live site views and active visitors bar on the public homepage.',
+                  value: sysShowSiteViewsCounter,
+                  setter: setSysShowSiteViewsCounter,
+                },
+              ].map((toggle) => (
+                <div
+                  key={toggle.label}
+                  className={`p-4 rounded-2xl border flex items-center justify-between gap-4 ${
+                    toggle.danger && toggle.value
+                      ? 'bg-amber-50 border-amber-200'
+                      : 'bg-[#F5F7FA] border-[#DCE6F2]'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-extrabold text-[#071B3A]">{toggle.label}</p>
+                    <p className="text-[11px] text-[#5A6B82] mt-0.5">{toggle.desc}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => toggle.setter(!toggle.value)}
+                    className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold shrink-0 transition-colors ${
+                      toggle.value
+                        ? toggle.danger
+                          ? 'bg-amber-600 text-white'
+                          : 'bg-emerald-600 text-white'
+                        : 'bg-white border border-[#DCE6F2] text-[#5A6B82]'
+                    }`}
+                  >
+                    {toggle.value ? 'ENABLED' : 'PAUSED'}
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            {sysMaintenanceMode && (
+              <div>
+                <label className="block text-xs font-bold text-[#071B3A] mb-1">Maintenance Notice Message</label>
+                <input
+                  type="text"
+                  maxLength={280}
+                  value={sysMaintenanceMessage}
+                  onChange={(e) => setSysMaintenanceMessage(e.target.value)}
+                  placeholder="Zedvevo is undergoing scheduled system upgrades. We will be back online shortly."
+                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3.5 py-2.5 text-xs text-[#142238]"
+                />
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 pt-2 border-t border-[#E8EEF6]">
+              <div>
+                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Upload Fee (ZMW)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={songFee}
+                  onChange={(e) => setSongFee(e.target.value)}
+                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold text-[#142238]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Annual Pro Fee (ZMW)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={annualFee}
+                  onChange={(e) => setAnnualFee(e.target.value)}
+                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold text-[#142238]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Platform Commission (%)</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={commission}
+                  onChange={(e) => setCommission(e.target.value)}
+                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold text-[#142238]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Top Announcement Banner</label>
+                <input
+                  type="text"
+                  maxLength={280}
+                  value={announcementText}
+                  onChange={(e) => setAnnouncementText(e.target.value)}
+                  placeholder="Optional global banner..."
+                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-[11px] text-[#5A6B82] flex items-center gap-1.5">
+                <Activity className="w-3.5 h-3.5 text-[#236BCE]" />
+                Changes propagate immediately via Firestore real-time listeners to all active users.
+              </p>
+              <button
+                type="submit"
+                disabled={sysOpsSaving}
+                className="bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold px-6 py-3 rounded-2xl text-xs"
+              >
+                {sysOpsSaving ? 'Applying System Controls...' : 'Save & Apply System Operations'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 
@@ -3294,90 +3726,195 @@ export const AdminDashboard: React.FC = () => {
       )}
 
       {/* USERS, ARTISTS & CREATORS MANAGEMENT */}
-      {tab === 'users' && (
-        <div className="ios-card p-6 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h3 className="font-bold text-base text-[#071B3A]">Registered Members, Artists, Labels &amp; Creators ({profiles.length})</h3>
-            <div className="flex items-center gap-2 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-1.5 w-full sm:w-72">
-              <Search className="w-4 h-4 text-[#5A6B82]" />
-              <input
-                type="text"
-                value={userSearch}
-                onChange={(e) => setUserSearch(e.target.value)}
-                placeholder="Search name, email, or role..."
-                className="w-full bg-transparent text-xs text-[#142238] focus:outline-none"
-              />
+      {tab === 'users' && (() => {
+        const artistCount = profiles.filter((p) => p.role === 'artist').length;
+        const verifiedArtistCount = profiles.filter((p) => p.role === 'artist' && p.verified).length;
+        const creatorCount = profiles.filter((p) => p.role === 'creator').length;
+        const labelCount = profiles.filter((p) => p.role === 'label').length;
+        const listenerCount = profiles.filter((p) => p.role === 'listener').length;
+
+        const filteredProfiles = profiles.filter((p) => {
+          if (userRoleFilter !== 'all' && p.role !== userRoleFilter) return false;
+          const q = userSearch.trim().toLowerCase();
+          if (!q) return true;
+          const priv = allUsers.find((u) => u.uid === p.uid);
+          return (
+            p.displayName.toLowerCase().includes(q) ||
+            p.role.toLowerCase().includes(q) ||
+            (p.genre || '').toLowerCase().includes(q) ||
+            (p.city || '').toLowerCase().includes(q) ||
+            (priv?.email || '').toLowerCase().includes(q)
+          );
+        });
+
+        return (
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+            <div className="ios-card p-4">
+              <p className="text-[11px] font-bold text-[#5A6B82]">Artists</p>
+              <p className="text-2xl font-extrabold text-[#071B3A] tabular-nums">{artistCount}</p>
+            </div>
+            <div className="ios-card p-4">
+              <p className="text-[11px] font-bold text-[#5A6B82]">Verified Artists</p>
+              <p className="text-2xl font-extrabold text-emerald-700 tabular-nums">{verifiedArtistCount}</p>
+            </div>
+            <div className="ios-card p-4">
+              <p className="text-[11px] font-bold text-[#5A6B82]">Content Creators</p>
+              <p className="text-2xl font-extrabold text-[#236BCE] tabular-nums">{creatorCount}</p>
+            </div>
+            <div className="ios-card p-4">
+              <p className="text-[11px] font-bold text-[#5A6B82]">Record Labels</p>
+              <p className="text-2xl font-extrabold text-[#071B3A] tabular-nums">{labelCount}</p>
+            </div>
+            <div className="ios-card p-4">
+              <p className="text-[11px] font-bold text-[#5A6B82]">Listeners &amp; Fans</p>
+              <p className="text-2xl font-extrabold text-[#5A6B82] tabular-nums">{listenerCount}</p>
             </div>
           </div>
-          {profiles
-            .filter((p) => {
-              const q = userSearch.trim().toLowerCase();
-              if (!q) return true;
-              const priv = allUsers.find((u) => u.uid === p.uid);
-              return (
-                p.displayName.toLowerCase().includes(q) ||
-                p.role.toLowerCase().includes(q) ||
-                (priv?.email || '').toLowerCase().includes(q)
-              );
-            })
-            .map((p) => {
-              const priv = allUsers.find((u) => u.uid === p.uid);
-              return (
-                <div key={p.uid} className="flex flex-wrap items-center justify-between gap-3 py-3 border-b border-[#DCE6F2] last:border-0">
-                  <div className="min-w-0">
-                    <p className="text-sm font-bold text-[#071B3A]">{p.displayName}</p>
-                    <p className="text-xs text-[#5A6B82]">
-                      {priv?.email || 'Public profile'} · {p.followersCount} followers
-                      {priv?.suspended ? ' · Suspended' : ''}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <select
-                      value={p.role}
-                      onChange={(e) => adminSetUserRole(p.uid, e.target.value as AccountRole)}
-                      className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-2.5 py-1.5 text-xs font-bold text-[#071B3A]"
-                    >
-                      <option value="listener">Music Listener / Fan</option>
-                      <option value="artist">Artist</option>
-                      <option value="creator">Content Creator</option>
-                      <option value="label">Record Label</option>
-                      <option value="influencer">Influencer</option>
-                    </select>
-                    <button
-                      type="button"
-                      onClick={() => adminVerifyArtist(p.uid, !p.verified)}
-                      className={`px-3 py-1 rounded-xl text-xs font-bold inline-flex items-center gap-1 ${
-                        p.verified ? 'bg-emerald-50 text-emerald-700' : 'bg-[#F5F7FA] text-[#071B3A]'
-                      }`}
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5" /> {p.verified ? 'Verified' : 'Verify'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => adminSetProfileFeatured(p.uid, !p.featured)}
-                      className={`px-3 py-1 rounded-xl text-xs font-bold inline-flex items-center gap-1 ${
-                        p.featured ? 'bg-[#236BCE] text-white' : 'bg-[#F5F7FA] text-[#071B3A]'
-                      }`}
-                    >
-                      <Star className="w-3.5 h-3.5" /> {p.featured ? 'Featured' : 'Feature'}
-                    </button>
-                    {priv && (
+
+          <div className="ios-card p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="font-bold text-base text-[#071B3A]">
+                  Artist Management, Creators, Labels &amp; Members ({filteredProfiles.length})
+                </h3>
+                <p className="text-xs text-[#5A6B82]">
+                  Manage artist verification, featured status, account roles, catalog performance, and account suspensions.
+                </p>
+              </div>
+              <div className="flex items-center gap-2 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-1.5 w-full sm:w-72">
+                <Search className="w-4 h-4 text-[#5A6B82]" />
+                <input
+                  type="text"
+                  value={userSearch}
+                  onChange={(e) => setUserSearch(e.target.value)}
+                  placeholder="Search artist, email, genre, city..."
+                  className="w-full bg-transparent text-xs text-[#142238] focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  { id: 'all', label: `All (${profiles.length})` },
+                  { id: 'artist', label: `Artists (${artistCount})` },
+                  { id: 'creator', label: `Creators (${creatorCount})` },
+                  { id: 'label', label: `Record Labels (${labelCount})` },
+                  { id: 'influencer', label: 'Influencers' },
+                  { id: 'listener', label: `Listeners (${listenerCount})` },
+                ] as const
+              ).map((rf) => (
+                <button
+                  key={rf.id}
+                  type="button"
+                  onClick={() => setUserRoleFilter(rf.id)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors ${
+                    userRoleFilter === rf.id
+                      ? 'bg-[#071B3A] text-white'
+                      : 'bg-[#F5F7FA] text-[#5A6B82] hover:text-[#071B3A]'
+                  }`}
+                >
+                  {rf.label}
+                </button>
+              ))}
+            </div>
+
+            {filteredProfiles.length === 0 ? (
+              <p className="py-8 text-center text-xs text-[#5A6B82]">No matching profiles found.</p>
+            ) : (
+              filteredProfiles.map((p) => {
+                const priv = allUsers.find((u) => u.uid === p.uid);
+                const userSongs = masterTracks.filter((t) => t.artistId === p.uid);
+                const userVideos = videos.filter((v) => v.artistId === p.uid);
+                const userPlays = userSongs.reduce((s, t) => s + (t.plays || 0), 0);
+                const userViews = userVideos.reduce((s, v) => s + (v.views || 0), 0);
+                return (
+                  <div key={p.uid} className="flex flex-wrap items-center justify-between gap-3 py-3 border-b border-[#DCE6F2] last:border-0">
+                    <div className="flex items-center gap-3 min-w-0">
+                      {p.avatarUrl ? (
+                        <img
+                          src={p.avatarUrl}
+                          alt={p.displayName}
+                          referrerPolicy="no-referrer"
+                          className="w-10 h-10 rounded-xl object-cover shrink-0"
+                        />
+                      ) : (
+                        <div className="w-10 h-10 rounded-xl bg-[#071B3A] text-white font-bold flex items-center justify-center shrink-0 text-xs">
+                          {p.displayName.charAt(0).toUpperCase()}
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-[#071B3A] flex items-center gap-1.5 truncate">
+                          <span className="truncate">{p.displayName}</span>
+                          {p.verified && <CheckCircle2 className="w-3.5 h-3.5 text-[#236BCE] shrink-0" />}
+                          {p.featured && (
+                            <span className="px-1.5 py-0.5 rounded bg-[#EDF3FC] text-[#236BCE] text-[10px] font-bold">
+                              Featured
+                            </span>
+                          )}
+                        </p>
+                        <p className="text-xs text-[#5A6B82] truncate">
+                          {priv?.email || 'Public profile'}
+                          {p.genre ? ` · ${p.genre}` : ''}
+                          {p.city ? ` · ${p.city}` : ''}
+                          {priv?.suspended ? ' · Suspended' : ''}
+                        </p>
+                        <p className="text-[11px] text-[#236BCE] font-semibold tabular-nums mt-0.5">
+                          {p.followersCount.toLocaleString()} followers · {userSongs.length} songs ({userPlays.toLocaleString()} plays) · {userVideos.length} videos ({userViews.toLocaleString()} views)
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        value={p.role}
+                        onChange={(e) => adminSetUserRole(p.uid, e.target.value as AccountRole)}
+                        className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-2.5 py-1.5 text-xs font-bold text-[#071B3A]"
+                      >
+                        <option value="listener">Music Listener / Fan</option>
+                        <option value="artist">Artist</option>
+                        <option value="creator">Content Creator</option>
+                        <option value="label">Record Label</option>
+                        <option value="influencer">Influencer</option>
+                      </select>
                       <button
                         type="button"
-                        onClick={() => adminSetUserSuspended(p.uid, !priv.suspended)}
+                        onClick={() => adminVerifyArtist(p.uid, !p.verified)}
                         className={`px-3 py-1 rounded-xl text-xs font-bold inline-flex items-center gap-1 ${
-                          priv.suspended ? 'bg-amber-100 text-amber-800' : 'bg-[#F5F7FA] text-[#5A6B82]'
+                          p.verified ? 'bg-emerald-50 text-emerald-700' : 'bg-[#F5F7FA] text-[#071B3A]'
                         }`}
                       >
-                        <Ban className="w-3.5 h-3.5" /> {priv.suspended ? 'Unsuspend' : 'Suspend'}
+                        <CheckCircle2 className="w-3.5 h-3.5" /> {p.verified ? 'Verified' : 'Verify'}
                       </button>
-                    )}
+                      <button
+                        type="button"
+                        onClick={() => adminSetProfileFeatured(p.uid, !p.featured)}
+                        className={`px-3 py-1 rounded-xl text-xs font-bold inline-flex items-center gap-1 ${
+                          p.featured ? 'bg-[#236BCE] text-white' : 'bg-[#F5F7FA] text-[#071B3A]'
+                        }`}
+                      >
+                        <Star className="w-3.5 h-3.5" /> {p.featured ? 'Featured' : 'Feature'}
+                      </button>
+                      {priv && (
+                        <button
+                          type="button"
+                          onClick={() => adminSetUserSuspended(p.uid, !priv.suspended)}
+                          className={`px-3 py-1 rounded-xl text-xs font-bold inline-flex items-center gap-1 ${
+                            priv.suspended ? 'bg-amber-100 text-amber-800' : 'bg-[#F5F7FA] text-[#5A6B82]'
+                          }`}
+                        >
+                          <Ban className="w-3.5 h-3.5" /> {priv.suspended ? 'Unsuspend' : 'Suspend'}
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              })
+            )}
+          </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* K12 PAYMENTS & LIPILA RECONCILIATION */}
       {tab === 'finance' && (

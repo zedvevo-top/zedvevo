@@ -19,7 +19,7 @@ import { ProfileView } from './components/views/ProfileView';
 import { SearchView } from './components/SearchView';
 
 function ZedvevoAppContent() {
-  const { adminSettings, isAdmin, sharedRouteTab, sharedRoutePostId, clearSharedRoute } = useZedvevo();
+  const { adminSettings, isAdmin, openAuthModal, sharedRouteTab, sharedRoutePostId, clearSharedRoute } = useZedvevo();
   const [activeTab, setActiveTab] = useState<string>('home');
   const [selectedArtistId, setSelectedArtistId] = useState<string | null>(null);
   const [selectedAlbumId, setSelectedAlbumId] = useState<string | null>(null);
@@ -52,6 +52,36 @@ function ZedvevoAppContent() {
     setSelectedPodcastId(podcastId);
     setActiveTab('podcasts');
   };
+
+  if (adminSettings.maintenanceMode && !isAdmin) {
+    return (
+      <div className="min-h-screen bg-[#071B3A] text-white flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-[#102D52] border border-white/15 rounded-3xl p-8 text-center space-y-5 shadow-2xl">
+          <div className="w-14 h-14 rounded-2xl bg-[#236BCE] flex items-center justify-center mx-auto shadow-lg">
+            <span className="font-display text-2xl font-extrabold">Z</span>
+          </div>
+          <div className="space-y-2">
+            <p className="text-[11px] font-bold uppercase tracking-widest text-[#8FB8FF]">
+              {adminSettings.appName || 'Zedvevo'} System Update
+            </p>
+            <h1 className="font-display text-2xl font-extrabold">Platform Maintenance in Progress</h1>
+            <p className="text-xs text-blue-100 leading-relaxed">
+              {adminSettings.maintenanceMessage ||
+                'Zedvevo is undergoing scheduled system upgrades. We will be back online shortly.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => openAuthModal('login')}
+            className="w-full bg-white text-[#071B3A] hover:bg-blue-50 font-bold py-3 rounded-2xl text-xs transition-colors"
+          >
+            Administrator Sign In
+          </button>
+        </div>
+        <AuthModal />
+      </div>
+    );
+  }
 
   return (
     <div

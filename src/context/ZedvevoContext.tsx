@@ -10,6 +10,8 @@ import {
   updateProfile,
   reauthenticateWithCredential,
   EmailAuthProvider,
+  linkWithCredential,
+  updatePassword,
   verifyBeforeUpdateEmail,
   signOut,
   GoogleAuthProvider,
@@ -76,6 +78,7 @@ import {
   UploadProcessingJob,
   NotificationItem,
   AdminSettings,
+  SiteMetrics,
   YouTubeChannelVideo,
   SocialConnection,
   IntegrationStatus,
@@ -195,6 +198,16 @@ const DEFAULT_SETTINGS: AdminSettings = {
     library: 'Library',
     profile: 'Profile',
   },
+  maintenanceMode: false,
+  maintenanceMessage: '',
+  allowRegistrations: true,
+  allowSongUploads: true,
+  allowVideoUploads: true,
+  allowFeedPosts: true,
+  allowComments: true,
+  requireUploadFee: true,
+  enableYouTubeDiscovery: true,
+  showSiteViewsCounter: true,
 };
 
 const DEFAULT_JINGLE_SETTINGS: JingleSettings = {
@@ -277,6 +290,7 @@ interface ZedvevoContextType {
   uploadProcessingJobs: UploadProcessingJob[];
   withdrawals: WithdrawalRequest[];
   adminSettings: AdminSettings;
+  siteMetrics: SiteMetrics;
   jingleSettings: JingleSettings;
   audioProcessingJobs: AudioProcessingJob[];
   downloadRecords: DownloadRecord[];
@@ -332,6 +346,7 @@ interface ZedvevoContextType {
 
   // Auth & Profile
   signInWithEmail: (email: string, password: string) => Promise<void>;
+  signInWithGoogle: () => Promise<void>;
   signUpWithEmail: (params: {
     email: string;
     password: string;
@@ -345,6 +360,7 @@ interface ZedvevoContextType {
     photoFile?: File | null;
   }) => Promise<void>;
   sendPasswordReset: (email: string) => Promise<void>;
+  setOrUpdateAccountPassword: (newPassword: string, currentPassword?: string) => Promise<void>;
   resendVerificationEmail: () => Promise<void>;
   refreshAuthVerification: () => Promise<boolean>;
   signOutUser: () => Promise<void>;
@@ -750,6 +766,19 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [uploadProcessingJobs, setUploadProcessingJobs] = useState<UploadProcessingJob[]>([]);
   const [withdrawals, setWithdrawals] = useState<WithdrawalRequest[]>([]);
   const [adminSettings, setAdminSettings] = useState<AdminSettings>(DEFAULT_SETTINGS);
+  const [firestoreSiteMetrics, setFirestoreSiteMetrics] = useState<SiteMetrics>({
+    id: 'global',
+    totalViews: 0,
+    dailyViews: 0,
+    dayKey: new Date().toISOString().split('T')[0],
+  });
+  const [serverSiteMetrics, setServerSiteMetrics] = useState<SiteMetrics>({
+    id: 'global',
+    totalViews: 0,
+    dailyViews: 0,
+    dayKey: new Date().toISOString().split('T')[0],
+    activeVisitors: 1,
+  });
   const [jingleSettings, setJingleSettings] = useState<JingleSettings>(DEFAULT_JINGLE_SETTINGS);
   const [audioProcessingJobs, setAudioProcessingJobs] = useState<AudioProcessingJob[]>([]);
   const [downloadRecords, setDownloadRecords] = useState<DownloadRecord[]>([]);
@@ -1261,10 +1290,123 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       )
     );
 
+    // Real-time Site Views Counter (Firestore live listener)
+    unsubs.push(
+      onSnapshot(
+        doc(db, 'siteMetrics', 'global'),
+        (snap) => {
+          if (snap.exists()) {
+            setFirestoreSiteMetrics(snap.data() as SiteMetrics);
+          }
+        },
+        () => {}
+      )
+    );
+
     return () => {
       unsubs.forEach((u) => u());
     };
   }, []);
+
+  // Track & Sync Real-time Site Views across Server Analytics + Firestore
+  useEffect(() => {
+    let active = true;
+    const todayKey = new Date().toISOString().split('T')[0];
+    let sessionId = '';
+    let shouldIncrementServer = true;
+    try {
+      sessionId = localStorage.getItem('zedvevo_visitor_id') || '';
+      if (!sessionId) {
+        sessionId = `vis_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+        localStorage.setItem('zedvevo_visitor_id', sessionId);
+      }
+      const recordedKey = sessionStorage.getItem('zedvevo_site_view_day');
+      if (recordedKey === todayKey) {
+        shouldIncrementServer = false;
+      } else {
+        sessionStorage.setItem('zedvevo_site_view_day', todayKey);
+      }
+    } catch {
+      sessionId = `vis_${Date.now()}`;
+    }
+
+    const syncServerViews = async (incrementFlag: boolean) => {
+      try {
+        const res = await fetch('/api/analytics/site-views', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sessionId, increment: incrementFlag }),
+        });
+        if (res.ok && active) {
+          const data = (await res.json()) as SiteMetrics;
+          setServerSiteMetrics(data);
+        }
+      } catch {
+        // Non-fatal if offline
+      }
+    };
+
+    void syncServerViews(shouldIncrementServer);
+    const heartbeat = setInterval(() => {
+      void syncServerViews(false);
+    }, 60000);
+
+    return () => {
+      active = false;
+      clearInterval(heartbeat);
+    };
+  }, []);
+
+  // Record atomic Firestore site view once per day for verified sessions
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !firebaseUser.emailVerified) return;
+    const todayKey = new Date().toISOString().split('T')[0];
+    try {
+      if (sessionStorage.getItem('zedvevo_fs_view_day') === todayKey) return;
+      sessionStorage.setItem('zedvevo_fs_view_day', todayKey);
+    } catch {
+      // Ignore sessionStorage restriction
+    }
+
+    const metricRef = doc(db, 'siteMetrics', 'global');
+    void getDoc(metricRef)
+      .then((snap) => {
+        if (!snap.exists()) {
+          return setDoc(metricRef, {
+            id: 'global',
+            totalViews: Math.max(1, serverSiteMetrics.totalViews || 1),
+            dailyViews: 1,
+            dayKey: todayKey,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        const data = snap.data() as SiteMetrics;
+        const sameDay = data.dayKey === todayKey;
+        return updateDoc(metricRef, {
+          totalViews: (Number(data.totalViews) || 0) + 1,
+          dailyViews: sameDay ? (Number(data.dailyViews) || 0) + 1 : 1,
+          dayKey: todayKey,
+          updatedAt: serverTimestamp(),
+        });
+      })
+      .catch(() => {});
+  }, [authReady, firebaseUser?.uid, firebaseUser?.emailVerified]);
+
+  const siteMetrics = useMemo<SiteMetrics>(() => {
+    const todayKey = new Date().toISOString().split('T')[0];
+    const fsTotal = Number(firestoreSiteMetrics.totalViews) || 0;
+    const srvTotal = Number(serverSiteMetrics.totalViews) || 0;
+    const fsDaily = firestoreSiteMetrics.dayKey === todayKey ? Number(firestoreSiteMetrics.dailyViews) || 0 : 0;
+    const srvDaily = serverSiteMetrics.dayKey === todayKey ? Number(serverSiteMetrics.dailyViews) || 0 : 0;
+    return {
+      id: 'global',
+      totalViews: Math.max(fsTotal, srvTotal),
+      dailyViews: Math.max(fsDaily, srvDaily),
+      dayKey: todayKey,
+      activeVisitors: Math.max(1, Number(serverSiteMetrics.activeVisitors) || 1),
+      updatedAt: firestoreSiteMetrics.updatedAt || serverSiteMetrics.updatedAt,
+    };
+  }, [firestoreSiteMetrics, serverSiteMetrics]);
 
   // Merge user-owned published uploads with public queries and enforce newest-first order
   const tracks = useMemo(() => {
@@ -2164,6 +2306,22 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   };
 
+  const signInWithGoogle = async () => {
+    try {
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
+      const cred = await signInWithPopup(auth, provider);
+      if (cred.user.emailVerified) {
+        await bootstrapVerifiedUserDocs(cred.user);
+        setIsAuthModalOpen(false);
+      } else {
+        setIsAuthModalOpen(true);
+      }
+    } catch (err) {
+      throw new Error(formatFirebaseAuthError(err));
+    }
+  };
+
   const signUpWithEmail = async (params: {
     email: string;
     password: string;
@@ -2176,49 +2334,91 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     bio?: string;
     photoFile?: File | null;
   }) => {
-    const cred = await createUserWithEmailAndPassword(auth, params.email.trim(), params.password);
-    let avatarUrl = '';
-    if (params.photoFile) {
-      try {
-        const uploaded = await uploadDeviceFile(params.photoFile);
-        avatarUrl = uploaded.url;
-      } catch {
-        // Optional avatar upload failure should not block account creation
-      }
+    if (adminSettings.allowRegistrations === false) {
+      throw new Error('New account registrations are temporarily paused by the administrator.');
     }
-    const chosenName =
-      params.role === 'artist' || params.role === 'creator'
-        ? (params.artistName || params.fullName).trim()
-        : params.fullName.trim();
-
-    await updateProfile(cred.user, {
-      displayName: chosenName,
-      photoURL: avatarUrl || undefined,
-    }).catch(() => {});
-
-    const draft: PendingRegistrationDraft = {
-      uid: cred.user.uid,
-      fullName: params.fullName.trim(),
-      role: params.role,
-      artistName: (params.artistName || params.fullName).trim(),
-      genre: (params.genre || '').trim(),
-      country: (params.country || '').trim(),
-      city: (params.city || '').trim(),
-      bio: (params.bio || '').trim(),
-      avatarUrl,
-    };
     try {
-      localStorage.setItem('zedvevo_pending_reg', JSON.stringify(draft));
-    } catch {
-      // Ignore storage failure
-    }
+      const cred = await createUserWithEmailAndPassword(auth, params.email.trim(), params.password);
+      let avatarUrl = '';
+      if (params.photoFile) {
+        try {
+          const uploaded = await uploadDeviceFile(params.photoFile);
+          avatarUrl = uploaded.url;
+        } catch {
+          // Optional avatar upload failure should not block account creation
+        }
+      }
+      const chosenName =
+        params.role === 'artist' || params.role === 'creator'
+          ? (params.artistName || params.fullName).trim()
+          : params.fullName.trim();
 
-    await sendEmailVerification(cred.user);
-    setIsAuthModalOpen(true);
+      await updateProfile(cred.user, {
+        displayName: chosenName,
+        photoURL: avatarUrl || undefined,
+      }).catch(() => {});
+
+      const draft: PendingRegistrationDraft = {
+        uid: cred.user.uid,
+        fullName: params.fullName.trim(),
+        role: params.role,
+        artistName: (params.artistName || params.fullName).trim(),
+        genre: (params.genre || '').trim(),
+        country: (params.country || '').trim(),
+        city: (params.city || '').trim(),
+        bio: (params.bio || '').trim(),
+        avatarUrl,
+      };
+      try {
+        localStorage.setItem('zedvevo_pending_reg', JSON.stringify(draft));
+      } catch {
+        // Ignore storage failure
+      }
+
+      await sendEmailVerification(cred.user);
+      setIsAuthModalOpen(true);
+    } catch (err) {
+      throw new Error(formatFirebaseAuthError(err));
+    }
   };
 
   const sendPasswordReset = async (email: string) => {
-    await sendPasswordResetEmail(auth, email.trim());
+    try {
+      await sendPasswordResetEmail(auth, email.trim());
+    } catch (err) {
+      throw new Error(formatFirebaseAuthError(err));
+    }
+  };
+
+  const setOrUpdateAccountPassword = async (newPassword: string, currentPassword?: string) => {
+    const user = auth.currentUser;
+    if (!user || !user.email) {
+      throw new Error('Please sign in first.');
+    }
+    if (newPassword.length < 6) {
+      throw new Error('New password must be at least 6 characters.');
+    }
+    const usesPassword = user.providerData.some((p) => p.providerId === 'password');
+    try {
+      if (!usesPassword) {
+        const credential = EmailAuthProvider.credential(user.email, newPassword);
+        await linkWithCredential(user, credential);
+        await user.reload();
+        setFirebaseUser(auth.currentUser);
+        return;
+      }
+      if (currentPassword) {
+        const cred = EmailAuthProvider.credential(user.email, currentPassword);
+        await reauthenticateWithCredential(user, cred);
+      }
+      await updatePassword(user, newPassword);
+    } catch (err) {
+      const code = (err as { code?: string } | null)?.code || '';
+      if (code === 'auth/requires-recent-login') {
+        throw new Error('For security, please enter your current password or sign out and back in before updating your password.');
+      }
+      throw new Error(formatFirebaseAuthError(err));
+    }
   };
 
   const resendVerificationEmail = async () => {
@@ -5220,6 +5420,16 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         homepageSections: settings.homepageSections ?? adminSettings.homepageSections ?? DEFAULT_HOMEPAGE_SECTIONS,
         navLabels: settings.navLabels ?? adminSettings.navLabels ?? DEFAULT_SETTINGS.navLabels,
         officialYouTubeStatus: settings.officialYouTubeStatus ?? adminSettings.officialYouTubeStatus,
+        maintenanceMode: settings.maintenanceMode ?? adminSettings.maintenanceMode ?? false,
+        maintenanceMessage: settings.maintenanceMessage ?? adminSettings.maintenanceMessage ?? '',
+        allowRegistrations: settings.allowRegistrations ?? adminSettings.allowRegistrations ?? true,
+        allowSongUploads: settings.allowSongUploads ?? adminSettings.allowSongUploads ?? true,
+        allowVideoUploads: settings.allowVideoUploads ?? adminSettings.allowVideoUploads ?? true,
+        allowFeedPosts: settings.allowFeedPosts ?? adminSettings.allowFeedPosts ?? true,
+        allowComments: settings.allowComments ?? adminSettings.allowComments ?? true,
+        requireUploadFee: settings.requireUploadFee ?? adminSettings.requireUploadFee ?? true,
+        enableYouTubeDiscovery: settings.enableYouTubeDiscovery ?? adminSettings.enableYouTubeDiscovery ?? true,
+        showSiteViewsCounter: settings.showSiteViewsCounter ?? adminSettings.showSiteViewsCounter ?? true,
         updatedAt: serverTimestamp(),
       });
       await setDoc(doc(db, 'adminSettings', 'global'), mergedData);
@@ -5237,12 +5447,22 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         announcementText: mergedData.announcementText,
         homepageSections: mergedData.homepageSections,
         navLabels: mergedData.navLabels,
+        maintenanceMode: mergedData.maintenanceMode,
+        maintenanceMessage: mergedData.maintenanceMessage,
+        allowRegistrations: mergedData.allowRegistrations,
+        allowSongUploads: mergedData.allowSongUploads,
+        allowVideoUploads: mergedData.allowVideoUploads,
+        allowFeedPosts: mergedData.allowFeedPosts,
+        allowComments: mergedData.allowComments,
+        requireUploadFee: mergedData.requireUploadFee,
+        enableYouTubeDiscovery: mergedData.enableYouTubeDiscovery,
+        showSiteViewsCounter: mergedData.showSiteViewsCounter,
         updatedAt: serverTimestamp(),
       });
       await setDoc(doc(db, 'publicConfig', 'global'), publicSafeConfig);
 
       setAdminSettings((prev) => ({ ...prev, ...settings }));
-      logAdminAction('Saved Platform Branding & Settings', 'adminSettings', 'global');
+      logAdminAction('Saved Platform Branding & System Operations', 'adminSettings', 'global');
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, 'adminSettings/global');
     }
@@ -5345,6 +5565,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         uploadProcessingJobs,
         withdrawals,
         adminSettings,
+        siteMetrics,
         jingleSettings,
         audioProcessingJobs,
         downloadRecords,
@@ -5390,8 +5611,10 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         playbackError,
         clearPlaybackError,
         signInWithEmail,
+        signInWithGoogle,
         signUpWithEmail,
         sendPasswordReset,
+        setOrUpdateAccountPassword,
         resendVerificationEmail,
         refreshAuthVerification,
         signOutUser,
