@@ -22,6 +22,11 @@ import { FeedComment, UserRole } from '../../types';
 import { AdSlot } from '../AdSlot';
 import { SmartImage } from '../SmartImage';
 import { ZedvevoWatermark } from '../ZedvevoWatermark';
+import {
+  formatCompactMetric,
+  formatLikesMetric,
+  formatViewsMetric,
+} from '../../utils/formatMetrics';
 
 interface FeedViewProps {
   onSelectArtist?: (uid: string) => void;
@@ -642,7 +647,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
                           {attachedTrack.artistName} · {attachedTrack.genre}
                         </button>
                         <p className="text-[11px] text-blue-200/75 tabular-nums mt-0.5">
-                          {attachedTrack.plays.toLocaleString()} plays · {attachedTrack.likes.toLocaleString()} likes
+                          {formatViewsMetric(attachedTrack.plays)} · {formatLikesMetric(attachedTrack.likes)}
                         </p>
                       </div>
 
@@ -711,7 +716,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
                       }`}
                     >
                       <Heart className={`w-4 h-4 text-[#236BCE] ${liked ? 'fill-current' : ''}`} />
-                      <span className="tabular-nums">{post.likes}</span>
+                      <span className="tabular-nums">{formatCompactMetric(post.likes)}</span>
                     </button>
                     <button
                       type="button"

@@ -2541,9 +2541,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       mode,
     } = req.body || {};
 
-    const isAdminReprocess = mode === 'admin_reprocess' && isVerifiedAdminRequest(req);
+    const isAdminDirect =
+      (mode === 'admin_reprocess' ||
+        mode === 'admin_direct' ||
+        req.body?.adminDirect === true ||
+        req.body?.adminDirect === 'true') &&
+      isVerifiedAdminRequest(req);
     let verifiedPaymentRef: string | null = null;
-    if (!isAdminReprocess) {
+    if (!isAdminDirect) {
       const proofCheck = verifyUploadAuthToken(uploadAuthToken, req.uid || '', 'song');
       if (!proofCheck.ok || !proofCheck.payload) {
         res.status(402).json({ error: proofCheck.error || 'K12 payment verification is required before song processing.' });
@@ -3067,10 +3072,51 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
 
       const initialStatus = classifyLipilaGatewayStatus(inner?.status || data?.status || 'pending', gatewayMsg);
+      let resolvedStatus: LipilaPaymentStatus = initialStatus === 'paid' ? 'pending' : initialStatus;
+      let resolvedProviderTxId = providerTxId || '';
+      let resolvedVerifiedAt: string | undefined;
+      let resolvedProofToken: string | undefined;
+
+      if (initialStatus === 'paid' && lipilaCfg.verificationMode !== 'strict_webhook') {
+        const initCurrency = String(inner?.currency || data?.currency || 'ZMW').toUpperCase();
+        const initAmountRaw = Number(inner?.amount ?? data?.amount ?? UPLOAD_FEE_ZMW);
+        const initAmount = Number.isFinite(initAmountRaw) ? initAmountRaw : UPLOAD_FEE_ZMW;
+        let gwOk = Boolean(resolvedProviderTxId && initCurrency === 'ZMW' && initAmount >= UPLOAD_FEE_ZMW);
+
+        if (!gwOk) {
+          const gwCheck = await queryLipilaGatewayTransaction(paymentReference, UPLOAD_FEE_ZMW);
+          if (
+            gwCheck.ok &&
+            gwCheck.status === 'paid' &&
+            gwCheck.currency === 'ZMW' &&
+            gwCheck.amount >= UPLOAD_FEE_ZMW &&
+            gwCheck.providerTransactionId
+          ) {
+            gwOk = true;
+            resolvedProviderTxId = gwCheck.providerTransactionId;
+          }
+        }
+
+        if (gwOk) {
+          resolvedStatus = 'paid';
+          resolvedVerifiedAt = nowIso;
+          resolvedProofToken = mintUploadAuthToken({
+            paymentReference,
+            uploadId: uploadId.trim(),
+            uploadType,
+            userId: req.uid || '',
+            providerTransactionId: resolvedProviderTxId,
+            amount: UPLOAD_FEE_ZMW,
+            currency: 'ZMW',
+            verifiedAt: resolvedVerifiedAt,
+          });
+        }
+      }
+
       const txRecord: LipilaLedgerTransaction = {
         id: paymentReference,
         paymentReference,
-        providerTransactionId: providerTxId || undefined,
+        providerTransactionId: resolvedProviderTxId || undefined,
         userId: req.uid || '',
         userEmail: req.userEmail || '',
         uploadId: uploadId.trim(),
@@ -3079,10 +3125,15 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         currency: 'ZMW',
         paymentMethod: method,
         phoneNumber: normalizedPhone,
-        status: initialStatus === 'paid' ? 'pending' : initialStatus,
-        statusMessage: merchantInstructions,
+        status: resolvedStatus,
+        statusMessage:
+          resolvedStatus === 'paid'
+            ? 'Payment confirmed by Lipila! Proceeding to upload.'
+            : merchantInstructions,
         merchantAccount: merchantAccount || undefined,
         merchantInstructions,
+        verifiedAt: resolvedVerifiedAt,
+        uploadAuthProof: resolvedProofToken,
         gatewayResponse: data,
         createdAt: nowIso,
         updatedAt: nowIso,
@@ -3094,14 +3145,17 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.json({
         configured: true,
         status: txRecord.status,
+        verified: resolvedStatus === 'paid',
         paymentReference,
-        providerTransactionId: providerTxId || undefined,
+        providerTransactionId: resolvedProviderTxId || undefined,
         amount: UPLOAD_FEE_ZMW,
         currency: 'ZMW',
         method,
         phoneNumber: normalizedPhone,
         merchantAccount: merchantAccount || undefined,
         merchantInstructions,
+        verifiedAt: resolvedVerifiedAt,
+        uploadAuthToken: resolvedProofToken,
         gatewayResponse: data,
       });
     } catch {

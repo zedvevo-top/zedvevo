@@ -28,6 +28,7 @@ import {
 import { useZedvevo } from '../context/ZedvevoContext';
 import { SmartImage } from './SmartImage';
 import { AdSlot } from './AdSlot';
+import { formatViewsMetric } from '../utils/formatMetrics';
 
 const PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 2];
 
@@ -408,7 +409,7 @@ export const MusicPlayer: React.FC = () => {
                 <p className="text-xs text-blue-200/75 mt-2 flex items-center justify-center gap-2 flex-wrap">
                   <span>{currentTrack.genre}</span>
                   <span>·</span>
-                  <span className="tabular-nums">{currentTrack.plays.toLocaleString()} plays</span>
+                  <span className="tabular-nums">{formatViewsMetric(currentTrack.plays)}</span>
                   {isBranded && (
                     <span className="inline-flex items-center gap-1 text-[#8FB8FF] font-semibold">
                       · <Sparkles className="w-3 h-3" /> Official Zedvevo Mix

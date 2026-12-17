@@ -40,6 +40,12 @@ import { ZedvevoWatermark } from '../ZedvevoWatermark';
 import { SmartImage } from '../SmartImage';
 import { ZedvevoVideoPlayer } from '../video/ZedvevoVideoPlayer';
 import { registerShareMetadata } from '../../services/uploadService';
+import {
+  formatCompactMetric,
+  formatFollowersMetric,
+  formatLikesMetric,
+  formatViewsMetric,
+} from '../../utils/formatMetrics';
 
 interface VideosViewProps {
   setActiveTab: (tab: string) => void;
@@ -69,12 +75,6 @@ interface UnifiedCarouselItem {
   youtubeVideo?: YouTubeChannelVideo;
 }
 
-function formatCompactCount(num: number): string {
-  if (!Number.isFinite(num) || num <= 0) return '0';
-  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
-  if (num >= 1_000) return `${(num / 1_000).toFixed(1).replace(/\.0$/, '')}K`;
-  return String(num);
-}
 
 export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab, onSelectArtist }) => {
   const {
@@ -788,7 +788,7 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab, onSelectAr
                     {currentViews > 0 && (
                       <>
                         <span aria-hidden="true">·</span>
-                        <span>{formatCompactCount(currentViews)} views</span>
+                        <span>{formatViewsMetric(currentViews)}</span>
                       </>
                     )}
                     {currentPublishedAt && (
@@ -834,7 +834,7 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab, onSelectAr
                     }`}
                   >
                     <ThumbsUp className={`w-4 h-4 ${isCurrentLiked ? 'fill-current' : ''}`} />
-                    <span className="tabular-nums">{formatCompactCount(effectiveLikes) || 'Like'}</span>
+                    <span className="tabular-nums">{effectiveLikes > 0 ? formatCompactMetric(effectiveLikes) : 'Like'}</span>
                   </button>
                   <div className="w-px h-5 bg-white/15" />
                   <button
@@ -1108,13 +1108,13 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab, onSelectAr
 
                 {currentViews > 0 && (
                   <span className="min-h-[38px] px-3.5 rounded-full bg-white/[0.08] border border-white/15 text-xs font-bold text-blue-100 inline-flex items-center gap-1.5 tabular-nums">
-                    <span>{formatCompactCount(currentViews)} views</span>
+                    <span>{formatViewsMetric(currentViews)}</span>
                   </span>
                 )}
 
                 {matchedCreatorProfile && (
                   <span className="text-xs font-semibold text-blue-200/85 tabular-nums">
-                    {formatCompactCount(matchedCreatorProfile.followersCount)} followers
+                    {formatFollowersMetric(matchedCreatorProfile.followersCount)}
                   </span>
                 )}
               </div>
@@ -1123,7 +1123,7 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab, onSelectAr
               <div className="flex items-center gap-3 min-w-[160px] sm:min-w-[200px]">
                 <span className="text-xs font-bold text-[#60A5FA] inline-flex items-center gap-1 tabular-nums">
                   <ThumbsUp className="w-3.5 h-3.5 fill-current" />
-                  {formatCompactCount(effectiveLikes)}
+                  {formatCompactMetric(effectiveLikes)}
                 </span>
                 <div className="flex-1 h-1.5 rounded-full bg-white/15 overflow-hidden">
                   <div
@@ -1137,7 +1137,7 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab, onSelectAr
                 </div>
                 <span className="text-xs font-semibold text-blue-200/70 inline-flex items-center gap-1 tabular-nums">
                   <ThumbsDown className="w-3.5 h-3.5" />
-                  {formatCompactCount(effectiveDislikes)}
+                  {formatCompactMetric(effectiveDislikes)}
                 </span>
               </div>
             </div>
@@ -1230,7 +1230,7 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab, onSelectAr
                     {item.views > 0 && (
                       <span className="absolute bottom-1.5 left-1.5 px-2 py-0.5 rounded-md bg-black/75 text-white text-[10px] font-bold inline-flex items-center gap-1 tabular-nums">
                         <Play className="w-2.5 h-2.5 fill-current" />
-                        {formatCompactCount(item.views)} views
+                        {formatViewsMetric(item.views)}
                       </span>
                     )}
                     {item.duration && (
@@ -1265,7 +1265,7 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab, onSelectAr
             onClick={() => (firebaseUser ? setActiveTab('artist_dashboard') : openAuthModal('register'))}
             className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold px-4 py-2 rounded-2xl text-xs inline-flex items-center gap-1.5 self-start sm:self-auto"
           >
-            <Upload className="w-3.5 h-3.5" /> Upload Video (K12)
+            <Upload className="w-3.5 h-3.5" /> {isAdmin ? 'Upload Video (Free)' : 'Upload Video (K12)'}
           </button>
         </div>
 
@@ -1641,12 +1641,12 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab, onSelectAr
                   <div className="p-4 pb-2">
                     <h4 className="font-bold text-sm text-[#071B3A] line-clamp-1">{video.title}</h4>
                     <p className="text-xs text-[#5A6B82] mt-1 tabular-nums">
-                      {video.channelName || video.artistName} · {video.views.toLocaleString()} views · {video.category}
+                      {video.channelName || video.artistName} · {formatViewsMetric(video.views)} · {video.category}
                     </p>
                   </div>
                 </button>
                 <div className="px-4 pb-3 flex items-center justify-between text-[11px] font-bold text-[#5A6B82]">
-                  <span>{video.likes.toLocaleString()} likes</span>
+                  <span>{formatLikesMetric(video.likes)}</span>
                   <button
                     type="button"
                     onClick={() =>
@@ -1755,7 +1755,7 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab, onSelectAr
                           <h4 className="font-bold text-sm text-[#071B3A] line-clamp-1">{vid.title}</h4>
                           <p className="text-xs text-[#5A6B82] mt-1 tabular-nums line-clamp-1">
                             {vid.channelTitle || 'Zedvevo Videos'}
-                            {vid.viewCount > 0 ? ` · ${vid.viewCount.toLocaleString()} views` : ''}
+                            {vid.viewCount > 0 ? ` · ${formatViewsMetric(vid.viewCount)}` : ''}
                             {vid.publishedAt ? ` · ${vid.publishedAt}` : ''}
                           </p>
                         </div>

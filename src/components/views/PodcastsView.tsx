@@ -18,6 +18,7 @@ import { useZedvevo } from '../../context/ZedvevoContext';
 import { PodcastEpisode, PodcastShow } from '../../types';
 import { AdSlot } from '../AdSlot';
 import { SmartImage } from '../SmartImage';
+import { formatViewsMetric } from '../../utils/formatMetrics';
 
 interface PodcastsViewProps {
   selectedPodcastId: string | null;
@@ -247,7 +248,7 @@ export const PodcastsView: React.FC<PodcastsViewProps> = ({
             <span className="flex items-center gap-1">
               <Clock className="w-3 h-3" /> {ep.duration}
             </span>
-            <span>{ep.plays.toLocaleString()} plays</span>
+            <span>{formatViewsMetric(ep.plays)}</span>
           </div>
         </div>
 
@@ -574,7 +575,7 @@ export const PodcastsView: React.FC<PodcastsViewProps> = ({
                     )}
                     <h4 className="font-bold text-sm text-[#071B3A] truncate mt-3">{host.hostName}</h4>
                     <p className="text-xs text-[#5A6B82] mt-0.5 tabular-nums">
-                      {host.showCount} {host.showCount === 1 ? 'show' : 'shows'} · {host.totalPlays.toLocaleString()} plays
+                      {host.showCount} {host.showCount === 1 ? 'show' : 'shows'} · {formatViewsMetric(host.totalPlays)}
                     </p>
                   </button>
                 ))}

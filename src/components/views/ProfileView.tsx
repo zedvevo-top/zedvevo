@@ -24,6 +24,7 @@ import { useZedvevo, SUPER_ADMIN_EMAILS } from '../../context/ZedvevoContext';
 import { uploadDeviceFile } from '../../services/uploadService';
 import { PublicProfile } from '../../types';
 import { SmartImage } from '../SmartImage';
+import { formatCompactMetric, formatFollowersMetric } from '../../utils/formatMetrics';
 import heroStudioImg from '../../assets/images/hero_zedvevo_studio_1797167435758.jpg';
 
 interface ProfileViewProps {
@@ -97,6 +98,24 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
   const [followModalType, setFollowModalType] = useState<'followers' | 'following' | null>(null);
   const [followModalList, setFollowModalList] = useState<PublicProfile[]>([]);
   const [loadingFollowList, setLoadingFollowList] = useState(false);
+  const [followersList, setFollowersList] = useState<PublicProfile[]>([]);
+
+  useEffect(() => {
+    const uid = currentProfile?.uid;
+    if (!uid) {
+      setFollowersList([]);
+      return;
+    }
+    let cancelled = false;
+    fetchProfileFollowers(uid)
+      .then((list) => {
+        if (!cancelled) setFollowersList(list);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [currentProfile?.uid, currentProfile?.followersCount, fetchProfileFollowers]);
 
   useEffect(() => {
     if (!currentProfile) return;
@@ -378,16 +397,40 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
                 className="font-bold text-[#071B3A] hover:text-[#236BCE] tabular-nums inline-flex items-center gap-1"
               >
                 <Users className="w-3.5 h-3.5 text-[#236BCE]" />
-                {(currentProfile.followersCount || 0).toLocaleString()} Followers
+                {formatFollowersMetric(Math.max(currentProfile.followersCount || 0, followersList.length))}
               </button>
               <button
                 type="button"
                 onClick={() => void openFollowList('following')}
                 className="font-bold text-[#071B3A] hover:text-[#236BCE] tabular-nums"
               >
-                {(currentProfile.followingCount || 0).toLocaleString()} Following
+                {formatCompactMetric(currentProfile.followingCount || 0)} Following
               </button>
             </div>
+            {followersList.length > 0 && (
+              <div className="mt-2 flex flex-wrap items-center justify-center sm:justify-start gap-1.5 text-[11px] text-[#5A6B82]">
+                <span className="font-semibold text-[#071B3A]">Followers:</span>
+                {followersList.slice(0, 6).map((follower) => (
+                  <button
+                    key={follower.uid}
+                    type="button"
+                    onClick={() => void openFollowList('followers')}
+                    className="px-2 py-0.5 rounded-lg bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] font-semibold truncate max-w-[140px]"
+                  >
+                    {follower.displayName}
+                  </button>
+                ))}
+                {followersList.length > 6 && (
+                  <button
+                    type="button"
+                    onClick={() => void openFollowList('followers')}
+                    className="text-[#236BCE] font-bold hover:underline"
+                  >
+                    +{followersList.length - 6} more
+                  </button>
+                )}
+              </div>
+            )}
             <div className="mt-3 space-y-1.5">
               <div className="flex flex-wrap items-center justify-center sm:justify-start gap-1.5">
                 {(
@@ -435,7 +478,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
           <p className="text-xs text-[#5A6B82] mt-0.5">
             {currentProfile.role === 'label'
               ? 'Manage your signed artists, publish music & videos, and track streaming performance.'
-              : 'Upload songs with automatic Zedvevo audio jingle branding or music videos for K12 ZMW per upload via Mobile Money.'}
+              : isAdmin
+                ? 'Admin accounts can upload songs with automatic Zedvevo audio jingle branding and music videos free without payment.'
+                : 'Upload songs with automatic Zedvevo audio jingle branding or music videos for K12 ZMW per upload via Mobile Money.'}
           </p>
         </div>
         <div className="flex flex-wrap gap-2 shrink-0">
@@ -1008,7 +1053,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
           <div className="ios-sheet max-w-md w-full p-5 space-y-4 max-h-[80vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-[#E8EEF6] pb-3">
               <h4 className="font-display font-bold text-base text-[#071B3A] capitalize">
-                {followModalType} ({followModalList.length})
+                {followModalType} ({formatCompactMetric(followModalList.length)})
               </h4>
               <button
                 type="button"
@@ -1047,7 +1092,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
                         )}
                         <div className="min-w-0">
                           <p className="text-sm font-bold text-[#071B3A] truncate">{person.displayName}</p>
-                          <p className="text-[11px] text-[#5A6B82] capitalize truncate">{person.role}</p>
+                          <p className="text-[11px] text-[#5A6B82] capitalize truncate">
+                            {person.role} · {formatFollowersMetric(person.followersCount)}
+                          </p>
                         </div>
                       </div>
                       {person.uid !== currentProfile.uid && (

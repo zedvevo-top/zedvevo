@@ -22,6 +22,7 @@ import { MusicTrack } from '../../types';
 import { AdSlot } from '../AdSlot';
 import { ZedvevoWatermark } from '../ZedvevoWatermark';
 import { SmartImage } from '../SmartImage';
+import { formatLikesMetric, formatViewsMetric } from '../../utils/formatMetrics';
 
 interface MusicViewProps {
   setActiveTab: (tab: string) => void;
@@ -61,6 +62,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
     shareContent,
     submitContentReport,
     firebaseUser,
+    isAdmin,
     openAuthModal,
   } = useZedvevo();
 
@@ -188,7 +190,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
             onClick={() => (firebaseUser ? setActiveTab('artist_dashboard') : openAuthModal('register'))}
             className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold px-4 py-2.5 rounded-2xl text-xs flex items-center gap-1.5 transition-colors"
           >
-            <Upload className="w-3.5 h-3.5" /> Upload Song (K12 Mobile Money)
+            <Upload className="w-3.5 h-3.5" /> {isAdmin ? 'Upload Song (Free · Admin)' : 'Upload Song (K12 Mobile Money)'}
           </button>
         </div>
       </div>
@@ -339,7 +341,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                       <div className="min-w-0">
                         <h4 className="font-bold text-sm text-[#071B3A] truncate">{t.title}</h4>
                         <p className="text-xs text-[#5A6B82] truncate tabular-nums">
-                          {t.artistName} · {t.plays.toLocaleString()} plays · {t.likes.toLocaleString()} likes
+                          {t.artistName} · {formatViewsMetric(t.plays)} · {formatLikesMetric(t.likes)}
                         </p>
                       </div>
                     </button>
@@ -588,9 +590,9 @@ export const MusicView: React.FC<MusicViewProps> = ({
                         {track.featuring ? ` ft. ${track.featuring}` : ''}
                       </button>
                       <p className="text-[11px] text-[#5A6B82] mt-1 tabular-nums flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                        <span>{track.plays.toLocaleString()} plays</span>
+                        <span>{formatViewsMetric(track.plays)}</span>
                         <span>·</span>
-                        <span>{track.likes.toLocaleString()} likes</span>
+                        <span>{formatLikesMetric(track.likes)}</span>
                         {track.releaseDate && (
                           <>
                             <span>·</span>

@@ -526,6 +526,80 @@ function readCatalogCache(): CachedCatalogSnapshot {
   }
 }
 
+const AUTH_PROFILE_CACHE_KEY = 'zedvevo_auth_profile_cache_v1';
+
+interface CachedAuthSession {
+  uid: string;
+  profile: PublicProfile | null;
+  isAdmin: boolean;
+}
+
+function readAuthProfileCache(expectedUid?: string): CachedAuthSession | null {
+  try {
+    const raw = localStorage.getItem(AUTH_PROFILE_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CachedAuthSession;
+    if (!parsed || typeof parsed !== 'object' || !parsed.uid) return null;
+    if (expectedUid && parsed.uid !== expectedUid) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeAuthProfileCache(uid: string, profile: PublicProfile | null, isAdmin: boolean): void {
+  try {
+    localStorage.setItem(AUTH_PROFILE_CACHE_KEY, JSON.stringify({ uid, profile, isAdmin }));
+  } catch {
+    // Ignore storage error
+  }
+}
+
+function clearAuthProfileCache(): void {
+  try {
+    localStorage.removeItem(AUTH_PROFILE_CACHE_KEY);
+  } catch {
+    // Ignore storage error
+  }
+}
+
+function buildImmediateFallbackProfile(user: User, cachedProfiles: PublicProfile[]): PublicProfile {
+  const fromCatalog = cachedProfiles.find((p) => p.uid === user.uid);
+  if (fromCatalog) return fromCatalog;
+
+  let draft: PendingRegistrationDraft | null = null;
+  try {
+    const raw = localStorage.getItem('zedvevo_pending_reg');
+    if (raw) {
+      const parsed = JSON.parse(raw) as PendingRegistrationDraft;
+      if (parsed && parsed.uid === user.uid) {
+        draft = parsed;
+      }
+    }
+  } catch {
+    draft = null;
+  }
+
+  return {
+    uid: user.uid,
+    displayName:
+      draft?.artistName ||
+      draft?.fullName ||
+      user.displayName ||
+      user.email?.split('@')[0] ||
+      'Zedvevo Member',
+    role: draft?.role || 'listener',
+    avatarUrl: draft?.avatarUrl || user.photoURL || '',
+    bio: draft?.bio || '',
+    genre: draft?.genre || '',
+    country: draft?.country || '',
+    city: draft?.city || '',
+    verified: false,
+    followersCount: 0,
+    followingCount: 0,
+  };
+}
+
 function readVideoPrefsLocal(): UserVideoPreferences {
   try {
     const raw = localStorage.getItem(VIDEO_PREFS_STORAGE_KEY);
@@ -1154,13 +1228,24 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }
   const cachedInit = initialCacheRef.current;
 
-  const [authReady, setAuthReady] = useState(false);
-  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const initialUser = auth.currentUser;
+  const initialAuthCache = initialUser ? readAuthProfileCache(initialUser.uid) : null;
+  const initialEmailAdmin = Boolean(
+    initialUser?.email && SUPER_ADMIN_EMAILS.has(initialUser.email.trim().toLowerCase())
+  );
+
+  const [authReady, setAuthReady] = useState(Boolean(initialUser));
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(initialUser);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [authModalMode, setAuthModalMode] = useState<'login' | 'register'>('login');
-  const [currentProfile, setCurrentProfile] = useState<PublicProfile | null>(null);
+  const [currentProfile, setCurrentProfile] = useState<PublicProfile | null>(() => {
+    if (!initialUser) return null;
+    return initialAuthCache?.profile || buildImmediateFallbackProfile(initialUser, cachedInit.profiles || []);
+  });
   const [currentPrivateUser, setCurrentPrivateUser] = useState<UserPrivate | null>(null);
-  const [isAdmin, setIsAdmin] = useState(false);
+  const [isAdmin, setIsAdmin] = useState<boolean>(
+    initialEmailAdmin || Boolean(initialAuthCache?.isAdmin)
+  );
   const [loadingCatalog, setLoadingCatalog] = useState(
     !(cachedInit.tracks && cachedInit.tracks.length > 0)
   );
@@ -1751,11 +1836,12 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     void searchYouTubeDiscover(youtubeDiscoverQuery || 'Zambian music video official', true, { random: true });
   }, [adminSettings.youtubeSyncVersion]);
 
-  // Auth listener & user bootstrap + verified email sync
+  // Auth listener & immediate session login + background doc bootstrap
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
       setFirebaseUser(user);
       if (!user) {
+        clearAuthProfileCache();
         setFirebaseAdminDiagnosticMode(false);
         setCurrentProfile(null);
         setCurrentPrivateUser(null);
@@ -1797,17 +1883,35 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return;
       }
 
-      try {
-        await bootstrapVerifiedUserDocs(user);
-      } catch (error) {
+      const cachedAuth = readAuthProfileCache(user.uid);
+      const emailAdmin = Boolean(
+        user.email && SUPER_ADMIN_EMAILS.has(user.email.trim().toLowerCase())
+      );
+      const resolvedAdminImmediate = emailAdmin || Boolean(cachedAuth?.isAdmin);
+      setIsAdmin(resolvedAdminImmediate);
+      setFirebaseAdminDiagnosticMode(resolvedAdminImmediate);
+
+      setCurrentProfile((prev) => {
+        if (prev && prev.uid === user.uid) return prev;
+        return cachedAuth?.profile || buildImmediateFallbackProfile(user, cachedInit.profiles || []);
+      });
+
+      // Mark auth ready immediately so login happens without waiting on Firestore bootstrap roundtrips
+      setAuthReady(true);
+
+      void bootstrapVerifiedUserDocs(user).catch((error) => {
         reportFirestoreListenerError(error, OperationType.WRITE, `users/${user.uid}`);
-      } finally {
-        setAuthReady(true);
-      }
+      });
     });
 
     return () => unsubscribe();
   }, []);
+
+  useEffect(() => {
+    if (firebaseUser?.uid) {
+      writeAuthProfileCache(firebaseUser.uid, currentProfile, isAdmin);
+    }
+  }, [firebaseUser?.uid, currentProfile, isAdmin]);
 
   useEffect(() => {
     setFirebaseAdminDiagnosticMode(isAdmin);
@@ -4449,17 +4553,28 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         query(collection(db, 'artistFollowers'), where('artistId', '==', uid), limit(100))
       );
       const followerIds = Array.from(
-        new Set(snap.docs.map((d) => (d.data() as { followerId: string }).followerId))
+        new Set(snap.docs.map((d) => (d.data() as { followerId: string }).followerId).filter(Boolean))
       );
       const resolved = await Promise.all(
-        followerIds.map(async (fid) => {
+        followerIds.map(async (fid): Promise<PublicProfile> => {
+          if (currentProfile && currentProfile.uid === fid) return currentProfile;
           const cached = profiles.find((p) => p.uid === fid);
           if (cached) return cached;
           const docSnap = await getDoc(doc(db, 'publicProfiles', fid)).catch(() => null);
-          return docSnap?.exists() ? (docSnap.data() as PublicProfile) : null;
+          if (docSnap?.exists()) return docSnap.data() as PublicProfile;
+          const ap = artistProfiles.find((a) => a.uid === fid);
+          return {
+            uid: fid,
+            displayName: ap?.artistName || `Zedvevo Listener (${fid.slice(0, 6)})`,
+            role: ap ? 'artist' : 'listener',
+            avatarUrl: ap?.avatarUrl,
+            verified: Boolean(ap?.verified),
+            followersCount: ap?.followersCount || 0,
+            followingCount: ap?.followingCount || 0,
+          };
         })
       );
-      return resolved.filter((p): p is PublicProfile => Boolean(p));
+      return resolved;
     } catch {
       return [];
     }

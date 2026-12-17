@@ -130,13 +130,16 @@ export const AdsterraGlobalScripts: React.FC<AdsterraGlobalScriptsProps> = ({ ac
     const cfg = adminSettings.adsterraConfig;
 
     if (cfg?.enabled) {
-      if (cfg.socialBarEnabled && cfg.socialBarCode?.trim()) {
-        for (const s of extractScriptsFromSnippet(cfg.socialBarCode)) {
-          desiredScripts.set(s.key, s);
+      if (cfg.socialBarEnabled) {
+        const socialSource = cfg.socialBarCode?.trim() || cfg.socialBarZoneId?.trim() || '';
+        if (socialSource) {
+          for (const s of extractScriptsFromSnippet(socialSource)) {
+            desiredScripts.set(s.key, s);
+          }
         }
       }
       if (cfg.popunderEnabled) {
-        const popSource = cfg.popunderCode?.trim() || cfg.popunderUrl?.trim() || '';
+        const popSource = cfg.popunderCode?.trim() || cfg.popunderUrl?.trim() || cfg.popunderZoneId?.trim() || '';
         if (popSource) {
           for (const s of extractScriptsFromSnippet(popSource)) {
             desiredScripts.set(s.key, s);
@@ -154,7 +157,7 @@ export const AdsterraGlobalScripts: React.FC<AdsterraGlobalScriptsProps> = ({ ac
     for (const ad of advertisements) {
       if (ad.adFormat !== 'social_bar' && ad.adFormat !== 'popunder') continue;
       if (!isCampaignActiveNow(ad, isMobile)) continue;
-      const source = ad.adCode?.trim() || ad.targetUrl?.trim() || '';
+      const source = ad.adCode?.trim() || ad.targetUrl?.trim() || ad.zoneId?.trim() || '';
       if (!source) continue;
       for (const s of extractScriptsFromSnippet(source)) {
         desiredScripts.set(s.key, s);
@@ -192,8 +195,6 @@ export const AdsterraGlobalScripts: React.FC<AdsterraGlobalScriptsProps> = ({ ac
 
       const scriptEl = document.createElement('script');
       scriptEl.setAttribute(SCRIPT_ATTR, key);
-      scriptEl.async = true;
-      scriptEl.defer = true;
 
       for (const [attrName, attrVal] of Object.entries(scriptSpec.attrs)) {
         if (attrName === 'type') {
@@ -204,6 +205,8 @@ export const AdsterraGlobalScripts: React.FC<AdsterraGlobalScriptsProps> = ({ ac
       }
 
       if (scriptSpec.src) {
+        scriptEl.async = scriptSpec.attrs.async !== 'false';
+        scriptEl.referrerPolicy = 'no-referrer-when-downgrade';
         scriptEl.src = scriptSpec.src;
       } else if (scriptSpec.inlineCode) {
         scriptEl.text = scriptSpec.inlineCode;

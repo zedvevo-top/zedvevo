@@ -16,7 +16,7 @@ import {
   AdsterraPlacementConfig,
   AdsterraPlacementKey,
 } from '../../types';
-import { SandboxedAdCodeFrame } from '../AdSlot';
+import { resolveAdsterraSnippet, SandboxedAdCodeFrame } from '../AdSlot';
 
 interface AdminAdsterraSectionProps {
   onSuccess: (message: string) => void;
@@ -214,7 +214,7 @@ export const AdminAdsterraSection: React.FC<AdminAdsterraSectionProps> = ({ onSu
   };
 
   return (
-    <form onSubmit={handleSave} className="ios-card p-6 space-y-6">
+    <form id="adsterra-integration-settings" onSubmit={handleSave} className="ios-card p-6 space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#DCE6F2] pb-4">
         <div className="space-y-1">
           <div className="flex items-center gap-2 flex-wrap">
@@ -409,6 +409,13 @@ export const AdminAdsterraSection: React.FC<AdminAdsterraSectionProps> = ({ onSu
               adCode: '',
             };
             const isPreviewOpen = previewKey === item.key;
+            const resolvedPreview = resolveAdsterraSnippet(
+              pCfg.adCode,
+              pCfg.zoneId,
+              pCfg.format || item.defaultFormat,
+              false
+            );
+            const hasPreviewSource = Boolean(resolvedPreview.code.trim() || resolvedPreview.directLinkUrl);
             return (
               <div
                 key={item.key}
@@ -436,7 +443,7 @@ export const AdminAdsterraSection: React.FC<AdminAdsterraSectionProps> = ({ onSu
                   </div>
 
                   <div className="flex items-center gap-3">
-                    {pCfg.adCode?.trim() && (
+                    {hasPreviewSource && (
                       <button
                         type="button"
                         onClick={() => setPreviewKey(isPreviewOpen ? null : item.key)}
@@ -444,6 +451,18 @@ export const AdminAdsterraSection: React.FC<AdminAdsterraSectionProps> = ({ onSu
                       >
                         <Eye className="w-3.5 h-3.5" />
                         {isPreviewOpen ? 'Hide Preview' : 'Live Preview'}
+                      </button>
+                    )}
+                    {(pCfg.adCode?.trim() || pCfg.zoneId?.trim()) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isPreviewOpen) setPreviewKey(null);
+                          updatePlacement(item.key, { enabled: false, zoneId: '', adCode: '' });
+                        }}
+                        className="text-[11px] font-bold text-[#5A6B82] hover:text-[#071B3A]"
+                      >
+                        Clear
                       </button>
                     )}
                     <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white border border-[#DCE6F2] text-xs font-bold text-[#071B3A] cursor-pointer">
@@ -507,16 +526,33 @@ export const AdminAdsterraSection: React.FC<AdminAdsterraSectionProps> = ({ onSu
                   />
                 </div>
 
-                {isPreviewOpen && pCfg.adCode?.trim() && (
+                {isPreviewOpen && hasPreviewSource && (
                   <div className="border border-[#236BCE]/30 rounded-2xl overflow-hidden bg-white">
                     <div className="px-3 py-1.5 bg-[#EDF3FC] text-[10px] font-bold text-[#071B3A]">
                       Adsterra Preview — {item.label} ({pCfg.format || item.defaultFormat})
                     </div>
-                    <SandboxedAdCodeFrame
-                      adCode={pCfg.adCode}
-                      title={`Adsterra ${item.label}`}
-                      adFormat={pCfg.format || item.defaultFormat}
-                    />
+                    {resolvedPreview.code.trim() ? (
+                      <SandboxedAdCodeFrame
+                        adCode={resolvedPreview.code}
+                        title={`Adsterra ${item.label}`}
+                        adFormat={pCfg.format || item.defaultFormat}
+                      />
+                    ) : (
+                      <div className="p-4 bg-[#071B3A] text-white flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-[#8FB8FF]">Adsterra Direct Link</p>
+                          <p className="text-xs truncate text-blue-100">{resolvedPreview.directLinkUrl}</p>
+                        </div>
+                        <a
+                          href={resolvedPreview.directLinkUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-3 py-1.5 rounded-xl bg-[#236BCE] text-white text-xs font-bold shrink-0"
+                        >
+                          Open Link
+                        </a>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

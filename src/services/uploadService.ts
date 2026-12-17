@@ -535,7 +535,8 @@ export async function processTrackJingle(params: {
   offsetSec: number;
   volume: number;
   uploadAuthToken?: string;
-  mode?: 'admin_reprocess';
+  mode?: 'admin_reprocess' | 'admin_direct';
+  adminDirect?: boolean;
 }): Promise<JingleProcessingResult> {
   const user = auth.currentUser;
   if (!user) {

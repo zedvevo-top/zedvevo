@@ -186,10 +186,16 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   // Automatic fast polling while awaiting Mobile Money PIN approval
   useEffect(() => {
     if (phase !== 'awaiting_approval' || !paymentReference) return;
+    const immediateTimer = window.setTimeout(() => {
+      void checkStatusOnce(paymentReference);
+    }, 700);
     const interval = window.setInterval(() => {
       void checkStatusOnce(paymentReference);
-    }, 2500);
-    return () => window.clearInterval(interval);
+    }, 1200);
+    return () => {
+      window.clearTimeout(immediateTimer);
+      window.clearInterval(interval);
+    };
   }, [phase, paymentReference, checkStatusOnce]);
 
   const handleInitiatePayment = async (e: React.FormEvent) => {

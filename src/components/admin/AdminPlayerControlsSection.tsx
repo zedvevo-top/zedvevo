@@ -3,6 +3,11 @@ import { Tv, Upload, Download, Play, ThumbsUp, Eye, Sparkles } from 'lucide-reac
 import { useZedvevo } from '../../context/ZedvevoContext';
 import { uploadDeviceFile } from '../../services/uploadService';
 import { SmartImage } from '../SmartImage';
+import {
+  formatCompactMetric,
+  formatLikesMetric,
+  formatViewsMetric,
+} from '../../utils/formatMetrics';
 
 interface AdminPlayerControlsSectionProps {
   onSuccess: (msg: string) => void;
@@ -98,13 +103,13 @@ export const AdminPlayerControlsSection: React.FC<AdminPlayerControlsSectionProp
           <p className="text-xs font-semibold text-[#5A6B82] flex items-center gap-1.5">
             <Eye className="w-3.5 h-3.5 text-[#236BCE]" /> Total Video Views
           </p>
-          <p className="text-2xl font-extrabold text-[#071B3A] mt-1 tabular-nums">{totalViews.toLocaleString()}</p>
+          <p className="text-2xl font-extrabold text-[#071B3A] mt-1 tabular-nums">{formatCompactMetric(totalViews)}</p>
         </div>
         <div className="ios-card p-4">
           <p className="text-xs font-semibold text-[#5A6B82] flex items-center gap-1.5">
             <ThumbsUp className="w-3.5 h-3.5 text-[#236BCE]" /> Total Video Likes
           </p>
-          <p className="text-2xl font-extrabold text-[#071B3A] mt-1 tabular-nums">{totalLikes.toLocaleString()}</p>
+          <p className="text-2xl font-extrabold text-[#071B3A] mt-1 tabular-nums">{formatCompactMetric(totalLikes)}</p>
         </div>
         <div className="ios-card p-4">
           <p className="text-xs font-semibold text-[#5A6B82] flex items-center gap-1.5">
@@ -289,7 +294,7 @@ export const AdminPlayerControlsSection: React.FC<AdminPlayerControlsSectionProp
                 <div className="min-w-0">
                   <p className="text-xs font-extrabold text-[#071B3A] truncate">{v.title}</p>
                   <p className="text-[11px] text-[#5A6B82] tabular-nums">
-                    {v.artistName} · {v.sourceType.toUpperCase()} · {v.views.toLocaleString()} views · {v.likes.toLocaleString()} likes
+                    {v.artistName} · {v.sourceType.toUpperCase()} · {formatViewsMetric(v.views)} · {formatLikesMetric(v.likes)}
                   </p>
                 </div>
               </div>

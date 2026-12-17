@@ -72,6 +72,11 @@ import {
 } from '../../firebase';
 import { SandboxedAdCodeFrame } from '../AdSlot';
 import {
+  formatCompactMetric,
+  formatFollowersMetric,
+  formatViewsMetric,
+} from '../../utils/formatMetrics';
+import {
   AccountRole,
   AdvertisementFormat,
   AdvertisementItem,
@@ -3023,17 +3028,39 @@ export const AdminDashboard: React.FC = () => {
       {/* ADVERTISING & ANALYTICS DASHBOARD */}
       {tab === 'ads' && (
         <div className="space-y-6">
+          <div className="ios-card p-4 bg-gradient-to-r from-[#071B3A] to-[#102D52] text-white flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <p className="text-xs font-extrabold flex items-center gap-1.5 text-[#8FB8FF]">
+                <Sparkles className="w-3.5 h-3.5" /> Adsterra Integration Settings
+              </p>
+              <p className="text-xs text-blue-100/85">
+                {adminSettings.adsterraConfig?.enabled
+                  ? `Active on Home Hero, Music, Videos, Podcasts & Between Listings${adminSettings.adsterraConfig.publisherId ? ` · Publisher ${adminSettings.adsterraConfig.publisherId}` : ''}`
+                  : 'Configure Adsterra Publisher ID, Ad Unit / Zone IDs, and complete HTML/JS ad codes below.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                document.getElementById('adsterra-integration-settings')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }}
+              className="px-4 py-2 rounded-xl bg-[#236BCE] hover:bg-[#1D5EC2] text-white text-xs font-bold shrink-0 transition-colors"
+            >
+              Configure Adsterra Settings
+            </button>
+          </div>
+
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             <div className="ios-card p-5">
               <span className="text-xs text-[#5A6B82] font-semibold">Total Impressions</span>
               <h4 className="text-2xl font-extrabold text-[#071B3A] mt-1 tabular-nums">
-                {totalAdImpressions.toLocaleString()}
+                {formatCompactMetric(totalAdImpressions)}
               </h4>
             </div>
             <div className="ios-card p-5">
               <span className="text-xs text-[#5A6B82] font-semibold">Total Clicks</span>
               <h4 className="text-2xl font-extrabold text-[#236BCE] mt-1 tabular-nums">
-                {totalAdClicks.toLocaleString()}
+                {formatCompactMetric(totalAdClicks)}
               </h4>
             </div>
             <div className="ios-card p-5">
@@ -3142,7 +3169,11 @@ export const AdminDashboard: React.FC = () => {
                 </div>
               </div>
 
-              {(adProvider === 'Adsterra' || adProvider === 'Custom Ad Network' || Boolean(adZoneId)) && (
+              {(adProvider === 'Adsterra' ||
+                adProvider === 'Custom Ad Network' ||
+                adMediaType === 'script' ||
+                adMediaType === 'html' ||
+                Boolean(adZoneId)) && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 bg-[#EDF3FC]/60 border border-[#DCE6F2] rounded-xl p-2.5">
                   <div>
                     <label className="text-[10px] font-bold text-[#071B3A] block mb-0.5">
@@ -4179,7 +4210,7 @@ export const AdminDashboard: React.FC = () => {
                   <div className="min-w-0">
                     <p className="text-sm font-bold text-[#071B3A] truncate">{t.title}</p>
                     <p className="text-xs text-[#5A6B82]">
-                      {t.artistName} · {t.genre} · {t.plays} plays
+                      {t.artistName} · {t.genre} · {formatViewsMetric(t.plays)}
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -4361,7 +4392,7 @@ export const AdminDashboard: React.FC = () => {
                         <SmartImage src={v.thumbnailUrl} alt={v.title} youtubeId={v.youtubeId} fallbackType="video" className="w-16 h-10 rounded-lg object-cover" />
                         <div className="min-w-0">
                           <p className="text-sm font-bold text-[#071B3A] truncate">{v.title}</p>
-                          <p className="text-xs text-[#5A6B82]">{v.artistName} · {v.views} views · {v.commentsCount || 0} comments</p>
+                          <p className="text-xs text-[#5A6B82]">{v.artistName} · {formatViewsMetric(v.views)} · {v.commentsCount || 0} comments</p>
                         </div>
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -4974,7 +5005,7 @@ export const AdminDashboard: React.FC = () => {
                           {p.suspended ? ' · Suspended' : ''}
                         </p>
                         <p className="text-[11px] text-[#236BCE] font-semibold tabular-nums mt-0.5">
-                          {p.followersCount.toLocaleString()} followers · {userSongs.length} songs ({userPlays.toLocaleString()} plays) · {userVideos.length} videos ({userViews.toLocaleString()} views)
+                          {formatFollowersMetric(p.followersCount)} · {userSongs.length} songs ({formatViewsMetric(userPlays)}) · {userVideos.length} videos ({formatViewsMetric(userViews)})
                         </p>
                       </div>
                     </div>

@@ -44,6 +44,12 @@ import { AccountRole, MusicTrack, PublicProfile, YouTubeChannelVideo } from '../
 import { PaymentModal, VerifiedUploadPaymentProof } from '../PaymentModal';
 import { SmartImage } from '../SmartImage';
 import heroStudioImg from '../../assets/images/hero_zedvevo_studio_1797167435758.jpg';
+import {
+  formatCompactMetric,
+  formatFollowersMetric,
+  formatLikesMetric,
+  formatViewsMetric,
+} from '../../utils/formatMetrics';
 
 interface ArtistDashboardProps {
   setActiveTab?: (tab: string) => void;
@@ -328,7 +334,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
   }, [currentProfile]);
 
   useEffect(() => {
-    if (studioTab !== 'followers' || !currentProfile) return;
+    if ((studioTab !== 'followers' && studioTab !== 'overview') || !currentProfile) return;
     let active = true;
     setLoadingFollowers(true);
     Promise.all([fetchProfileFollowers(currentProfile.uid), fetchProfileFollowing(currentProfile.uid)])
@@ -414,31 +420,39 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
     }
   };
 
-  // Step 4 Execution for Song Upload (uses verified K12 payment token; preserves proof on failure)
-  const executeSongProcessingAndPublish = async (proof: VerifiedUploadPaymentProof) => {
+  // Step 4 Execution for Song Upload (uses verified K12 payment token or admin free bypass)
+  const executeSongProcessingAndPublish = async (
+    proof: VerifiedUploadPaymentProof | null,
+    opts?: { adminDirect?: boolean }
+  ) => {
+    const adminFree = Boolean(opts?.adminDirect && isAdmin);
     const draft = songDraftRef.current;
     const titleSnap = draft.songTitle.trim();
     if (!draft.audioFile || !draft.coverFile) {
       setMusicStatusMsg({ type: 'warning', text: 'Select both your audio file and cover art before finalizing.' });
       return;
     }
-    if (inFlightProofRef.current.has(proof.paymentReference)) {
+    const uploadIdToUse = proof?.uploadId || draft.songUploadId;
+    const lockKey = proof?.paymentReference || `admin_free_song_${uploadIdToUse}`;
+    if (inFlightProofRef.current.has(lockKey)) {
       return;
     }
-    inFlightProofRef.current.add(proof.paymentReference);
+    inFlightProofRef.current.add(lockKey);
 
     setMusicSubmitting(true);
     setMusicStatusMsg(null);
     setMusicProgress(8);
-    setMusicStepLabel('Payment verified! Uploading cover art & audio...');
+    setMusicStepLabel(
+      adminFree ? 'Admin free upload verified! Uploading cover art & audio...' : 'Payment verified! Uploading cover art & audio...'
+    );
 
     try {
       void createUploadRecord({
-        id: proof.uploadId,
+        id: uploadIdToUse,
         uploadType: 'song',
         title: titleSnap,
         status: 'processing',
-        paymentReference: proof.paymentReference,
+        paymentReference: proof?.paymentReference || (adminFree ? 'ADMIN_FREE' : undefined),
       }).catch(() => {});
 
       const durationInfo = await readMediaDuration(draft.audioFile, 'audio');
@@ -464,7 +478,9 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
         position: jingleSettings.position || 'beginning',
         offsetSec: Number(jingleSettings.offsetSec || 0),
         volume: Number(jingleSettings.volume ?? 0.72),
-        uploadAuthToken: proof.uploadAuthToken,
+        uploadAuthToken: proof?.uploadAuthToken,
+        mode: adminFree ? 'admin_direct' : undefined,
+        adminDirect: adminFree,
       });
 
       setMusicProgress(95);
@@ -492,11 +508,11 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       });
 
       void saveUploadProcessingJob({
-        id: `job_${proof.uploadId}`,
-        uploadId: proof.uploadId,
+        id: `job_${uploadIdToUse}`,
+        uploadId: uploadIdToUse,
         uploadType: 'song',
         title: titleSnap,
-        paymentReference: proof.paymentReference,
+        paymentReference: proof?.paymentReference || (adminFree ? 'ADMIN_FREE' : undefined),
         status: 'completed',
         message: jingleRes.jingleApplied
           ? 'Branded MP3 published successfully.'
@@ -504,11 +520,11 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       }).catch(() => {});
 
       void createUploadRecord({
-        id: proof.uploadId,
+        id: uploadIdToUse,
         uploadType: 'song',
         title: titleSnap,
         status: 'published',
-        paymentReference: proof.paymentReference,
+        paymentReference: proof?.paymentReference || (adminFree ? 'ADMIN_FREE' : undefined),
         contentId: createdTrackId,
       }).catch(() => {});
 
@@ -516,9 +532,13 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       setMusicStepLabel('');
       setMusicStatusMsg({
         type: 'success',
-        text: jingleRes.jingleApplied
-          ? `"${titleSnap}" (K12 Ref: ${proof.paymentReference}) uploaded and mixed with the official Zedvevo jingle!`
-          : `"${titleSnap}" (K12 Ref: ${proof.paymentReference}) uploaded and published immediately!`,
+        text: adminFree
+          ? jingleRes.jingleApplied
+            ? `"${titleSnap}" (Free Admin Upload) published and mixed with the official Zedvevo jingle!`
+            : `"${titleSnap}" (Free Admin Upload) uploaded and published immediately!`
+          : jingleRes.jingleApplied
+            ? `"${titleSnap}" (K12 Ref: ${proof?.paymentReference}) uploaded and mixed with the official Zedvevo jingle!`
+            : `"${titleSnap}" (K12 Ref: ${proof?.paymentReference}) uploaded and published immediately!`,
       });
 
       // Reset for next release
@@ -537,28 +557,30 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       setCoverPreview('');
       setCopyrightOk(false);
     } catch (err) {
-      inFlightProofRef.current.delete(proof.paymentReference);
+      inFlightProofRef.current.delete(lockKey);
       const msg = err instanceof Error ? err.message : 'Song processing failed.';
       void createUploadRecord({
-        id: proof.uploadId,
+        id: uploadIdToUse,
         uploadType: 'song',
         title: titleSnap,
         status: 'failed',
-        paymentReference: proof.paymentReference,
+        paymentReference: proof?.paymentReference || (adminFree ? 'ADMIN_FREE' : undefined),
         errorMessage: msg,
       }).catch(() => {});
       void saveUploadProcessingJob({
-        id: `job_${proof.uploadId}`,
-        uploadId: proof.uploadId,
+        id: `job_${uploadIdToUse}`,
+        uploadId: uploadIdToUse,
         uploadType: 'song',
         title: titleSnap,
-        paymentReference: proof.paymentReference,
+        paymentReference: proof?.paymentReference || (adminFree ? 'ADMIN_FREE' : undefined),
         status: 'failed',
         message: msg,
       }).catch(() => {});
       setMusicStatusMsg({
         type: 'warning',
-        text: `K12 payment verified (Ref: ${proof.paymentReference}), but upload/mastering failed: ${msg}. Click "Retry Upload (K12 Already Paid)" below — you will NOT be charged again.`,
+        text: adminFree
+          ? `Upload/mastering failed: ${msg}. Fix or retry immediately (Admin upload is free).`
+          : `K12 payment verified (Ref: ${proof?.paymentReference}), but upload/mastering failed: ${msg}. Click "Retry Upload (K12 Already Paid)" below — you will NOT be charged again.`,
       });
     } finally {
       setMusicSubmitting(false);
@@ -566,7 +588,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
     }
   };
 
-  // Step 1 -> Step 2 Gate for Music Upload
+  // Step 1 -> Step 2 Gate for Music Upload (Admins publish free without payment)
   const handleMusicUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setMusicStatusMsg(null);
@@ -587,7 +609,17 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       return;
     }
     if (!copyrightOk) {
-      setMusicStatusMsg({ type: 'warning', text: 'You must confirm copyright ownership before proceeding to K12 payment.' });
+      setMusicStatusMsg({
+        type: 'warning',
+        text: isAdmin
+          ? 'Please confirm copyright ownership before publishing.'
+          : 'You must confirm copyright ownership before proceeding to K12 payment.',
+      });
+      return;
+    }
+
+    if (isAdmin) {
+      await executeSongProcessingAndPublish(null, { adminDirect: true });
       return;
     }
 
@@ -603,8 +635,12 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
     });
   };
 
-  // Step 4 Execution for Video Upload (uses verified K12 payment token; preserves proof on failure)
-  const executeVideoUploadAndPublish = async (proof: VerifiedUploadPaymentProof) => {
+  // Step 4 Execution for Video Upload (uses verified K12 payment token or admin free bypass)
+  const executeVideoUploadAndPublish = async (
+    proof: VerifiedUploadPaymentProof | null,
+    opts?: { adminDirect?: boolean }
+  ) => {
+    const adminFree = Boolean(opts?.adminDirect && isAdmin);
     const draft = videoDraftRef.current;
     const titleSnap = draft.videoTitle.trim();
     if (!draft.videoFile) {
@@ -615,10 +651,12 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       setVideoStatusMsg({ type: 'warning', text: 'Please select a thumbnail image before finalizing.' });
       return;
     }
-    if (inFlightProofRef.current.has(proof.paymentReference)) {
+    const uploadIdToUse = proof?.uploadId || draft.videoUploadId;
+    const lockKey = proof?.paymentReference || `admin_free_video_${uploadIdToUse}`;
+    if (inFlightProofRef.current.has(lockKey)) {
       return;
     }
-    inFlightProofRef.current.add(proof.paymentReference);
+    inFlightProofRef.current.add(lockKey);
 
     setVideoSubmitting(true);
     setVideoStatusMsg(null);
@@ -628,11 +666,11 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
 
     try {
       void createUploadRecord({
-        id: proof.uploadId,
+        id: uploadIdToUse,
         uploadType: 'video',
         title: titleSnap,
         status: 'processing',
-        paymentReference: proof.paymentReference,
+        paymentReference: proof?.paymentReference || (adminFree ? 'ADMIN_FREE' : undefined),
       }).catch(() => {});
 
       if (draft.videoSource === 'central_publish') {
@@ -651,16 +689,16 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
           category: draft.videoCategory,
           customThumbnailUrl: customThumbUrl,
           duration: dur.formatted || undefined,
-          uploadAuthToken: proof.uploadAuthToken,
+          uploadAuthToken: proof?.uploadAuthToken,
           onProgress: (p) => setVideoProgress(22 + Math.round(p * 0.78)),
         });
 
         void saveUploadProcessingJob({
-          id: `job_${proof.uploadId}`,
-          uploadId: proof.uploadId,
+          id: `job_${uploadIdToUse}`,
+          uploadId: uploadIdToUse,
           uploadType: 'video',
           title: res.title,
-          paymentReference: proof.paymentReference,
+          paymentReference: proof?.paymentReference || (adminFree ? 'ADMIN_FREE' : undefined),
           status: 'completed',
           message: res.publishedAsDirectStream
             ? 'Live on Zedvevo Videos (queued for @ZedvevoVideos YouTube sync).'
@@ -668,11 +706,11 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
         }).catch(() => {});
 
         void createUploadRecord({
-          id: proof.uploadId,
+          id: uploadIdToUse,
           uploadType: 'video',
           title: res.title,
           status: 'published',
-          paymentReference: proof.paymentReference,
+          paymentReference: proof?.paymentReference || (adminFree ? 'ADMIN_FREE' : undefined),
           contentId: res.videoId || res.youtubeId,
         }).catch(() => {});
 
@@ -681,7 +719,9 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
           setPublishedDirectVideoId(res.videoId);
           setVideoStatusMsg({
             type: 'success',
-            text: `"${res.title}" (K12 Ref: ${proof.paymentReference}) is now live in Zedvevo Videos and queued for @ZedvevoVideos YouTube sync!`,
+            text: adminFree
+              ? `"${res.title}" (Free Admin Upload) is now live in Zedvevo Videos and queued for @ZedvevoVideos YouTube sync!`
+              : `"${res.title}" (K12 Ref: ${proof?.paymentReference}) is now live in Zedvevo Videos and queued for @ZedvevoVideos YouTube sync!`,
           });
         } else {
           setPublishedVideoTarget({
@@ -698,7 +738,9 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
           });
           setVideoStatusMsg({
             type: 'success',
-            text: `"${res.title}" (K12 Ref: ${proof.paymentReference}) published to Official Zedvevo Videos!`,
+            text: adminFree
+              ? `"${res.title}" (Free Admin Upload) published to Official Zedvevo Videos!`
+              : `"${res.title}" (K12 Ref: ${proof?.paymentReference}) published to Official Zedvevo Videos!`,
           });
         }
       } else if (draft.thumbFile) {
@@ -714,24 +756,26 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
           duration: dur.formatted || undefined,
           description: draft.videoDescription,
         });
-        await consumeVideoPaymentProof(proof.uploadAuthToken);
+        if (!adminFree && proof?.uploadAuthToken) {
+          await consumeVideoPaymentProof(proof.uploadAuthToken);
+        }
 
         void saveUploadProcessingJob({
-          id: `job_${proof.uploadId}`,
-          uploadId: proof.uploadId,
+          id: `job_${uploadIdToUse}`,
+          uploadId: uploadIdToUse,
           uploadType: 'video',
           title: titleSnap,
-          paymentReference: proof.paymentReference,
+          paymentReference: proof?.paymentReference || (adminFree ? 'ADMIN_FREE' : undefined),
           status: 'completed',
           message: 'Direct stream uploaded to Zedvevo Videos.',
         }).catch(() => {});
 
         void createUploadRecord({
-          id: proof.uploadId,
+          id: uploadIdToUse,
           uploadType: 'video',
           title: titleSnap,
           status: 'published',
-          paymentReference: proof.paymentReference,
+          paymentReference: proof?.paymentReference || (adminFree ? 'ADMIN_FREE' : undefined),
           contentId: createdVidId,
         }).catch(() => {});
 
@@ -739,7 +783,9 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
         setPublishedDirectVideoId(createdVidId);
         setVideoStatusMsg({
           type: 'success',
-          text: `"${titleSnap}" (K12 Ref: ${proof.paymentReference}) is now live in Zedvevo Videos.`,
+          text: adminFree
+            ? `"${titleSnap}" (Free Admin Upload) is now live in Zedvevo Videos.`
+            : `"${titleSnap}" (K12 Ref: ${proof?.paymentReference}) is now live in Zedvevo Videos.`,
         });
       }
 
@@ -753,35 +799,37 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       if (draft.thumbPreview) URL.revokeObjectURL(draft.thumbPreview);
       setThumbPreview('');
     } catch (err) {
-      inFlightProofRef.current.delete(proof.paymentReference);
+      inFlightProofRef.current.delete(lockKey);
       const msg = err instanceof Error ? err.message : 'Video upload failed.';
       void createUploadRecord({
-        id: proof.uploadId,
+        id: uploadIdToUse,
         uploadType: 'video',
         title: titleSnap,
         status: 'failed',
-        paymentReference: proof.paymentReference,
+        paymentReference: proof?.paymentReference || (adminFree ? 'ADMIN_FREE' : undefined),
         errorMessage: msg,
       }).catch(() => {});
       void saveUploadProcessingJob({
-        id: `job_${proof.uploadId}`,
-        uploadId: proof.uploadId,
+        id: `job_${uploadIdToUse}`,
+        uploadId: uploadIdToUse,
         uploadType: 'video',
         title: titleSnap,
-        paymentReference: proof.paymentReference,
+        paymentReference: proof?.paymentReference || (adminFree ? 'ADMIN_FREE' : undefined),
         status: 'failed',
         message: msg,
       }).catch(() => {});
       setVideoStatusMsg({
         type: 'warning',
-        text: `K12 payment verified (Ref: ${proof.paymentReference}), but video upload failed: ${msg}. Click "Retry Upload (K12 Already Paid)" below — you will NOT be charged again.`,
+        text: adminFree
+          ? `Video upload failed: ${msg}. Retry anytime (Admin uploads are free).`
+          : `K12 payment verified (Ref: ${proof?.paymentReference}), but video upload failed: ${msg}. Click "Retry Upload (K12 Already Paid)" below — you will NOT be charged again.`,
       });
     } finally {
       setVideoSubmitting(false);
     }
   };
 
-  // Step 1 -> Step 2 Gate for Video Upload
+  // Step 1 -> Step 2 Gate for Video Upload (Admins publish free without payment)
   const handleVideoUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setVideoStatusMsg(null);
@@ -805,6 +853,11 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       return;
     }
 
+    if (isAdmin) {
+      await executeVideoUploadAndPublish(null, { adminDirect: true });
+      return;
+    }
+
     if (verifiedVideoProof && verifiedVideoProof.uploadId === videoUploadId) {
       await executeVideoUploadAndPublish(verifiedVideoProof);
       return;
@@ -824,7 +877,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       setVerifiedSongProof(proof);
       setMusicSubmitting(true);
       setMusicProgress(8);
-      setMusicStepLabel('Payment verified! Starting upload...');
+      setMusicStepLabel('Payment verified! Starting song upload...');
       void executeSongProcessingAndPublish(proof);
     } else if (proof.uploadId === videoDraftRef.current.videoUploadId || proof.uploadId === videoUploadId) {
       setStudioTab('upload_video');
@@ -1014,12 +1067,19 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
     isPublished: boolean
   ) => {
     const activeStep = isPublished ? 4 : isProcessing ? 4 : hasVerifiedPayment ? 3 : 1;
-    const steps = [
-      { n: 1, label: stepLabel1 },
-      { n: 2, label: 'Payment Checkout (K12)' },
-      { n: 3, label: 'Payment Verification' },
-      { n: 4, label: 'Complete Upload' },
-    ];
+    const steps = isAdmin
+      ? [
+          { n: 1, label: stepLabel1 },
+          { n: 2, label: 'Admin Free Pass' },
+          { n: 3, label: 'No Fee Required' },
+          { n: 4, label: 'Complete Upload' },
+        ]
+      : [
+          { n: 1, label: stepLabel1 },
+          { n: 2, label: 'Payment Checkout (K12)' },
+          { n: 3, label: 'Payment Verification' },
+          { n: 4, label: 'Complete Upload' },
+        ];
     return (
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
         {steps.map((s) => {
@@ -1188,14 +1248,14 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
             onClick={() => setStudioTab('upload_music')}
             className="bg-[#236BCE] hover:bg-[#1D5BB3] text-white font-bold px-4 py-2.5 rounded-xl text-xs shadow-md"
           >
-            Upload Song · K12
+            {isAdmin ? 'Upload Song · Free (Admin)' : 'Upload Song · K12'}
           </button>
           <button
             type="button"
             onClick={() => setStudioTab('upload_video')}
             className="bg-white/15 hover:bg-white/25 text-white font-bold px-4 py-2.5 rounded-xl text-xs"
           >
-            Upload Video · K12
+            {isAdmin ? 'Upload Video · Free (Admin)' : 'Upload Video · K12'}
           </button>
         </div>
       </div>
@@ -1240,21 +1300,62 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
             <div className="ios-card p-5">
               <span className="text-xs text-[#5A6B82] font-semibold">Plays &amp; Views</span>
               <h3 className="text-2xl font-extrabold text-[#071B3A] mt-1 tabular-nums">
-                {(totalPlays + totalVideoViews).toLocaleString()}
+                {formatViewsMetric(totalPlays + totalVideoViews)}
               </h3>
             </div>
             <div className="ios-card p-5">
               <span className="text-xs text-[#5A6B82] font-semibold">MP3 Downloads</span>
               <h3 className="text-2xl font-extrabold text-[#102D52] mt-1 tabular-nums">
-                {totalDownloads.toLocaleString()}
+                {formatCompactMetric(totalDownloads)}
               </h3>
             </div>
             <div className="ios-card p-5">
               <span className="text-xs text-[#5A6B82] font-semibold">Followers · Likes</span>
               <h3 className="text-2xl font-extrabold text-[#236BCE] mt-1 tabular-nums">
-                {(currentProfile.followersCount || 0).toLocaleString()} · {totalLikes}
+                {formatCompactMetric(currentProfile.followersCount || 0)} · {formatCompactMetric(totalLikes)}
               </h3>
             </div>
+          </div>
+
+          <div className="ios-card p-5 flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-1 min-w-0 flex-1">
+              <p className="text-xs font-extrabold text-[#071B3A] flex items-center gap-1.5">
+                <Users className="w-4 h-4 text-[#236BCE]" />
+                {formatFollowersMetric(currentProfile.followersCount || followersList.length)}
+              </p>
+              {followersList.length > 0 ? (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {followersList.slice(0, 8).map((fl) => (
+                    <span
+                      key={fl.uid}
+                      className="px-2.5 py-1 rounded-lg bg-[#EDF3FC] text-[#071B3A] text-[11px] font-bold"
+                    >
+                      {fl.displayName}
+                    </span>
+                  ))}
+                  {followersList.length > 8 && (
+                    <button
+                      type="button"
+                      onClick={() => setStudioTab('followers')}
+                      className="text-[11px] font-bold text-[#236BCE] hover:underline"
+                    >
+                      +{followersList.length - 8} more
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <p className="text-[11px] text-[#5A6B82]">
+                  {loadingFollowers ? 'Loading follower names...' : 'No followers yet.'}
+                </p>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setStudioTab('followers')}
+              className="px-3.5 py-2 rounded-xl bg-[#071B3A] text-white text-xs font-bold shrink-0"
+            >
+              View All Followers
+            </button>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -1275,9 +1376,9 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                         </p>
                       </div>
                       <div className="text-right tabular-nums shrink-0">
-                        <p className="font-bold text-[#071B3A]">{t.plays.toLocaleString()} plays</p>
+                        <p className="font-bold text-[#071B3A]">{formatViewsMetric(t.plays)}</p>
                         <p className="text-[#5A6B82]">
-                          {t.downloads.toLocaleString()} dl · {t.likes} likes
+                          {formatCompactMetric(t.downloads)} dl · {formatLikesMetric(t.likes)}
                         </p>
                       </div>
                     </div>
@@ -1346,11 +1447,13 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
             <div>
               <h3 className="font-display text-xl font-extrabold text-[#071B3A]">Upload Music From Device</h3>
               <p className="text-xs text-[#5A6B82] mt-1">
-                Mandatory K12 ZMW Mobile Money upload fee per song release. Includes automatic Zedvevo MP3 jingle mastering.
+                {isAdmin
+                  ? 'Administrator account: upload and publish songs completely free with automatic Zedvevo MP3 jingle mastering.'
+                  : 'Mandatory K12 ZMW Mobile Money upload fee per song release. Includes automatic Zedvevo MP3 jingle mastering.'}
               </p>
             </div>
             <span className="bg-[#EDF3FC] border border-[#236BCE]/30 text-[#071B3A] font-extrabold text-xs px-3.5 py-1.5 rounded-xl">
-              Fee: K12 ZMW
+              {isAdmin ? 'Free (Admin)' : 'Fee: K12 ZMW'}
             </span>
           </div>
 
@@ -1597,15 +1700,17 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
               <Lock className="w-4 h-4" />
               {musicSubmitting
                 ? 'Processing & Branding Track...'
-                : verifiedSongProof
-                  ? 'Retry Upload (K12 Already Paid)'
-                  : 'Continue to K12 Mobile Money Payment'}
+                : isAdmin
+                  ? 'Upload & Publish Song Free (Admin)'
+                  : verifiedSongProof
+                    ? 'Retry Upload (K12 Already Paid)'
+                    : 'Continue to K12 Mobile Money Payment'}
             </button>
           </form>
         </div>
       )}
 
-      {/* UPLOAD VIDEO (4-STEP K12 WORKFLOW) */}
+      {/* UPLOAD VIDEO (4-STEP K12 / ADMIN FREE WORKFLOW) */}
       {studioTab === 'upload_video' && (
         <div className="space-y-6 max-w-3xl mx-auto">
           <div className="ios-card p-6 md:p-8 space-y-5">
@@ -1615,11 +1720,13 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                   {isCreatorMode ? 'Creator Video Publishing Studio' : 'Upload & Publish Video'}
                 </h3>
                 <p className="text-xs text-[#5A6B82] mt-1">
-                  Mandatory K12 ZMW Mobile Money fee per video upload. Videos publish centrally to Official Zedvevo Videos.
+                  {isAdmin
+                    ? 'Administrator account: publish videos completely free to Official Zedvevo Videos.'
+                    : 'Mandatory K12 ZMW Mobile Money fee per video upload. Videos publish centrally to Official Zedvevo Videos.'}
                 </p>
               </div>
               <span className="bg-[#EDF3FC] border border-[#236BCE]/30 text-[#071B3A] font-extrabold text-xs px-3.5 py-1.5 rounded-xl">
-                Fee: K12 ZMW
+                {isAdmin ? 'Free (Admin)' : 'Fee: K12 ZMW'}
               </span>
             </div>
 
@@ -1825,9 +1932,11 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                 <Lock className="w-4 h-4" />
                 {videoSubmitting
                   ? 'Publishing Video...'
-                  : verifiedVideoProof
-                    ? 'Retry Upload (K12 Already Paid)'
-                    : 'Continue to K12 Mobile Money Payment'}
+                  : isAdmin
+                    ? 'Upload & Publish Video Free (Admin)'
+                    : verifiedVideoProof
+                      ? 'Retry Upload (K12 Already Paid)'
+                      : 'Continue to K12 Mobile Money Payment'}
               </button>
             </form>
           </div>
@@ -1996,7 +2105,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                           <div className="min-w-0">
                             <p className="text-sm font-bold text-[#071B3A] truncate">{artist.displayName}</p>
                             <p className="text-[11px] text-[#5A6B82] tabular-nums truncate">
-                              {aTracks.length} songs · {aStreams.toLocaleString()} streams · {artist.followersCount.toLocaleString()} followers
+                              {aTracks.length} songs · {formatViewsMetric(aStreams)} · {formatFollowersMetric(artist.followersCount)}
                             </p>
                           </div>
                         </div>
@@ -2038,7 +2147,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                     <div className="min-w-0">
                       <p className="text-xs font-bold text-[#071B3A] truncate">{artist.displayName}</p>
                       <p className="text-[11px] text-[#5A6B82] truncate capitalize">
-                        {artist.role} · {artist.genre || 'Music'} · {artist.followersCount.toLocaleString()} followers
+                        {artist.role} · {artist.genre || 'Music'} · {formatFollowersMetric(artist.followersCount)}
                       </p>
                     </div>
                     <button
@@ -2078,7 +2187,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                 onClick={() => setStudioTab('upload_music')}
                 className="bg-[#071B3A] text-white text-xs font-bold px-4 py-2 rounded-xl inline-flex items-center gap-1.5"
               >
-                <Plus className="w-3.5 h-3.5" /> New Song (K12)
+                <Plus className="w-3.5 h-3.5" /> {isAdmin ? 'New Song (Free)' : 'New Song (K12)'}
               </button>
             </div>
 
@@ -2095,7 +2204,9 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                         <p className="text-xs text-[#5A6B82] tabular-nums flex flex-wrap items-center gap-1.5">
                           <span>{track.genre}</span>
                           <span>·</span>
-                          <span>{track.plays} plays</span>
+                          <span>{formatViewsMetric(track.plays)}</span>
+                          <span>·</span>
+                          <span>{formatLikesMetric(track.likes)}</span>
                           <span>·</span>
                           <span>{track.isPublished ? 'Published' : 'Draft'}</span>
                           <span>·</span>
@@ -2360,7 +2471,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                 onClick={() => setStudioTab('upload_video')}
                 className="bg-[#071B3A] text-white text-xs font-bold px-4 py-2 rounded-xl inline-flex items-center gap-1.5"
               >
-                <Plus className="w-3.5 h-3.5" /> New Video (K12)
+                <Plus className="w-3.5 h-3.5" /> {isAdmin ? 'New Video (Free)' : 'New Video (K12)'}
               </button>
             </div>
             {myVideos.length === 0 ? (
@@ -2374,7 +2485,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                       <div className="min-w-0">
                         <p className="font-bold text-sm text-[#071B3A] truncate">{v.title}</p>
                         <p className="text-xs text-[#5A6B82] tabular-nums">
-                          {v.category} · {v.views.toLocaleString()} views · Zedvevo Videos
+                          {v.category} · {formatViewsMetric(v.views)} · Zedvevo Videos
                         </p>
                       </div>
                     </div>
@@ -2446,7 +2557,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <div className="ios-card p-6 space-y-4">
             <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
-              <Users className="w-5 h-5 text-[#236BCE]" /> Followers ({followersList.length})
+              <Users className="w-5 h-5 text-[#236BCE]" /> Followers ({formatCompactMetric(Math.max(currentProfile.followersCount || 0, followersList.length))})
             </h3>
             {loadingFollowers ? (
               <p className="text-xs text-[#5A6B82]">Loading followers...</p>

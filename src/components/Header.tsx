@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { useZedvevo } from '../context/ZedvevoContext';
 import { SmartImage } from './SmartImage';
+import { formatFollowersMetric } from '../utils/formatMetrics';
 
 interface HeaderProps {
   activeTab: string;
@@ -361,7 +362,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                         <span>{artist.displayName}</span>
                         {artist.verified && <CheckCircle2 className="w-3 h-3 text-[#4B92FF] shrink-0" />}
                       </p>
-                      <p className="text-[11px] text-blue-200/75 truncate">Artist · {artist.followersCount.toLocaleString()} followers</p>
+                      <p className="text-[11px] text-blue-200/75 truncate">Artist · {formatFollowersMetric(artist.followersCount)}</p>
                     </div>
                   </button>
                 ))}

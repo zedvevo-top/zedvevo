@@ -27,6 +27,12 @@ import { YouTubeChannelVideo } from '../../types';
 import { AdSlot } from '../AdSlot';
 import { ZedvevoWatermark } from '../ZedvevoWatermark';
 import { SmartImage } from '../SmartImage';
+import {
+  formatCompactMetric,
+  formatFollowersMetric,
+  formatLikesMetric,
+  formatViewsMetric,
+} from '../../utils/formatMetrics';
 import heroStageImg from '../../assets/images/hero_zedvevo_stage_1797167434927.jpg';
 import heroStudioImg from '../../assets/images/hero_zedvevo_studio_1797167435758.jpg';
 import heroAwardsImg from '../../assets/images/hero_zedvevo_awards_1797167435757.jpg';
@@ -133,7 +139,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       key: v.id,
       id: v.id,
       title: v.title,
-      subtitle: `${v.artistName} · ${v.views.toLocaleString()} views`,
+      subtitle: `${v.artistName} · ${formatViewsMetric(v.views)}`,
       thumbnailUrl: v.thumbnailUrl,
       duration: v.duration,
       views: v.views,
@@ -144,7 +150,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         kind: 'youtube' as const,
         key: `vid_${yt.youtubeId}`,
         title: yt.title,
-        subtitle: `${yt.channelTitle || 'Zedvevo Videos'}${yt.viewCount > 0 ? ` · ${yt.viewCount.toLocaleString()} views` : ''}`,
+        subtitle: `${yt.channelTitle || 'Zedvevo Videos'}${yt.viewCount > 0 ? ` · ${formatViewsMetric(yt.viewCount)}` : ''}`,
         thumbnailUrl: yt.thumbnailUrl,
         duration: yt.duration,
         views: yt.viewCount || 0,
@@ -285,7 +291,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   {track.artistName}
                 </button>
                 <div className="flex items-center justify-between text-[11px] text-[#5A6B82] mt-1 tabular-nums">
-                  <span className="truncate">{track.plays.toLocaleString()} plays · {track.likes.toLocaleString()} likes</span>
+                  <span className="truncate">{formatViewsMetric(track.plays)} · {formatLikesMetric(track.likes)}</span>
                   <button
                     type="button"
                     aria-label={`Share ${track.title}`}
@@ -379,7 +385,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                           {artist.verified && <CheckCircle2 className="w-3.5 h-3.5 text-[#236BCE] shrink-0" />}
                         </h4>
                         <p className="text-xs text-[#5A6B82] tabular-nums mt-0.5 truncate">
-                          {artist.genre || 'Artist'} · {artist.followersCount.toLocaleString()}
+                          {artist.genre || 'Artist'} · {formatFollowersMetric(artist.followersCount)}
                         </p>
                       </button>
 
@@ -484,7 +490,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                             {entry.artistName}
                           </button>
                           <p className="text-[11px] text-[#5A6B82] mt-1 tabular-nums truncate">
-                            {entry.weeklyStreams.toLocaleString()} wk · {entry.totalStreams.toLocaleString()} total
+                            {formatCompactMetric(entry.weeklyStreams)} wk · {formatViewsMetric(entry.totalStreams)}
                           </p>
                         </div>
                       </div>
@@ -892,7 +898,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                             : creator.role === 'influencer'
                               ? 'Influencer'
                               : 'Creator'}{' '}
-                          · {creator.followersCount.toLocaleString()}
+                          · {formatFollowersMetric(creator.followersCount)}
                         </p>
                       </button>
                       <button

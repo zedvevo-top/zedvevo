@@ -68,7 +68,7 @@ export function sanitizeAdCode(rawHtml: string): { safeHtml: string; blockedScri
   return { safeHtml: cleaned, blockedScripts };
 }
 
-function resolveAdsterraSnippet(
+export function resolveAdsterraSnippet(
   adCode?: string,
   zoneId?: string,
   adFormat?: AdvertisementFormat,
@@ -77,13 +77,13 @@ function resolveAdsterraSnippet(
   const trimmedCode = (adCode || '').trim();
   if (trimmedCode) {
     if (isHttpUrl(trimmedCode)) {
+      const normalized = trimmedCode.startsWith('//') ? `https:${trimmedCode}` : trimmedCode;
       if (adFormat === 'direct_link') {
         return {
           code: '',
-          directLinkUrl: trimmedCode.startsWith('//') ? `https:${trimmedCode}` : trimmedCode,
+          directLinkUrl: normalized,
         };
       }
-      const normalized = trimmedCode.startsWith('//') ? `https:${trimmedCode}` : trimmedCode;
       return {
         code: `<script async="async" data-cfasync="false" src="${normalized}"></script>`,
       };
@@ -198,7 +198,7 @@ export const SandboxedAdCodeFrame: React.FC<{
   }
 
   return (
-    <div onClick={onInteract} className="w-full overflow-hidden bg-[#071B3A]">
+    <div onClick={onInteract} className="relative isolate z-[1] w-full overflow-hidden bg-[#071B3A]">
       <iframe
         key={refreshKey || `${title}_${baseHeight}_${safeHtml.length}`}
         title={title}
@@ -293,10 +293,15 @@ function mapSlotPlacementToAdsterraKey(placement: AdvertisementPlacement): Adste
       return 'videos';
     case 'podcasts':
       return 'podcasts';
+    case 'home_below_featured':
     case 'home_between_sections':
+    case 'home_between_collections':
     case 'between_collections':
     case 'music_between_albums':
+    case 'music_discovery':
+    case 'videos_between_collections':
     case 'videos_discovery':
+    case 'podcasts_between_collections':
     case 'search_between_groups':
       return 'between_listings';
     default:

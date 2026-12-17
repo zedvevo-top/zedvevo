@@ -18,6 +18,7 @@ import {
 import { useZedvevo } from '../../context/ZedvevoContext';
 import { AdSlot } from '../AdSlot';
 import { SmartImage } from '../SmartImage';
+import { formatFollowersMetric } from '../../utils/formatMetrics';
 
 interface LibraryViewProps {
   setActiveTab: (tab: string) => void;
@@ -208,7 +209,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     {person.displayName}
                     {person.verified && <CheckCircle2 className="w-3.5 h-3.5 text-[#236BCE] shrink-0" />}
                   </h4>
-                  <p className="text-xs text-[#5A6B82] tabular-nums">{person.followersCount.toLocaleString()} followers</p>
+                  <p className="text-xs text-[#5A6B82] tabular-nums">{formatFollowersMetric(person.followersCount)}</p>
                 </button>
                 <button
                   type="button"

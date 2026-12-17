@@ -15,6 +15,7 @@ import {
 import { useZedvevo } from '../context/ZedvevoContext';
 import { AdSlot } from './AdSlot';
 import { SmartImage } from './SmartImage';
+import { formatFollowersMetric, formatViewsMetric } from '../utils/formatMetrics';
 
 interface SearchViewProps {
   initialQuery?: string;
@@ -338,7 +339,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                           {artist.verified && <CheckCircle2 className="w-3.5 h-3.5 text-[#236BCE] shrink-0" />}
                         </p>
                         <p className="text-xs text-[#5A6B82] truncate">
-                          {artist.genre || 'Artist'} · {artist.followersCount.toLocaleString()} followers
+                          {artist.genre || 'Artist'} · {formatFollowersMetric(artist.followersCount)}
                         </p>
                       </div>
                     </button>
@@ -395,7 +396,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                           {creator.verified && <CheckCircle2 className="w-3.5 h-3.5 text-[#236BCE] shrink-0" />}
                         </p>
                         <p className="text-xs text-[#5A6B82] truncate">
-                          Creator · {creator.followersCount.toLocaleString()} followers
+                          Creator · {formatFollowersMetric(creator.followersCount)}
                         </p>
                       </div>
                     </button>
@@ -619,7 +620,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                       <div className="min-w-0">
                         <h4 className="font-bold text-sm text-[#071B3A] truncate">{video.title}</h4>
                         <p className="text-xs text-[#5A6B82] truncate">
-                          {video.artistName} · {video.views.toLocaleString()} views
+                          {video.artistName} · {formatViewsMetric(video.views)}
                         </p>
                       </div>
                     </button>
@@ -647,7 +648,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                         <h4 className="font-bold text-sm text-[#071B3A] truncate">{vid.title}</h4>
                         <p className="text-xs text-[#5A6B82] truncate">
                           {vid.channelTitle || 'Zedvevo Videos'}
-                          {vid.viewCount > 0 ? ` · ${vid.viewCount.toLocaleString()} views` : ''}
+                          {vid.viewCount > 0 ? ` · ${formatViewsMetric(vid.viewCount)}` : ''}
                         </p>
                       </div>
                     </button>

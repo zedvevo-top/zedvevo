@@ -24,6 +24,7 @@ import { PublicProfile } from '../../types';
 import { AdSlot } from '../AdSlot';
 import { SmartImage } from '../SmartImage';
 import { ZedvevoWatermark } from '../ZedvevoWatermark';
+import { formatCompactMetric, formatFollowersMetric, formatViewsMetric } from '../../utils/formatMetrics';
 import heroStudioImg from '../../assets/images/hero_zedvevo_studio_1797167435758.jpg';
 
 interface ArtistsViewProps {
@@ -67,10 +68,31 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
     users: PublicProfile[];
     loading: boolean;
   } | null>(null);
+  const [profileFollowers, setProfileFollowers] = useState<PublicProfile[]>([]);
 
   useEffect(() => {
     setProfileSectionTab('popular');
   }, [selectedArtistId]);
+
+  const selectedFollowersCount = selectedArtistId
+    ? profiles.find((p) => p.uid === selectedArtistId)?.followersCount ?? 0
+    : 0;
+
+  useEffect(() => {
+    if (!selectedArtistId) {
+      setProfileFollowers([]);
+      return;
+    }
+    let cancelled = false;
+    fetchProfileFollowers(selectedArtistId)
+      .then((list) => {
+        if (!cancelled) setProfileFollowers(list);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedArtistId, selectedFollowersCount, fetchProfileFollowers]);
 
   const talent = profiles
     .filter(
@@ -166,14 +188,14 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
                     onClick={() => void openSocialModal(selectedProfile.uid, 'followers')}
                     className="font-bold text-[#071B3A] hover:text-[#236BCE] tabular-nums"
                   >
-                    {(selectedProfile.followersCount || 0).toLocaleString()} Followers
+                    {formatFollowersMetric(Math.max(selectedProfile.followersCount || 0, profileFollowers.length))}
                   </button>
                   <button
                     type="button"
                     onClick={() => void openSocialModal(selectedProfile.uid, 'following')}
                     className="font-bold text-[#071B3A] hover:text-[#236BCE] tabular-nums"
                   >
-                    {(selectedProfile.followingCount || 0).toLocaleString()} Following
+                    {formatCompactMetric(selectedProfile.followingCount || 0)} Following
                   </button>
                   {selectedProfile.genre && <span>· {selectedProfile.genre}</span>}
                   {selectedProfile.location && (
@@ -182,6 +204,30 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
                     </span>
                   )}
                 </div>
+                {profileFollowers.length > 0 && (
+                  <div className="pt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-[#5A6B82]">
+                    <span className="font-semibold text-[#071B3A]">Followers:</span>
+                    {profileFollowers.slice(0, 6).map((follower) => (
+                      <button
+                        key={follower.uid}
+                        type="button"
+                        onClick={() => onSelectArtist(follower.uid)}
+                        className="px-2 py-0.5 rounded-lg bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] font-semibold truncate max-w-[140px]"
+                      >
+                        {follower.displayName}
+                      </button>
+                    ))}
+                    {profileFollowers.length > 6 && (
+                      <button
+                        type="button"
+                        onClick={() => void openSocialModal(selectedProfile.uid, 'followers')}
+                        className="text-[#236BCE] font-bold hover:underline"
+                      >
+                        +{profileFollowers.length - 6} more
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -300,7 +346,7 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
                     <div className="min-w-0">
                       <p className="text-xs font-bold text-[#071B3A] truncate">{rosterArtist.displayName}</p>
                       <p className="text-[10px] text-[#5A6B82] tabular-nums">
-                        {rosterArtist.followersCount.toLocaleString()} followers
+                        {formatFollowersMetric(rosterArtist.followersCount)}
                       </p>
                     </div>
                   </button>
@@ -379,7 +425,7 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
                           {track.title}
                         </h4>
                         <p className="text-xs text-[#5A6B82] tabular-nums">
-                          {track.genre} · {track.plays.toLocaleString()} plays · {track.duration}
+                          {track.genre} · {formatViewsMetric(track.plays)} · {track.duration}
                         </p>
                       </button>
                       <button
@@ -496,7 +542,7 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
                     <div className="p-3.5">
                       <h4 className="font-bold text-sm text-[#071B3A] line-clamp-1">{vid.title}</h4>
                       <p className="text-xs text-[#5A6B82] mt-0.5 tabular-nums">
-                        {vid.views.toLocaleString()} views · {vid.category}
+                        {formatViewsMetric(vid.views)} · {vid.category}
                       </p>
                     </div>
                   </button>
@@ -593,7 +639,9 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
                               {u.displayName}
                               {u.verified && <CheckCircle2 className="w-3.5 h-3.5 text-[#236BCE]" />}
                             </p>
-                            <p className="text-[11px] text-[#5A6B82] capitalize">{u.role}</p>
+                            <p className="text-[11px] text-[#5A6B82] capitalize">
+                              {u.role} · {formatFollowersMetric(u.followersCount)}
+                            </p>
                           </div>
                         </button>
                         {!selfUser && (
@@ -729,7 +777,7 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
                     </span>
                   </p>
                   <p className="text-[11px] text-[#5A6B82] mt-1 tabular-nums">
-                    {person.followersCount.toLocaleString()} followers · {songCount} songs · {videoCount} videos
+                    {formatFollowersMetric(person.followersCount)} · {songCount} songs · {videoCount} videos
                   </p>
                 </button>
 
