@@ -3,6 +3,7 @@ import { Disc3, Film, Music2, User } from 'lucide-react';
 
 interface SmartImageProps extends React.ImgHTMLAttributes<HTMLImageElement> {
   src?: string;
+  fallbackSrc?: string;
   alt: string;
   priority?: boolean;
   youtubeId?: string;
@@ -19,9 +20,10 @@ function extractYouTubeIdFromThumbUrl(url?: string): string | null {
   return match ? match[1] : null;
 }
 
-function buildCandidateUrls(src?: string, youtubeId?: string): string[] {
+function buildCandidateUrls(src?: string, youtubeId?: string, fallbackSrc?: string): string[] {
   const candidates: string[] = [];
   const trimmed = (src || '').trim();
+  const trimmedFallback = (fallbackSrc || '').trim();
   const detectedYt = youtubeId || extractYouTubeIdFromThumbUrl(trimmed);
 
   if (trimmed) {
@@ -39,11 +41,15 @@ function buildCandidateUrls(src?: string, youtubeId?: string): string[] {
       }
     }
   }
+  if (trimmedFallback && !candidates.includes(trimmedFallback)) {
+    candidates.push(trimmedFallback);
+  }
   return candidates.filter((u) => !FAILED_URL_CACHE.has(u));
 }
 
 export const SmartImage: React.FC<SmartImageProps> = ({
   src,
+  fallbackSrc,
   alt,
   priority = false,
   youtubeId,
@@ -58,14 +64,14 @@ export const SmartImage: React.FC<SmartImageProps> = ({
   onError,
   ...rest
 }) => {
-  const candidates = useMemo(() => buildCandidateUrls(src, youtubeId), [src, youtubeId]);
+  const candidates = useMemo(() => buildCandidateUrls(src, youtubeId, fallbackSrc), [src, youtubeId, fallbackSrc]);
   const [candidateIdx, setCandidateIdx] = useState(0);
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     setCandidateIdx(0);
     setLoaded(false);
-  }, [src, youtubeId]);
+  }, [src, fallbackSrc, youtubeId]);
 
   const activeSrc = candidates[candidateIdx] || '';
 

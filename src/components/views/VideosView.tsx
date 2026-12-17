@@ -733,6 +733,14 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab, onSelectAr
           </div>
         )}
 
+        {(activeEmbedVideo || activeVideo) && (
+          <AdSlot
+            placement="video_player_below"
+            variant="video_below"
+            allowAnyActiveFallback
+          />
+        )}
+
         {/* Video Info & Action Controls */}
         {(activeEmbedVideo || activeVideo) && (
           <div className="space-y-4 pt-1">

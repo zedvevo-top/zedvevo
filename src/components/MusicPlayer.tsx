@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { useZedvevo } from '../context/ZedvevoContext';
 import { SmartImage } from './SmartImage';
+import { AdSlot } from './AdSlot';
 
 const PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 2];
 
@@ -185,6 +186,7 @@ export const MusicPlayer: React.FC = () => {
               </div>
             </div>
           )}
+          <AdSlot placement="music_player_art" variant="mini_music" allowAnyActiveFallback />
           <div className="glass-navy shadow-2xl rounded-[22px] px-3.5 py-2.5 flex items-center justify-between gap-2.5">
             <button
               type="button"
@@ -387,13 +389,16 @@ export const MusicPlayer: React.FC = () => {
 
           <div className="max-w-5xl mx-auto w-full grid grid-cols-1 md:grid-cols-2 gap-8 items-center my-6">
             <div className="flex flex-col items-center">
-              <SmartImage
-                src={currentTrack.coverUrl}
-                alt={currentTrack.title}
-                priority
-                fallbackType="music"
-                className="w-60 h-60 md:w-80 md:h-80 rounded-[28px] object-cover shadow-2xl ring-2 ring-white/20"
-              />
+              <div className="relative w-60 h-60 md:w-80 md:h-80 rounded-[28px] overflow-hidden shadow-2xl ring-2 ring-white/20 bg-[#071B3A]">
+                <SmartImage
+                  src={currentTrack.coverUrl}
+                  alt={currentTrack.title}
+                  priority
+                  fallbackType="music"
+                  className="w-full h-full object-cover"
+                />
+                <AdSlot placement="music_player_art" variant="music_art" allowAnyActiveFallback />
+              </div>
               <div className="text-center mt-5">
                 <h2 className="font-display text-2xl font-extrabold">{currentTrack.title}</h2>
                 <p className="text-sm text-blue-100 mt-1">

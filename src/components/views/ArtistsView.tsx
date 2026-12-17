@@ -24,6 +24,7 @@ import { PublicProfile } from '../../types';
 import { AdSlot } from '../AdSlot';
 import { SmartImage } from '../SmartImage';
 import { ZedvevoWatermark } from '../ZedvevoWatermark';
+import heroStudioImg from '../../assets/images/hero_zedvevo_studio_1797167435758.jpg';
 
 interface ArtistsViewProps {
   selectedArtistId: string | null;
@@ -118,18 +119,17 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
 
         {/* Artist / Creator Cover Profile Header */}
         <div className="ios-card overflow-hidden shadow-lg">
-          <div
-            className="h-44 md:h-60 bg-gradient-to-r from-[#071B3A] via-[#102D52] to-[#236BCE] relative"
-            style={
-              selectedProfile.coverUrl
-                ? {
-                    backgroundImage: `linear-gradient(to top, rgba(7,27,58,0.85), rgba(7,27,58,0.25)), url(${selectedProfile.coverUrl})`,
-                    backgroundSize: 'cover',
-                    backgroundPosition: 'center',
-                  }
-                : undefined
-            }
-          />
+          <div className="h-44 md:h-60 bg-gradient-to-r from-[#071B3A] via-[#102D52] to-[#236BCE] relative overflow-hidden">
+            <SmartImage
+              src={selectedProfile.coverUrl || heroStudioImg}
+              fallbackSrc={heroStudioImg}
+              alt={`${selectedProfile.displayName} cover`}
+              priority
+              fallbackType="banner"
+              className="absolute inset-0 w-full h-full object-cover"
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#071B3A]/85 via-[#071B3A]/35 to-transparent" />
+          </div>
           <div className="px-6 pb-6 -mt-12 relative flex flex-col md:flex-row md:items-end justify-between gap-4">
             <div className="flex flex-col sm:flex-row sm:items-end gap-4">
               {selectedProfile.avatarUrl ? (

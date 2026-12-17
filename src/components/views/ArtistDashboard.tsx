@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Crown,
   Upload,
@@ -43,6 +43,7 @@ import {
 import { AccountRole, MusicTrack, PublicProfile, YouTubeChannelVideo } from '../../types';
 import { PaymentModal, VerifiedUploadPaymentProof } from '../PaymentModal';
 import { SmartImage } from '../SmartImage';
+import heroStudioImg from '../../assets/images/hero_zedvevo_studio_1797167435758.jpg';
 
 interface ArtistDashboardProps {
   setActiveTab?: (tab: string) => void;
@@ -250,6 +251,64 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
   const [rosterBusyUid, setRosterBusyUid] = useState<string | null>(null);
   const [rosterMsg, setRosterMsg] = useState('');
 
+  // Live draft snapshots + duplicate guard for instant post-payment publishing
+  const inFlightProofRef = useRef<Set<string>>(new Set());
+  const songDraftRef = useRef({
+    songUploadId,
+    songTitle,
+    songGenre,
+    songFeaturing,
+    songProducer,
+    songAlbumId,
+    songAlbumName,
+    songLyrics,
+    songDescription,
+    downloadPermitted,
+    audioFile,
+    coverFile,
+    coverPreview,
+    publishNow,
+  });
+  songDraftRef.current = {
+    songUploadId,
+    songTitle,
+    songGenre,
+    songFeaturing,
+    songProducer,
+    songAlbumId,
+    songAlbumName,
+    songLyrics,
+    songDescription,
+    downloadPermitted,
+    audioFile,
+    coverFile,
+    coverPreview,
+    publishNow,
+  };
+
+  const videoDraftRef = useRef({
+    videoUploadId,
+    videoSource,
+    videoTitle,
+    videoCategory,
+    videoDescription,
+    videoFile,
+    thumbFile,
+    thumbPreview,
+    privacyStatus,
+  });
+  videoDraftRef.current = {
+    videoUploadId,
+    videoSource,
+    videoTitle,
+    videoCategory,
+    videoDescription,
+    videoFile,
+    thumbFile,
+    thumbPreview,
+    privacyStatus,
+  };
+
   useEffect(() => {
     if (currentProfile) {
       setDisplayName(currentProfile.displayName || '');
@@ -357,41 +416,47 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
 
   // Step 4 Execution for Song Upload (uses verified K12 payment token; preserves proof on failure)
   const executeSongProcessingAndPublish = async (proof: VerifiedUploadPaymentProof) => {
-    if (!audioFile || !coverFile) {
+    const draft = songDraftRef.current;
+    const titleSnap = draft.songTitle.trim();
+    if (!draft.audioFile || !draft.coverFile) {
       setMusicStatusMsg({ type: 'warning', text: 'Select both your audio file and cover art before finalizing.' });
       return;
     }
+    if (inFlightProofRef.current.has(proof.paymentReference)) {
+      return;
+    }
+    inFlightProofRef.current.add(proof.paymentReference);
 
     setMusicSubmitting(true);
     setMusicStatusMsg(null);
-    setMusicProgress(5);
-    setMusicStepLabel('Payment verified. Preparing audio mastering...');
+    setMusicProgress(8);
+    setMusicStepLabel('Payment verified! Uploading cover art & audio...');
 
     try {
-      await createUploadRecord({
+      void createUploadRecord({
         id: proof.uploadId,
         uploadType: 'song',
-        title: songTitle.trim(),
+        title: titleSnap,
         status: 'processing',
         paymentReference: proof.paymentReference,
       }).catch(() => {});
 
-      const durationInfo = await readMediaDuration(audioFile, 'audio');
-      const uploadedCover = await uploadDeviceFile(coverFile, (p) => setMusicProgress(Math.round(p * 0.2)));
+      const durationInfo = await readMediaDuration(draft.audioFile, 'audio');
+      const uploadedCover = await uploadDeviceFile(draft.coverFile, (p) => setMusicProgress(8 + Math.round(p * 0.17)));
 
       setMusicStepLabel('Uploading original audio from device...');
-      const uploadedAudio = await uploadDeviceFile(audioFile, (p) => setMusicProgress(20 + Math.round(p * 0.45)));
+      const uploadedAudio = await uploadDeviceFile(draft.audioFile, (p) => setMusicProgress(25 + Math.round(p * 0.45)));
 
-      setMusicStepLabel('Applying automatic Zedvevo audio jingle & mastering MP3...');
-      setMusicProgress(72);
+      setMusicStepLabel('Applying automatic Zedvevo audio jingle & publishing MP3...');
+      setMusicProgress(75);
 
-      const selectedAlbumObj = myAlbums.find((a) => a.id === songAlbumId);
-      const resolvedAlbumName = selectedAlbumObj?.title || songAlbumName.trim();
+      const selectedAlbumObj = myAlbums.find((a) => a.id === draft.songAlbumId);
+      const resolvedAlbumName = selectedAlbumObj?.title || draft.songAlbumName.trim();
 
       const jingleRes = await processTrackJingle({
         originalAudioUrl: uploadedAudio.url,
         coverUrl: uploadedCover.url,
-        title: songTitle.trim(),
+        title: titleSnap,
         artistName: currentProfile.displayName,
         album: resolvedAlbumName || undefined,
         jingleUrl: jingleSettings.jingleUrl || '',
@@ -406,12 +471,12 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       setMusicStepLabel('Publishing release to catalog...');
 
       const createdTrackId = await uploadTrackRecord({
-        title: songTitle.trim(),
-        genre: songGenre,
-        featuring: songFeaturing,
-        producer: songProducer,
+        title: titleSnap,
+        genre: draft.songGenre,
+        featuring: draft.songFeaturing,
+        producer: draft.songProducer,
         album: resolvedAlbumName,
-        albumId: songAlbumId || undefined,
+        albumId: draft.songAlbumId || undefined,
         duration: jingleRes.duration || durationInfo.formatted || '0:00',
         durationSec: jingleRes.durationSec || durationInfo.seconds || 0,
         coverUrl: uploadedCover.url,
@@ -420,28 +485,28 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
         brandedAudioUrl: jingleRes.brandedAudioUrl || undefined,
         jingleApplied: jingleRes.jingleApplied,
         jingleStatus: jingleRes.status,
-        downloadPermitted,
-        lyrics: songLyrics,
-        description: songDescription,
-        isPublished: publishNow,
+        downloadPermitted: draft.downloadPermitted,
+        lyrics: draft.songLyrics,
+        description: draft.songDescription,
+        isPublished: draft.publishNow,
       });
 
-      await saveUploadProcessingJob({
+      void saveUploadProcessingJob({
         id: `job_${proof.uploadId}`,
         uploadId: proof.uploadId,
         uploadType: 'song',
-        title: songTitle.trim(),
+        title: titleSnap,
         paymentReference: proof.paymentReference,
         status: 'completed',
         message: jingleRes.jingleApplied
           ? 'Branded MP3 published successfully.'
-          : 'Uploaded & published (jingle pending admin setup).',
+          : 'Uploaded & published successfully.',
       }).catch(() => {});
 
-      await createUploadRecord({
+      void createUploadRecord({
         id: proof.uploadId,
         uploadType: 'song',
-        title: songTitle.trim(),
+        title: titleSnap,
         status: 'published',
         paymentReference: proof.paymentReference,
         contentId: createdTrackId,
@@ -452,8 +517,8 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       setMusicStatusMsg({
         type: 'success',
         text: jingleRes.jingleApplied
-          ? `"${songTitle}" (K12 Ref: ${proof.paymentReference}) uploaded and mixed with the official Zedvevo jingle!`
-          : `"${songTitle}" (K12 Ref: ${proof.paymentReference}) uploaded and published!`,
+          ? `"${titleSnap}" (K12 Ref: ${proof.paymentReference}) uploaded and mixed with the official Zedvevo jingle!`
+          : `"${titleSnap}" (K12 Ref: ${proof.paymentReference}) uploaded and published immediately!`,
       });
 
       // Reset for next release
@@ -468,24 +533,25 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       setSongDescription('');
       setAudioFile(null);
       setCoverFile(null);
-      if (coverPreview) URL.revokeObjectURL(coverPreview);
+      if (draft.coverPreview) URL.revokeObjectURL(draft.coverPreview);
       setCoverPreview('');
       setCopyrightOk(false);
     } catch (err) {
+      inFlightProofRef.current.delete(proof.paymentReference);
       const msg = err instanceof Error ? err.message : 'Song processing failed.';
-      await createUploadRecord({
+      void createUploadRecord({
         id: proof.uploadId,
         uploadType: 'song',
-        title: songTitle.trim(),
+        title: titleSnap,
         status: 'failed',
         paymentReference: proof.paymentReference,
         errorMessage: msg,
       }).catch(() => {});
-      await saveUploadProcessingJob({
+      void saveUploadProcessingJob({
         id: `job_${proof.uploadId}`,
         uploadId: proof.uploadId,
         uploadType: 'song',
-        title: songTitle.trim(),
+        title: titleSnap,
         paymentReference: proof.paymentReference,
         status: 'failed',
         message: msg,
@@ -539,47 +605,57 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
 
   // Step 4 Execution for Video Upload (uses verified K12 payment token; preserves proof on failure)
   const executeVideoUploadAndPublish = async (proof: VerifiedUploadPaymentProof) => {
-    if (!videoFile) {
+    const draft = videoDraftRef.current;
+    const titleSnap = draft.videoTitle.trim();
+    if (!draft.videoFile) {
       setVideoStatusMsg({ type: 'warning', text: 'Please select your video file before finalizing.' });
       return;
     }
+    if (draft.videoSource === 'device' && !draft.thumbFile) {
+      setVideoStatusMsg({ type: 'warning', text: 'Please select a thumbnail image before finalizing.' });
+      return;
+    }
+    if (inFlightProofRef.current.has(proof.paymentReference)) {
+      return;
+    }
+    inFlightProofRef.current.add(proof.paymentReference);
 
     setVideoSubmitting(true);
     setVideoStatusMsg(null);
     setPublishedVideoTarget(null);
     setPublishedDirectVideoId(null);
-    setVideoProgress(5);
+    setVideoProgress(8);
 
     try {
-      await createUploadRecord({
+      void createUploadRecord({
         id: proof.uploadId,
         uploadType: 'video',
-        title: videoTitle.trim(),
+        title: titleSnap,
         status: 'processing',
         paymentReference: proof.paymentReference,
       }).catch(() => {});
 
-      if (videoSource === 'central_publish') {
+      if (draft.videoSource === 'central_publish') {
         let customThumbUrl: string | undefined;
-        if (thumbFile) {
-          const uploadedThumb = await uploadDeviceFile(thumbFile, (p) => setVideoProgress(Math.round(p * 0.15)));
+        if (draft.thumbFile) {
+          const uploadedThumb = await uploadDeviceFile(draft.thumbFile, (p) => setVideoProgress(8 + Math.round(p * 0.14)));
           customThumbUrl = uploadedThumb.url;
         }
-        const dur = await readMediaDuration(videoFile, 'video');
+        const dur = await readMediaDuration(draft.videoFile, 'video');
         const res = await uploadToCentralZedvevo({
-          file: videoFile,
-          thumbnailFile: thumbFile,
-          title: videoTitle.trim(),
-          description: videoDescription,
-          privacyStatus,
-          category: videoCategory,
+          file: draft.videoFile,
+          thumbnailFile: draft.thumbFile,
+          title: titleSnap,
+          description: draft.videoDescription,
+          privacyStatus: draft.privacyStatus,
+          category: draft.videoCategory,
           customThumbnailUrl: customThumbUrl,
           duration: dur.formatted || undefined,
           uploadAuthToken: proof.uploadAuthToken,
-          onProgress: (p) => setVideoProgress(15 + Math.round(p * 0.85)),
+          onProgress: (p) => setVideoProgress(22 + Math.round(p * 0.78)),
         });
 
-        await saveUploadProcessingJob({
+        void saveUploadProcessingJob({
           id: `job_${proof.uploadId}`,
           uploadId: proof.uploadId,
           uploadType: 'video',
@@ -591,7 +667,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
             : `Published to Official Zedvevo Videos (${res.youtubeId}).`,
         }).catch(() => {});
 
-        await createUploadRecord({
+        void createUploadRecord({
           id: proof.uploadId,
           uploadType: 'video',
           title: res.title,
@@ -611,7 +687,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
           setPublishedVideoTarget({
             youtubeId: res.youtubeId,
             title: res.title,
-            description: videoDescription,
+            description: draft.videoDescription,
             thumbnailUrl: customThumbUrl || res.thumbnailUrl,
             channelTitle: 'Zedvevo Videos',
             publishedAt: new Date().toISOString(),
@@ -625,44 +701,45 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
             text: `"${res.title}" (K12 Ref: ${proof.paymentReference}) published to Official Zedvevo Videos!`,
           });
         }
-      } else if (videoSource === 'device' && thumbFile) {
-        const uploadedThumb = await uploadDeviceFile(thumbFile, (p) => setVideoProgress(Math.round(p * 0.25)));
-        const dur = await readMediaDuration(videoFile, 'video');
-        const uploadedVid = await uploadDeviceFile(videoFile, (p) => setVideoProgress(25 + Math.round(p * 0.65)));
+      } else if (draft.thumbFile) {
+        const uploadedThumb = await uploadDeviceFile(draft.thumbFile, (p) => setVideoProgress(8 + Math.round(p * 0.2)));
+        const dur = await readMediaDuration(draft.videoFile, 'video');
+        const uploadedVid = await uploadDeviceFile(draft.videoFile, (p) => setVideoProgress(28 + Math.round(p * 0.65)));
         const createdVidId = await uploadVideoRecord({
-          title: videoTitle.trim(),
+          title: titleSnap,
           thumbnailUrl: uploadedThumb.url,
           videoUrl: uploadedVid.url,
           sourceType: 'device',
-          category: videoCategory,
+          category: draft.videoCategory,
           duration: dur.formatted || undefined,
-          description: videoDescription,
+          description: draft.videoDescription,
         });
         await consumeVideoPaymentProof(proof.uploadAuthToken);
 
-        await saveUploadProcessingJob({
+        void saveUploadProcessingJob({
           id: `job_${proof.uploadId}`,
           uploadId: proof.uploadId,
           uploadType: 'video',
-          title: videoTitle.trim(),
+          title: titleSnap,
           paymentReference: proof.paymentReference,
           status: 'completed',
           message: 'Direct stream uploaded to Zedvevo Videos.',
         }).catch(() => {});
 
-        await createUploadRecord({
+        void createUploadRecord({
           id: proof.uploadId,
           uploadType: 'video',
-          title: videoTitle.trim(),
+          title: titleSnap,
           status: 'published',
           paymentReference: proof.paymentReference,
           contentId: createdVidId,
         }).catch(() => {});
 
         setVideoProgress(100);
+        setPublishedDirectVideoId(createdVidId);
         setVideoStatusMsg({
           type: 'success',
-          text: `"${videoTitle}" (K12 Ref: ${proof.paymentReference}) is now live in Zedvevo Videos.`,
+          text: `"${titleSnap}" (K12 Ref: ${proof.paymentReference}) is now live in Zedvevo Videos.`,
         });
       }
 
@@ -673,23 +750,24 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       setVideoDescription('');
       setVideoFile(null);
       setThumbFile(null);
-      if (thumbPreview) URL.revokeObjectURL(thumbPreview);
+      if (draft.thumbPreview) URL.revokeObjectURL(draft.thumbPreview);
       setThumbPreview('');
     } catch (err) {
+      inFlightProofRef.current.delete(proof.paymentReference);
       const msg = err instanceof Error ? err.message : 'Video upload failed.';
-      await createUploadRecord({
+      void createUploadRecord({
         id: proof.uploadId,
         uploadType: 'video',
-        title: videoTitle.trim(),
+        title: titleSnap,
         status: 'failed',
         paymentReference: proof.paymentReference,
         errorMessage: msg,
       }).catch(() => {});
-      await saveUploadProcessingJob({
+      void saveUploadProcessingJob({
         id: `job_${proof.uploadId}`,
         uploadId: proof.uploadId,
         uploadType: 'video',
-        title: videoTitle.trim(),
+        title: titleSnap,
         paymentReference: proof.paymentReference,
         status: 'failed',
         message: msg,
@@ -741,11 +819,18 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
 
   const handlePaymentVerified = (proof: VerifiedUploadPaymentProof) => {
     setActiveCheckout(null);
-    if (proof.uploadId === songUploadId) {
+    if (proof.uploadId === songDraftRef.current.songUploadId || proof.uploadId === songUploadId) {
+      setStudioTab('upload_music');
       setVerifiedSongProof(proof);
+      setMusicSubmitting(true);
+      setMusicProgress(8);
+      setMusicStepLabel('Payment verified! Starting upload...');
       void executeSongProcessingAndPublish(proof);
-    } else if (proof.uploadId === videoUploadId) {
+    } else if (proof.uploadId === videoDraftRef.current.videoUploadId || proof.uploadId === videoUploadId) {
+      setStudioTab('upload_video');
       setVerifiedVideoProof(proof);
+      setVideoSubmitting(true);
+      setVideoProgress(8);
       void executeVideoUploadAndPublish(proof);
     }
   };
@@ -2865,18 +2950,16 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div
-              className="h-32 bg-gradient-to-r from-[#071B3A] to-[#236BCE]"
-              style={
-                coverProfilePreview || currentProfile.coverUrl
-                  ? {
-                      backgroundImage: `url(${coverProfilePreview || currentProfile.coverUrl})`,
-                      backgroundSize: 'cover',
-                      backgroundPosition: 'center',
-                    }
-                  : undefined
-              }
-            />
+            <div className="h-32 bg-gradient-to-r from-[#071B3A] to-[#236BCE] relative overflow-hidden">
+              <SmartImage
+                src={coverProfilePreview || currentProfile.coverUrl || heroStudioImg}
+                fallbackSrc={heroStudioImg}
+                alt="Profile cover preview"
+                fallbackType="banner"
+                className="absolute inset-0 w-full h-full object-cover"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-[#071B3A]/70 via-transparent to-transparent" />
+            </div>
             <div className="px-6 pb-6 -mt-10 space-y-3">
               <div className="flex items-end gap-3">
                 {avatarPreview || currentProfile.avatarUrl ? (

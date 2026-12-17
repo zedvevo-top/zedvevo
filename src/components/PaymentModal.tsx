@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -77,18 +77,38 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   const [providerTxId, setProviderTxId] = useState(preVerifiedProof?.providerTransactionId || '');
   const [errorDetail, setErrorDetail] = useState('');
   const [checkingStatus, setCheckingStatus] = useState(false);
+  const verifiedNotifiedRef = useRef(false);
+
+  useEffect(() => {
+    verifiedNotifiedRef.current = false;
+  }, [uploadId]);
+
+  const notifyVerifiedOnce = useCallback(
+    (proof: VerifiedUploadPaymentProof) => {
+      if (verifiedNotifiedRef.current) return;
+      verifiedNotifiedRef.current = true;
+      setPhase('verified');
+      onVerified(proof);
+    },
+    [onVerified]
+  );
 
   const checkStatusOnce = useCallback(
     async (refToCheck: string) => {
-      if (!refToCheck) return;
+      if (!refToCheck || verifiedNotifiedRef.current) return;
       setCheckingStatus(true);
       try {
-        const statusRes = await pollLipilaPaymentStatusApi(refToCheck);
+        const statusRes = await pollLipilaPaymentStatusApi(refToCheck, {
+          uploadId,
+          uploadType,
+          method: network,
+          phoneNumber: phoneNumber.trim(),
+        });
         if (statusRes.status === 'paid' && statusRes.uploadAuthToken) {
           const verifiedIso = statusRes.verifiedAt || new Date().toISOString();
           const txId = statusRes.providerTransactionId || refToCheck;
           setProviderTxId(txId);
-          await createOrUpdateUploadPayment({
+          void createOrUpdateUploadPayment({
             uploadId,
             uploadType,
             title,
@@ -102,7 +122,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             verifiedAt: verifiedIso,
           }).catch(() => {});
 
-          const proof: VerifiedUploadPaymentProof = {
+          notifyVerifiedOnce({
             uploadAuthToken: statusRes.uploadAuthToken,
             paymentReference: refToCheck,
             providerTransactionId: txId,
@@ -110,14 +130,12 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             network,
             phoneNumber: phoneNumber.trim(),
             amount: 12,
-          };
-          setPhase('verified');
-          onVerified(proof);
+          });
           return;
         }
 
         if (statusRes.status === 'insufficient_funds') {
-          await createOrUpdateUploadPayment({
+          void createOrUpdateUploadPayment({
             uploadId,
             uploadType,
             title,
@@ -138,7 +156,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           statusRes.status === 'cancelled' ||
           statusRes.status === 'timeout'
         ) {
-          await createOrUpdateUploadPayment({
+          void createOrUpdateUploadPayment({
             uploadId,
             uploadType,
             title,
@@ -162,15 +180,15 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         setCheckingStatus(false);
       }
     },
-    [uploadId, uploadType, title, network, phoneNumber, createOrUpdateUploadPayment, onVerified]
+    [uploadId, uploadType, title, network, phoneNumber, createOrUpdateUploadPayment, notifyVerifiedOnce]
   );
 
-  // Automatic polling while awaiting Mobile Money PIN approval
+  // Automatic fast polling while awaiting Mobile Money PIN approval
   useEffect(() => {
     if (phase !== 'awaiting_approval' || !paymentReference) return;
     const interval = window.setInterval(() => {
       void checkStatusOnce(paymentReference);
-    }, 4500);
+    }, 2500);
     return () => window.clearInterval(interval);
   }, [phase, paymentReference, checkStatusOnce]);
 
@@ -231,7 +249,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         const verifiedIso = new Date().toISOString();
         const txId = res.providerTransactionId || res.paymentReference;
         setProviderTxId(txId);
-        await createOrUpdateUploadPayment({
+        void createOrUpdateUploadPayment({
           uploadId,
           uploadType,
           title,
@@ -244,8 +262,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           uploadAuthProof: res.uploadAuthToken,
           verifiedAt: verifiedIso,
         }).catch(() => {});
-        setPhase('verified');
-        onVerified({
+        notifyVerifiedOnce({
           uploadAuthToken: res.uploadAuthToken,
           paymentReference: res.paymentReference,
           providerTransactionId: txId,

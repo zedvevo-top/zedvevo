@@ -81,7 +81,12 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
   const unreadCount = notifications.filter((n) => !n.read).length;
   const appName = adminSettings.playerBrandName || adminSettings.appName || 'Zedvevo';
   const navLabels = adminSettings.navLabels || {};
-  const accentColor = adminSettings.playerAccentColor || '#236BCE';
+  const customLogoUrl = (adminSettings.playerLogoUrl || adminSettings.logoUrl || '').trim();
+  const [customLogoBroken, setCustomLogoBroken] = useState(false);
+
+  useEffect(() => {
+    setCustomLogoBroken(false);
+  }, [customLogoUrl]);
 
   const primaryNav = [
     { id: 'home', label: navLabels.home || 'Home', icon: Home },
@@ -171,30 +176,31 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
               onClick={() => setActiveTab('home')}
               className="flex items-center gap-2 text-left shrink-0 focus:outline-none group"
             >
-              {adminSettings.playerLogoUrl || adminSettings.logoUrl ? (
-                <SmartImage
-                  src={adminSettings.playerLogoUrl || adminSettings.logoUrl}
-                  alt={appName}
-                  priority
-                  fallbackType="banner"
-                  className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl object-cover ring-1 ring-[#4B92FF]/45 shadow-[0_0_14px_rgba(35,107,206,0.45)]"
-                />
+              {customLogoUrl && !customLogoBroken ? (
+                <>
+                  <img
+                    src={customLogoUrl}
+                    alt={appName}
+                    loading="eager"
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    onError={() => setCustomLogoBroken(true)}
+                    className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl object-cover ring-1 ring-[#4B92FF]/45 shadow-[0_0_14px_rgba(35,107,206,0.45)]"
+                  />
+                  <span className="hidden xs:inline sm:inline font-display text-base sm:text-lg font-extrabold tracking-tight text-white whitespace-nowrap">
+                    {appName.slice(0, 3)}
+                    <span className="text-[#4B92FF]">{appName.slice(3)}</span>
+                  </span>
+                </>
               ) : (
-                <div
-                  className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center shadow-[0_0_18px_rgba(35,107,206,0.6)] border border-[#4B92FF]/50"
-                  style={{
-                    background: `linear-gradient(135deg, ${accentColor} 0%, #0E3C82 100%)`,
-                  }}
-                >
-                  <svg viewBox="0 0 24 24" className="w-4 h-4 sm:w-5 sm:h-5 text-white fill-current ml-0.5" aria-hidden="true">
-                    <path d="M8 5.14v14l11-7-11-7z" />
-                  </svg>
-                </div>
+                <img
+                  src="/assets/zedvevo-logo.svg"
+                  alt={appName}
+                  loading="eager"
+                  decoding="async"
+                  className="h-8 sm:h-9 w-auto object-contain shrink-0 drop-shadow-[0_0_12px_rgba(35,107,206,0.45)]"
+                />
               )}
-              <span className="hidden xs:inline sm:inline font-display text-base sm:text-lg font-extrabold tracking-tight text-white whitespace-nowrap">
-                {appName.slice(0, 3)}
-                <span className="text-[#4B92FF]">{appName.slice(3)}</span>
-              </span>
             </button>
           </div>
 
@@ -582,13 +588,26 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
             <div className="space-y-5">
               <div className="flex items-center justify-between border-b border-white/10 pb-3">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#236BCE] to-[#0E3C82] flex items-center justify-center shadow-[0_0_16px_rgba(35,107,206,0.5)]">
-                    <Play className="w-4 h-4 fill-current text-white ml-0.5" />
-                  </div>
-                  <span className="font-display text-lg font-extrabold tracking-tight">
-                    {appName.slice(0, 3)}
-                    <span className="text-[#4B92FF]">{appName.slice(3)}</span>
-                  </span>
+                  {customLogoUrl && !customLogoBroken ? (
+                    <>
+                      <img
+                        src={customLogoUrl}
+                        alt={appName}
+                        onError={() => setCustomLogoBroken(true)}
+                        className="w-9 h-9 rounded-xl object-cover ring-1 ring-[#4B92FF]/45"
+                      />
+                      <span className="font-display text-lg font-extrabold tracking-tight">
+                        {appName.slice(0, 3)}
+                        <span className="text-[#4B92FF]">{appName.slice(3)}</span>
+                      </span>
+                    </>
+                  ) : (
+                    <img
+                      src="/assets/zedvevo-logo.svg"
+                      alt={appName}
+                      className="h-9 w-auto object-contain"
+                    />
+                  )}
                 </div>
                 <button
                   type="button"

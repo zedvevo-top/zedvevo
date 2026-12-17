@@ -27,6 +27,9 @@ import { YouTubeChannelVideo } from '../../types';
 import { AdSlot } from '../AdSlot';
 import { ZedvevoWatermark } from '../ZedvevoWatermark';
 import { SmartImage } from '../SmartImage';
+import heroStageImg from '../../assets/images/hero_zedvevo_stage_1797167434927.jpg';
+import heroStudioImg from '../../assets/images/hero_zedvevo_studio_1797167435758.jpg';
+import heroAwardsImg from '../../assets/images/hero_zedvevo_awards_1797167435757.jpg';
 
 interface HomeViewProps {
   setActiveTab: (tab: string) => void;
@@ -924,6 +927,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <div className="relative h-64 md:h-88 rounded-[28px] overflow-hidden shadow-xl bg-[#071B3A]">
             <SmartImage
               src={activeBanner.imageUrl}
+              fallbackSrc={[heroStageImg, heroStudioImg, heroAwardsImg][bannerIdx % 3]}
               alt={activeBanner.title}
               priority
               fallbackLabel={activeBanner.title}
@@ -988,19 +992,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
             )}
           </div>
         ) : (
-          <div
-            className="relative rounded-[28px] overflow-hidden bg-gradient-to-br from-[#071B3A] via-[#102D52] to-[#236BCE] text-white p-7 md:p-10 shadow-xl"
-            style={
-              adminSettings.heroBannerUrl
-                ? {
-                    backgroundImage: `linear-gradient(to right, rgba(7,27,58,0.92), rgba(16,45,82,0.75)), url(${adminSettings.heroBannerUrl})`,
-                    backgroundSize: 'cover',
-                    backgroundPosition: 'center',
-                  }
-                : undefined
-            }
-          >
-            <div className="max-w-2xl space-y-3">
+          <div className="relative rounded-[28px] overflow-hidden bg-gradient-to-br from-[#071B3A] via-[#102D52] to-[#236BCE] text-white p-7 md:p-10 shadow-xl">
+            <SmartImage
+              src={adminSettings.heroBannerUrl || heroStageImg}
+              fallbackSrc={heroStageImg}
+              alt={adminSettings.appName || 'Zedvevo Featured Showcase'}
+              priority
+              fallbackType="banner"
+              className="absolute inset-0 w-full h-full object-cover"
+            />
+            <div className="absolute inset-0 bg-gradient-to-r from-[#041126]/95 via-[#071B3A]/80 to-[#236BCE]/55" />
+            <div className="relative z-10 max-w-2xl space-y-3">
               <p className="text-xs font-bold text-[#8FB8FF]">Zambia & Africa Streaming Network</p>
               <h2 className="font-display text-2xl md:text-4xl font-extrabold leading-tight text-balance">
                 Stream Authentic Music, Videos &amp; Podcasts on {adminSettings.appName || 'Zedvevo'}

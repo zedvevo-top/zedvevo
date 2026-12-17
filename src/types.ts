@@ -262,9 +262,11 @@ export type AdvertisementPlacement =
   | 'music'
   | 'music_between_albums'
   | 'music_discovery'
+  | 'music_player_art'
   | 'videos'
   | 'videos_between_collections'
   | 'videos_discovery'
+  | 'video_player_below'
   | 'podcasts'
   | 'podcasts_between_collections'
   | 'artists_discovery'
@@ -273,7 +275,8 @@ export type AdvertisementPlacement =
   | 'search_between_groups'
   | 'library'
   | 'between_collections'
-  | 'promotional_banner';
+  | 'promotional_banner'
+  | 'all_placements';
 
 export type AdvertisementFormat =
   | 'banner'
@@ -293,7 +296,7 @@ export interface AdvertisementItem {
   id: string;
   title: string;
   description?: string;
-  provider: 'Direct' | 'Adsterra' | 'Google AdSense';
+  provider: 'Direct' | 'Adsterra' | 'Google AdSense' | 'Custom Ad Network';
   mediaType: 'image' | 'video' | 'html' | 'script';
   adFormat?: AdvertisementFormat;
   adCode?: string;

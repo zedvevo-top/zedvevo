@@ -351,7 +351,7 @@ service cloud.firestore {
         && isValidId(data.id)
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
         && (!('description' in data) || (data.description is string && data.description.size() <= 500))
-        && data.provider in ['Direct', 'Adsterra', 'Google AdSense']
+        && data.provider in ['Direct', 'Adsterra', 'Google AdSense', 'Custom Ad Network']
         && data.mediaType in ['image', 'video', 'html', 'script']
         && (!('adFormat' in data) || data.adFormat in ['banner', 'display', 'responsive', 'native', 'video', 'interstitial', 'promotional_banner', 'sponsored_content', 'custom_html', 'ad_network_script'])
         && (!('adCode' in data) || (data.adCode is string && data.adCode.size() <= 12000))
@@ -360,12 +360,12 @@ service cloud.firestore {
         && (!('targetUrl' in data) || isValidUrlOrEmpty(data.targetUrl))
         && data.placement in [
           'homepage_hero', 'home_above', 'home_between_sections', 'home_below_featured', 'home_between_collections',
-          'music', 'music_between_albums', 'music_discovery',
-          'videos', 'videos_between_collections', 'videos_discovery',
+          'music', 'music_between_albums', 'music_discovery', 'music_player_art',
+          'videos', 'videos_between_collections', 'videos_discovery', 'video_player_below',
           'podcasts', 'podcasts_between_collections',
           'artists_discovery', 'artist_profile',
           'search', 'search_between_groups', 'library',
-          'between_collections', 'promotional_banner'
+          'between_collections', 'promotional_banner', 'all_placements'
         ]
         && (!('targetSections' in data) || (data.targetSections is list && data.targetSections.size() <= 20))
         && (!('priority' in data) || (data.priority is int && data.priority >= 0 && data.priority <= 1000))
@@ -472,6 +472,20 @@ service cloud.firestore {
         && (!('message' in data) || (data.message is string && data.message.size() <= 500))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidMediaBlob(data) {
+      return data.keys().hasAll(['id', 'filename', 'mimeType', 'size', 'chunkCount', 'dataBase64', 'uploadedBy', 'createdAt'])
+        && data.keys().hasOnly(['id', 'filename', 'mimeType', 'size', 'chunkCount', 'chunkIndex', 'dataBase64', 'uploadedBy', 'createdAt'])
+        && isValidId(data.id)
+        && data.filename is string && data.filename.size() >= 1 && data.filename.size() <= 200
+        && data.mimeType is string && data.mimeType.size() >= 3 && data.mimeType.size() <= 100
+        && data.size is int && data.size > 0 && data.size <= 4194304
+        && data.chunkCount is int && data.chunkCount >= 1 && data.chunkCount <= 12
+        && (!('chunkIndex' in data) || (data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex < data.chunkCount))
+        && data.dataBase64 is string && data.dataBase64.size() <= 900000
+        && isValidId(data.uploadedBy)
+        && data.createdAt is timestamp;
     }
 
     function isValidPublicConfig(data) {
@@ -2287,6 +2301,19 @@ service cloud.firestore {
         && incoming().adminId == request.auth.uid
         && incoming().createdAt == request.time;
       allow update, delete: if false;
+    }
+
+    // Serverless Media Blob Persistence (/uploads hydration on Vercel)
+    match /media_blobs/{blobId} {
+      allow get: if isValidId(blobId);
+      allow list: if isAdmin();
+      allow create: if isValidId(blobId)
+        && isSignedIn()
+        && isValidMediaBlob(incoming())
+        && incoming().id == blobId
+        && incoming().uploadedBy == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if isValidId(blobId) && isAdmin();
     }
   }
 }

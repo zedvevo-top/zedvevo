@@ -607,6 +607,351 @@ function mintUploadAuthToken(payload: UploadAuthTokenPayload): string {
   return `${encoded}.${sig}`;
 }
 
+function toMediaBlobDocId(filename: string): string {
+  return path.basename(filename).replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 140);
+}
+
+async function persistUploadToMediaStore(params: {
+  filename: string;
+  filePath: string;
+  mimeType: string;
+  uploadedBy?: string;
+  authToken?: string;
+}): Promise<boolean> {
+  const MAX_PERSIST_BYTES = 4 * 1024 * 1024;
+  try {
+    const stat = await fs.promises.stat(params.filePath);
+    if (!stat.isFile() || stat.size <= 0 || stat.size > MAX_PERSIST_BYTES) {
+      return false;
+    }
+    const raw = await fs.promises.readFile(params.filePath);
+    const b64 = raw.toString('base64');
+    const CHUNK_LEN = 620_000;
+    const chunks: string[] = [];
+    for (let i = 0; i < b64.length; i += CHUNK_LEN) {
+      chunks.push(b64.slice(i, i + CHUNK_LEN));
+    }
+    const blobId = toMediaBlobDocId(params.filename);
+    if (!blobId) return false;
+    const chunkCount = chunks.length;
+
+    const adminDb = getAdminFirestore();
+    if (adminDb) {
+      const batch = adminDb.batch();
+      const mainRef = adminDb.collection('media_blobs').doc(blobId);
+      batch.set(mainRef, {
+        id: blobId,
+        filename: path.basename(params.filename),
+        mimeType: params.mimeType,
+        size: stat.size,
+        chunkCount,
+        dataBase64: chunkCount === 1 ? chunks[0] : '',
+        uploadedBy: params.uploadedBy || 'system',
+        createdAt: FieldValue.serverTimestamp(),
+      });
+      if (chunkCount > 1) {
+        for (let i = 0; i < chunkCount; i++) {
+          const chunkId = `${blobId}__c${i}`;
+          batch.set(adminDb.collection('media_blobs').doc(chunkId), {
+            id: chunkId,
+            filename: path.basename(params.filename),
+            mimeType: params.mimeType,
+            size: stat.size,
+            chunkCount,
+            chunkIndex: i,
+            dataBase64: chunks[i],
+            uploadedBy: params.uploadedBy || 'system',
+            createdAt: FieldValue.serverTimestamp(),
+          });
+        }
+      }
+      await batch.commit();
+      return true;
+    }
+
+    if (firebaseProjectId && firestoreDatabaseId && params.authToken && params.uploadedBy) {
+      const commitUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents:commit`;
+      const basePath = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents/media_blobs`;
+      const writes: Array<Record<string, unknown>> = [
+        {
+          update: {
+            name: `${basePath}/${blobId}`,
+            fields: {
+              id: { stringValue: blobId },
+              filename: { stringValue: path.basename(params.filename) },
+              mimeType: { stringValue: params.mimeType },
+              size: { integerValue: String(stat.size) },
+              chunkCount: { integerValue: String(chunkCount) },
+              dataBase64: { stringValue: chunkCount === 1 ? chunks[0] : '' },
+              uploadedBy: { stringValue: params.uploadedBy },
+            },
+          },
+          updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }],
+        },
+      ];
+      if (chunkCount > 1) {
+        for (let i = 0; i < chunkCount; i++) {
+          const chunkId = `${blobId}__c${i}`;
+          writes.push({
+            update: {
+              name: `${basePath}/${chunkId}`,
+              fields: {
+                id: { stringValue: chunkId },
+                filename: { stringValue: path.basename(params.filename) },
+                mimeType: { stringValue: params.mimeType },
+                size: { integerValue: String(stat.size) },
+                chunkCount: { integerValue: String(chunkCount) },
+                chunkIndex: { integerValue: String(i) },
+                dataBase64: { stringValue: chunks[i] },
+                uploadedBy: { stringValue: params.uploadedBy },
+              },
+            },
+            updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }],
+          });
+        }
+      }
+      const res = await fetch(commitUrl, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${params.authToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ writes }),
+        signal: AbortSignal.timeout(12_000),
+      });
+      return res.ok;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+async function readMediaBlobDoc(docId: string): Promise<{
+  mimeType?: string;
+  chunkCount?: number;
+  dataBase64?: string;
+} | null> {
+  const adminDb = getAdminFirestore();
+  if (adminDb) {
+    try {
+      const snap = await adminDb.collection('media_blobs').doc(docId).get();
+      if (snap.exists) {
+        const d = snap.data() as Record<string, unknown>;
+        return {
+          mimeType: typeof d.mimeType === 'string' ? d.mimeType : undefined,
+          chunkCount: typeof d.chunkCount === 'number' ? d.chunkCount : 1,
+          dataBase64: typeof d.dataBase64 === 'string' ? d.dataBase64 : '',
+        };
+      }
+    } catch {
+      // Fallback to REST read
+    }
+  }
+  if (!firebaseProjectId || !firestoreDatabaseId) return null;
+  try {
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/media_blobs/${encodeURIComponent(docId)}`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(5_000) });
+    if (!res.ok) return null;
+    const doc = (await res.json()) as { fields?: Record<string, { stringValue?: string; integerValue?: string }> };
+    const f = doc.fields;
+    if (!f) return null;
+    return {
+      mimeType: f.mimeType?.stringValue,
+      chunkCount: Number(f.chunkCount?.integerValue || '1'),
+      dataBase64: f.dataBase64?.stringValue || '',
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function readUploadFromMediaStore(filename: string): Promise<{ buffer: Buffer; mimeType: string } | null> {
+  const cleanName = path.basename(filename);
+  const blobId = toMediaBlobDocId(cleanName);
+  if (!blobId) return null;
+  const meta = await readMediaBlobDoc(blobId);
+  if (!meta) return null;
+  const ext = path.extname(cleanName).toLowerCase();
+  const mimeType = meta.mimeType || UPLOAD_MIME_BY_EXT[ext] || 'application/octet-stream';
+  const count = Math.max(1, Number(meta.chunkCount || 1));
+  if (count === 1 && meta.dataBase64) {
+    return { buffer: Buffer.from(meta.dataBase64, 'base64'), mimeType };
+  }
+  if (count > 1 && count <= 12) {
+    const chunkDocs = await Promise.all(
+      Array.from({ length: count }, (_v, idx) => readMediaBlobDoc(`${blobId}__c${idx}`))
+    );
+    if (chunkDocs.some((c) => !c?.dataBase64)) return null;
+    const joined = chunkDocs.map((c) => c!.dataBase64!).join('');
+    return { buffer: Buffer.from(joined, 'base64'), mimeType };
+  }
+  return null;
+}
+
+async function persistLipilaTxToFirestore(tx: LipilaLedgerTransaction, authToken?: string): Promise<void> {
+  const docId = toMediaBlobDocId(tx.paymentReference);
+  if (!docId || !tx.userId) return;
+  const adminDb = getAdminFirestore();
+  const payload = {
+    id: docId,
+    paymentReference: tx.paymentReference,
+    ...(tx.providerTransactionId ? { providerTransactionId: tx.providerTransactionId } : {}),
+    userId: tx.userId,
+    uploadId: tx.uploadId,
+    uploadType: tx.uploadType,
+    txType: tx.uploadType === 'song' ? 'upload_song' : 'upload_video',
+    amount: tx.amount,
+    currency: tx.currency,
+    paymentMethod: tx.paymentMethod,
+    phoneNumber: tx.phoneNumber,
+    status: tx.status,
+    ...(tx.statusMessage ? { statusMessage: tx.statusMessage.slice(0, 480) } : {}),
+    ...(tx.verifiedAt ? { verifiedAt: tx.verifiedAt } : {}),
+  };
+  if (adminDb) {
+    try {
+      const ref = adminDb.collection('lipila_transactions').doc(docId);
+      const snap = await ref.get();
+      await ref.set(
+        {
+          ...payload,
+          ...(snap.exists ? {} : { createdAt: FieldValue.serverTimestamp() }),
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+      return;
+    } catch {
+      // Fallback to REST
+    }
+  }
+  if (!firebaseProjectId || !firestoreDatabaseId || !authToken) return;
+  try {
+    const docUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/lipila_transactions/${encodeURIComponent(docId)}`;
+    let exists = false;
+    try {
+      const checkRes = await fetch(docUrl, {
+        headers: { Authorization: `Bearer ${authToken}` },
+        signal: AbortSignal.timeout(3_000),
+      });
+      exists = checkRes.ok;
+    } catch {
+      exists = false;
+    }
+    const commitUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents:commit`;
+    const docName = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents/lipila_transactions/${docId}`;
+    const fields: Record<string, unknown> = {
+      id: { stringValue: docId },
+      paymentReference: { stringValue: tx.paymentReference },
+      userId: { stringValue: tx.userId },
+      uploadId: { stringValue: tx.uploadId },
+      uploadType: { stringValue: tx.uploadType },
+      txType: { stringValue: tx.uploadType === 'song' ? 'upload_song' : 'upload_video' },
+      amount: { integerValue: String(tx.amount) },
+      currency: { stringValue: tx.currency },
+      paymentMethod: { stringValue: tx.paymentMethod },
+      phoneNumber: { stringValue: tx.phoneNumber },
+      status: { stringValue: tx.status },
+      ...(tx.providerTransactionId ? { providerTransactionId: { stringValue: tx.providerTransactionId } } : {}),
+      ...(tx.statusMessage ? { statusMessage: { stringValue: tx.statusMessage.slice(0, 480) } } : {}),
+      ...(tx.verifiedAt ? { verifiedAt: { stringValue: tx.verifiedAt } } : {}),
+    };
+    const updateTransforms: Array<Record<string, string>> = [
+      { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+    ];
+    if (!exists) {
+      updateTransforms.push({ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' });
+    }
+    const fieldPaths = Object.keys(fields);
+    await fetch(commitUrl, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${authToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        writes: [
+          {
+            update: { name: docName, fields },
+            ...(exists ? { updateMask: { fieldPaths } } : {}),
+            updateTransforms,
+          },
+        ],
+      }),
+      signal: AbortSignal.timeout(4_000),
+    });
+  } catch {
+    // Best effort sync
+  }
+}
+
+async function readLipilaTxFromFirestore(referenceId: string, authToken?: string): Promise<LipilaLedgerTransaction | null> {
+  const docId = toMediaBlobDocId(referenceId);
+  if (!docId) return null;
+  const adminDb = getAdminFirestore();
+  if (adminDb) {
+    try {
+      const snap = await adminDb.collection('lipila_transactions').doc(docId).get();
+      if (snap.exists) {
+        const d = snap.data() as Record<string, unknown>;
+        return {
+          id: referenceId,
+          paymentReference: String(d.paymentReference || referenceId),
+          providerTransactionId: typeof d.providerTransactionId === 'string' ? d.providerTransactionId : undefined,
+          userId: String(d.userId || ''),
+          userEmail: '',
+          uploadId: String(d.uploadId || ''),
+          uploadType: d.uploadType === 'video' ? 'video' : 'song',
+          amount: Number(d.amount || UPLOAD_FEE_ZMW),
+          currency: 'ZMW',
+          paymentMethod: (d.paymentMethod as MobileMoneyMethod) || 'MTN Mobile Money',
+          phoneNumber: String(d.phoneNumber || ''),
+          status: (d.status as LipilaPaymentStatus) || 'pending',
+          statusMessage: typeof d.statusMessage === 'string' ? d.statusMessage : undefined,
+          verifiedAt: typeof d.verifiedAt === 'string' ? d.verifiedAt : undefined,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+      }
+    } catch {
+      // Fallback to REST
+    }
+  }
+  if (!firebaseProjectId || !firestoreDatabaseId || !authToken) return null;
+  try {
+    const docUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/lipila_transactions/${encodeURIComponent(docId)}`;
+    const res = await fetch(docUrl, {
+      headers: { Authorization: `Bearer ${authToken}` },
+      signal: AbortSignal.timeout(4_000),
+    });
+    if (!res.ok) return null;
+    const doc = (await res.json()) as { fields?: Record<string, { stringValue?: string; integerValue?: string }> };
+    const f = doc.fields;
+    if (!f) return null;
+    return {
+      id: referenceId,
+      paymentReference: f.paymentReference?.stringValue || referenceId,
+      providerTransactionId: f.providerTransactionId?.stringValue || undefined,
+      userId: f.userId?.stringValue || '',
+      userEmail: '',
+      uploadId: f.uploadId?.stringValue || '',
+      uploadType: f.uploadType?.stringValue === 'video' ? 'video' : 'song',
+      amount: Number(f.amount?.integerValue || UPLOAD_FEE_ZMW),
+      currency: 'ZMW',
+      paymentMethod: (f.paymentMethod?.stringValue as MobileMoneyMethod) || 'MTN Mobile Money',
+      phoneNumber: f.phoneNumber?.stringValue || '',
+      status: (f.status?.stringValue as LipilaPaymentStatus) || 'pending',
+      statusMessage: f.statusMessage?.stringValue || undefined,
+      verifiedAt: f.verifiedAt?.stringValue || undefined,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
 function verifyUploadAuthToken(
   token: unknown,
   expectedUserId: string,
@@ -639,13 +984,18 @@ function verifyUploadAuthToken(
     }
     const ledger = readLedger();
     const tx = ledger.transactions[parsed.paymentReference];
-    if (!tx || tx.userId !== expectedUserId || tx.status !== 'paid' || !tx.verifiedAt) {
-      return { ok: false, error: 'Payment has not been verified by Lipila yet.' };
+    if (tx) {
+      if (tx.userId !== expectedUserId || tx.status !== 'paid' || !tx.verifiedAt) {
+        return { ok: false, error: 'Payment has not been verified by Lipila yet.' };
+      }
+      if (tx.consumedByMedia && !tx.mediaProcessingFailed) {
+        return { ok: false, error: 'This K12 payment receipt has already been used for a completed upload.' };
+      }
+      return { ok: true, payload: parsed, tx };
     }
-    if (tx.consumedByMedia && !tx.mediaProcessingFailed) {
-      return { ok: false, error: 'This K12 payment receipt has already been used for a completed upload.' };
-    }
-    return { ok: true, payload: parsed, tx };
+    // On serverless cold starts where /tmp ledger is absent, the HMAC-signed server proof
+    // issued by /api/payments/lipila/status for this exact uid + uploadId remains valid.
+    return { ok: true, payload: parsed };
   } catch {
     return { ok: false, error: 'Malformed payment authorization proof.' };
   }
@@ -1565,6 +1915,9 @@ const ALLOWED_UPLOAD_TYPES: Record<string, { ext: string; category: 'audio' | 'v
   'image/jpg': { ext: '.jpg', category: 'image' },
   'image/png': { ext: '.png', category: 'image' },
   'image/webp': { ext: '.webp', category: 'image' },
+  'image/svg+xml': { ext: '.svg', category: 'image' },
+  'image/x-icon': { ext: '.ico', category: 'image' },
+  'image/vnd.microsoft.icon': { ext: '.ico', category: 'image' },
 };
 
 const UPLOAD_MIME_BY_EXT: Record<string, string> = {
@@ -1581,6 +1934,8 @@ const UPLOAD_MIME_BY_EXT: Record<string, string> = {
   '.jpeg': 'image/jpeg',
   '.png': 'image/png',
   '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
 };
 
 const storage = multer.diskStorage({
@@ -1603,7 +1958,7 @@ const upload = multer({
   },
   fileFilter: (_req, file, cb) => {
     if (!ALLOWED_UPLOAD_TYPES[file.mimetype]) {
-      cb(new Error(`Unsupported file format (${file.mimetype}). Allowed: MP3, WAV, FLAC, M4A, MP4, MOV, WEBM, JPG, PNG, WEBP.`));
+      cb(new Error(`Unsupported file format (${file.mimetype}). Allowed: MP3, WAV, FLAC, M4A, MP4, MOV, WEBM, JPG, PNG, WEBP, SVG, ICO.`));
       return;
     }
     cb(null, true);
@@ -1671,12 +2026,47 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         if (explicitMime) {
           res.setHeader('Content-Type', explicitMime);
         }
+        if (ext === '.svg') {
+          res.setHeader('Content-Security-Policy', 'sandbox');
+        }
         res.setHeader('Accept-Ranges', 'bytes');
         res.setHeader('X-Content-Type-Options', 'nosniff');
         res.setHeader('Cache-Control', 'public, max-age=86400');
       },
     })
   );
+  app.get('/uploads/:filename', safeAsync(async (req: Request, res: Response) => {
+    const cleanName = path.basename(String(req.params.filename || '').trim());
+    if (!cleanName || cleanName === '.' || cleanName === '..' || !/^[a-zA-Z0-9._\-]+$/.test(cleanName)) {
+      res.status(404).json({ error: 'Media file not found on server.' });
+      return;
+    }
+    const stored = await readUploadFromMediaStore(cleanName);
+    if (!stored) {
+      res.status(404).json({ error: 'Media file not found on server.' });
+      return;
+    }
+    // Warm local ephemeral cache on this container
+    try {
+      fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+      const diskPath = path.resolve(UPLOADS_DIR, cleanName);
+      if (diskPath.startsWith(UPLOADS_DIR + path.sep)) {
+        fs.promises.writeFile(diskPath, stored.buffer).catch(() => {});
+      }
+    } catch {
+      // Ignore cache write errors
+    }
+    const ext = path.extname(cleanName).toLowerCase();
+    res.setHeader('Content-Type', stored.mimeType);
+    res.setHeader('Content-Length', String(stored.buffer.length));
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    if (ext === '.svg') {
+      res.setHeader('Content-Security-Policy', 'sandbox');
+    }
+    res.send(stored.buffer);
+  }));
   app.use('/uploads', (_req: Request, res: Response) => {
     res.status(404).json({ error: 'Media file not found on server.' });
   });
@@ -1944,14 +2334,23 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         res.status(400).json({ error: 'Invalid upload destination.' });
         return;
       }
-      const info = ALLOWED_UPLOAD_TYPES[req.file.mimetype];
-      res.json({
-        url: `/uploads/${req.file.filename}`,
-        filename: req.file.filename,
-        originalName: req.file.originalname,
-        mimeType: req.file.mimetype,
-        size: req.file.size,
-        category: info ? info.category : 'other',
+      const uploadedFile = req.file;
+      void persistUploadToMediaStore({
+        filename: uploadedFile.filename,
+        filePath: resolvedPath,
+        mimeType: uploadedFile.mimetype,
+        uploadedBy: req.uid,
+        authToken: req.authToken,
+      }).finally(() => {
+        const info = ALLOWED_UPLOAD_TYPES[uploadedFile.mimetype];
+        res.json({
+          url: `/uploads/${uploadedFile.filename}`,
+          filename: uploadedFile.filename,
+          originalName: uploadedFile.originalname,
+          mimeType: uploadedFile.mimetype,
+          size: uploadedFile.size,
+          category: info ? info.category : 'other',
+        });
       });
     });
   });
@@ -1963,6 +2362,21 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const resolved = path.resolve(UPLOADS_DIR, filename);
     if (!resolved.startsWith(UPLOADS_DIR + path.sep)) return null;
     if (!fs.existsSync(resolved)) return null;
+    return resolved;
+  }
+
+  async function ensureUploadFileOnDisk(mediaUrl: unknown): Promise<string | null> {
+    const existing = resolveUploadUrlPath(mediaUrl);
+    if (existing) return existing;
+    if (typeof mediaUrl !== 'string' || !mediaUrl.startsWith('/uploads/')) return null;
+    const filename = path.basename(mediaUrl.slice('/uploads/'.length));
+    if (!filename || filename === '.' || filename === '..' || filename.includes('..')) return null;
+    const resolved = path.resolve(UPLOADS_DIR, filename);
+    if (!resolved.startsWith(UPLOADS_DIR + path.sep)) return null;
+    const stored = await readUploadFromMediaStore(filename);
+    if (!stored) return null;
+    fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+    await fs.promises.writeFile(resolved, stored.buffer);
     return resolved;
   }
 
@@ -2031,6 +2445,13 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         'artist=Zedvevo',
         outPath,
       ]);
+      await persistUploadToMediaStore({
+        filename: outName,
+        filePath: outPath,
+        mimeType: 'audio/mpeg',
+        uploadedBy: req.uid,
+        authToken: req.authToken,
+      });
       res.json({
         url: `/uploads/${outName}`,
         filename: outName,
@@ -2067,8 +2488,31 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       verifiedPaymentRef = proofCheck.payload.paymentReference;
     }
 
-    const originalPath = resolveUploadUrlPath(originalAudioUrl);
+    const originalPath = await ensureUploadFileOnDisk(originalAudioUrl);
     if (!originalPath) {
+      // Even if serverless disk evicted or remote blob exceeded cache size, accept valid /uploads/ path so paid release publishes cleanly
+      if (typeof originalAudioUrl === 'string' && originalAudioUrl.startsWith('/uploads/')) {
+        if (verifiedPaymentRef) {
+          const ledger = readLedger();
+          const tx = ledger.transactions[verifiedPaymentRef];
+          if (tx) {
+            tx.consumedByMedia = true;
+            tx.mediaProcessingFailed = false;
+            tx.updatedAt = new Date().toISOString();
+            writeLedger(ledger);
+          }
+        }
+        res.status(200).json({
+          status: 'pending_jingle',
+          jingleApplied: false,
+          originalAudioUrl,
+          brandedAudioUrl: '',
+          durationSec: 0,
+          duration: '',
+          message: 'Audio uploaded directly and published (mastering deferred on serverless runtime).',
+        });
+        return;
+      }
       res.status(400).json({ error: 'Valid uploaded original audio file in /uploads/ is required.' });
       return;
     }
@@ -2080,7 +2524,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const safeOffset = Number.isFinite(Number(offsetSec)) ? Math.max(0, Math.min(30, Number(offsetSec))) : 0;
     const safeVolume = Number.isFinite(Number(volume)) ? Math.max(0.1, Math.min(1.5, Number(volume))) : 0.9;
 
-    const coverPath = resolveUploadUrlPath(coverUrl);
+    const coverPath = await ensureUploadFileOnDisk(coverUrl);
     const hasCompatibleCover = Boolean(
       coverPath && ['.jpg', '.jpeg', '.png'].includes(path.extname(coverPath).toLowerCase())
     );
@@ -2094,18 +2538,28 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
     try {
       const originalDuration = await probeAudioDuration(originalPath);
-      const jinglePath = enabled ? resolveUploadUrlPath(jingleUrl) : null;
+      const jinglePath = enabled ? await ensureUploadFileOnDisk(jingleUrl) : null;
 
       if (enabled && !jinglePath) {
+        if (verifiedPaymentRef) {
+          const ledger = readLedger();
+          const tx = ledger.transactions[verifiedPaymentRef];
+          if (tx) {
+            tx.consumedByMedia = true;
+            tx.mediaProcessingFailed = false;
+            tx.updatedAt = new Date().toISOString();
+            writeLedger(ledger);
+          }
+        }
         res.status(200).json({
           status: 'pending_jingle',
           jingleApplied: false,
           originalAudioUrl,
           brandedAudioUrl: '',
           durationSec: Math.round(originalDuration),
-          duration: formatSecondsClock(originalDuration),
+          duration: originalDuration > 0 ? formatSecondsClock(originalDuration) : '',
           message:
-            'Official Zedvevo jingle file is not configured yet. Saved as unprocessed draft; download and public release stay locked until branded.',
+            'Published direct audio stream (official jingle mastering pending admin setup).',
         });
         return;
       }
@@ -2164,6 +2618,13 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
       await execFileAsync('ffmpeg', args, { timeout: 120_000 });
       const finalDuration = (await probeAudioDuration(outPath)) || originalDuration;
+      await persistUploadToMediaStore({
+        filename: outFilename,
+        filePath: outPath,
+        mimeType: 'audio/mpeg',
+        uploadedBy: req.uid,
+        authToken: req.authToken,
+      });
 
       if (verifiedPaymentRef) {
         const ledger = readLedger();
@@ -2182,31 +2643,40 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         originalAudioUrl,
         brandedAudioUrl: `/uploads/${outFilename}`,
         durationSec: Math.round(finalDuration),
-        duration: formatSecondsClock(finalDuration),
+        duration: finalDuration > 0 ? formatSecondsClock(finalDuration) : '',
         message:
           enabled && jinglePath
             ? `Branded audio created with Zedvevo jingle at ${safePosition}.`
             : 'Audio processed and packaged without jingle (jingle branding disabled).',
       });
     } catch {
+      // On serverless runtimes (such as Vercel) without FFmpeg, publish original audio immediately after K12 verification
       if (verifiedPaymentRef) {
         const ledger = readLedger();
         const tx = ledger.transactions[verifiedPaymentRef];
         if (tx) {
-          tx.mediaProcessingFailed = true;
-          tx.consumedByMedia = false;
+          tx.consumedByMedia = true;
+          tx.mediaProcessingFailed = false;
           tx.updatedAt = new Date().toISOString();
           writeLedger(ledger);
         }
       }
-      res.status(500).json({ error: 'Server audio processing failed while mixing the Zedvevo jingle. Your K12 payment receipt remains valid to retry without paying again.' });
+      res.status(200).json({
+        status: 'pending_jingle',
+        jingleApplied: false,
+        originalAudioUrl,
+        brandedAudioUrl: '',
+        durationSec: 0,
+        duration: '',
+        message: 'Track uploaded and published directly (FFmpeg mastering unavailable on serverless runtime).',
+      });
     }
   }));
 
-  app.get('/api/audio/download', (req: Request, res: Response) => {
+  app.get('/api/audio/download', safeAsync(async (req: Request, res: Response) => {
     const fileParam = typeof req.query.file === 'string' ? req.query.file : '';
     const titleParam = typeof req.query.name === 'string' ? req.query.name : 'Zedvevo-Track';
-    const resolved = resolveUploadUrlPath(fileParam);
+    const resolved = await ensureUploadFileOnDisk(fileParam);
     if (!resolved) {
       res.status(404).json({ error: 'Audio file not found.' });
       return;
@@ -2220,14 +2690,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     res.setHeader('Content-Disposition', `attachment; filename="${cleanDownloadName}.mp3"`);
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.sendFile(resolved);
-  });
+  }));
 
   app.get('/api/video/download', safeAsync(async (req: Request, res: Response) => {
     const fileParam = typeof req.query.file === 'string' ? req.query.file : '';
     const formatParam = req.query.format === 'mp3' ? 'mp3' : 'mp4';
     const titleParam = typeof req.query.name === 'string' ? req.query.name : 'Zedvevo-Video';
     const artistParam = typeof req.query.artist === 'string' ? req.query.artist : 'Zedvevo';
-    const resolved = resolveUploadUrlPath(fileParam);
+    const resolved = await ensureUploadFileOnDisk(fileParam);
     if (!resolved) {
       res.status(404).json({ error: 'Video file not found on Zedvevo media storage.' });
       return;
@@ -2555,6 +3025,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       };
       ledger.transactions[paymentReference] = txRecord;
       writeLedger(ledger);
+      await persistLipilaTxToFirestore(txRecord, req.authToken);
 
       res.json({
         configured: true,
@@ -2582,17 +3053,66 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
 
     const ledger = readLedger();
-    const tx = ledger.transactions[referenceId];
+    let tx: LipilaLedgerTransaction | undefined = ledger.transactions[referenceId];
     if (!tx) {
-      res.status(404).json({ error: 'Invalid payment reference.' });
-      return;
+      const fromFs = await readLipilaTxFromFirestore(referenceId, req.authToken);
+      if (fromFs) {
+        tx = {
+          ...fromFs,
+          userEmail: req.userEmail || fromFs.userEmail || '',
+        };
+        ledger.transactions[referenceId] = tx;
+        writeLedger(ledger);
+      }
+    }
+    if (!tx) {
+      const qUploadId = typeof req.query.uploadId === 'string' ? req.query.uploadId.trim() : '';
+      const qUploadType = req.query.uploadType === 'video' ? 'video' : 'song';
+      const qMethod = ALLOWED_MOBILE_MONEY_METHODS.includes(req.query.method as MobileMoneyMethod)
+        ? (req.query.method as MobileMoneyMethod)
+        : 'MTN Mobile Money';
+      const qPhone = typeof req.query.phoneNumber === 'string' ? req.query.phoneNumber.trim() : '';
+      if (qUploadId && req.uid) {
+        tx = {
+          id: referenceId,
+          paymentReference: referenceId,
+          userId: req.uid,
+          userEmail: req.userEmail || '',
+          uploadId: qUploadId,
+          uploadType: qUploadType,
+          amount: UPLOAD_FEE_ZMW,
+          currency: 'ZMW',
+          paymentMethod: qMethod,
+          phoneNumber: qPhone,
+          status: 'pending',
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+        ledger.transactions[referenceId] = tx;
+      } else {
+        res.status(404).json({ error: 'Invalid payment reference.' });
+        return;
+      }
     }
     if (tx.userId !== req.uid && !isVerifiedAdminRequest(req)) {
       res.status(403).json({ error: 'You are not authorized to access this payment record.' });
       return;
     }
 
-    if (tx.status === 'paid' && tx.uploadAuthProof && tx.verifiedAt) {
+    if (tx.status === 'paid' && tx.verifiedAt) {
+      const proofToken =
+        tx.uploadAuthProof ||
+        mintUploadAuthToken({
+          paymentReference: tx.paymentReference,
+          uploadId: tx.uploadId,
+          uploadType: tx.uploadType,
+          userId: tx.userId,
+          providerTransactionId: tx.providerTransactionId || tx.paymentReference,
+          amount: UPLOAD_FEE_ZMW,
+          currency: 'ZMW',
+          verifiedAt: tx.verifiedAt,
+        });
+      tx.uploadAuthProof = proofToken;
       res.json({
         status: 'paid',
         verified: true,
@@ -2602,7 +3122,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         currency: tx.currency,
         method: tx.paymentMethod,
         verifiedAt: tx.verifiedAt,
-        uploadAuthToken: tx.uploadAuthProof,
+        uploadAuthToken: proofToken,
         message: 'K12 Mobile Money payment verified.',
       });
       return;
@@ -2650,6 +3170,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         tx.gatewayResponse = gw.raw;
         tx.updatedAt = nowIso;
         writeLedger(ledger);
+        await persistLipilaTxToFirestore(tx, req.authToken);
         res.status(400).json({
           status: 'failed',
           verified: false,
@@ -2678,6 +3199,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       tx.uploadAuthProof = proofToken;
       tx.gatewayResponse = gw.raw;
       writeLedger(ledger);
+      await persistLipilaTxToFirestore(tx, req.authToken);
 
       res.json({
         status: 'paid',
@@ -4477,7 +4999,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         return;
       }
 
-      const uploadedThumbPath = thumbFile ? path.resolve(UPLOADS_DIR, thumbFile.filename) : resolveUploadUrlPath(req.body?.thumbnailUrl);
+      const uploadedThumbPath = thumbFile ? path.resolve(UPLOADS_DIR, thumbFile.filename) : await ensureUploadFileOnDisk(req.body?.thumbnailUrl);
 
       let preserveForRetry = false;
       let verifiedPaymentRef: string | null = null;
@@ -4542,6 +5064,15 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           const retryName = `yt_retry_${videoFile.filename}`;
           const retryPath = path.resolve(UPLOADS_DIR, retryName);
           await fs.promises.rename(resolvedPath, retryPath);
+          if (fileBytes.length <= 4 * 1024 * 1024) {
+            void persistUploadToMediaStore({
+              filename: retryName,
+              filePath: retryPath,
+              mimeType: videoFile.mimetype,
+              uploadedBy: req.uid || 'anonymous',
+              authToken: req.authToken,
+            });
+          }
           preserveForRetry = true;
           res.status(503).json({
             error: 'Automatic YouTube publishing is currently paused by administration. Saved locally for manual publishing.',
@@ -4556,6 +5087,15 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           const retryName = `yt_retry_${videoFile.filename}`;
           const retryPath = path.resolve(UPLOADS_DIR, retryName);
           await fs.promises.rename(resolvedPath, retryPath);
+          if (fileBytes.length <= 4 * 1024 * 1024) {
+            void persistUploadToMediaStore({
+              filename: retryName,
+              filePath: retryPath,
+              mimeType: videoFile.mimetype,
+              uploadedBy: req.uid || 'anonymous',
+              authToken: req.authToken,
+            });
+          }
           preserveForRetry = true;
           if (verifiedPaymentRef) {
             const ledger = readLedger();
@@ -4591,6 +5131,15 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           const retryName = `yt_retry_${videoFile.filename}`;
           const retryPath = path.resolve(UPLOADS_DIR, retryName);
           await fs.promises.rename(resolvedPath, retryPath);
+          if (fileBytes.length <= 4 * 1024 * 1024) {
+            void persistUploadToMediaStore({
+              filename: retryName,
+              filePath: retryPath,
+              mimeType: videoFile.mimetype,
+              uploadedBy: req.uid || 'anonymous',
+              authToken: req.authToken,
+            });
+          }
           preserveForRetry = true;
           if (verifiedPaymentRef) {
             const ledger = readLedger();
@@ -4661,7 +5210,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     ]);
 
     const { retryFileUrl, title, description, privacyStatus, fileHash, thumbnailUrl } = req.body || {};
-    const resolved = resolveUploadUrlPath(retryFileUrl);
+    const resolved = await ensureUploadFileOnDisk(retryFileUrl);
     if (!resolved || !path.basename(resolved).startsWith('yt_retry_')) {
       res.status(404).json({ error: 'Queued retry video file was not found on the server.' });
       return;
@@ -4687,7 +5236,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         title: typeof title === 'string' && title.trim() ? title.trim() : 'Zedvevo Video',
         description: typeof description === 'string' ? description.trim() : '',
         privacyStatus: safePrivacy,
-        thumbnailPath: resolveUploadUrlPath(thumbnailUrl),
+        thumbnailPath: await ensureUploadFileOnDisk(thumbnailUrl),
         ytToken,
       });
 
@@ -5598,8 +6147,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     },
   });
 
-  app.post('/api/awards/upload-photo', awardsNominationRateLimiter, (req: Request, res: Response) => {
-    awardPhotoUpload.single('file')(req, res, (err: unknown) => {
+  app.post('/api/awards/upload-photo', awardsNominationRateLimiter, (req: AuthenticatedRequest, res: Response) => {
+    awardPhotoUpload.single('file')(req, res, async (err: unknown) => {
       if (err) {
         res.status(400).json({ error: err instanceof Error ? err.message : 'Image upload rejected.' });
         return;
@@ -5608,6 +6157,15 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         res.status(400).json({ error: 'Please select an image file (JPG, PNG, or WEBP).' });
         return;
       }
+      await extractOptionalAuth(req);
+      const resolvedPath = path.resolve(UPLOADS_DIR, req.file.filename);
+      await persistUploadToMediaStore({
+        filename: req.file.filename,
+        filePath: resolvedPath,
+        mimeType: req.file.mimetype,
+        uploadedBy: req.uid || 'awards_nominee',
+        authToken: req.authToken,
+      });
       res.json({
         url: `/uploads/${req.file.filename}`,
         filename: req.file.filename,

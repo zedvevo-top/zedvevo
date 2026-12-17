@@ -28,6 +28,65 @@ export interface UploadedMediaResult {
   category: 'audio' | 'video' | 'image' | 'other';
 }
 
+export async function optimizeImageFileForUpload(file: File): Promise<File> {
+  const compressible = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+  if (!compressible.includes(file.type.toLowerCase())) {
+    return file;
+  }
+  if (file.size <= 450 * 1024) {
+    return file;
+  }
+  return new Promise((resolve) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const maxDim = 1600;
+        let width = img.naturalWidth || img.width;
+        let height = img.naturalHeight || img.height;
+        if (width > maxDim || height > maxDim) {
+          const ratio = Math.min(maxDim / width, maxDim / height);
+          width = Math.max(1, Math.round(width * ratio));
+          height = Math.max(1, Math.round(height * ratio));
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          URL.revokeObjectURL(objectUrl);
+          resolve(file);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        const targetMime = file.type.toLowerCase() === 'image/png' ? 'image/webp' : file.type.toLowerCase() === 'image/webp' ? 'image/webp' : 'image/jpeg';
+        const targetExt = targetMime === 'image/webp' ? '.webp' : '.jpg';
+        canvas.toBlob(
+          (blob) => {
+            URL.revokeObjectURL(objectUrl);
+            if (!blob || blob.size >= file.size) {
+              resolve(file);
+              return;
+            }
+            const baseName = file.name.replace(/\.[^.]+$/, '') || 'image';
+            resolve(new File([blob], `${baseName}${targetExt}`, { type: targetMime }));
+          },
+          targetMime,
+          0.86
+        );
+      } catch {
+        URL.revokeObjectURL(objectUrl);
+        resolve(file);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve(file);
+    };
+    img.src = objectUrl;
+  });
+}
+
 export async function uploadDeviceFile(
   file: File,
   onProgress?: (percent: number) => void
@@ -36,12 +95,15 @@ export async function uploadDeviceFile(
   if (!user) {
     throw new Error('Please sign in before uploading files from your device.');
   }
-  const token = await user.getIdToken();
+  const [token, preparedFile] = await Promise.all([
+    user.getIdToken(),
+    optimizeImageFileForUpload(file),
+  ]);
 
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     const formData = new FormData();
-    formData.append('file', file);
+    formData.append('file', preparedFile);
 
     xhr.upload.addEventListener('progress', (event) => {
       if (event.lengthComputable && onProgress) {
@@ -454,11 +516,25 @@ export async function initiateLipilaUploadPaymentApi(params: {
   return data;
 }
 
-export async function pollLipilaPaymentStatusApi(referenceId: string): Promise<LipilaStatusResponse> {
+export async function pollLipilaPaymentStatusApi(
+  referenceId: string,
+  meta?: {
+    uploadId?: string;
+    uploadType?: 'song' | 'video';
+    method?: 'MTN Mobile Money' | 'Airtel Money' | 'Zamtel Money';
+    phoneNumber?: string;
+  }
+): Promise<LipilaStatusResponse> {
   const user = auth.currentUser;
   if (!user) throw new Error('Authentication required.');
   const token = await user.getIdToken();
-  const res = await fetch(`/api/payments/lipila/status/${encodeURIComponent(referenceId)}`, {
+  const qs = new URLSearchParams();
+  if (meta?.uploadId) qs.set('uploadId', meta.uploadId);
+  if (meta?.uploadType) qs.set('uploadType', meta.uploadType);
+  if (meta?.method) qs.set('method', meta.method);
+  if (meta?.phoneNumber) qs.set('phoneNumber', meta.phoneNumber);
+  const querySuffix = qs.toString() ? `?${qs.toString()}` : '';
+  const res = await fetch(`/api/payments/lipila/status/${encodeURIComponent(referenceId)}${querySuffix}`, {
     headers: { Authorization: `Bearer ${token}` },
   });
   const data = (await res.json().catch(() => ({}))) as LipilaStatusResponse;
@@ -740,8 +816,9 @@ export async function resolveShareMetadata(type: 'video' | 'post' | 'song', slug
 // --- Local Awards Client API Services ---
 
 export async function uploadAwardNomineePhoto(file: File): Promise<{ url: string; filename: string; mimeType: string; size: number }> {
+  const preparedFile = await optimizeImageFileForUpload(file);
   const formData = new FormData();
-  formData.append('file', file);
+  formData.append('file', preparedFile);
   const res = await fetch('/api/awards/upload-photo', {
     method: 'POST',
     body: formData,

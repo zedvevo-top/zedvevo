@@ -321,14 +321,14 @@
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "title": { "type": "string", "minLength": 1, "maxLength": 160 },
         "description": { "type": "string", "maxLength": 500 },
-        "provider": { "type": "string", "enum": ["Direct", "Adsterra", "Google AdSense"] },
+        "provider": { "type": "string", "enum": ["Direct", "Adsterra", "Google AdSense", "Custom Ad Network"] },
         "mediaType": { "type": "string", "enum": ["image", "video", "html", "script"] },
         "adFormat": { "type": "string", "enum": ["banner", "display", "responsive", "native", "video", "interstitial", "promotional_banner", "sponsored_content", "custom_html", "ad_network_script"] },
         "adCode": { "type": "string", "maxLength": 12000 },
         "imageUrl": { "type": "string", "maxLength": 2048 },
         "videoUrl": { "type": "string", "maxLength": 2048 },
         "targetUrl": { "type": "string", "maxLength": 2048 },
-        "placement": { "type": "string", "enum": ["homepage_hero", "home_above", "home_between_sections", "home_below_featured", "home_between_collections", "music", "music_between_albums", "music_discovery", "videos", "videos_between_collections", "videos_discovery", "podcasts", "podcasts_between_collections", "artists_discovery", "artist_profile", "search", "search_between_groups", "library", "between_collections", "promotional_banner"] },
+        "placement": { "type": "string", "enum": ["homepage_hero", "home_above", "home_between_sections", "home_below_featured", "home_between_collections", "music", "music_between_albums", "music_discovery", "music_player_art", "videos", "videos_between_collections", "videos_discovery", "video_player_below", "podcasts", "podcasts_between_collections", "artists_discovery", "artist_profile", "search", "search_between_groups", "library", "between_collections", "promotional_banner", "all_placements"] },
         "targetSections": { "type": "array", "items": { "type": "string" } },
         "priority": { "type": "integer" },
         "deviceTargeting": { "type": "string", "enum": ["all", "mobile", "desktop"] },
@@ -343,6 +343,23 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "title", "provider", "mediaType", "placement", "impressions", "clicks", "active", "createdAt", "updatedAt"]
+    },
+    "MediaBlob": {
+      "title": "MediaBlob",
+      "description": "Chunked binary media storage for Vercel serverless /uploads persistence.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "filename": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "mimeType": { "type": "string", "minLength": 3, "maxLength": 100 },
+        "size": { "type": "integer" },
+        "chunkCount": { "type": "integer" },
+        "chunkIndex": { "type": "integer" },
+        "dataBase64": { "type": "string", "maxLength": 900000 },
+        "uploadedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "filename", "mimeType", "size", "chunkCount", "dataBase64", "uploadedBy", "createdAt"]
     },
     "UploadRecord": {
       "title": "UploadRecord",
@@ -1216,6 +1233,10 @@
     "/admin_audit_logs/{logId}": {
       "schema": { "$ref": "#/entities/AdminLog" },
       "description": "Immutable administrator audit trail for payment, gateway, and awards actions."
+    },
+    "/media_blobs/{blobId}": {
+      "schema": { "$ref": "#/entities/MediaBlob" },
+      "description": "Chunked media persistence records for serverless /uploads image/audio hydration."
     }
   }
 }

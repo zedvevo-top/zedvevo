@@ -24,6 +24,7 @@ import { useZedvevo, SUPER_ADMIN_EMAILS } from '../../context/ZedvevoContext';
 import { uploadDeviceFile } from '../../services/uploadService';
 import { PublicProfile } from '../../types';
 import { SmartImage } from '../SmartImage';
+import heroStudioImg from '../../assets/images/hero_zedvevo_studio_1797167435758.jpg';
 
 interface ProfileViewProps {
   setActiveTab: (tab: string) => void;
@@ -318,19 +319,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
 
       {/* Summary Header Card */}
       <div className="ios-card overflow-hidden">
-        <div
-          className="h-32 sm:h-44 bg-gradient-to-r from-[#071B3A] via-[#102D52] to-[#236BCE] relative"
-          style={
-            previewCoverUrl
-              ? {
-                  backgroundImage: `linear-gradient(to top, rgba(7,27,58,0.75), rgba(7,27,58,0.2)), url(${previewCoverUrl})`,
-                  backgroundSize: 'cover',
-                  backgroundPosition: 'center',
-                }
-              : undefined
-          }
-        >
-          <label className="absolute bottom-3 right-3 bg-white/90 hover:bg-white text-[#071B3A] text-[11px] font-bold px-3 py-1.5 rounded-xl cursor-pointer shadow tabular-nums">
+        <div className="h-32 sm:h-44 bg-gradient-to-r from-[#071B3A] via-[#102D52] to-[#236BCE] relative overflow-hidden">
+          <SmartImage
+            src={previewCoverUrl || heroStudioImg}
+            fallbackSrc={heroStudioImg}
+            alt={`${currentProfile.displayName} cover`}
+            priority
+            fallbackType="banner"
+            className="absolute inset-0 w-full h-full object-cover"
+          />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#071B3A]/75 via-[#071B3A]/20 to-transparent" />
+          <label className="relative z-10 absolute bottom-3 right-3 bg-white/90 hover:bg-white text-[#071B3A] text-[11px] font-bold px-3 py-1.5 rounded-xl cursor-pointer shadow tabular-nums">
             {uploadingCover ? `Uploading ${coverPct}%...` : 'Change Cover'}
             <input type="file" accept="image/jpeg,image/png,image/webp" onChange={handleCoverChange} className="hidden" />
           </label>
@@ -1080,18 +1079,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
               </button>
             </div>
 
-            <div
-              className="h-32 bg-gradient-to-r from-[#071B3A] to-[#236BCE]"
-              style={
-                previewCoverUrl
-                  ? {
-                      backgroundImage: `url(${previewCoverUrl})`,
-                      backgroundSize: 'cover',
-                      backgroundPosition: 'center',
-                    }
-                  : undefined
-              }
-            />
+            <div className="h-32 bg-gradient-to-r from-[#071B3A] to-[#236BCE] relative overflow-hidden">
+              <SmartImage
+                src={previewCoverUrl || heroStudioImg}
+                fallbackSrc={heroStudioImg}
+                alt="Profile cover preview"
+                fallbackType="banner"
+                className="absolute inset-0 w-full h-full object-cover"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-[#071B3A]/70 via-transparent to-transparent" />
+            </div>
             <div className="px-6 pb-6 -mt-10 space-y-3">
               <div className="flex items-end gap-3">
                 {previewAvatarUrl ? (

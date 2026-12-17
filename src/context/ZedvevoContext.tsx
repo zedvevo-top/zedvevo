@@ -865,7 +865,7 @@ interface ZedvevoContextType {
   adminCreateAdvertisement: (data: {
     title: string;
     description?: string;
-    provider: 'Direct' | 'Adsterra' | 'Google AdSense';
+    provider: 'Direct' | 'Adsterra' | 'Google AdSense' | 'Custom Ad Network';
     mediaType: 'image' | 'video' | 'html' | 'script';
     adFormat?: AdvertisementFormat;
     adCode?: string;
@@ -6127,7 +6127,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const adminCreateAdvertisement = async (data: {
     title: string;
     description?: string;
-    provider: 'Direct' | 'Adsterra' | 'Google AdSense';
+    provider: 'Direct' | 'Adsterra' | 'Google AdSense' | 'Custom Ad Network';
     mediaType: 'image' | 'video' | 'html' | 'script';
     adFormat?: AdvertisementFormat;
     adCode?: string;

@@ -354,7 +354,7 @@ export const AdminDashboard: React.FC = () => {
   const [editingAdId, setEditingAdId] = useState<string | null>(null);
   const [adTitle, setAdTitle] = useState('');
   const [adDescription, setAdDescription] = useState('');
-  const [adProvider, setAdProvider] = useState<'Direct' | 'Adsterra' | 'Google AdSense'>('Direct');
+  const [adProvider, setAdProvider] = useState<'Direct' | 'Adsterra' | 'Google AdSense' | 'Custom Ad Network'>('Direct');
   const [adPlacement, setAdPlacement] = useState<AdvertisementPlacement>('homepage_hero');
   const [adMediaType, setAdMediaType] = useState<'image' | 'video' | 'html' | 'script'>('image');
   const [adFormat, setAdFormat] = useState<AdvertisementFormat>('banner');
@@ -3072,6 +3072,7 @@ export const AdminDashboard: React.FC = () => {
                     <option value="Direct">Direct Sponsor</option>
                     <option value="Adsterra">Adsterra</option>
                     <option value="Google AdSense">Google AdSense</option>
+                    <option value="Custom Ad Network">Custom Ad Network</option>
                   </select>
                 </div>
 
@@ -3118,6 +3119,9 @@ export const AdminDashboard: React.FC = () => {
                     onChange={(e) => setAdPlacement(e.target.value as AdvertisementPlacement)}
                     className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-semibold text-[#142238]"
                   >
+                    <option value="all_placements">Everywhere (All Video, Music &amp; Feed Zones)</option>
+                    <option value="video_player_below">Video Player: Below Playing Video</option>
+                    <option value="music_player_art">Music Player: Track Artwork</option>
                     <option value="home_above">Home: Above Content</option>
                     <option value="homepage_hero">Home: Hero Banner</option>
                     <option value="home_below_featured">Home: Below Featured Artists</option>
@@ -3171,7 +3175,7 @@ export const AdminDashboard: React.FC = () => {
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <label className="text-xs font-bold text-[#071B3A]">
-                      Ad HTML / Network Script Code (Sandboxed)
+                      Any Ad HTML / Ad Network Script Code (Live Real-Time)
                     </label>
                     <button
                       type="button"
@@ -3185,7 +3189,7 @@ export const AdminDashboard: React.FC = () => {
                     value={adCode}
                     onChange={(e) => setAdCode(e.target.value)}
                     rows={5}
-                    placeholder="Paste Adsterra, Google AdSense, or custom HTML banner code..."
+                    placeholder="Paste ANY Adsterra, Google AdSense, Monetag, PropellerAds, iframe, or custom HTML/JS ad tag — updates live across videos, music player artwork, and feeds..."
                     className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-mono text-[#142238]"
                   />
                   {showAdPreview && adCode.trim() && (
