@@ -482,7 +482,11 @@ service cloud.firestore {
           'autoPublishYouTube', 'maintenanceMode', 'maintenanceMessage', 'allowRegistrations', 'allowSongUploads', 'allowVideoUploads',
           'allowFeedPosts', 'allowComments', 'requireUploadFee', 'enableYouTubeDiscovery', 'showSiteViewsCounter',
           'showHeroBanner', 'showMostViewedHome', 'defaultDownloadsEnabled', 'seoMetaTitle', 'seoMetaDescription',
-          'seoKeywords', 'socialLinks', 'googleAdSenseClientId', 'adsterraPublisherId', 'youtubeSyncVersion', 'updatedAt'
+          'seoKeywords', 'socialLinks', 'googleAdSenseClientId', 'adsterraPublisherId',
+          'playerBrandName', 'playerLogoUrl', 'playerPrimaryColor', 'playerAccentColor',
+          'playerAutoplayDefault', 'playerDefaultDownloadsEnabled', 'playerShowDownloadMenu',
+          'playerShowHomeSection', 'playerRecommendationCategories',
+          'youtubeSyncVersion', 'updatedAt'
         ])
         && (!('appName' in data) || (data.appName is string && data.appName.size() <= 80))
         && (!('appDescription' in data) || (data.appDescription is string && data.appDescription.size() <= 400))
@@ -516,6 +520,15 @@ service cloud.firestore {
         && (!('socialLinks' in data) || data.socialLinks is map)
         && (!('googleAdSenseClientId' in data) || (data.googleAdSenseClientId is string && data.googleAdSenseClientId.size() <= 64))
         && (!('adsterraPublisherId' in data) || (data.adsterraPublisherId is string && data.adsterraPublisherId.size() <= 64))
+        && (!('playerBrandName' in data) || (data.playerBrandName is string && data.playerBrandName.size() <= 80))
+        && (!('playerLogoUrl' in data) || isValidUrlOrEmpty(data.playerLogoUrl))
+        && (!('playerPrimaryColor' in data) || (data.playerPrimaryColor is string && data.playerPrimaryColor.size() <= 24))
+        && (!('playerAccentColor' in data) || (data.playerAccentColor is string && data.playerAccentColor.size() <= 24))
+        && (!('playerAutoplayDefault' in data) || data.playerAutoplayDefault is bool)
+        && (!('playerDefaultDownloadsEnabled' in data) || data.playerDefaultDownloadsEnabled is bool)
+        && (!('playerShowDownloadMenu' in data) || data.playerShowDownloadMenu is bool)
+        && (!('playerShowHomeSection' in data) || data.playerShowHomeSection is bool)
+        && (!('playerRecommendationCategories' in data) || (data.playerRecommendationCategories is list && data.playerRecommendationCategories.size() <= 20))
         && (!('youtubeSyncVersion' in data) || data.youtubeSyncVersion is int)
         && data.updatedAt is timestamp;
     }
@@ -576,13 +589,15 @@ service cloud.firestore {
 
     function isValidDownloadRecord(data) {
       return data.keys().hasAll(['id', 'userId', 'trackId', 'trackTitle', 'artistName', 'audioUrl', 'createdAt'])
-        && data.keys().hasOnly(['id', 'userId', 'trackId', 'trackTitle', 'artistName', 'audioUrl', 'createdAt'])
+        && data.keys().hasOnly(['id', 'userId', 'trackId', 'trackTitle', 'artistName', 'audioUrl', 'format', 'itemType', 'createdAt'])
         && isValidId(data.id)
         && isValidId(data.userId)
         && isValidId(data.trackId)
-        && data.trackTitle is string && data.trackTitle.size() >= 1 && data.trackTitle.size() <= 160
+        && data.trackTitle is string && data.trackTitle.size() >= 1 && data.trackTitle.size() <= 200
         && data.artistName is string && data.artistName.size() >= 1 && data.artistName.size() <= 120
         && isValidNonEmptyUrl(data.audioUrl)
+        && (!('format' in data) || data.format in ['mp4', 'mp3'])
+        && (!('itemType' in data) || data.itemType in ['audio', 'video'])
         && data.createdAt is timestamp;
     }
 
@@ -601,7 +616,7 @@ service cloud.firestore {
 
     function isValidWatchHistory(data) {
       return data.keys().hasAll(['id', 'userId', 'videoId', 'title', 'artistName', 'thumbnailUrl', 'watchedAt'])
-        && data.keys().hasOnly(['id', 'userId', 'videoId', 'youtubeId', 'title', 'artistName', 'thumbnailUrl', 'watchedAt'])
+        && data.keys().hasOnly(['id', 'userId', 'videoId', 'youtubeId', 'title', 'artistName', 'thumbnailUrl', 'duration', 'progressSec', 'views', 'watchedAt'])
         && isValidId(data.id)
         && isValidId(data.userId)
         && isValidId(data.videoId)
@@ -609,6 +624,9 @@ service cloud.firestore {
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
         && data.artistName is string && data.artistName.size() >= 1 && data.artistName.size() <= 120
         && isValidUrlOrEmpty(data.thumbnailUrl)
+        && (!('duration' in data) || (data.duration is string && data.duration.size() <= 16))
+        && (!('progressSec' in data) || ((data.progressSec is int || data.progressSec is float) && data.progressSec >= 0 && data.progressSec <= 86400))
+        && (!('views' in data) || (data.views is int && data.views >= 0))
         && data.watchedAt is timestamp;
     }
 
@@ -649,15 +667,18 @@ service cloud.firestore {
 
     function isValidVideoItem(data) {
       return data.keys().hasAll(['id', 'title', 'artistId', 'artistName', 'thumbnailUrl', 'sourceType', 'category', 'releaseDate', 'views', 'likes', 'commentsCount', 'isPublished', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'slug', 'title', 'artistId', 'artistName', 'channelName', 'thumbnailUrl', 'videoUrl', 'youtubeId', 'sourceType', 'category', 'duration', 'description', 'releaseDate', 'views', 'likes', 'commentsCount', 'featured', 'recommended', 'isPublished', 'fileHash', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'slug', 'title', 'artistId', 'artistName', 'channelName', 'authorAvatarUrl', 'verified', 'thumbnailUrl', 'videoUrl', 'allowedDownloadUrl', 'youtubeId', 'sourceType', 'category', 'duration', 'description', 'releaseDate', 'views', 'likes', 'dislikes', 'commentsCount', 'featured', 'recommended', 'downloadPermitted', 'isPublished', 'fileHash', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && (!('slug' in data) || (data.slug is string && data.slug.size() <= 200))
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
         && isValidId(data.artistId)
         && data.artistName is string && data.artistName.size() >= 1 && data.artistName.size() <= 120
         && (!('channelName' in data) || (data.channelName is string && data.channelName.size() <= 160))
+        && (!('authorAvatarUrl' in data) || isValidUrlOrEmpty(data.authorAvatarUrl))
+        && (!('verified' in data) || data.verified is bool)
         && isValidNonEmptyUrl(data.thumbnailUrl)
         && (!('videoUrl' in data) || isValidUrlOrEmpty(data.videoUrl))
+        && (!('allowedDownloadUrl' in data) || isValidUrlOrEmpty(data.allowedDownloadUrl))
         && (!('youtubeId' in data) || (data.youtubeId is string && data.youtubeId.size() <= 64))
         && data.sourceType in ['device', 'youtube']
         && data.category in ['music', 'interview', 'documentary', 'short', 'live']
@@ -666,9 +687,11 @@ service cloud.firestore {
         && data.releaseDate is string && data.releaseDate.size() >= 1 && data.releaseDate.size() <= 40
         && data.views is int && data.views >= 0
         && data.likes is int && data.likes >= 0
+        && (!('dislikes' in data) || (data.dislikes is int && data.dislikes >= 0))
         && data.commentsCount is int && data.commentsCount >= 0
         && (!('featured' in data) || data.featured is bool)
         && (!('recommended' in data) || data.recommended is bool)
+        && (!('downloadPermitted' in data) || data.downloadPermitted is bool)
         && data.isPublished is bool
         && (!('fileHash' in data) || (data.fileHash is string && data.fileHash.size() <= 128))
         && data.createdAt is timestamp
@@ -836,7 +859,11 @@ service cloud.firestore {
           'maintenanceMode', 'maintenanceMessage', 'allowRegistrations', 'allowSongUploads', 'allowVideoUploads',
           'allowFeedPosts', 'allowComments', 'requireUploadFee', 'enableYouTubeDiscovery', 'showSiteViewsCounter',
           'showHeroBanner', 'showMostViewedHome', 'defaultDownloadsEnabled', 'seoMetaTitle', 'seoMetaDescription',
-          'seoKeywords', 'socialLinks', 'googleAdSenseClientId', 'adsterraPublisherId', 'youtubeSyncVersion', 'updatedAt'
+          'seoKeywords', 'socialLinks', 'googleAdSenseClientId', 'adsterraPublisherId',
+          'playerBrandName', 'playerLogoUrl', 'playerPrimaryColor', 'playerAccentColor',
+          'playerAutoplayDefault', 'playerDefaultDownloadsEnabled', 'playerShowDownloadMenu',
+          'playerShowHomeSection', 'playerRecommendationCategories',
+          'youtubeSyncVersion', 'updatedAt'
         ])
         && (data.songPublishFeeZmw is int || data.songPublishFeeZmw is float) && data.songPublishFeeZmw >= 0
         && (data.annualPlanFeeZmw is int || data.annualPlanFeeZmw is float) && data.annualPlanFeeZmw >= 0
@@ -877,6 +904,15 @@ service cloud.firestore {
         && (!('socialLinks' in data) || data.socialLinks is map)
         && (!('googleAdSenseClientId' in data) || (data.googleAdSenseClientId is string && data.googleAdSenseClientId.size() <= 64))
         && (!('adsterraPublisherId' in data) || (data.adsterraPublisherId is string && data.adsterraPublisherId.size() <= 64))
+        && (!('playerBrandName' in data) || (data.playerBrandName is string && data.playerBrandName.size() <= 80))
+        && (!('playerLogoUrl' in data) || isValidUrlOrEmpty(data.playerLogoUrl))
+        && (!('playerPrimaryColor' in data) || (data.playerPrimaryColor is string && data.playerPrimaryColor.size() <= 24))
+        && (!('playerAccentColor' in data) || (data.playerAccentColor is string && data.playerAccentColor.size() <= 24))
+        && (!('playerAutoplayDefault' in data) || data.playerAutoplayDefault is bool)
+        && (!('playerDefaultDownloadsEnabled' in data) || data.playerDefaultDownloadsEnabled is bool)
+        && (!('playerShowDownloadMenu' in data) || data.playerShowDownloadMenu is bool)
+        && (!('playerShowHomeSection' in data) || data.playerShowHomeSection is bool)
+        && (!('playerRecommendationCategories' in data) || (data.playerRecommendationCategories is list && data.playerRecommendationCategories.size() <= 20))
         && (!('youtubeSyncVersion' in data) || data.youtubeSyncVersion is int)
         && data.updatedAt is timestamp;
     }
@@ -999,6 +1035,20 @@ service cloud.firestore {
         && (!('allowFreeNominationsDefault' in data) || data.allowFreeNominationsDefault is bool)
         && (!('allowFreeVotingDefault' in data) || data.allowFreeVotingDefault is bool)
         && (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 254))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPreferences(data) {
+      return data.keys().hasAll(['uid', 'autoplay', 'playbackRate', 'preferredQuality', 'captionsEnabled', 'muted', 'volume', 'notificationsChannelIds', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'autoplay', 'playbackRate', 'preferredQuality', 'captionsEnabled', 'muted', 'volume', 'notificationsChannelIds', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.autoplay is bool
+        && (data.playbackRate is int || data.playbackRate is float) && data.playbackRate >= 0.25 && data.playbackRate <= 4
+        && data.preferredQuality is string && data.preferredQuality.size() >= 1 && data.preferredQuality.size() <= 24
+        && data.captionsEnabled is bool
+        && data.muted is bool
+        && (data.volume is int || data.volume is float) && data.volume >= 0 && data.volume <= 1
+        && data.notificationsChannelIds is list && data.notificationsChannelIds.size() <= 100
         && data.updatedAt is timestamp;
     }
 
@@ -1534,6 +1584,18 @@ service cloud.firestore {
       allow delete: if isValidId(likeId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
     }
 
+    // Video Dislikes
+    match /videoDislikes/{dislikeId} {
+      allow get: if isValidId(dislikeId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(dislikeId)
+        && isSignedIn()
+        && isValidVideoBookmark(incoming())
+        && dislikeId == (incoming().videoId + '_' + request.auth.uid)
+        && incoming().createdAt == request.time;
+      allow delete: if isValidId(dislikeId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+    }
+
     // Saved Videos
     match /savedVideos/{saveId} {
       allow get: if isValidId(saveId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
@@ -1544,6 +1606,19 @@ service cloud.firestore {
         && saveId == (incoming().videoId + '_' + request.auth.uid)
         && incoming().createdAt == request.time;
       allow delete: if isValidId(saveId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+    }
+
+    // Private User Video Preferences & Channel Notification Subscriptions
+    match /userPreferences/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isValidId(userId)
+        && isSignedIn()
+        && isOwner(userId)
+        && isValidUserPreferences(incoming())
+        && incoming().uid == userId
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
     }
 
     // Admin Logs
@@ -1582,6 +1657,7 @@ service cloud.firestore {
         && (incoming().artistId == request.auth.uid || isAdmin())
         && incoming().views == 0
         && incoming().likes == 0
+        && (!('dislikes' in incoming()) || incoming().dislikes == 0)
         && incoming().commentsCount == 0
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
@@ -1598,7 +1674,8 @@ service cloud.firestore {
             existing().artistId == request.auth.uid
             && incoming().views == existing().views
             && incoming().likes == existing().likes
-            && incoming().diff(existing()).affectedKeys().hasOnly(['slug', 'title', 'thumbnailUrl', 'category', 'description', 'channelName', 'isPublished', 'updatedAt'])
+            && (!('dislikes' in incoming()) || incoming().dislikes == ('dislikes' in existing() ? existing().dislikes : 0))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['slug', 'title', 'thumbnailUrl', 'category', 'description', 'channelName', 'downloadPermitted', 'isPublished', 'updatedAt'])
           ) ||
           (
             incoming().diff(existing()).affectedKeys().hasOnly(['views', 'updatedAt'])
@@ -1609,6 +1686,13 @@ service cloud.firestore {
             && (
               incoming().likes == existing().likes + 1 ||
               (existing().likes > 0 && incoming().likes == existing().likes - 1)
+            )
+          ) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['dislikes', 'updatedAt'])
+            && (
+              incoming().dislikes == (('dislikes' in existing() ? existing().dislikes : 0) + 1) ||
+              ('dislikes' in existing() && existing().dislikes > 0 && incoming().dislikes == existing().dislikes - 1)
             )
           ) ||
           (
@@ -2100,47 +2184,109 @@ service cloud.firestore {
       allow delete: if isValidId(metricId) && isAdmin();
     }
 
-    // --- Local Awards Collections ---
+    // --- Local Awards Collections (Hardened RBAC + Schema Enforcement) ---
 
     match /awards_campaigns/{campaignId} {
-      allow get, list, create, update, delete: if isSignedIn();
+      allow get: if isValidId(campaignId) && (existing().status in ['active', 'paused', 'closed'] || isAdmin());
+      allow list: if resource.data.status in ['active', 'paused', 'closed'] || isAdmin();
+      allow create: if isValidId(campaignId)
+        && isAdmin()
+        && isValidAwardsCampaign(incoming())
+        && incoming().id == campaignId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(campaignId)
+        && isAdmin()
+        && isValidAwardsCampaign(incoming())
+        && incoming().id == existing().id
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(campaignId) && isAdmin();
     }
 
     match /award_categories/{categoryId} {
-      allow get, list, create, update, delete: if isSignedIn();
+      allow get: if isValidId(categoryId);
+      allow list: if isAdmin() || resource.data.campaignId > '';
+      allow create: if isValidId(categoryId)
+        && isAdmin()
+        && isValidAwardCategory(incoming())
+        && incoming().id == categoryId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(categoryId)
+        && isAdmin()
+        && isValidAwardCategory(incoming())
+        && incoming().id == existing().id
+        && incoming().campaignId == existing().campaignId
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(categoryId) && isAdmin();
     }
 
     match /award_nominees/{nomineeId} {
-      allow get, list, create, update, delete: if isSignedIn();
+      allow get: if isValidId(nomineeId) && (existing().status == 'approved' || isAdmin());
+      allow list: if resource.data.status == 'approved' || isAdmin();
+      allow create: if isValidId(nomineeId)
+        && isAdmin()
+        && isValidAwardNominee(incoming())
+        && incoming().id == nomineeId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(nomineeId)
+        && isAdmin()
+        && isValidAwardNominee(incoming())
+        && incoming().id == existing().id
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(nomineeId) && isAdmin();
     }
 
-    // Registrations, Votes, Payments, Transactions, and Webhook Events
+    // Server-verified Registrations, Votes, Payments, Transactions, and Webhook Events (Admin Read-Only; Client Writes Blocked)
     match /award_registrations/{regId} {
-      allow get, list, create, update, delete: if isSignedIn();
+      allow get, list: if isAdmin();
+      allow create, update, delete: if false;
     }
 
     match /award_votes/{voteId} {
-      allow get, list, create, update, delete: if isSignedIn();
+      allow get, list: if isAdmin();
+      allow create, update, delete: if false;
     }
 
     match /award_payments/{paymentId} {
-      allow get, list, create, update, delete: if isSignedIn();
+      allow get, list: if isAdmin();
+      allow create, update, delete: if false;
     }
 
     match /award_transactions/{txId} {
-      allow get, list, create, update, delete: if isSignedIn();
+      allow get, list: if isAdmin();
+      allow create, update, delete: if false;
     }
 
     match /award_webhook_events/{eventId} {
-      allow get, list, create, update, delete: if isSignedIn();
+      allow get, list: if isAdmin();
+      allow create, update, delete: if false;
     }
 
     match /award_settings/{settingId} {
-      allow get, list, create, update, delete: if isSignedIn();
+      allow get: if isValidId(settingId) && settingId == 'global';
+      allow list: if isAdmin();
+      allow create, update: if isValidId(settingId)
+        && settingId == 'global'
+        && isAdmin()
+        && isValidAwardSettings(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(settingId) && isAdmin();
     }
 
     match /admin_audit_logs/{logId} {
-      allow get, list, create, update, delete: if isSignedIn();
+      allow get, list: if isAdmin();
+      allow create: if isValidId(logId)
+        && isAdmin()
+        && isValidAdminLog(incoming())
+        && incoming().id == logId
+        && incoming().adminId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
     }
   }
 }

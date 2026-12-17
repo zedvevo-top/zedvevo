@@ -40,8 +40,13 @@ import {
   Power,
   Crown,
   Activity,
+  Trophy,
+  Tv,
 } from 'lucide-react';
 import { useZedvevo, DEFAULT_HOMEPAGE_SECTIONS, SUPER_ADMIN_EMAILS, toMillis } from '../../context/ZedvevoContext';
+import { SmartImage } from '../SmartImage';
+import { AdminAwardsSection } from '../admin/AdminAwardsSection';
+import { AdminPlayerControlsSection } from '../admin/AdminPlayerControlsSection';
 import {
   uploadDeviceFile,
   generateDefaultJingle,
@@ -160,6 +165,8 @@ export const AdminDashboard: React.FC = () => {
   const [tab, setTab] = useState<
     | 'overview'
     | 'system_ops'
+    | 'video_player'
+    | 'awards'
     | 'youtube_central'
     | 'podcasts'
     | 'top5'
@@ -1388,6 +1395,8 @@ export const AdminDashboard: React.FC = () => {
   const navTabs = [
     { id: 'overview', label: 'Overview & Analytics', icon: Shield },
     { id: 'system_ops', label: 'System Operations', icon: Power },
+    { id: 'video_player', label: 'Video Player Controls', icon: Tv },
+    { id: 'awards', label: 'Local Awards', icon: Trophy },
     { id: 'users', label: 'Artists & Users', icon: Users },
     { id: 'youtube_central', label: 'Official YouTube', icon: Video },
     { id: 'reports', label: openReportsCount > 0 ? `Reports (${openReportsCount})` : 'Moderation & Reports', icon: Flag },
@@ -2107,10 +2116,11 @@ export const AdminDashboard: React.FC = () => {
           <div className="ios-card p-6 md:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6">
             <div className="flex items-center gap-4">
               {officialYouTubeStatus?.avatarUrl ? (
-                <img
+                <SmartImage
                   src={officialYouTubeStatus.avatarUrl}
                   alt={officialYouTubeStatus.channelTitle || 'Zedvevo Videos'}
-                  referrerPolicy="no-referrer"
+                  fallbackType="avatar"
+                  fallbackLabel={officialYouTubeStatus.channelTitle || 'ZV'}
                   className="w-16 h-16 rounded-2xl object-cover border border-[#DCE6F2]"
                 />
               ) : (
@@ -2726,7 +2736,7 @@ export const AdminDashboard: React.FC = () => {
                 {allPodcastsAdmin.map((show) => (
                   <div key={show.id} className="py-3 flex items-center justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
-                      <img src={show.coverUrl} alt={show.title} className="w-11 h-11 rounded-xl object-cover shrink-0" />
+                      <SmartImage src={show.coverUrl} alt={show.title} fallbackType="music" fallbackLabel={show.title} className="w-11 h-11 rounded-xl object-cover shrink-0" />
                       <div className="min-w-0">
                         <p className="text-xs font-bold text-[#071B3A] truncate">{show.title}</p>
                         <p className="text-[11px] text-[#5A6B82] truncate">
@@ -2972,7 +2982,7 @@ export const AdminDashboard: React.FC = () => {
                 <div key={item.trackId} className="py-2.5 flex items-center justify-between gap-3 text-xs">
                   <div className="flex items-center gap-3 min-w-0">
                     <span className="w-6 text-center font-extrabold text-[#236BCE] tabular-nums">#{i + 1}</span>
-                    <img src={item.coverUrl} alt={item.title} className="w-9 h-9 rounded-lg object-cover shrink-0" />
+                    <SmartImage src={item.coverUrl} alt={item.title} fallbackType="music" fallbackLabel={item.title} className="w-9 h-9 rounded-lg object-cover shrink-0" />
                     <div className="min-w-0">
                       <p className="font-bold text-[#071B3A] truncate">{item.title}</p>
                       <p className="text-[11px] text-[#5A6B82] truncate">{item.artistName}</p>
@@ -3516,7 +3526,7 @@ export const AdminDashboard: React.FC = () => {
               <div key={asset.label} className="bg-[#F5F7FA] rounded-2xl p-4 border border-[#DCE6F2] space-y-2 text-center">
                 <p className="text-xs font-bold text-[#071B3A]">{asset.label}</p>
                 {asset.val && (
-                  <img src={asset.val} alt={asset.label} className="w-14 h-14 mx-auto rounded-xl object-cover border border-[#DCE6F2]" />
+                  <SmartImage src={asset.val} alt={asset.label} fallbackType="banner" className="w-14 h-14 mx-auto rounded-xl object-cover border border-[#DCE6F2]" />
                 )}
                 <label className="block bg-white border border-[#DCE6F2] hover:border-[#236BCE] rounded-xl py-2 px-3 text-[11px] font-bold text-[#071B3A] cursor-pointer">
                   Upload From Device
@@ -3852,7 +3862,7 @@ export const AdminDashboard: React.FC = () => {
               {heroBanners.map((b) => (
                 <div key={b.id} className="flex items-center justify-between gap-3 py-2 border-b border-[#DCE6F2] last:border-0">
                   <div className="flex items-center gap-3 min-w-0">
-                    <img src={b.imageUrl} alt={b.title} className="w-16 h-10 rounded-lg object-cover" />
+                    <SmartImage src={b.imageUrl} alt={b.title} fallbackType="banner" className="w-16 h-10 rounded-lg object-cover" />
                     <p className="text-xs font-bold truncate text-[#071B3A]">{b.title}</p>
                   </div>
                   <button
@@ -4188,7 +4198,7 @@ export const AdminDashboard: React.FC = () => {
               {albums.map((a) => (
                 <div key={a.id} className="py-3 flex items-center justify-between gap-3 border-b border-[#DCE6F2] last:border-0">
                   <div className="flex items-center gap-3 min-w-0">
-                    <img src={a.coverUrl} alt={a.title} className="w-11 h-11 rounded-xl object-cover" />
+                    <SmartImage src={a.coverUrl} alt={a.title} fallbackType="music" fallbackLabel={a.title} className="w-11 h-11 rounded-xl object-cover" />
                     <div className="min-w-0">
                       <p className="text-sm font-bold text-[#071B3A] truncate">{a.title}</p>
                       <p className="text-xs text-[#5A6B82]">{a.artistName} · {a.trackIds.length} songs</p>
@@ -4281,7 +4291,7 @@ export const AdminDashboard: React.FC = () => {
                   <div key={v.id} className="py-3 border-b border-[#DCE6F2] last:border-0 space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="flex items-center gap-3 min-w-0">
-                        <img src={v.thumbnailUrl} alt={v.title} referrerPolicy="no-referrer" className="w-16 h-10 rounded-lg object-cover" />
+                        <SmartImage src={v.thumbnailUrl} alt={v.title} youtubeId={v.youtubeId} fallbackType="video" className="w-16 h-10 rounded-lg object-cover" />
                         <div className="min-w-0">
                           <p className="text-sm font-bold text-[#071B3A] truncate">{v.title}</p>
                           <p className="text-xs text-[#5A6B82]">{v.artistName} · {v.views} views · {v.commentsCount || 0} comments</p>
@@ -4335,6 +4345,24 @@ export const AdminDashboard: React.FC = () => {
                         >
                           Recommended
                         </button>
+                        {v.sourceType === 'device' && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await adminSetVideoFlags(v.id, { downloadPermitted: v.downloadPermitted === false });
+                                showSuccess(`Updated download permission for "${v.title}".`);
+                              } catch (err) {
+                                showError(err, 'Failed to update download permission.');
+                              }
+                            }}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
+                              v.downloadPermitted !== false ? 'bg-emerald-50 text-emerald-700' : 'bg-[#F5F7FA] text-[#5A6B82]'
+                            }`}
+                          >
+                            {v.downloadPermitted !== false ? 'Download ON' : 'Stream Only'}
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={async () => {
@@ -4845,18 +4873,13 @@ export const AdminDashboard: React.FC = () => {
                 return (
                   <div key={p.uid} className="flex flex-wrap items-center justify-between gap-3 py-3 border-b border-[#DCE6F2] last:border-0">
                     <div className="flex items-center gap-3 min-w-0">
-                      {p.avatarUrl ? (
-                        <img
-                          src={p.avatarUrl}
-                          alt={p.displayName}
-                          referrerPolicy="no-referrer"
-                          className="w-10 h-10 rounded-xl object-cover shrink-0"
-                        />
-                      ) : (
-                        <div className="w-10 h-10 rounded-xl bg-[#071B3A] text-white font-bold flex items-center justify-center shrink-0 text-xs">
-                          {p.displayName.charAt(0).toUpperCase()}
-                        </div>
-                      )}
+                      <SmartImage
+                        src={p.avatarUrl}
+                        alt={p.displayName}
+                        fallbackType="avatar"
+                        fallbackLabel={p.displayName}
+                        className="w-10 h-10 rounded-xl object-cover shrink-0"
+                      />
                       <div className="min-w-0">
                         <p className="text-sm font-bold text-[#071B3A] flex items-center gap-1.5 truncate">
                           <span className="truncate">{p.displayName}</span>
@@ -5590,6 +5613,14 @@ export const AdminDashboard: React.FC = () => {
             </form>
           </div>
         </div>
+      )}
+
+      {tab === 'video_player' && (
+        <AdminPlayerControlsSection onSuccess={showSuccess} onError={showError} />
+      )}
+
+      {tab === 'awards' && (
+        <AdminAwardsSection onSuccess={showSuccess} onError={showError} />
       )}
 
       {/* ADMIN AUDIT LOGS */}

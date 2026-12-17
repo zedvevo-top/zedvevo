@@ -20,6 +20,7 @@ import { useZedvevo } from '../../context/ZedvevoContext';
 import { uploadDeviceFile } from '../../services/uploadService';
 import { FeedComment, UserRole } from '../../types';
 import { AdSlot } from '../AdSlot';
+import { SmartImage } from '../SmartImage';
 import { ZedvevoWatermark } from '../ZedvevoWatermark';
 
 interface FeedViewProps {
@@ -307,10 +308,11 @@ export const FeedView: React.FC<FeedViewProps> = ({
           <form onSubmit={handlePostSubmit} className="space-y-4">
             <div className="flex items-start gap-3">
               {currentProfile.avatarUrl ? (
-                <img
+                <SmartImage
                   src={currentProfile.avatarUrl}
                   alt={currentProfile.displayName}
-                  referrerPolicy="no-referrer"
+                  fallbackType="avatar"
+                  fallbackLabel={currentProfile.displayName}
                   className="w-10 h-10 rounded-full object-cover shrink-0"
                 />
               ) : (
@@ -507,10 +509,11 @@ export const FeedView: React.FC<FeedViewProps> = ({
                     className="flex items-center gap-3 text-left min-w-0"
                   >
                     {post.userAvatar ? (
-                      <img
+                      <SmartImage
                         src={post.userAvatar}
                         alt={post.userName}
-                        referrerPolicy="no-referrer"
+                        fallbackType="avatar"
+                        fallbackLabel={post.userName}
                         className="w-10 h-10 rounded-full object-cover shrink-0"
                       />
                     ) : (
@@ -577,7 +580,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
 
                 {post.mediaUrl && post.mediaType === 'image' && (
                   <div className="relative rounded-2xl overflow-hidden bg-[#F5F7FA]">
-                    <img src={post.mediaUrl} alt="Post attachment" referrerPolicy="no-referrer" className="w-full max-h-96 object-cover" />
+                    <SmartImage src={post.mediaUrl} alt="Post attachment" fallbackType="banner" className="w-full max-h-96 object-cover" />
                     <ZedvevoWatermark position="top-right" size="sm" />
                   </div>
                 )}
@@ -604,10 +607,10 @@ export const FeedView: React.FC<FeedViewProps> = ({
                         }}
                         className="relative w-14 h-14 rounded-xl overflow-hidden shrink-0 bg-[#041126]"
                       >
-                        <img
+                        <SmartImage
                           src={attachedTrack.coverUrl}
                           alt={attachedTrack.title}
-                          referrerPolicy="no-referrer"
+                          fallbackType="music"
                           className="w-full h-full object-cover"
                         />
                         <ZedvevoWatermark position="bottom-left" size="xs" />

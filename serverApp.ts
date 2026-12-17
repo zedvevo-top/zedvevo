@@ -1,6 +1,7 @@
 import express, { type Request, type Response, type NextFunction } from 'express';
 import path from 'path';
 import fs from 'fs';
+import os from 'os';
 import crypto from 'crypto';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
@@ -2221,6 +2222,76 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     res.sendFile(resolved);
   });
 
+  app.get('/api/video/download', safeAsync(async (req: Request, res: Response) => {
+    const fileParam = typeof req.query.file === 'string' ? req.query.file : '';
+    const formatParam = req.query.format === 'mp3' ? 'mp3' : 'mp4';
+    const titleParam = typeof req.query.name === 'string' ? req.query.name : 'Zedvevo-Video';
+    const artistParam = typeof req.query.artist === 'string' ? req.query.artist : 'Zedvevo';
+    const resolved = resolveUploadUrlPath(fileParam);
+    if (!resolved) {
+      res.status(404).json({ error: 'Video file not found on Zedvevo media storage.' });
+      return;
+    }
+    const ext = path.extname(resolved).toLowerCase();
+    if (!['.mp4', '.webm', '.mov', '.m4v', '.mpeg', '.mpg'].includes(ext)) {
+      res.status(403).json({ error: 'Only authorized Zedvevo video uploads can be downloaded from this endpoint.' });
+      return;
+    }
+
+    const cleanName = titleParam.replace(/[^a-zA-Z0-9._\-\s]/g, '').trim().slice(0, 100) || 'Zedvevo-Video';
+    const cleanArtist = artistParam.replace(/[^a-zA-Z0-9._\-\s]/g, '').trim().slice(0, 80) || 'Zedvevo';
+
+    if (formatParam === 'mp4') {
+      const stat = await fs.promises.stat(resolved);
+      res.setHeader('Content-Type', ext === '.webm' ? 'video/webm' : 'video/mp4');
+      res.setHeader('Content-Length', String(stat.size));
+      res.setHeader('Content-Disposition', `attachment; filename="${cleanName} (Zedvevo HD)${ext === '.webm' ? '.webm' : '.mp4'}"`);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.sendFile(resolved);
+      return;
+    }
+
+    const tmpOut = path.join(os.tmpdir(), `zedvevo_vid_mp3_${crypto.randomUUID()}.mp3`);
+    try {
+      await execFileAsync(
+        'ffmpeg',
+        [
+          '-y',
+          '-i',
+          resolved,
+          '-vn',
+          '-c:a',
+          'libmp3lame',
+          '-b:a',
+          '320k',
+          '-id3v2_version',
+          '3',
+          '-metadata',
+          `title=${cleanName}`,
+          '-metadata',
+          `artist=${cleanArtist}`,
+          '-metadata',
+          'comment=Zedvevo Authorized Video Audio',
+          tmpOut,
+        ],
+        { timeout: 120_000 }
+      );
+      const stat = await fs.promises.stat(tmpOut);
+      res.setHeader('Content-Type', 'audio/mpeg');
+      res.setHeader('Content-Length', String(stat.size));
+      res.setHeader('Content-Disposition', `attachment; filename="${cleanName} - ${cleanArtist} (Zedvevo 320kbps).mp3"`);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      await new Promise<void>((resolveSend, rejectSend) => {
+        res.sendFile(tmpOut, (err) => {
+          if (err) rejectSend(err);
+          else resolveSend();
+        });
+      });
+    } finally {
+      fs.promises.unlink(tmpOut).catch(() => {});
+    }
+  }));
+
   async function queryLipilaGatewayTransaction(
     referenceId: string,
     expectedFallbackAmount = 0
@@ -3402,22 +3473,42 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     videos: [],
   };
 
-  app.get('/api/youtube/discover', safeAsync(async (req: Request, res: Response) => {
-    const rawQ = typeof req.query.q === 'string' ? req.query.q.trim() : '';
-    const searchQuery = (rawQ || 'Zambian music video official').slice(0, 100);
+  const ZAMBIAN_DISCOVERY_QUERIES = [
+    'Zambian music video official',
+    'Zed beats Zambian hip hop music video',
+    'Zambian Afrobeats new release official video',
+    'Kopala swag Zambian music video',
+    'Lusaka Zambian gospel music video official',
+    'Kalindula Zambian music video',
+    'Zambian R&B love song official video',
+    'Zambian dancehall music video official',
+  ];
+
+  function shuffleVideosFisherYates(list: DiscoveredYouTubeVideo[]): DiscoveredYouTubeVideo[] {
+    const copy = [...list];
+    for (let i = copy.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = copy[i];
+      copy[i] = copy[j];
+      copy[j] = tmp;
+    }
+    return copy;
+  }
+
+  async function fetchYouTubeSearchBatch(
+    searchQuery: string,
+    ytToken: string,
+    apiKey: string,
+    bypassCache: boolean
+  ): Promise<{ source: string; videos: DiscoveredYouTubeVideo[] }> {
     const cacheKey = searchQuery.toLowerCase();
     const cached = ytDiscoverCache.get(cacheKey);
-    if (cached && cached.expiresAt > Date.now() && cached.videos.length > 0 && req.query.refresh !== 'true') {
-      res.json({ query: searchQuery, source: 'cache', videos: cached.videos });
-      return;
+    if (cached && cached.expiresAt > Date.now() && cached.videos.length > 0 && !bypassCache) {
+      return { source: 'cache', videos: cached.videos };
     }
 
-    const ytToken =
-      typeof req.headers['x-youtube-access-token'] === 'string' ? req.headers['x-youtube-access-token'].trim() : '';
-    const apiKey = getEffectiveYouTubeConfig().apiKey || '';
-
-    try {
-      if (apiKey || ytToken) {
+    if (apiKey || ytToken) {
+      try {
         const searchUrl = new URL('https://www.googleapis.com/youtube/v3/search');
         searchUrl.searchParams.set('part', 'snippet');
         searchUrl.searchParams.set('type', 'video');
@@ -3487,47 +3578,110 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
                   if (firstKey) ytDiscoverCache.delete(firstKey);
                 }
                 ytDiscoverCache.set(cacheKey, { expiresAt: Date.now() + 5 * 60 * 1000, videos: formatted });
-                res.json({ query: searchQuery, source: 'youtube_api_v3', videos: formatted });
-                return;
+                return { source: 'youtube_api_v3', videos: formatted };
               }
+            }
+          }
+        }
+      } catch {
+        // Fallback to live public search page parse
+      }
+    }
+
+    const ytPageRes = await fetch(
+      `https://www.youtube.com/results?search_query=${encodeURIComponent(searchQuery)}&hl=en`,
+      {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+          'Accept-Language': 'en-US,en;q=0.9',
+        },
+        signal: AbortSignal.timeout(7_000),
+      }
+    );
+
+    if (!ytPageRes.ok) {
+      throw new Error('Unable to fetch live videos from YouTube right now.');
+    }
+
+    const html = await ytPageRes.text();
+    const initialData = extractYtInitialData(html);
+    const discovered: DiscoveredYouTubeVideo[] = [];
+    if (initialData) {
+      collectVideoRenderers(initialData, discovered, new Set<string>());
+    }
+
+    if (discovered.length > 0) {
+      if (ytDiscoverCache.size >= 50) {
+        const firstKey = ytDiscoverCache.keys().next().value;
+        if (firstKey) ytDiscoverCache.delete(firstKey);
+      }
+      ytDiscoverCache.set(cacheKey, { expiresAt: Date.now() + 5 * 60 * 1000, videos: discovered });
+    }
+
+    return { source: 'youtube_live', videos: discovered };
+  }
+
+  app.get('/api/youtube/discover', safeAsync(async (req: Request, res: Response) => {
+    const rawQ = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    const isRandom = req.query.random === 'true';
+    const isRefresh = req.query.refresh === 'true';
+    const excludeRaw = typeof req.query.exclude === 'string' ? req.query.exclude : '';
+    const excludeSet = new Set(
+      excludeRaw
+        .split(',')
+        .map((id) => id.trim())
+        .filter((id) => /^[a-zA-Z0-9_-]{11}$/.test(id))
+    );
+
+    const ytToken =
+      typeof req.headers['x-youtube-access-token'] === 'string' ? req.headers['x-youtube-access-token'].trim() : '';
+    const apiKey = getEffectiveYouTubeConfig().apiKey || '';
+
+    try {
+      let chosenQueries: string[];
+      if (isRandom && (!rawQ || rawQ.toLowerCase() === 'zambian music video official')) {
+        const shuffledQueries = [...ZAMBIAN_DISCOVERY_QUERIES].sort(() => Math.random() - 0.5);
+        chosenQueries = shuffledQueries.slice(0, 2);
+      } else {
+        chosenQueries = [(rawQ || 'Zambian music video official').slice(0, 100)];
+      }
+
+      const batches = await Promise.allSettled(
+        chosenQueries.map((qText) => fetchYouTubeSearchBatch(qText, ytToken, apiKey, isRefresh))
+      );
+
+      const deduped = new Map<string, DiscoveredYouTubeVideo>();
+      let sourceUsed = 'youtube_live';
+      for (const b of batches) {
+        if (b.status === 'fulfilled') {
+          sourceUsed = b.value.source;
+          for (const vid of b.value.videos) {
+            if (!deduped.has(vid.youtubeId)) {
+              deduped.set(vid.youtubeId, vid);
             }
           }
         }
       }
 
-      const ytPageRes = await fetch(
-        `https://www.youtube.com/results?search_query=${encodeURIComponent(searchQuery)}&hl=en`,
-        {
-          headers: {
-            'User-Agent':
-              'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-            'Accept-Language': 'en-US,en;q=0.9',
-          },
-          signal: AbortSignal.timeout(7_000),
-        }
-      );
-
-      if (!ytPageRes.ok) {
+      const allFound = Array.from(deduped.values());
+      if (allFound.length === 0) {
         res.status(502).json({ error: 'Unable to fetch live videos from YouTube right now.', videos: [] });
         return;
       }
 
-      const html = await ytPageRes.text();
-      const initialData = extractYtInitialData(html);
-      const discovered: DiscoveredYouTubeVideo[] = [];
-      if (initialData) {
-        collectVideoRenderers(initialData, discovered, new Set<string>());
-      }
+      const freshFirst = allFound.filter((v) => !excludeSet.has(v.youtubeId));
+      const excludedTail = allFound.filter((v) => excludeSet.has(v.youtubeId));
+      const ordered = isRandom
+        ? [...shuffleVideosFisherYates(freshFirst), ...shuffleVideosFisherYates(excludedTail)]
+        : [...freshFirst, ...excludedTail];
 
-      if (discovered.length > 0) {
-        if (ytDiscoverCache.size >= 50) {
-          const firstKey = ytDiscoverCache.keys().next().value;
-          if (firstKey) ytDiscoverCache.delete(firstKey);
-        }
-        ytDiscoverCache.set(cacheKey, { expiresAt: Date.now() + 5 * 60 * 1000, videos: discovered });
-      }
-
-      res.json({ query: searchQuery, source: 'youtube_live', videos: discovered });
+      res.json({
+        query: chosenQueries[0],
+        source: sourceUsed,
+        randomized: isRandom,
+        videos: ordered,
+      });
     } catch {
       res.status(502).json({ error: 'Unable to connect to YouTube to discover videos.', videos: [] });
     }

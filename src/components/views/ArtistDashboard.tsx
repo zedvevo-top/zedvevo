@@ -42,6 +42,7 @@ import {
 } from '../../services/uploadService';
 import { AccountRole, MusicTrack, PublicProfile, YouTubeChannelVideo } from '../../types';
 import { PaymentModal, VerifiedUploadPaymentProof } from '../PaymentModal';
+import { SmartImage } from '../SmartImage';
 
 interface ArtistDashboardProps {
   setActiveTab?: (tab: string) => void;
@@ -1036,10 +1037,12 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       <div className="bg-gradient-to-br from-[#071B3A] via-[#102D52] to-[#0A2245] rounded-3xl p-6 md:p-8 text-white flex flex-col md:flex-row md:items-center justify-between gap-6 shadow-xl">
         <div className="flex items-center gap-4">
           {currentProfile.avatarUrl ? (
-            <img
+            <SmartImage
               src={currentProfile.avatarUrl}
               alt={currentProfile.displayName}
-              referrerPolicy="no-referrer"
+              priority
+              fallbackType="avatar"
+              fallbackLabel={currentProfile.displayName}
               className="w-16 h-16 md:w-20 md:h-20 rounded-2xl object-cover ring-2 ring-[#236BCE]"
             />
           ) : (
@@ -1899,7 +1902,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                       <div key={artist.uid} className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#F5F7FA]">
                         <div className="flex items-center gap-3 min-w-0">
                           {artist.avatarUrl ? (
-                            <img src={artist.avatarUrl} alt={artist.displayName} className="w-10 h-10 rounded-full object-cover shrink-0" />
+                            <SmartImage src={artist.avatarUrl} alt={artist.displayName} fallbackType="avatar" fallbackLabel={artist.displayName} className="w-10 h-10 rounded-full object-cover shrink-0" />
                           ) : (
                             <div className="w-10 h-10 rounded-full bg-[#071B3A] text-white font-bold flex items-center justify-center shrink-0">
                               {artist.displayName.charAt(0).toUpperCase()}
@@ -2001,7 +2004,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                 {myTracks.map((track) => (
                   <div key={track.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
-                      <img src={track.coverUrl} alt={track.title} className="w-12 h-12 rounded-xl object-cover" />
+                      <SmartImage src={track.coverUrl} alt={track.title} fallbackType="music" className="w-12 h-12 rounded-xl object-cover" />
                       <div className="min-w-0">
                         <p className="font-bold text-sm text-[#071B3A] truncate">{track.title}</p>
                         <p className="text-xs text-[#5A6B82] tabular-nums flex flex-wrap items-center gap-1.5">
@@ -2206,7 +2209,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                   {myAlbums.map((alb) => (
                     <div key={alb.id} className="py-2.5 flex items-center justify-between gap-3">
                       <div className="flex items-center gap-3 min-w-0">
-                        <img src={alb.coverUrl} alt={alb.title} className="w-11 h-11 rounded-xl object-cover" />
+                        <SmartImage src={alb.coverUrl} alt={alb.title} fallbackType="music" className="w-11 h-11 rounded-xl object-cover" />
                         <div className="min-w-0">
                           <p className="font-bold text-xs text-[#071B3A] truncate">{alb.title}</p>
                           <p className="text-[11px] text-[#5A6B82]">
@@ -2282,7 +2285,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                 {myVideos.map((v) => (
                   <div key={v.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
-                      <img src={v.thumbnailUrl} alt={v.title} className="w-16 h-10 rounded-lg object-cover" />
+                      <SmartImage src={v.thumbnailUrl} youtubeId={v.youtubeId} alt={v.title} fallbackType="video" className="w-16 h-10 rounded-lg object-cover" />
                       <div className="min-w-0">
                         <p className="font-bold text-sm text-[#071B3A] truncate">{v.title}</p>
                         <p className="text-xs text-[#5A6B82] tabular-nums">
@@ -2372,7 +2375,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                     <div key={person.uid} className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#F5F7FA]">
                       <div className="flex items-center gap-3 min-w-0">
                         {person.avatarUrl ? (
-                          <img src={person.avatarUrl} alt={person.displayName} className="w-10 h-10 rounded-full object-cover shrink-0" />
+                          <SmartImage src={person.avatarUrl} alt={person.displayName} fallbackType="avatar" fallbackLabel={person.displayName} className="w-10 h-10 rounded-full object-cover shrink-0" />
                         ) : (
                           <div className="w-10 h-10 rounded-full bg-[#071B3A] text-white font-bold flex items-center justify-center shrink-0">
                             {person.displayName.charAt(0).toUpperCase()}
@@ -2417,7 +2420,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                     <div key={person.uid} className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#F5F7FA]">
                       <div className="flex items-center gap-3 min-w-0">
                         {person.avatarUrl ? (
-                          <img src={person.avatarUrl} alt={person.displayName} className="w-10 h-10 rounded-full object-cover shrink-0" />
+                          <SmartImage src={person.avatarUrl} alt={person.displayName} fallbackType="avatar" fallbackLabel={person.displayName} className="w-10 h-10 rounded-full object-cover shrink-0" />
                         ) : (
                           <div className="w-10 h-10 rounded-full bg-[#071B3A] text-white font-bold flex items-center justify-center shrink-0">
                             {person.displayName.charAt(0).toUpperCase()}
@@ -2877,10 +2880,11 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
             <div className="px-6 pb-6 -mt-10 space-y-3">
               <div className="flex items-end gap-3">
                 {avatarPreview || currentProfile.avatarUrl ? (
-                  <img
+                  <SmartImage
                     src={avatarPreview || currentProfile.avatarUrl}
                     alt={displayName}
-                    referrerPolicy="no-referrer"
+                    fallbackType="avatar"
+                    fallbackLabel={displayName}
                     className="w-20 h-20 rounded-2xl object-cover ring-4 ring-white shadow-lg bg-white"
                   />
                 ) : (

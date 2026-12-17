@@ -1,0 +1,128 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { Disc3, Film, Music2, User } from 'lucide-react';
+
+interface SmartImageProps extends React.ImgHTMLAttributes<HTMLImageElement> {
+  src?: string;
+  alt: string;
+  priority?: boolean;
+  youtubeId?: string;
+  fallbackLabel?: string;
+  fallbackType?: 'music' | 'video' | 'avatar' | 'banner';
+  fallbackClassName?: string;
+}
+
+const FAILED_URL_CACHE = new Set<string>();
+
+function extractYouTubeIdFromThumbUrl(url?: string): string | null {
+  if (!url) return null;
+  const match = url.match(/ytimg\.com\/vi(?:_webp)?\/([a-zA-Z0-9_-]{11})\//);
+  return match ? match[1] : null;
+}
+
+function buildCandidateUrls(src?: string, youtubeId?: string): string[] {
+  const candidates: string[] = [];
+  const trimmed = (src || '').trim();
+  const detectedYt = youtubeId || extractYouTubeIdFromThumbUrl(trimmed);
+
+  if (trimmed) {
+    candidates.push(trimmed);
+  }
+  if (detectedYt) {
+    const ytVariants = [
+      `https://i.ytimg.com/vi/${detectedYt}/hqdefault.jpg`,
+      `https://i.ytimg.com/vi/${detectedYt}/sddefault.jpg`,
+      `https://i.ytimg.com/vi/${detectedYt}/mqdefault.jpg`,
+    ];
+    for (const variant of ytVariants) {
+      if (!candidates.includes(variant)) {
+        candidates.push(variant);
+      }
+    }
+  }
+  return candidates.filter((u) => !FAILED_URL_CACHE.has(u));
+}
+
+export const SmartImage: React.FC<SmartImageProps> = ({
+  src,
+  alt,
+  priority = false,
+  youtubeId,
+  fallbackLabel,
+  fallbackType = 'music',
+  className = '',
+  fallbackClassName = '',
+  loading,
+  decoding,
+  referrerPolicy,
+  onLoad,
+  onError,
+  ...rest
+}) => {
+  const candidates = useMemo(() => buildCandidateUrls(src, youtubeId), [src, youtubeId]);
+  const [candidateIdx, setCandidateIdx] = useState(0);
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    setCandidateIdx(0);
+    setLoaded(false);
+  }, [src, youtubeId]);
+
+  const activeSrc = candidates[candidateIdx] || '';
+
+  const initials = useMemo(() => {
+    const source = (fallbackLabel || alt || 'Z').trim();
+    const parts = source.split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) {
+      return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+    }
+    return source.slice(0, 2).toUpperCase() || 'Z';
+  }, [fallbackLabel, alt]);
+
+  if (!activeSrc) {
+    return (
+      <div
+        role="img"
+        aria-label={alt}
+        className={`flex items-center justify-center bg-gradient-to-br from-[#041126] via-[#0B254D] to-[#1D5EC2] text-white/90 select-none overflow-hidden ${className} ${fallbackClassName}`}
+      >
+        {fallbackType === 'avatar' ? (
+          <span className="font-bold tracking-tight text-sm flex items-center justify-center gap-1">
+            {fallbackLabel ? initials : <User className="w-1/2 h-1/2 opacity-80" />}
+          </span>
+        ) : fallbackType === 'video' ? (
+          <Film className="w-6 h-6 opacity-80" />
+        ) : fallbackType === 'banner' ? (
+          <Disc3 className="w-8 h-8 opacity-75" />
+        ) : (
+          <Music2 className="w-6 h-6 opacity-80" />
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <img
+      {...rest}
+      src={activeSrc}
+      alt={alt}
+      loading={priority ? 'eager' : loading || 'lazy'}
+      fetchPriority={priority ? 'high' : undefined}
+      decoding={decoding || 'async'}
+      referrerPolicy={referrerPolicy || 'no-referrer'}
+      onLoad={(e) => {
+        setLoaded(true);
+        if (onLoad) onLoad(e);
+      }}
+      onError={(e) => {
+        FAILED_URL_CACHE.add(activeSrc);
+        if (candidateIdx + 1 < candidates.length) {
+          setCandidateIdx((prev) => prev + 1);
+        } else {
+          setCandidateIdx(candidates.length);
+        }
+        if (onError) onError(e);
+      }}
+      className={`${className} transition-opacity duration-300 ${loaded ? 'opacity-100' : 'opacity-95'}`}
+    />
+  );
+};

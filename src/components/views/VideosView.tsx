@@ -1,8 +1,10 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Play,
   Video as VideoIcon,
   Heart,
+  ThumbsUp,
+  ThumbsDown,
   Upload,
   RefreshCw,
   CheckCircle2,
@@ -17,41 +19,84 @@ import {
   MessageSquare,
   CornerDownRight,
   Flag,
-  UserPlus,
-  UserCheck,
   ChevronDown,
+  ChevronRight,
+  Download,
+  MoreHorizontal,
+  Bell,
+  BellRing,
+  Film,
+  Music2,
+  Lock,
+  Flame,
+  Star,
+  LayoutGrid,
+  Users,
 } from 'lucide-react';
 import { useZedvevo, toMillis, buildPublicShareUrl, makeContentSlug } from '../../context/ZedvevoContext';
 import { VideoComment, VideoItem, YouTubeChannelVideo } from '../../types';
 import { AdSlot } from '../AdSlot';
 import { ZedvevoWatermark } from '../ZedvevoWatermark';
+import { SmartImage } from '../SmartImage';
+import { ZedvevoVideoPlayer } from '../video/ZedvevoVideoPlayer';
 import { registerShareMetadata } from '../../services/uploadService';
 
 interface VideosViewProps {
   setActiveTab: (tab: string) => void;
+  onSelectArtist?: (uid: string) => void;
 }
 
 const VIDEO_TOPICS = [
   { label: 'Zambian Music', query: 'Zambian music video official' },
   { label: 'Zed Beats', query: 'Zed beats Zambian hip hop' },
-  { label: 'Afrobeats', query: 'African Afrobeats music video official' },
+  { label: 'Kalindula & Afro', query: 'Zambian Afrobeats music video' },
   { label: 'Gospel Zambia', query: 'Zambian gospel music video' },
   { label: 'Live Sessions', query: 'Zambian live performance music' },
 ];
 
-export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
+type RecommendationTab = 'Up Next' | 'Related' | 'Top Zambian' | 'Trending' | 'More Videos';
+
+interface UnifiedCarouselItem {
+  key: string;
+  kind: 'zedvevo' | 'youtube';
+  title: string;
+  artistName: string;
+  thumbnailUrl: string;
+  youtubeId?: string;
+  views: number;
+  duration?: string;
+  zedvevoVideo?: VideoItem;
+  youtubeVideo?: YouTubeChannelVideo;
+}
+
+function formatCompactCount(num: number): string {
+  if (!Number.isFinite(num) || num <= 0) return '0';
+  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (num >= 1_000) return `${(num / 1_000).toFixed(1).replace(/\.0$/, '')}K`;
+  return String(num);
+}
+
+export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab, onSelectArtist }) => {
   const {
     videos,
     profiles,
     watchHistory,
     likedVideoIds,
+    dislikedVideoIds,
     savedVideoIds,
     likedVideoBookmarks,
     savedVideoBookmarks,
     followedArtistIds,
+    userVideoPreferences,
+    downloadProgress,
     toggleFollowArtist,
     toggleLikeVideoBookmark,
+    toggleDislikeVideoBookmark,
     toggleSaveVideoBookmark,
+    updateUserVideoPreferences,
+    toggleVideoChannelNotification,
+    downloadVideoMedia,
+    recordVideoWatch,
     recordVideoView,
     fetchVideoComments,
     addVideoComment,
@@ -60,8 +105,6 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
     firebaseUser,
     openAuthModal,
     officialZedvevoVideos,
-    loadingOfficialVideos,
-    fetchOfficialChannelVideos,
     youtubeDiscoverVideos,
     loadingYouTubeDiscover,
     youtubeDiscoverQuery,
@@ -74,8 +117,14 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
     isAdmin,
   } = useZedvevo();
 
+  const playerSectionRef = useRef<HTMLDivElement>(null);
+  const carouselScrollRef = useRef<HTMLDivElement>(null);
+  const downloadMenuRef = useRef<HTMLDivElement>(null);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
+
   const [selectedVideoId, setSelectedVideoId] = useState<string | null>(null);
   const [selectedCinemaVideo, setSelectedCinemaVideo] = useState<YouTubeChannelVideo | null>(null);
+  const [recommendationTab, setRecommendationTab] = useState<RecommendationTab>('Up Next');
   const [videoFeedTab, setVideoFeedTab] = useState<
     'discover' | 'most_viewed' | 'trending' | 'latest' | 'following' | 'music_videos' | 'artist_videos' | 'recommended' | 'channels' | 'history' | 'liked' | 'saved'
   >('discover');
@@ -84,6 +133,11 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
   const [actionMsg, setActionMsg] = useState('');
   const [savingId, setSavingId] = useState<string | null>(null);
   const [visibleCount, setVisibleCount] = useState(24);
+  const [descriptionExpanded, setDescriptionExpanded] = useState(false);
+
+  const [downloadMenuOpen, setDownloadMenuOpen] = useState(false);
+  const [downloadErrorMsg, setDownloadErrorMsg] = useState('');
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
 
   const [shareModalVideo, setShareModalVideo] = useState<{
     id: string;
@@ -107,6 +161,20 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
   const [reportSubmitting, setReportSubmitting] = useState(false);
 
   useEffect(() => {
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (downloadMenuRef.current && !downloadMenuRef.current.contains(target)) {
+        setDownloadMenuOpen(false);
+      }
+      if (moreMenuRef.current && !moreMenuRef.current.contains(target)) {
+        setMoreMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
+  }, []);
+
+  useEffect(() => {
     if (!selectedPlayVideo) return;
     if (selectedPlayVideo.kind === 'zedvevo') {
       setSelectedCinemaVideo(null);
@@ -115,6 +183,9 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
       setSelectedCinemaVideo(selectedPlayVideo.video);
       setSelectedVideoId(null);
     }
+    setDescriptionExpanded(false);
+    setDownloadMenuOpen(false);
+    setDownloadErrorMsg('');
     clearSelectedPlayVideo();
   }, [selectedPlayVideo, clearSelectedPlayVideo]);
 
@@ -167,19 +238,207 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
     };
   }, [currentVidBookmarkId]);
 
+  const matchedCreatorProfile = useMemo(() => {
+    if (activeVideo) {
+      return profiles.find((p) => p.uid === activeVideo.artistId) || null;
+    }
+    if (activeEmbedVideo) {
+      const ch = (activeEmbedVideo.channelTitle || '').toLowerCase();
+      return profiles.find((p) => p.displayName.toLowerCase() === ch) || null;
+    }
+    return null;
+  }, [activeVideo, activeEmbedVideo, profiles]);
+
+  const followTargetUid = activeVideo?.artistId || matchedCreatorProfile?.uid || null;
+  const isFollowingCreator = followTargetUid ? followedArtistIds.has(followTargetUid) : false;
+
+  const currentTitle = activeEmbedVideo?.title || activeVideo?.title || 'Zedvevo Stream';
+  const currentArtistName =
+    activeEmbedVideo?.channelTitle || activeVideo?.channelName || activeVideo?.artistName || 'Zedvevo Videos';
+  const currentThumbnail =
+    activeEmbedVideo?.thumbnailUrl ||
+    activeVideo?.thumbnailUrl ||
+    (activeEmbedVideo?.youtubeId ? `https://i.ytimg.com/vi/${activeEmbedVideo.youtubeId}/hqdefault.jpg` : '');
+  const currentYoutubeId = activeEmbedVideo?.youtubeId || activeVideo?.youtubeId;
+  const currentViews = activeEmbedVideo?.viewCount ?? activeVideo?.views ?? 0;
+  const currentPublishedAt = activeEmbedVideo?.publishedAt || activeVideo?.releaseDate || '';
+  const currentDescription = activeEmbedVideo?.description || activeVideo?.description || '';
+  const currentLikesCount = activeVideo?.likes ?? activeEmbedVideo?.likeCount ?? 0;
+  const currentDislikesCount = activeVideo?.dislikes ?? 0;
+  const currentArtistAvatar = activeVideo?.authorAvatarUrl || matchedCreatorProfile?.avatarUrl || adminSettings.playerLogoUrl || adminSettings.logoUrl;
+  const currentVerified = Boolean(activeVideo?.verified || matchedCreatorProfile?.verified || currentArtistName.toLowerCase().includes('zedvevo'));
+  const currentChannelKey = followTargetUid || `yt_ch_${currentArtistName.toLowerCase().replace(/[^a-z0-9]/g, '_')}`;
+  const isChannelNotified = (userVideoPreferences.notificationsChannelIds || []).includes(currentChannelKey);
+
+  const isCurrentLiked = currentVidBookmarkId ? likedVideoIds.has(currentVidBookmarkId) : false;
+  const isCurrentDisliked = currentVidBookmarkId ? dislikedVideoIds.has(currentVidBookmarkId) : false;
+  const isCurrentSaved = currentVidBookmarkId ? savedVideoIds.has(currentVidBookmarkId) : false;
+
+  const effectiveLikes = currentLikesCount + (isCurrentLiked ? 1 : 0);
+  const effectiveDislikes = currentDislikesCount + (isCurrentDisliked ? 1 : 0);
+  const likeRatioPct =
+    effectiveLikes + effectiveDislikes > 0
+      ? Math.round((effectiveLikes / (effectiveLikes + effectiveDislikes)) * 100)
+      : 92;
+
+  const availableRecTabs: RecommendationTab[] = useMemo(() => {
+    const configured = adminSettings.playerRecommendationCategories;
+    const valid: RecommendationTab[] = ['Up Next', 'Related', 'Top Zambian', 'Trending', 'More Videos'];
+    if (Array.isArray(configured) && configured.length > 0) {
+      const filtered = configured.filter((c): c is RecommendationTab => valid.includes(c as RecommendationTab));
+      if (filtered.length > 0) return filtered;
+    }
+    return valid;
+  }, [adminSettings.playerRecommendationCategories]);
+
+  useEffect(() => {
+    if (!availableRecTabs.includes(recommendationTab)) {
+      setRecommendationTab(availableRecTabs[0]);
+    }
+  }, [availableRecTabs, recommendationTab]);
+
+  // Build Up Next / Recommendation carousel items cleanly avoiding repeats of current video
+  const carouselItems: UnifiedCarouselItem[] = useMemo(() => {
+    const allItems: UnifiedCarouselItem[] = [];
+    const seenYt = new Set<string>();
+
+    videos.forEach((v) => {
+      if (activeVideo && v.id === activeVideo.id) return;
+      if (v.youtubeId && currentYoutubeId && v.youtubeId === currentYoutubeId) return;
+      if (v.youtubeId) seenYt.add(v.youtubeId);
+      allItems.push({
+        key: `zed_${v.id}`,
+        kind: 'zedvevo',
+        title: v.title,
+        artistName: v.channelName || v.artistName,
+        thumbnailUrl: v.thumbnailUrl,
+        youtubeId: v.youtubeId,
+        views: v.views || 0,
+        duration: v.duration,
+        zedvevoVideo: v,
+      });
+    });
+
+    combinedExternalFeed.forEach((yt) => {
+      if (currentYoutubeId && yt.youtubeId === currentYoutubeId) return;
+      if (seenYt.has(yt.youtubeId)) return;
+      seenYt.add(yt.youtubeId);
+      allItems.push({
+        key: `yt_${yt.youtubeId}`,
+        kind: 'youtube',
+        title: yt.title,
+        artistName: yt.channelTitle || 'Zedvevo Videos',
+        thumbnailUrl: yt.thumbnailUrl,
+        youtubeId: yt.youtubeId,
+        views: yt.viewCount || 0,
+        duration: yt.duration,
+        youtubeVideo: yt,
+      });
+    });
+
+    const recentWatchedYt = new Set(watchHistory.slice(0, 6).map((w) => w.youtubeId || w.videoId));
+
+    if (recommendationTab === 'Trending') {
+      return [...allItems].sort((a, b) => b.views - a.views).slice(0, 20);
+    }
+
+    if (recommendationTab === 'Related') {
+      const keywords = currentTitle
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter((w) => w.length > 3);
+      const artistLow = currentArtistName.toLowerCase();
+      return [...allItems]
+        .sort((a, b) => {
+          const score = (item: UnifiedCarouselItem) => {
+            let s = 0;
+            if (item.artistName.toLowerCase() === artistLow) s += 5;
+            const tLow = item.title.toLowerCase();
+            keywords.forEach((kw) => {
+              if (tLow.includes(kw)) s += 2;
+            });
+            return s;
+          };
+          return score(b) - score(a);
+        })
+        .slice(0, 20);
+    }
+
+    if (recommendationTab === 'Top Zambian') {
+      return [...allItems]
+        .sort((a, b) => {
+          const az =
+            a.title.toLowerCase().includes('zambia') || a.artistName.toLowerCase().includes('zedvevo') ? 1 : 0;
+          const bz =
+            b.title.toLowerCase().includes('zambia') || b.artistName.toLowerCase().includes('zedvevo') ? 1 : 0;
+          if (az !== bz) return bz - az;
+          return b.views - a.views;
+        })
+        .slice(0, 20);
+    }
+
+    if (recommendationTab === 'More Videos') {
+      return [...allItems].reverse().slice(0, 24);
+    }
+
+    // 'Up Next': prioritize un-watched items first for fresh discovery
+    return [...allItems]
+      .sort((a, b) => {
+        const aWatched = recentWatchedYt.has(a.youtubeId || a.zedvevoVideo?.id || '') ? 1 : 0;
+        const bWatched = recentWatchedYt.has(b.youtubeId || b.zedvevoVideo?.id || '') ? 1 : 0;
+        return aWatched - bWatched;
+      })
+      .slice(0, 20);
+  }, [
+    videos,
+    combinedExternalFeed,
+    activeVideo,
+    currentYoutubeId,
+    recommendationTab,
+    currentTitle,
+    currentArtistName,
+    watchHistory,
+  ]);
+
+  const handlePlayCarouselItem = (item: UnifiedCarouselItem) => {
+    setDownloadMenuOpen(false);
+    setDownloadErrorMsg('');
+    setDescriptionExpanded(false);
+    if (item.kind === 'zedvevo' && item.zedvevoVideo) {
+      setSelectedCinemaVideo(null);
+      setSelectedVideoId(item.zedvevoVideo.id);
+      recordVideoWatch({ kind: 'zedvevo', id: item.zedvevoVideo.id });
+    } else if (item.youtubeVideo) {
+      setSelectedCinemaVideo(item.youtubeVideo);
+      setSelectedVideoId(null);
+      recordVideoWatch({ kind: 'youtube', video: item.youtubeVideo });
+    }
+    playerSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const handlePlayNextFromQueue = () => {
+    if (carouselItems.length > 0) {
+      handlePlayCarouselItem(carouselItems[0]);
+    }
+  };
+
   const handleSearchVideos = async (e: React.FormEvent) => {
     e.preventDefault();
-    const list = await searchYouTubeDiscover(searchInput || 'Zambian music video official');
+    const list = await searchYouTubeDiscover(searchInput || 'Zambian music video official', true, { random: false });
     if (list.length > 0) {
       setSelectedCinemaVideo(list[0]);
       setSelectedVideoId(null);
+      recordVideoWatch({ kind: 'youtube', video: list[0] });
     }
   };
 
   const handleSelectEmbedVideo = (vid: YouTubeChannelVideo) => {
     setSelectedCinemaVideo(vid);
     setSelectedVideoId(null);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    setDownloadMenuOpen(false);
+    setDownloadErrorMsg('');
+    recordVideoWatch({ kind: 'youtube', video: vid });
+    playerSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   const handlePublishToCatalog = async (vid: YouTubeChannelVideo) => {
@@ -205,6 +464,39 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
       setActionMsg(err instanceof Error ? err.message : 'Failed to save video to Zedvevo.');
     } finally {
       setSavingId(null);
+    }
+  };
+
+  const canDownloadCurrent = Boolean(
+    activeVideo &&
+      activeVideo.sourceType === 'device' &&
+      (activeVideo.allowedDownloadUrl || activeVideo.videoUrl || '').startsWith('/uploads/') &&
+      activeVideo.downloadPermitted !== false &&
+      adminSettings.playerDefaultDownloadsEnabled !== false &&
+      adminSettings.defaultDownloadsEnabled !== false
+  );
+
+  const handleTriggerDownload = async (format: 'mp4' | 'mp3') => {
+    setDownloadErrorMsg('');
+    if (!canDownloadCurrent || !activeVideo) {
+      setDownloadErrorMsg('Streaming available – Download not authorized.');
+      return;
+    }
+    try {
+      await downloadVideoMedia({
+        videoId: activeVideo.id,
+        title: activeVideo.title,
+        artistName: activeVideo.artistName,
+        fileUrl: activeVideo.allowedDownloadUrl || activeVideo.videoUrl,
+        authorizedUrl: activeVideo.allowedDownloadUrl,
+        format,
+        downloadPermitted: activeVideo.downloadPermitted,
+        isYouTube: false,
+      });
+      setActionMsg(`Download complete: "${activeVideo.title}" (${format.toUpperCase()}) saved.`);
+      setTimeout(() => setDownloadMenuOpen(false), 1200);
+    } catch (err) {
+      setDownloadErrorMsg(err instanceof Error ? err.message : 'Streaming available – Download not authorized.');
     }
   };
 
@@ -273,7 +565,7 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
       await submitContentReport({
         targetType: 'video',
         targetId: currentVidBookmarkId,
-        targetTitle: activeEmbedVideo?.title || activeVideo?.title || 'Video',
+        targetTitle: currentTitle,
         reason: reportReason,
         details: reportDetails,
       });
@@ -350,25 +642,6 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
   const visibleExternalFeed = filteredExternalFeed.slice(0, visibleCount);
   const remainingExternalCount = Math.max(0, filteredExternalFeed.length - visibleExternalFeed.length);
 
-  const embedOrigin = typeof window !== 'undefined' ? encodeURIComponent(window.location.origin) : '';
-
-  const isCurrentLiked = currentVidBookmarkId ? likedVideoIds.has(currentVidBookmarkId) : false;
-  const isCurrentSaved = currentVidBookmarkId ? savedVideoIds.has(currentVidBookmarkId) : false;
-
-  const matchedCreatorProfile = useMemo(() => {
-    if (activeVideo) {
-      return profiles.find((p) => p.uid === activeVideo.artistId) || null;
-    }
-    if (activeEmbedVideo) {
-      const ch = activeEmbedVideo.channelTitle.toLowerCase();
-      return profiles.find((p) => p.displayName.toLowerCase() === ch) || null;
-    }
-    return null;
-  }, [activeVideo, activeEmbedVideo, profiles]);
-
-  const followTargetUid = activeVideo?.artistId || matchedCreatorProfile?.uid || null;
-  const isFollowingCreator = followTargetUid ? followedArtistIds.has(followTargetUid) : false;
-
   const topComments = videoComments.filter((c) => !c.parentCommentId);
   const repliesByParent = new Map<string, VideoComment[]>();
   videoComments
@@ -378,41 +651,616 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
       repliesByParent.set(pid, [...(repliesByParent.get(pid) || []), reply]);
     });
 
-  return (
-    <div className="max-w-7xl mx-auto px-4 py-6 space-y-6 pb-36">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <h2 className="font-display text-2xl md:text-3xl font-extrabold text-[#071B3A] flex items-center gap-2">
-            <VideoIcon className="w-7 h-7 text-[#236BCE]" /> Zedvevo Videos
-          </h2>
-          <p className="text-sm text-[#5A6B82] mt-1 tabular-nums">
-            Stream all {videos.length + combinedExternalFeed.length} music videos, official @ZedvevoVideos releases, and live sessions.
-          </p>
-        </div>
+  const mp4Progress = activeVideo ? downloadProgress[`${activeVideo.id}_mp4`] || 0 : 0;
+  const mp3Progress = activeVideo ? downloadProgress[`${activeVideo.id}_mp3`] || 0 : 0;
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void fetchOfficialChannelVideos(true)}
-            disabled={loadingOfficialVideos}
-            className="bg-white hover:bg-[#EDF3FC] text-[#071B3A] border border-[#DCE6F2] font-bold px-4 py-2.5 rounded-2xl text-xs flex items-center gap-1.5"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 text-[#236BCE] ${loadingOfficialVideos ? 'animate-spin' : ''}`} />
-            Refresh Videos
-          </button>
+  const primaryPlayerColor = adminSettings.playerPrimaryColor || '#071B3A';
+  const accentPlayerColor = adminSettings.playerAccentColor || '#236BCE';
+
+  const tabIcon = (tab: RecommendationTab) => {
+    switch (tab) {
+      case 'Up Next':
+        return <Tv className="w-3.5 h-3.5" />;
+      case 'Related':
+        return <Music2 className="w-3.5 h-3.5" />;
+      case 'Top Zambian':
+        return <Star className="w-3.5 h-3.5" />;
+      case 'Trending':
+        return <Flame className="w-3.5 h-3.5" />;
+      default:
+        return <LayoutGrid className="w-3.5 h-3.5" />;
+    }
+  };
+
+  return (
+    <div className="max-w-7xl mx-auto px-3 sm:px-4 py-4 sm:py-6 space-y-6 pb-36">
+      {/* Dark Navy & Electric-Blue Theater Card */}
+      <section
+        ref={playerSectionRef}
+        className="rounded-[28px] overflow-hidden border shadow-[0_28px_72px_-18px_rgba(4,17,38,0.85)] text-white p-3 sm:p-5 space-y-4"
+        style={{
+          background: `radial-gradient(120% 100% at 50% 0%, #0E2B5C 0%, ${primaryPlayerColor} 45%, #041126 100%)`,
+          borderColor: `${accentPlayerColor}55`,
+        }}
+      >
+        {/* Widescreen Video Player */}
+        {activeEmbedVideo || activeVideo ? (
+          <ZedvevoVideoPlayer
+            sourceType={activeEmbedVideo ? 'youtube' : activeVideo?.sourceType || 'youtube'}
+            youtubeId={currentYoutubeId}
+            videoUrl={activeVideo?.videoUrl}
+            thumbnailUrl={currentThumbnail}
+            title={currentTitle}
+            durationLabel={activeEmbedVideo?.duration || activeVideo?.duration}
+            brandName={adminSettings.playerBrandName || adminSettings.appName || 'Zedvevo'}
+            brandLogoUrl={adminSettings.playerLogoUrl || adminSettings.logoUrl}
+            primaryColor={primaryPlayerColor}
+            accentColor={accentPlayerColor}
+            preferences={userVideoPreferences}
+            defaultAutoplay={adminSettings.playerAutoplayDefault ?? true}
+            onUpdatePreferences={updateUserVideoPreferences}
+            onVideoStarted={() => {
+              if (activeEmbedVideo) {
+                recordVideoWatch({ kind: 'youtube', video: activeEmbedVideo });
+              } else if (activeVideo) {
+                recordVideoWatch({ kind: 'zedvevo', id: activeVideo.id });
+              }
+            }}
+            onVideoEnded={() => {
+              const autoEnabled =
+                typeof userVideoPreferences.autoplay === 'boolean'
+                  ? userVideoPreferences.autoplay
+                  : adminSettings.playerAutoplayDefault ?? true;
+              if (autoEnabled && carouselItems.length > 0) {
+                handlePlayNextFromQueue();
+              }
+            }}
+            hasNextVideo={carouselItems.length > 0}
+            onNextVideo={handlePlayNextFromQueue}
+          />
+        ) : loadingYouTubeDiscover ? (
+          <div className="aspect-video rounded-[24px] bg-[#041126] border border-white/10 flex flex-col items-center justify-center gap-2 text-blue-200">
+            <RefreshCw className="w-7 h-7 animate-spin text-[#4B92FF]" />
+            <p className="text-xs font-semibold">Loading Zambian music videos...</p>
+          </div>
+        ) : (
+          <div className="aspect-video rounded-[24px] bg-[#041126] border border-white/10 flex flex-col items-center justify-center p-6 text-center space-y-2">
+            <Film className="w-8 h-8 text-[#4B92FF]" />
+            <p className="text-sm font-bold text-white">No video selected yet</p>
+            <p className="text-xs text-blue-200/75">
+              {youtubeDiscoverError || 'Refresh recommendations or upload a video from Artist Studio.'}
+            </p>
+          </div>
+        )}
+
+        {/* Video Info & Action Controls */}
+        {(activeEmbedVideo || activeVideo) && (
+          <div className="space-y-4 pt-1">
+            <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+              {/* Left: Avatar, Title, Channel, Date, Description */}
+              <div className="flex items-start gap-3 sm:gap-3.5 min-w-0 flex-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (followTargetUid && onSelectArtist) {
+                      onSelectArtist(followTargetUid);
+                    }
+                  }}
+                  className="shrink-0 rounded-full p-0.5 ring-2 ring-[#236BCE] shadow-[0_0_20px_rgba(35,107,206,0.55)]"
+                >
+                  <SmartImage
+                    src={currentArtistAvatar}
+                    alt={currentArtistName}
+                    fallbackType="avatar"
+                    fallbackLabel={currentArtistName}
+                    className="w-11 h-11 sm:w-12 sm:h-12 rounded-full object-cover"
+                  />
+                </button>
+
+                <div className="min-w-0 flex-1">
+                  <h2 className="font-display text-base sm:text-xl font-extrabold text-white leading-snug line-clamp-2">
+                    {currentTitle}
+                  </h2>
+
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-blue-100/80 mt-1 tabular-nums">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (followTargetUid && onSelectArtist) {
+                          onSelectArtist(followTargetUid);
+                        } else {
+                          setActiveTab('artists');
+                        }
+                      }}
+                      className="font-bold text-white hover:text-[#6BA8FF] inline-flex items-center gap-1 transition-colors"
+                    >
+                      <span>{currentArtistName}</span>
+                      {currentVerified && <CheckCircle2 className="w-3.5 h-3.5 text-[#4B92FF] shrink-0" />}
+                    </button>
+                    {currentViews > 0 && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>{formatCompactCount(currentViews)} views</span>
+                      </>
+                    )}
+                    {currentPublishedAt && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>{currentPublishedAt}</span>
+                      </>
+                    )}
+                  </div>
+
+                  {currentDescription && (
+                    <button
+                      type="button"
+                      onClick={() => setDescriptionExpanded((p) => !p)}
+                      className={`text-left text-xs text-blue-100/75 mt-1.5 hover:text-white transition-colors ${
+                        descriptionExpanded ? '' : 'line-clamp-1 sm:line-clamp-2'
+                      }`}
+                    >
+                      {currentDescription}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Right: Engagement Buttons (Like/Dislike Pill, Share, Floating Download Menu, More) */}
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {/* Like + Dislike Glass Pill */}
+                <div className="inline-flex items-center rounded-full bg-white/[0.08] backdrop-blur-md border border-white/15 overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void toggleLikeVideoBookmark({
+                        videoId: currentVidBookmarkId,
+                        youtubeId: currentYoutubeId,
+                        title: currentTitle,
+                        artistName: currentArtistName,
+                        thumbnailUrl: currentThumbnail,
+                        zedvevoVideoId: activeVideo?.id,
+                      })
+                    }
+                    className={`min-h-[40px] px-3.5 flex items-center gap-1.5 text-xs font-bold transition-colors ${
+                      isCurrentLiked ? 'bg-[#236BCE] text-white' : 'text-white hover:bg-white/10'
+                    }`}
+                  >
+                    <ThumbsUp className={`w-4 h-4 ${isCurrentLiked ? 'fill-current' : ''}`} />
+                    <span className="tabular-nums">{formatCompactCount(effectiveLikes) || 'Like'}</span>
+                  </button>
+                  <div className="w-px h-5 bg-white/15" />
+                  <button
+                    type="button"
+                    aria-label="Dislike video"
+                    onClick={() =>
+                      void toggleDislikeVideoBookmark({
+                        videoId: currentVidBookmarkId,
+                        youtubeId: currentYoutubeId,
+                        title: currentTitle,
+                        artistName: currentArtistName,
+                        thumbnailUrl: currentThumbnail,
+                        zedvevoVideoId: activeVideo?.id,
+                      })
+                    }
+                    className={`min-h-[40px] px-3 flex items-center justify-center transition-colors ${
+                      isCurrentDisliked ? 'bg-[#1D4ED8] text-white' : 'text-blue-100/85 hover:bg-white/10'
+                    }`}
+                  >
+                    <ThumbsDown className={`w-4 h-4 ${isCurrentDisliked ? 'fill-current' : ''}`} />
+                  </button>
+                </div>
+
+                {/* Share Pill */}
+                <button
+                  type="button"
+                  onClick={() =>
+                    void openShareModal({
+                      id: currentVidBookmarkId,
+                      slug: activeVideo?.slug,
+                      title: currentTitle,
+                      artist: currentArtistName,
+                      youtubeId: currentYoutubeId,
+                      thumbnailUrl: currentThumbnail,
+                      description: currentDescription,
+                    })
+                  }
+                  className="min-h-[40px] px-4 rounded-full bg-white/[0.08] hover:bg-white/[0.16] backdrop-blur-md border border-white/15 text-xs font-bold text-white inline-flex items-center gap-1.5 transition-colors"
+                >
+                  <Share2 className="w-4 h-4" />
+                  <span>Share</span>
+                </button>
+
+                {/* Floating Glass Download Menu */}
+                {adminSettings.playerShowDownloadMenu !== false && (
+                  <div ref={downloadMenuRef} className="relative">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDownloadMenuOpen((prev) => !prev);
+                        setDownloadErrorMsg('');
+                        setMoreMenuOpen(false);
+                      }}
+                      style={{
+                        background: `linear-gradient(135deg, ${accentPlayerColor}, #3B82F6)`,
+                        boxShadow: `0 0 22px ${accentPlayerColor}80`,
+                      }}
+                      className="min-h-[40px] px-4 rounded-full border border-[#6BA8FF]/60 text-xs font-bold text-white inline-flex items-center gap-1.5 transition-transform active:scale-95"
+                    >
+                      <Download className="w-4 h-4" />
+                      <span>Download</span>
+                      <ChevronDown className={`w-3.5 h-3.5 transition-transform ${downloadMenuOpen ? 'rotate-180' : ''}`} />
+                    </button>
+
+                    {downloadMenuOpen && (
+                      <div className="absolute right-0 mt-2 w-72 rounded-2xl bg-[#041126]/96 backdrop-blur-2xl border border-[#236BCE]/55 shadow-[0_24px_48px_rgba(0,0,0,0.75)] p-2.5 z-40 space-y-1.5">
+                        {canDownloadCurrent ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => void handleTriggerDownload('mp4')}
+                              className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl hover:bg-white/10 text-left transition-colors"
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <Film className="w-4 h-4 text-[#60A5FA] shrink-0" />
+                                <span className="text-xs font-bold text-white truncate">Download MP4 Video</span>
+                              </div>
+                              <span className="px-2 py-0.5 rounded-md bg-[#236BCE] text-white text-[10px] font-extrabold shrink-0">
+                                HD
+                              </span>
+                            </button>
+                            {mp4Progress > 0 && mp4Progress < 100 && (
+                              <div className="px-3 pb-1">
+                                <div className="h-1.5 rounded-full bg-white/15 overflow-hidden">
+                                  <div
+                                    className="h-full bg-[#4B92FF] transition-all"
+                                    style={{ width: `${mp4Progress}%` }}
+                                  />
+                                </div>
+                                <p className="text-[10px] text-blue-200 mt-1 tabular-nums">Downloading MP4... {mp4Progress}%</p>
+                              </div>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() => void handleTriggerDownload('mp3')}
+                              className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl hover:bg-white/10 text-left transition-colors"
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <Music2 className="w-4 h-4 text-[#60A5FA] shrink-0" />
+                                <span className="text-xs font-bold text-white truncate">Download MP3 Audio</span>
+                              </div>
+                              <span className="px-2 py-0.5 rounded-md bg-[#236BCE] text-white text-[10px] font-extrabold shrink-0">
+                                320kbps
+                              </span>
+                            </button>
+                            {mp3Progress > 0 && mp3Progress < 100 && (
+                              <div className="px-3 pb-1">
+                                <div className="h-1.5 rounded-full bg-white/15 overflow-hidden">
+                                  <div
+                                    className="h-full bg-[#4B92FF] transition-all"
+                                    style={{ width: `${mp3Progress}%` }}
+                                  />
+                                </div>
+                                <p className="text-[10px] text-blue-200 mt-1 tabular-nums">Converting MP3... {mp3Progress}%</p>
+                              </div>
+                            )}
+                          </>
+                        ) : (
+                          <div className="p-2.5 rounded-xl bg-white/[0.06] border border-white/10 space-y-1.5">
+                            <div className="flex items-center gap-2 text-xs font-bold text-blue-100">
+                              <Lock className="w-4 h-4 text-[#60A5FA] shrink-0" />
+                              <span>Streaming available – Download not authorized.</span>
+                            </div>
+                            <p className="text-[11px] text-blue-200/75 leading-relaxed">
+                              Downloads are available only for Zedvevo creator uploads where the rights holder enabled offline saving.
+                            </p>
+                          </div>
+                        )}
+
+                        {downloadErrorMsg && (
+                          <p className="text-[11px] font-semibold text-blue-200 px-2 pt-1">{downloadErrorMsg}</p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* More Options Menu */}
+                <div ref={moreMenuRef} className="relative">
+                  <button
+                    type="button"
+                    aria-label="More options"
+                    onClick={() => {
+                      setMoreMenuOpen((prev) => !prev);
+                      setDownloadMenuOpen(false);
+                    }}
+                    className="min-h-[40px] min-w-[40px] rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 text-white flex items-center justify-center transition-colors"
+                  >
+                    <MoreHorizontal className="w-4 h-4" />
+                  </button>
+
+                  {moreMenuOpen && (
+                    <div className="absolute right-0 mt-2 w-56 rounded-2xl bg-[#041126]/96 backdrop-blur-2xl border border-[#236BCE]/45 shadow-2xl p-1.5 z-40 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          void toggleSaveVideoBookmark({
+                            videoId: currentVidBookmarkId,
+                            youtubeId: currentYoutubeId,
+                            title: currentTitle,
+                            artistName: currentArtistName,
+                            thumbnailUrl: currentThumbnail,
+                          });
+                        }}
+                        className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-white/10 text-white font-semibold flex items-center gap-2.5"
+                      >
+                        <Bookmark className={`w-4 h-4 text-[#60A5FA] ${isCurrentSaved ? 'fill-current' : ''}`} />
+                        <span>{isCurrentSaved ? 'Saved in Library' : 'Save Video'}</span>
+                      </button>
+
+                      {activeEmbedVideo &&
+                        !videos.some((v) => v.youtubeId === activeEmbedVideo.youtubeId) &&
+                        activeEmbedVideo.privacyStatus !== 'private' && (
+                          <button
+                            type="button"
+                            disabled={savingId === activeEmbedVideo.youtubeId}
+                            onClick={() => {
+                              setMoreMenuOpen(false);
+                              void handlePublishToCatalog(activeEmbedVideo);
+                            }}
+                            className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-white/10 text-white font-semibold flex items-center gap-2.5"
+                          >
+                            <Sparkles className="w-4 h-4 text-[#60A5FA]" />
+                            <span>{savingId === activeEmbedVideo.youtubeId ? 'Adding...' : 'Add to Zedvevo Catalog'}</span>
+                          </button>
+                        )}
+
+                      {followTargetUid && onSelectArtist && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMoreMenuOpen(false);
+                            onSelectArtist(followTargetUid);
+                          }}
+                          className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-white/10 text-white font-semibold flex items-center gap-2.5"
+                        >
+                          <Users className="w-4 h-4 text-blue-200" />
+                          <span>View Artist Profile</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          setReportModalOpen(true);
+                        }}
+                        className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-white/10 text-blue-200 hover:text-white font-semibold flex items-center gap-2.5"
+                      >
+                        <Flag className="w-4 h-4" />
+                        <span>Report Video</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Subscribe / Notification Bell / View & Follower Counts / Glow Ratio Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-white/10">
+              <div className="flex flex-wrap items-center gap-2">
+                {followTargetUid ? (
+                  followTargetUid !== firebaseUser?.uid && (
+                    <button
+                      type="button"
+                      onClick={() => void toggleFollowArtist(followTargetUid)}
+                      style={
+                        !isFollowingCreator
+                          ? {
+                              background: `linear-gradient(135deg, ${accentPlayerColor}, #3B82F6)`,
+                              boxShadow: `0 0 18px ${accentPlayerColor}70`,
+                            }
+                          : undefined
+                      }
+                      className={`min-h-[38px] px-5 rounded-full text-xs font-extrabold transition-all ${
+                        isFollowingCreator
+                          ? 'bg-white/15 hover:bg-white/25 text-white border border-white/20'
+                          : 'text-white border border-[#6BA8FF]/50'
+                      }`}
+                    >
+                      {isFollowingCreator ? 'Subscribed' : 'Subscribe'}
+                    </button>
+                  )
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('artists')}
+                    style={{
+                      background: `linear-gradient(135deg, ${accentPlayerColor}, #3B82F6)`,
+                    }}
+                    className="min-h-[38px] px-5 rounded-full text-xs font-extrabold text-white border border-[#6BA8FF]/50"
+                  >
+                    Explore Artists
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  aria-label="Channel notifications"
+                  onClick={() => void toggleVideoChannelNotification(currentChannelKey)}
+                  className={`min-h-[38px] min-w-[38px] rounded-full border flex items-center justify-center transition-colors ${
+                    isChannelNotified
+                      ? 'bg-[#236BCE] border-[#6BA8FF] text-white'
+                      : 'bg-white/[0.08] hover:bg-white/15 border-white/15 text-blue-100'
+                  }`}
+                >
+                  {isChannelNotified ? <BellRing className="w-4 h-4" /> : <Bell className="w-4 h-4" />}
+                </button>
+
+                {currentViews > 0 && (
+                  <span className="min-h-[38px] px-3.5 rounded-full bg-white/[0.08] border border-white/15 text-xs font-bold text-blue-100 inline-flex items-center gap-1.5 tabular-nums">
+                    <span>{formatCompactCount(currentViews)} views</span>
+                  </span>
+                )}
+
+                {matchedCreatorProfile && (
+                  <span className="text-xs font-semibold text-blue-200/85 tabular-nums">
+                    {formatCompactCount(matchedCreatorProfile.followersCount)} followers
+                  </span>
+                )}
+              </div>
+
+              {/* Electric-Blue Like / Dislike Glow Indicator */}
+              <div className="flex items-center gap-3 min-w-[160px] sm:min-w-[200px]">
+                <span className="text-xs font-bold text-[#60A5FA] inline-flex items-center gap-1 tabular-nums">
+                  <ThumbsUp className="w-3.5 h-3.5 fill-current" />
+                  {formatCompactCount(effectiveLikes)}
+                </span>
+                <div className="flex-1 h-1.5 rounded-full bg-white/15 overflow-hidden">
+                  <div
+                    className="h-full rounded-full transition-all duration-300"
+                    style={{
+                      width: `${likeRatioPct}%`,
+                      background: `linear-gradient(90deg, ${accentPlayerColor}, #60A5FA)`,
+                      boxShadow: `0 0 10px ${accentPlayerColor}`,
+                    }}
+                  />
+                </div>
+                <span className="text-xs font-semibold text-blue-200/70 inline-flex items-center gap-1 tabular-nums">
+                  <ThumbsDown className="w-3.5 h-3.5" />
+                  {formatCompactCount(effectiveDislikes)}
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Up Next Horizontally Scrollable Carousel */}
+        <div className="pt-2 border-t border-white/10 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+              {availableRecTabs.map((tab) => {
+                const active = recommendationTab === tab;
+                return (
+                  <button
+                    key={tab}
+                    type="button"
+                    onClick={() => setRecommendationTab(tab)}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap inline-flex items-center gap-1.5 transition-all border-b-2 ${
+                      active
+                        ? 'bg-[#236BCE]/25 text-white border-[#4B92FF]'
+                        : 'text-blue-200/75 hover:text-white hover:bg-white/[0.06] border-transparent'
+                    }`}
+                  >
+                    {tabIcon(tab)}
+                    <span>{tab}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() =>
+                  void searchYouTubeDiscover(
+                    youtubeDiscoverQuery || 'Zambian music video official',
+                    true,
+                    { random: true }
+                  )
+                }
+                disabled={loadingYouTubeDiscover}
+                className="px-3 py-1.5 rounded-full bg-white/[0.08] hover:bg-white/[0.18] border border-white/15 text-[11px] font-bold text-white inline-flex items-center gap-1.5 transition-colors"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 text-[#60A5FA] ${loadingYouTubeDiscover ? 'animate-spin' : ''}`} />
+                <span>Refresh Videos</span>
+              </button>
+
+              <button
+                type="button"
+                aria-label="Scroll Up Next"
+                onClick={() => {
+                  carouselScrollRef.current?.scrollBy({ left: 320, behavior: 'smooth' });
+                }}
+                className="min-h-[34px] min-w-[34px] rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-white flex items-center justify-center"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {carouselItems.length === 0 ? (
+            <p className="text-xs text-blue-200/75 py-4 text-center">
+              Tap Refresh Videos above to discover randomized Zambian music videos.
+            </p>
+          ) : (
+            <div
+              ref={carouselScrollRef}
+              className="flex items-stretch gap-3 overflow-x-auto no-scrollbar scroll-smooth pb-1 snap-x snap-mandatory"
+            >
+              {carouselItems.map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => handlePlayCarouselItem(item)}
+                  className="w-[205px] sm:w-[230px] shrink-0 snap-start text-left group rounded-2xl bg-white/[0.05] hover:bg-white/[0.11] border border-white/10 hover:border-[#4B92FF]/60 overflow-hidden transition-all"
+                >
+                  <div className="relative aspect-video bg-[#020A17] overflow-hidden">
+                    <SmartImage
+                      src={item.thumbnailUrl}
+                      alt={item.title}
+                      youtubeId={item.youtubeId}
+                      fallbackType="video"
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/20 flex items-center justify-center">
+                      <span className="w-9 h-9 rounded-full bg-[#236BCE]/90 text-white flex items-center justify-center shadow-lg opacity-90 group-hover:scale-110 transition-transform">
+                        <Play className="w-4 h-4 fill-current ml-0.5" />
+                      </span>
+                    </div>
+                    {item.views > 0 && (
+                      <span className="absolute bottom-1.5 left-1.5 px-2 py-0.5 rounded-md bg-black/75 text-white text-[10px] font-bold inline-flex items-center gap-1 tabular-nums">
+                        <Play className="w-2.5 h-2.5 fill-current" />
+                        {formatCompactCount(item.views)} views
+                      </span>
+                    )}
+                    {item.duration && (
+                      <span className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded-md bg-black/80 text-white text-[10px] font-bold tabular-nums">
+                        {item.duration}
+                      </span>
+                    )}
+                  </div>
+                  <div className="p-2.5 space-y-0.5">
+                    <p className="text-xs font-bold text-white line-clamp-1">{item.title}</p>
+                    <p className="text-[11px] text-blue-200/75 truncate">{item.artistName}</p>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Search & Genre Discovery Bar */}
+      <div className="ios-card p-4 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <VideoIcon className="w-5 h-5 text-[#236BCE]" />
+            <h2 className="font-display text-lg font-extrabold text-[#071B3A]">
+              Explore Videos &amp; Official Releases
+            </h2>
+          </div>
 
           <button
             type="button"
             onClick={() => (firebaseUser ? setActiveTab('artist_dashboard') : openAuthModal('register'))}
-            className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold px-4 py-2.5 rounded-2xl text-xs flex items-center gap-1.5 shadow-sm"
+            className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold px-4 py-2 rounded-2xl text-xs inline-flex items-center gap-1.5 self-start sm:self-auto"
           >
             <Upload className="w-3.5 h-3.5" /> Upload Video (K12)
           </button>
         </div>
-      </div>
 
-      {/* Video Search & Topics */}
-      <div className="ios-card p-4 space-y-3">
         <form onSubmit={handleSearchVideos} className="flex items-center gap-2">
           <div className="flex items-center gap-2.5 flex-1 bg-[#F5F7FA] border border-[#DCE6F2] rounded-2xl px-3.5 py-2.5 focus-within:border-[#236BCE]">
             <Search className="w-4 h-4 text-[#5A6B82] shrink-0" />
@@ -420,7 +1268,7 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
               type="text"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="Search videos, artists, or live sessions..."
+              placeholder="Search Zambian Music videos, artists, or live sessions..."
               className="w-full bg-transparent text-xs md:text-sm focus:outline-none text-[#142238]"
             />
           </div>
@@ -440,7 +1288,7 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
               type="button"
               onClick={() => {
                 setSearchInput(topic.query);
-                void searchYouTubeDiscover(topic.query);
+                void searchYouTubeDiscover(topic.query, true, { random: true });
               }}
               className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors ${
                 youtubeDiscoverQuery.toLowerCase() === topic.query.toLowerCase()
@@ -453,272 +1301,6 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
           ))}
         </div>
       </div>
-
-      {/* Zedvevo Navy Cinema Player */}
-      {activeEmbedVideo ? (
-        <div className="bg-[#071B3A] rounded-[28px] overflow-hidden shadow-2xl border border-[#102D52]">
-          <div className="px-5 py-2.5 bg-[#041126] flex items-center justify-between text-xs text-blue-200 border-b border-white/10">
-            <span className="font-bold inline-flex items-center gap-1.5 text-white">
-              <Tv className="w-4 h-4 text-[#236BCE]" /> Zedvevo Cinema Player
-            </span>
-            <span className="text-[11px] text-[#8FB8FF] font-semibold">Streaming HD</span>
-          </div>
-          <div className="relative aspect-video w-full bg-black">
-            <iframe
-              key={activeEmbedVideo.youtubeId}
-              src={`https://www.youtube.com/embed/${activeEmbedVideo.youtubeId}?enablejsapi=1&rel=0&modestbranding=1&iv_load_policy=3&playsinline=1${embedOrigin ? `&origin=${embedOrigin}` : ''}`}
-              title={activeEmbedVideo.title}
-              className="w-full h-full border-0"
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-              allowFullScreen
-            />
-          </div>
-          <div className="p-5 md:p-6 text-white flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <p className="text-xs font-semibold text-[#8FB8FF] flex items-center gap-1.5">
-                  {activeEmbedVideo.channelTitle || 'Zedvevo Videos'}
-                </p>
-                {followTargetUid && followTargetUid !== firebaseUser?.uid && (
-                  <button
-                    type="button"
-                    onClick={() => void toggleFollowArtist(followTargetUid)}
-                    className={`px-2.5 py-1 rounded-xl text-[11px] font-bold inline-flex items-center gap-1 ${
-                      isFollowingCreator ? 'bg-[#236BCE] text-white' : 'bg-white/15 hover:bg-white/25 text-white'
-                    }`}
-                  >
-                    {isFollowingCreator ? <UserCheck className="w-3 h-3" /> : <UserPlus className="w-3 h-3" />}
-                    {isFollowingCreator ? 'Unfollow' : 'Follow Creator'}
-                  </button>
-                )}
-              </div>
-              <h3 className="text-lg md:text-xl font-bold mt-1">{activeEmbedVideo.title}</h3>
-              <p className="text-xs text-blue-200/75 mt-1 tabular-nums">
-                {activeEmbedVideo.viewCount > 0 ? `${activeEmbedVideo.viewCount.toLocaleString()} views` : 'Streaming on Zedvevo'}
-                {activeEmbedVideo.publishedAt ? ` · ${activeEmbedVideo.publishedAt}` : ''}
-                {activeEmbedVideo.duration ? ` · ${activeEmbedVideo.duration}` : ''}
-              </p>
-              {activeEmbedVideo.description && (
-                <p className="text-sm text-blue-100/80 mt-2 max-w-2xl line-clamp-2">{activeEmbedVideo.description}</p>
-              )}
-            </div>
-            <div className="flex flex-wrap items-center gap-2 shrink-0 self-start md:self-center">
-              <button
-                type="button"
-                onClick={() =>
-                  void toggleLikeVideoBookmark({
-                    videoId: currentVidBookmarkId,
-                    youtubeId: activeEmbedVideo.youtubeId,
-                    title: activeEmbedVideo.title,
-                    artistName: activeEmbedVideo.channelTitle,
-                    thumbnailUrl: activeEmbedVideo.thumbnailUrl,
-                  })
-                }
-                className={`px-4 py-2.5 rounded-2xl font-bold text-xs inline-flex items-center gap-1.5 transition-colors ${
-                  isCurrentLiked ? 'bg-[#236BCE] text-white' : 'bg-white/10 hover:bg-white/20 text-white'
-                }`}
-              >
-                <Heart className={`w-4 h-4 ${isCurrentLiked ? 'fill-current' : ''}`} />
-                {isCurrentLiked ? 'Liked' : 'Like'}
-              </button>
-
-              <button
-                type="button"
-                onClick={() =>
-                  void toggleSaveVideoBookmark({
-                    videoId: currentVidBookmarkId,
-                    youtubeId: activeEmbedVideo.youtubeId,
-                    title: activeEmbedVideo.title,
-                    artistName: activeEmbedVideo.channelTitle,
-                    thumbnailUrl: activeEmbedVideo.thumbnailUrl,
-                  })
-                }
-                className={`px-4 py-2.5 rounded-2xl font-bold text-xs inline-flex items-center gap-1.5 transition-colors ${
-                  isCurrentSaved ? 'bg-[#236BCE] text-white' : 'bg-white/10 hover:bg-white/20 text-white'
-                }`}
-              >
-                <Bookmark className={`w-4 h-4 ${isCurrentSaved ? 'fill-current' : ''}`} />
-                {isCurrentSaved ? 'Saved' : 'Save'}
-              </button>
-
-              <button
-                type="button"
-                onClick={() =>
-                  void openShareModal({
-                    id: currentVidBookmarkId,
-                    title: activeEmbedVideo.title,
-                    artist: activeEmbedVideo.channelTitle || 'Zedvevo Videos',
-                    youtubeId: activeEmbedVideo.youtubeId,
-                    thumbnailUrl:
-                      activeEmbedVideo.thumbnailUrl ||
-                      `https://img.youtube.com/vi/${activeEmbedVideo.youtubeId}/hqdefault.jpg`,
-                    description: activeEmbedVideo.description,
-                  })
-                }
-                className="px-4 py-2.5 rounded-2xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs inline-flex items-center gap-1.5 transition-colors"
-              >
-                <Share2 className="w-4 h-4" /> Share
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setReportModalOpen(true)}
-                className="px-3 py-2.5 rounded-2xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs inline-flex items-center gap-1.5"
-                title="Report Video"
-              >
-                <Flag className="w-4 h-4" />
-              </button>
-
-              {!videos.some((v) => v.youtubeId === activeEmbedVideo.youtubeId) &&
-                activeEmbedVideo.privacyStatus !== 'private' && (
-                  <button
-                    type="button"
-                    disabled={savingId === activeEmbedVideo.youtubeId}
-                    onClick={() => void handlePublishToCatalog(activeEmbedVideo)}
-                    className="px-4 py-2.5 rounded-2xl bg-white text-[#071B3A] hover:bg-blue-50 font-bold text-xs"
-                  >
-                    {savingId === activeEmbedVideo.youtubeId ? 'Adding...' : '+ Add to Catalog'}
-                  </button>
-                )}
-            </div>
-          </div>
-        </div>
-      ) : activeVideo ? (
-        <div className="bg-[#071B3A] rounded-[28px] overflow-hidden shadow-2xl border border-[#102D52]">
-          <div className="px-5 py-2.5 bg-[#041126] flex items-center justify-between text-xs text-blue-200 border-b border-white/10">
-            <span className="font-bold inline-flex items-center gap-1.5 text-white">
-              <Tv className="w-4 h-4 text-[#236BCE]" /> Zedvevo Cinema Player
-            </span>
-            <span className="text-[11px] text-[#8FB8FF] font-semibold capitalize">Zedvevo HD Video</span>
-          </div>
-          <div className="relative aspect-video w-full bg-black">
-            {activeVideo.sourceType === 'device' && activeVideo.videoUrl ? (
-              <video
-                key={activeVideo.id}
-                src={activeVideo.videoUrl}
-                poster={activeVideo.thumbnailUrl}
-                controls
-                playsInline
-                className="w-full h-full object-contain bg-black"
-              />
-            ) : activeVideo.youtubeId ? (
-              <iframe
-                key={activeVideo.id}
-                src={`https://www.youtube.com/embed/${activeVideo.youtubeId}?enablejsapi=1&rel=0&modestbranding=1&iv_load_policy=3&playsinline=1${embedOrigin ? `&origin=${embedOrigin}` : ''}`}
-                title={activeVideo.title}
-                className="w-full h-full border-0"
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                allowFullScreen
-              />
-            ) : (
-              <div className="w-full h-full flex items-center justify-center text-blue-200 text-sm">
-                Video source unavailable
-              </div>
-            )}
-          </div>
-          <div className="p-5 md:p-6 text-white flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <p className="text-xs font-semibold text-[#8FB8FF] capitalize">
-                  {activeVideo.category} · {activeVideo.channelName || activeVideo.artistName}
-                </p>
-                {followTargetUid && followTargetUid !== firebaseUser?.uid && (
-                  <button
-                    type="button"
-                    onClick={() => void toggleFollowArtist(followTargetUid)}
-                    className={`px-2.5 py-1 rounded-xl text-[11px] font-bold inline-flex items-center gap-1 ${
-                      isFollowingCreator ? 'bg-[#236BCE] text-white' : 'bg-white/15 hover:bg-white/25 text-white'
-                    }`}
-                  >
-                    {isFollowingCreator ? <UserCheck className="w-3 h-3" /> : <UserPlus className="w-3 h-3" />}
-                    {isFollowingCreator ? 'Unfollow' : 'Follow Creator'}
-                  </button>
-                )}
-              </div>
-              <h3 className="text-lg md:text-xl font-bold mt-1">{activeVideo.title}</h3>
-              <p className="text-xs text-blue-200/75 mt-1 tabular-nums">
-                {activeVideo.artistName} · {activeVideo.views.toLocaleString()} views · {activeVideo.releaseDate}
-              </p>
-              {activeVideo.description && <p className="text-sm text-blue-100/80 mt-2 max-w-2xl">{activeVideo.description}</p>}
-            </div>
-            <div className="flex flex-wrap items-center gap-2 shrink-0 self-start md:self-center">
-              <button
-                type="button"
-                onClick={() =>
-                  void toggleLikeVideoBookmark({
-                    videoId: activeVideo.id,
-                    youtubeId: activeVideo.youtubeId,
-                    title: activeVideo.title,
-                    artistName: activeVideo.artistName,
-                    thumbnailUrl: activeVideo.thumbnailUrl,
-                    zedvevoVideoId: activeVideo.id,
-                  })
-                }
-                className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl font-bold text-xs ${
-                  isCurrentLiked ? 'bg-[#236BCE] text-white' : 'bg-white/10 hover:bg-white/20 text-white'
-                }`}
-              >
-                <Heart className={`w-4 h-4 ${isCurrentLiked ? 'fill-current' : ''}`} />
-                <span className="tabular-nums">{activeVideo.likes.toLocaleString()}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  void toggleSaveVideoBookmark({
-                    videoId: activeVideo.id,
-                    youtubeId: activeVideo.youtubeId,
-                    title: activeVideo.title,
-                    artistName: activeVideo.artistName,
-                    thumbnailUrl: activeVideo.thumbnailUrl,
-                  })
-                }
-                className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl font-bold text-xs ${
-                  isCurrentSaved ? 'bg-[#236BCE] text-white' : 'bg-white/10 hover:bg-white/20 text-white'
-                }`}
-              >
-                <Bookmark className={`w-4 h-4 ${isCurrentSaved ? 'fill-current' : ''}`} />
-                {isCurrentSaved ? 'Saved' : 'Save'}
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  void openShareModal({
-                    id: activeVideo.id,
-                    slug: activeVideo.slug,
-                    title: activeVideo.title,
-                    artist: activeVideo.artistName,
-                    youtubeId: activeVideo.youtubeId,
-                    thumbnailUrl: activeVideo.thumbnailUrl,
-                    description: activeVideo.description,
-                  })
-                }
-                className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs"
-              >
-                <Share2 className="w-4 h-4" /> Share
-              </button>
-              <button
-                type="button"
-                onClick={() => setReportModalOpen(true)}
-                className="px-3 py-2.5 rounded-2xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs inline-flex items-center"
-                title="Report Video"
-              >
-                <Flag className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : loadingYouTubeDiscover ? (
-        <div className="ios-card p-10 text-center space-y-2">
-          <div className="h-48 rounded-2xl ios-skeleton" />
-        </div>
-      ) : (
-        <div className="ios-card p-10 text-center space-y-3">
-          <p className="text-base font-bold text-[#071B3A]">No videos loaded yet</p>
-          <p className="text-xs text-[#5A6B82]">
-            {youtubeDiscoverError || 'Search above or upload a video from your device in Artist Studio.'}
-          </p>
-        </div>
-      )}
 
       {/* Video Comments & Replies Section */}
       {currentVidBookmarkId && (
@@ -893,20 +1475,27 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
                         thumbnailUrl: item.thumbnailUrl,
                         channelTitle: item.artistName,
                         publishedAt: '',
-                        duration: '',
-                        viewCount: 0,
+                        duration: item.duration || '',
+                        viewCount: item.views || 0,
                         likeCount: 0,
                         privacyStatus: 'public',
                       });
                     } else {
                       setSelectedCinemaVideo(null);
                       setSelectedVideoId(item.videoId);
+                      playerSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                     }
                   }}
                   className="text-left ios-card overflow-hidden card-3d"
                 >
                   <div className="relative aspect-video bg-[#071B3A]">
-                    <img src={item.thumbnailUrl} alt={item.title} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                    <SmartImage
+                      src={item.thumbnailUrl}
+                      alt={item.title}
+                      youtubeId={item.youtubeId}
+                      fallbackType="video"
+                      className="w-full h-full object-cover"
+                    />
                     <ZedvevoWatermark position="top-left" size="xs" />
                   </div>
                   <div className="p-3.5">
@@ -952,15 +1541,17 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
                     } else {
                       setSelectedCinemaVideo(null);
                       setSelectedVideoId(bm.videoId);
+                      playerSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                     }
                   }}
                   className="text-left ios-card overflow-hidden card-3d"
                 >
                   <div className="relative aspect-video bg-[#071B3A]">
-                    <img
+                    <SmartImage
                       src={bm.thumbnailUrl}
                       alt={bm.title || 'Video'}
-                      referrerPolicy="no-referrer"
+                      youtubeId={bm.youtubeId}
+                      fallbackType="video"
                       className="w-full h-full object-cover"
                     />
                     <ZedvevoWatermark position="top-left" size="xs" />
@@ -1014,15 +1605,17 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
                   onClick={() => {
                     setSelectedCinemaVideo(null);
                     setSelectedVideoId(video.id);
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                    recordVideoWatch({ kind: 'zedvevo', id: video.id });
+                    playerSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                   }}
                   className="text-left block w-full"
                 >
                   <div className="relative aspect-video bg-[#071B3A] overflow-hidden">
-                    <img
+                    <SmartImage
                       src={video.thumbnailUrl}
                       alt={video.title}
-                      referrerPolicy="no-referrer"
+                      youtubeId={video.youtubeId}
+                      fallbackType="video"
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                     />
                     <ZedvevoWatermark position="top-left" size="xs" />
@@ -1070,7 +1663,7 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
         </section>
       )}
 
-      {/* Official Zedvevo Videos & Featured Streams (ALL paginated without artificial truncation) */}
+      {/* Official Zedvevo Videos & YouTube Discovery */}
       {!['history', 'liked', 'saved'].includes(videoFeedTab) && (
         <section className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1084,11 +1677,11 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
             </div>
             <button
               type="button"
-              onClick={() => void searchYouTubeDiscover(youtubeDiscoverQuery)}
+              onClick={() => void searchYouTubeDiscover(youtubeDiscoverQuery, true, { random: true })}
               disabled={loadingYouTubeDiscover}
               className="text-xs font-bold text-[#071B3A] bg-white border border-[#DCE6F2] px-3.5 py-2 rounded-2xl inline-flex items-center gap-1.5"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${loadingYouTubeDiscover ? 'animate-spin' : ''}`} /> Refresh
+              <RefreshCw className={`w-3.5 h-3.5 ${loadingYouTubeDiscover ? 'animate-spin' : ''}`} /> Refresh Videos
             </button>
           </div>
 
@@ -1131,10 +1724,11 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
                     >
                       <button type="button" onClick={() => handleSelectEmbedVideo(vid)} className="text-left group block w-full">
                         <div className="relative aspect-video bg-[#071B3A] overflow-hidden">
-                          <img
+                          <SmartImage
                             src={vid.thumbnailUrl}
                             alt={vid.title}
-                            referrerPolicy="no-referrer"
+                            youtubeId={vid.youtubeId}
+                            fallbackType="video"
                             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                           />
                           <ZedvevoWatermark position="top-left" size="xs" />
@@ -1250,10 +1844,11 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
 
             <div className="flex items-center gap-3.5 bg-[#F5F7FA] p-3 rounded-2xl border border-[#DCE6F2]">
               <div className="relative w-24 h-16 rounded-xl overflow-hidden shrink-0 ring-1 ring-[#DCE6F2]">
-                <img
+                <SmartImage
                   src={shareModalVideo.thumbnailUrl}
                   alt={shareModalVideo.title}
-                  referrerPolicy="no-referrer"
+                  youtubeId={shareModalVideo.youtubeId}
+                  fallbackType="video"
                   className="w-full h-full object-cover"
                 />
                 <ZedvevoWatermark position="top-left" size="xs" />
@@ -1331,7 +1926,7 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab }) => {
               </button>
             </div>
             <p className="text-xs text-[#5A6B82] truncate">
-              {activeEmbedVideo?.title || activeVideo?.title}
+              {currentTitle}
             </p>
             <div>
               <label className="text-xs font-bold text-[#071B3A] block mb-1">Reason</label>

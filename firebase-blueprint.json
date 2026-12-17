@@ -442,15 +442,17 @@
     },
     "DownloadRecord": {
       "title": "DownloadRecord",
-      "description": "Branded audio download record.",
+      "description": "Authorized audio/video download record.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "trackId": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "trackTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "trackTitle": { "type": "string", "minLength": 1, "maxLength": 200 },
         "artistName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "audioUrl": { "type": "string", "maxLength": 2048 },
+        "format": { "type": "string", "enum": ["mp4", "mp3"] },
+        "itemType": { "type": "string", "enum": ["audio", "video"] },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "userId", "trackId", "trackTitle", "artistName", "audioUrl", "createdAt"]
@@ -483,6 +485,9 @@
         "title": { "type": "string", "minLength": 1, "maxLength": 200 },
         "artistName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "thumbnailUrl": { "type": "string", "maxLength": 2048 },
+        "duration": { "type": "string", "maxLength": 16 },
+        "progressSec": { "type": "number" },
+        "views": { "type": "integer" },
         "watchedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "userId", "videoId", "title", "artistName", "thumbnailUrl", "watchedAt"]
@@ -540,8 +545,11 @@
         "artistId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "artistName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "channelName": { "type": "string", "maxLength": 160 },
+        "authorAvatarUrl": { "type": "string", "maxLength": 2048 },
+        "verified": { "type": "boolean" },
         "thumbnailUrl": { "type": "string", "minLength": 1, "maxLength": 2048 },
         "videoUrl": { "type": "string", "maxLength": 2048 },
+        "allowedDownloadUrl": { "type": "string", "maxLength": 2048 },
         "youtubeId": { "type": "string", "maxLength": 64 },
         "sourceType": { "type": "string", "enum": ["device", "youtube"] },
         "category": { "type": "string", "enum": ["music", "interview", "documentary", "short", "live"] },
@@ -550,9 +558,11 @@
         "releaseDate": { "type": "string", "maxLength": 40 },
         "views": { "type": "integer" },
         "likes": { "type": "integer" },
+        "dislikes": { "type": "integer" },
         "commentsCount": { "type": "integer" },
         "featured": { "type": "boolean" },
         "recommended": { "type": "boolean" },
+        "downloadPermitted": { "type": "boolean" },
         "isPublished": { "type": "boolean" },
         "fileHash": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -781,6 +791,15 @@
         "socialLinks": { "type": "object" },
         "googleAdSenseClientId": { "type": "string", "maxLength": 64 },
         "adsterraPublisherId": { "type": "string", "maxLength": 64 },
+        "playerBrandName": { "type": "string", "maxLength": 80 },
+        "playerLogoUrl": { "type": "string", "maxLength": 2048 },
+        "playerPrimaryColor": { "type": "string", "maxLength": 24 },
+        "playerAccentColor": { "type": "string", "maxLength": 24 },
+        "playerAutoplayDefault": { "type": "boolean" },
+        "playerDefaultDownloadsEnabled": { "type": "boolean" },
+        "playerShowDownloadMenu": { "type": "boolean" },
+        "playerShowHomeSection": { "type": "boolean" },
+        "playerRecommendationCategories": { "type": "array", "items": { "type": "string" } },
         "youtubeSyncVersion": { "type": "integer" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -897,6 +916,7 @@
         "amountPaidZmw": { "type": "number" },
         "voteCount": { "type": "integer" },
         "isWinner": { "type": "boolean" },
+        "submittedByUid": { "type": "string", "maxLength": 160 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -937,6 +957,23 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "defaultNominationFeeZmw", "defaultVotePriceZmw", "updatedAt"]
+    },
+    "UserPreferences": {
+      "title": "UserPreferences",
+      "description": "Authenticated user video player settings and artist notification bell subscriptions.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "autoplay": { "type": "boolean" },
+        "playbackRate": { "type": "number" },
+        "preferredQuality": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "captionsEnabled": { "type": "boolean" },
+        "muted": { "type": "boolean" },
+        "volume": { "type": "number" },
+        "notificationsChannelIds": { "type": "array", "items": { "type": "string" } },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "autoplay", "playbackRate", "preferredQuality", "captionsEnabled", "muted", "volume", "notificationsChannelIds", "updatedAt"]
     }
   },
   "firestore": {
@@ -1024,9 +1061,17 @@
       "schema": { "$ref": "#/entities/VideoBookmark" },
       "description": "User liked videos keyed by videoId_userId."
     },
+    "/videoDislikes/{dislikeId}": {
+      "schema": { "$ref": "#/entities/VideoBookmark" },
+      "description": "User disliked videos keyed by videoId_userId."
+    },
     "/savedVideos/{saveId}": {
       "schema": { "$ref": "#/entities/VideoBookmark" },
       "description": "User saved videos keyed by videoId_userId."
+    },
+    "/userPreferences/{userId}": {
+      "schema": { "$ref": "#/entities/UserPreferences" },
+      "description": "Private user video player preferences and notification bell subscriptions."
     },
     "/adminLogs/{logId}": {
       "schema": { "$ref": "#/entities/AdminLog" },

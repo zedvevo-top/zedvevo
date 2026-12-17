@@ -23,6 +23,7 @@ import {
 import { useZedvevo, SUPER_ADMIN_EMAILS } from '../../context/ZedvevoContext';
 import { uploadDeviceFile } from '../../services/uploadService';
 import { PublicProfile } from '../../types';
+import { SmartImage } from '../SmartImage';
 
 interface ProfileViewProps {
   setActiveTab: (tab: string) => void;
@@ -338,10 +339,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
         <div className="p-6 md:p-8 -mt-12 flex flex-col sm:flex-row items-center sm:items-end gap-5">
           <div className="relative shrink-0 text-center">
             {previewAvatarUrl ? (
-              <img
+              <SmartImage
                 src={previewAvatarUrl}
                 alt={currentProfile.displayName}
-                referrerPolicy="no-referrer"
+                priority
+                fallbackType="avatar"
+                fallbackLabel={currentProfile.displayName}
                 className="w-24 h-24 rounded-3xl object-cover ring-4 ring-white shadow-lg bg-white"
               />
             ) : (
@@ -511,10 +514,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
                       className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#F5F7FA]"
                     >
                       <div className="flex items-center gap-3 min-w-0">
-                        <img
+                        <SmartImage
                           src={track.coverUrl}
                           alt={track.title}
-                          referrerPolicy="no-referrer"
+                          fallbackType="music"
                           className="w-11 h-11 rounded-xl object-cover shrink-0"
                         />
                         <div className="min-w-0">
@@ -549,10 +552,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
                       className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#F5F7FA]"
                     >
                       <div className="flex items-center gap-3 min-w-0">
-                        <img
+                        <SmartImage
                           src={vid.thumbnailUrl}
+                          youtubeId={vid.youtubeId}
                           alt={vid.title}
-                          referrerPolicy="no-referrer"
+                          fallbackType="video"
                           className="w-16 h-10 rounded-xl object-cover shrink-0 bg-[#071B3A]"
                         />
                         <div className="min-w-0">
@@ -589,10 +593,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
                       className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#F5F7FA]"
                     >
                       <div className="flex items-center gap-3 min-w-0">
-                        <img
+                        <SmartImage
                           src={alb.coverUrl}
                           alt={alb.title}
-                          referrerPolicy="no-referrer"
+                          fallbackType="music"
                           className="w-11 h-11 rounded-xl object-cover shrink-0"
                         />
                         <div className="min-w-0">
@@ -1024,10 +1028,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
                     <div key={person.uid} className="flex items-center justify-between gap-3 p-2.5 rounded-2xl bg-[#F5F7FA]">
                       <div className="flex items-center gap-3 min-w-0">
                         {person.avatarUrl ? (
-                          <img
+                          <SmartImage
                             src={person.avatarUrl}
                             alt={person.displayName}
-                            referrerPolicy="no-referrer"
+                            fallbackType="avatar"
+                            fallbackLabel={person.displayName}
                             className="w-10 h-10 rounded-full object-cover shrink-0"
                           />
                         ) : (
@@ -1090,10 +1095,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
             <div className="px-6 pb-6 -mt-10 space-y-3">
               <div className="flex items-end gap-3">
                 {previewAvatarUrl ? (
-                  <img
+                  <SmartImage
                     src={previewAvatarUrl}
                     alt={displayName}
-                    referrerPolicy="no-referrer"
+                    fallbackType="avatar"
+                    fallbackLabel={displayName}
                     className="w-20 h-20 rounded-2xl object-cover ring-4 ring-white shadow-lg bg-white"
                   />
                 ) : (

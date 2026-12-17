@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ExternalLink, PlayCircle } from 'lucide-react';
 import { useZedvevo } from '../context/ZedvevoContext';
 import { AdvertisementFormat, AdvertisementItem, AdvertisementPlacement } from '../types';
+import { SmartImage } from './SmartImage';
 
 interface AdSlotProps {
   placement: AdvertisementPlacement;
@@ -266,10 +267,10 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, sectionId, className 
         ) : (
           eligibleAd.imageUrl && (
             <div className="md:w-72 lg:w-88 shrink-0 bg-[#F5F7FA]">
-              <img
+              <SmartImage
                 src={eligibleAd.imageUrl}
                 alt={eligibleAd.title}
-                referrerPolicy="no-referrer"
+                fallbackType="banner"
                 className="w-full h-44 md:h-full object-cover"
               />
             </div>

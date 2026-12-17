@@ -358,6 +358,8 @@ export interface DownloadRecord {
   trackTitle: string;
   artistName: string;
   audioUrl: string;
+  format?: 'mp3' | 'mp4';
+  itemType?: 'track' | 'video';
   createdAt?: unknown;
 }
 
@@ -380,7 +382,22 @@ export interface WatchHistoryEntry {
   title: string;
   artistName: string;
   thumbnailUrl: string;
+  duration?: string;
+  progressSec?: number;
+  views?: number;
   watchedAt?: unknown;
+}
+
+export interface UserVideoPreferences {
+  uid?: string;
+  autoplay: boolean;
+  playbackRate: number;
+  preferredQuality: string;
+  captionsEnabled: boolean;
+  muted?: boolean;
+  volume?: number;
+  notificationsChannelIds?: string[];
+  updatedAt?: unknown;
 }
 
 export interface VideoBookmark {
@@ -411,8 +428,11 @@ export interface VideoItem {
   artistId: string;
   artistName: string;
   channelName?: string;
+  authorAvatarUrl?: string;
+  verified?: boolean;
   thumbnailUrl: string;
   videoUrl?: string;
+  allowedDownloadUrl?: string;
   youtubeId?: string;
   sourceType: 'device' | 'youtube';
   category: 'music' | 'interview' | 'documentary' | 'short' | 'live';
@@ -421,9 +441,11 @@ export interface VideoItem {
   releaseDate: string;
   views: number;
   likes: number;
+  dislikes?: number;
   commentsCount: number;
   featured?: boolean;
   recommended?: boolean;
+  downloadPermitted?: boolean;
   isPublished: boolean;
   fileHash?: string;
   createdAt?: unknown;
@@ -770,6 +792,15 @@ export interface AdminSettings {
   googleAdSenseClientId?: string;
   adsterraPublisherId?: string;
   youtubeSyncVersion?: number;
+  playerBrandName?: string;
+  playerLogoUrl?: string;
+  playerPrimaryColor?: string;
+  playerAccentColor?: string;
+  playerAutoplayDefault?: boolean;
+  playerDefaultDownloadsEnabled?: boolean;
+  playerShowDownloadMenu?: boolean;
+  playerShowHomeSection?: boolean;
+  playerRecommendationCategories?: string[];
   updatedAt?: unknown;
 }
 

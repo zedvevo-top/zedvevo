@@ -44,6 +44,7 @@ import {
   fetchAwardReceiptApi,
 } from '../../services/uploadService';
 import awardsHeroFallback from '../../assets/images/hero_zedvevo_awards_1797167435757.jpg';
+import { SmartImage } from '../SmartImage';
 
 const MOBILE_NETWORKS: Array<{ id: MobileMoneyNetwork; label: string; hint: string }> = [
   { id: 'MTN Mobile Money', label: 'MTN MoMo', hint: '096 / 076' },
@@ -689,10 +690,11 @@ export const LocalAwardsView: React.FC = () => {
 
       {/* Hero Section — Zedvevo Blue/Navy 3D Glassmorphism */}
       <section className="relative rounded-[28px] overflow-hidden shadow-xl bg-[#071B3A] text-white">
-        <img
+        <SmartImage
           src={selectedCampaign?.bannerUrl || awardsHeroFallback}
           alt={selectedCampaign?.title || 'Zedvevo Local Awards'}
-          referrerPolicy="no-referrer"
+          priority
+          fallbackType="banner"
           className="absolute inset-0 w-full h-full object-cover opacity-35"
         />
         <div className="relative z-10 bg-gradient-to-br from-[#071B3A]/95 via-[#102D52]/85 to-[#236BCE]/75 p-6 md:p-10">
@@ -840,10 +842,11 @@ export const LocalAwardsView: React.FC = () => {
               >
                 <div className="relative w-16 h-16 rounded-2xl overflow-hidden bg-white/10 shrink-0 ring-2 ring-amber-400">
                   {winner.photoUrl ? (
-                    <img
+                    <SmartImage
                       src={winner.photoUrl}
                       alt={winner.name}
-                      referrerPolicy="no-referrer"
+                      fallbackType="avatar"
+                      fallbackLabel={winner.name}
                       className="w-full h-full object-cover"
                     />
                   ) : (
@@ -995,10 +998,11 @@ export const LocalAwardsView: React.FC = () => {
                     <div>
                       <div className="relative aspect-[4/3] rounded-2xl overflow-hidden bg-[#071B3A] mb-3.5">
                         {nom.photoUrl ? (
-                          <img
+                          <SmartImage
                             src={nom.photoUrl}
                             alt={nom.name}
-                            referrerPolicy="no-referrer"
+                            fallbackType="avatar"
+                            fallbackLabel={nom.name}
                             className="w-full h-full object-cover"
                           />
                         ) : (
@@ -1095,10 +1099,11 @@ export const LocalAwardsView: React.FC = () => {
         <div className="fixed inset-0 z-50 bg-[#071B3A]/70 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
           <div className="ios-sheet max-w-lg w-full overflow-hidden my-auto">
             <div className="relative h-56 bg-[#071B3A]">
-              <img
+              <SmartImage
                 src={profileNominee.promoImageUrl || profileNominee.photoUrl || awardsHeroFallback}
                 alt={profileNominee.name}
-                referrerPolicy="no-referrer"
+                priority
+                fallbackType="banner"
                 className="w-full h-full object-cover"
               />
               <div className="absolute inset-0 bg-gradient-to-t from-[#071B3A] via-[#071B3A]/35 to-transparent" />
@@ -1112,10 +1117,11 @@ export const LocalAwardsView: React.FC = () => {
               </button>
               <div className="absolute bottom-4 left-5 right-5 flex items-end gap-3">
                 {profileNominee.photoUrl && (
-                  <img
+                  <SmartImage
                     src={profileNominee.photoUrl}
                     alt={profileNominee.name}
-                    referrerPolicy="no-referrer"
+                    fallbackType="avatar"
+                    fallbackLabel={profileNominee.name}
                     className="w-16 h-16 rounded-2xl object-cover ring-2 ring-white shadow-lg"
                   />
                 )}
@@ -1203,10 +1209,11 @@ export const LocalAwardsView: React.FC = () => {
               <div className="flex items-center gap-3 min-w-0">
                 <div className="w-12 h-12 rounded-2xl overflow-hidden bg-[#071B3A] shrink-0">
                   {voteNominee.photoUrl ? (
-                    <img
+                    <SmartImage
                       src={voteNominee.photoUrl}
                       alt={voteNominee.name}
-                      referrerPolicy="no-referrer"
+                      fallbackType="avatar"
+                      fallbackLabel={voteNominee.name}
                       className="w-full h-full object-cover"
                     />
                   ) : (
@@ -1563,9 +1570,10 @@ export const LocalAwardsView: React.FC = () => {
                         />
                       </label>
                       {regPhotoUrl && (
-                        <img
+                        <SmartImage
                           src={regPhotoUrl}
                           alt="Preview"
+                          fallbackType="avatar"
                           className="w-9 h-9 rounded-xl object-cover ring-1 ring-[#DCE6F2]"
                         />
                       )}

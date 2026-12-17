@@ -26,6 +26,7 @@ function ZedvevoAppContent() {
   const [selectedAlbumId, setSelectedAlbumId] = useState<string | null>(null);
   const [selectedPodcastId, setSelectedPodcastId] = useState<string | null>(null);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [initialSearchQuery, setInitialSearchQuery] = useState('');
 
   useEffect(() => {
     if (sharedRouteTab) {
@@ -52,6 +53,11 @@ function ZedvevoAppContent() {
   const handleSelectPodcast = (podcastId: string) => {
     setSelectedPodcastId(podcastId);
     setActiveTab('podcasts');
+  };
+
+  const handleOpenSearch = (queryText?: string) => {
+    setInitialSearchQuery(typeof queryText === 'string' ? queryText : '');
+    setIsSearchOpen(true);
   };
 
   if (adminSettings.maintenanceMode && !isAdmin) {
@@ -84,20 +90,24 @@ function ZedvevoAppContent() {
     );
   }
 
+  const rootStyle: React.CSSProperties & Record<string, string | undefined> = {
+    '--player-primary': adminSettings.playerPrimaryColor || '#071B3A',
+    '--player-accent': adminSettings.playerAccentColor || '#236BCE',
+    ...(adminSettings.backgroundImageUrl
+      ? {
+          backgroundImage: `linear-gradient(to bottom, rgba(245,247,250,0.93), rgba(255,255,255,0.97)), url(${adminSettings.backgroundImageUrl})`,
+          backgroundSize: 'cover',
+          backgroundAttachment: 'fixed',
+        }
+      : {}),
+  };
+
   return (
     <div
       className="min-h-screen bg-[#F5F7FA] text-[#142238] antialiased selection:bg-[#236BCE] selection:text-white relative"
-      style={
-        adminSettings.backgroundImageUrl
-          ? {
-              backgroundImage: `linear-gradient(to bottom, rgba(245,247,250,0.93), rgba(255,255,255,0.97)), url(${adminSettings.backgroundImageUrl})`,
-              backgroundSize: 'cover',
-              backgroundAttachment: 'fixed',
-            }
-          : undefined
-      }
+      style={rootStyle}
     >
-      <Header activeTab={activeTab} setActiveTab={setActiveTab} onOpenSearch={() => setIsSearchOpen(true)} />
+      <Header activeTab={activeTab} setActiveTab={setActiveTab} onOpenSearch={handleOpenSearch} />
 
       <main className="min-h-[calc(100vh-120px)]">
         {activeTab === 'home' && (
@@ -117,7 +127,7 @@ function ZedvevoAppContent() {
             onSelectArtist={handleSelectArtist}
           />
         )}
-        {activeTab === 'videos' && <VideosView setActiveTab={setActiveTab} />}
+        {activeTab === 'videos' && <VideosView setActiveTab={setActiveTab} onSelectArtist={handleSelectArtist} />}
         {activeTab === 'podcasts' && (
           <PodcastsView
             selectedPodcastId={selectedPodcastId}
@@ -159,6 +169,7 @@ function ZedvevoAppContent() {
 
       {isSearchOpen && (
         <SearchView
+          initialQuery={initialSearchQuery}
           onClose={() => setIsSearchOpen(false)}
           setActiveTab={setActiveTab}
           onSelectArtist={handleSelectArtist}

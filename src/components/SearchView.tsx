@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Search,
   Play,
@@ -14,8 +14,10 @@ import {
 } from 'lucide-react';
 import { useZedvevo } from '../context/ZedvevoContext';
 import { AdSlot } from './AdSlot';
+import { SmartImage } from './SmartImage';
 
 interface SearchViewProps {
+  initialQuery?: string;
   onClose: () => void;
   setActiveTab: (tab: string) => void;
   onSelectArtist: (uid: string) => void;
@@ -24,6 +26,7 @@ interface SearchViewProps {
 }
 
 export const SearchView: React.FC<SearchViewProps> = ({
+  initialQuery = '',
   onClose,
   setActiveTab,
   onSelectArtist,
@@ -47,7 +50,10 @@ export const SearchView: React.FC<SearchViewProps> = ({
     playPodcastEpisode,
   } = useZedvevo();
 
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(initialQuery);
+  useEffect(() => {
+    if (initialQuery) setQuery(initialQuery);
+  }, [initialQuery]);
   const [filter, setFilter] = useState<
     'all' | 'tracks' | 'podcasts' | 'artists' | 'albums' | 'videos' | 'creators' | 'playlists' | 'genres'
   >('all');
@@ -146,7 +152,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
               autoFocus
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search songs, podcasts, artists, albums, videos, playlists..."
+              placeholder="Search Zambian Music, videos, podcasts, artists..."
               className="w-full bg-transparent text-sm md:text-base focus:outline-none font-medium text-[#071B3A]"
             />
             {query && (
@@ -234,7 +240,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                       }}
                       className="text-left flex items-center gap-3 p-3 rounded-2xl bg-white hover:bg-[#EDF3FC] border border-[#DCE6F2]"
                     >
-                      <img src={show.coverUrl} alt={show.title} referrerPolicy="no-referrer" className="w-12 h-12 rounded-xl object-cover shrink-0" />
+                      <SmartImage src={show.coverUrl} alt={show.title} fallbackType="music" fallbackLabel={show.title} className="w-12 h-12 rounded-xl object-cover shrink-0" />
                       <div className="min-w-0 flex-1">
                         <h4 className="font-bold text-sm text-[#071B3A] truncate">{show.title}</h4>
                         <p className="text-xs text-[#5A6B82] truncate">Show · {show.hostName}</p>
@@ -251,7 +257,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                       }}
                       className="text-left flex items-center gap-3 p-3 rounded-2xl bg-white hover:bg-[#EDF3FC] border border-[#DCE6F2]"
                     >
-                      <img src={ep.coverUrl} alt={ep.title} referrerPolicy="no-referrer" className="w-12 h-12 rounded-xl object-cover shrink-0" />
+                      <SmartImage src={ep.coverUrl} alt={ep.title} fallbackType="music" fallbackLabel={ep.title} className="w-12 h-12 rounded-xl object-cover shrink-0" />
                       <div className="min-w-0 flex-1">
                         <h4 className="font-bold text-sm text-[#071B3A] truncate">{ep.title}</h4>
                         <p className="text-xs text-[#5A6B82] truncate">Episode · {ep.podcastTitle}</p>
@@ -319,18 +325,13 @@ export const SearchView: React.FC<SearchViewProps> = ({
                       }}
                       className="text-left flex items-center gap-3 p-3 rounded-2xl bg-white hover:bg-[#EDF3FC] border border-[#DCE6F2] transition-colors"
                     >
-                      {artist.avatarUrl ? (
-                        <img
-                          src={artist.avatarUrl}
-                          alt={artist.displayName}
-                          referrerPolicy="no-referrer"
-                          className="w-11 h-11 rounded-full object-cover shrink-0"
-                        />
-                      ) : (
-                        <div className="w-11 h-11 rounded-full bg-[#071B3A] text-white font-bold flex items-center justify-center shrink-0">
-                          {artist.displayName.charAt(0).toUpperCase()}
-                        </div>
-                      )}
+                      <SmartImage
+                        src={artist.avatarUrl}
+                        alt={artist.displayName}
+                        fallbackType="avatar"
+                        fallbackLabel={artist.displayName}
+                        className="w-11 h-11 rounded-full object-cover shrink-0"
+                      />
                       <div className="min-w-0">
                         <p className="font-bold text-sm text-[#071B3A] truncate flex items-center gap-1">
                           <span className="truncate">{artist.displayName}</span>
@@ -381,18 +382,13 @@ export const SearchView: React.FC<SearchViewProps> = ({
                       }}
                       className="text-left flex items-center gap-3 p-3 rounded-2xl bg-white hover:bg-[#EDF3FC] border border-[#DCE6F2] transition-colors"
                     >
-                      {creator.avatarUrl ? (
-                        <img
-                          src={creator.avatarUrl}
-                          alt={creator.displayName}
-                          referrerPolicy="no-referrer"
-                          className="w-11 h-11 rounded-full object-cover shrink-0"
-                        />
-                      ) : (
-                        <div className="w-11 h-11 rounded-full bg-[#102D52] text-white font-bold flex items-center justify-center shrink-0">
-                          {creator.displayName.charAt(0).toUpperCase()}
-                        </div>
-                      )}
+                      <SmartImage
+                        src={creator.avatarUrl}
+                        alt={creator.displayName}
+                        fallbackType="avatar"
+                        fallbackLabel={creator.displayName}
+                        className="w-11 h-11 rounded-full object-cover shrink-0"
+                      />
                       <div className="min-w-0">
                         <p className="font-bold text-sm text-[#071B3A] truncate flex items-center gap-1">
                           <span className="truncate">{creator.displayName}</span>
@@ -440,10 +436,11 @@ export const SearchView: React.FC<SearchViewProps> = ({
                       }}
                       className="w-full text-left flex items-center gap-3 p-3 rounded-2xl bg-white hover:bg-[#EDF3FC] border border-[#DCE6F2] transition-colors"
                     >
-                      <img
+                      <SmartImage
                         src={track.coverUrl}
                         alt={track.title}
-                        referrerPolicy="no-referrer"
+                        fallbackType="music"
+                        fallbackLabel={track.title}
                         className="w-12 h-12 rounded-xl object-cover shrink-0"
                       />
                       <div className="flex-1 min-w-0">
@@ -492,10 +489,11 @@ export const SearchView: React.FC<SearchViewProps> = ({
                       }}
                       className="text-left flex items-center gap-3 p-3 rounded-2xl bg-white hover:bg-[#EDF3FC] border border-[#DCE6F2] transition-colors"
                     >
-                      <img
+                      <SmartImage
                         src={album.coverUrl}
                         alt={album.title}
-                        referrerPolicy="no-referrer"
+                        fallbackType="music"
+                        fallbackLabel={album.title}
                         className="w-12 h-12 rounded-xl object-cover shrink-0"
                       />
                       <div className="min-w-0">
@@ -611,10 +609,11 @@ export const SearchView: React.FC<SearchViewProps> = ({
                       }}
                       className="text-left flex items-center gap-3 p-3 rounded-2xl bg-white hover:bg-[#EDF3FC] border border-[#DCE6F2] transition-colors"
                     >
-                      <img
+                      <SmartImage
                         src={video.thumbnailUrl}
                         alt={video.title}
-                        referrerPolicy="no-referrer"
+                        youtubeId={video.youtubeId}
+                        fallbackType="video"
                         className="w-16 h-11 rounded-xl object-cover shrink-0"
                       />
                       <div className="min-w-0">
@@ -637,10 +636,11 @@ export const SearchView: React.FC<SearchViewProps> = ({
                       }}
                       className="text-left flex items-center gap-3 p-3 rounded-2xl bg-white hover:bg-[#EDF3FC] border border-[#DCE6F2] transition-colors"
                     >
-                      <img
+                      <SmartImage
                         src={vid.thumbnailUrl}
                         alt={vid.title}
-                        referrerPolicy="no-referrer"
+                        youtubeId={vid.youtubeId}
+                        fallbackType="video"
                         className="w-16 h-11 rounded-xl object-cover shrink-0"
                       />
                       <div className="min-w-0">

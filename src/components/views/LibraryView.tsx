@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { useZedvevo } from '../../context/ZedvevoContext';
 import { AdSlot } from '../AdSlot';
+import { SmartImage } from '../SmartImage';
 
 interface LibraryViewProps {
   setActiveTab: (tab: string) => void;
@@ -196,7 +197,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 >
                   <div className="aspect-square rounded-2xl overflow-hidden bg-[#F5F7FA] mb-2.5">
                     {person.avatarUrl ? (
-                      <img src={person.avatarUrl} alt={person.displayName} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                      <SmartImage src={person.avatarUrl} alt={person.displayName} fallbackType="avatar" fallbackLabel={person.displayName} className="w-full h-full object-cover" />
                     ) : (
                       <div className="w-full h-full flex items-center justify-center bg-[#071B3A] text-white text-2xl font-bold">
                         {person.displayName.charAt(0).toUpperCase()}
@@ -237,10 +238,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 onClick={() => onSelectAlbum(album.id)}
                 className="text-left ios-card p-3 card-3d"
               >
-                <img
+                <SmartImage
                   src={album.coverUrl}
                   alt={album.title}
-                  referrerPolicy="no-referrer"
+                  fallbackType="music"
                   className="aspect-square w-full rounded-2xl object-cover mb-2.5"
                 />
                 <h4 className="font-bold text-sm text-[#071B3A] truncate">{album.title}</h4>
@@ -269,7 +270,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       onClick={() => onSelectPodcast && onSelectPodcast(show.id)}
                       className="text-left ios-card p-3 card-3d"
                     >
-                      <img src={show.coverUrl} alt={show.title} referrerPolicy="no-referrer" className="aspect-square w-full rounded-2xl object-cover mb-2" />
+                      <SmartImage src={show.coverUrl} alt={show.title} fallbackType="music" className="aspect-square w-full rounded-2xl object-cover mb-2" />
                       <h4 className="font-bold text-sm text-[#071B3A] truncate">{show.title}</h4>
                       <p className="text-xs text-[#5A6B82] truncate">{show.hostName}</p>
                     </button>
@@ -285,7 +286,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       onClick={() => playPodcastEpisode(ep, likedEpisodesList)}
                       className="w-full text-left ios-card p-3 flex items-center gap-3"
                     >
-                      <img src={ep.coverUrl} alt={ep.title} referrerPolicy="no-referrer" className="w-12 h-12 rounded-xl object-cover shrink-0" />
+                      <SmartImage src={ep.coverUrl} alt={ep.title} fallbackType="music" className="w-12 h-12 rounded-xl object-cover shrink-0" />
                       <div className="min-w-0 flex-1">
                         <h4 className="font-bold text-sm text-[#071B3A] truncate">{ep.title}</h4>
                         <p className="text-xs text-[#5A6B82] truncate">{ep.podcastTitle} · {ep.duration}</p>
@@ -429,10 +430,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   onClick={() => playTrack(track, tab === 'favourites' ? favouriteTracks : recentTracks)}
                   className="flex items-center gap-3 flex-1 min-w-0 text-left"
                 >
-                  <img
+                  <SmartImage
                     src={track.coverUrl}
                     alt={track.title}
-                    referrerPolicy="no-referrer"
+                    fallbackType="music"
                     className="w-12 h-12 rounded-xl object-cover shrink-0"
                   />
                   <div className="min-w-0">
@@ -561,10 +562,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 className="text-left ios-card overflow-hidden card-3d"
               >
                 <div className="aspect-video bg-[#071B3A]">
-                  <img
+                  <SmartImage
                     src={item.thumbnailUrl}
+                    youtubeId={item.youtubeId}
                     alt={item.title}
-                    referrerPolicy="no-referrer"
+                    fallbackType="video"
                     className="w-full h-full object-cover"
                   />
                 </div>

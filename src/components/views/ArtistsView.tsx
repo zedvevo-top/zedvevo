@@ -22,6 +22,7 @@ import {
 import { useZedvevo } from '../../context/ZedvevoContext';
 import { PublicProfile } from '../../types';
 import { AdSlot } from '../AdSlot';
+import { SmartImage } from '../SmartImage';
 import { ZedvevoWatermark } from '../ZedvevoWatermark';
 
 interface ArtistsViewProps {
@@ -132,10 +133,12 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
           <div className="px-6 pb-6 -mt-12 relative flex flex-col md:flex-row md:items-end justify-between gap-4">
             <div className="flex flex-col sm:flex-row sm:items-end gap-4">
               {selectedProfile.avatarUrl ? (
-                <img
+                <SmartImage
                   src={selectedProfile.avatarUrl}
                   alt={selectedProfile.displayName}
-                  referrerPolicy="no-referrer"
+                  priority
+                  fallbackType="avatar"
+                  fallbackLabel={selectedProfile.displayName}
                   className="w-24 h-24 md:w-28 md:h-28 rounded-3xl object-cover ring-4 ring-white shadow-xl bg-white"
                 />
               ) : (
@@ -282,10 +285,11 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
                     className="flex items-center gap-2.5 p-2.5 rounded-2xl bg-[#F5F7FA] hover:bg-[#EDF3FC] text-left"
                   >
                     {rosterArtist.avatarUrl ? (
-                      <img
+                      <SmartImage
                         src={rosterArtist.avatarUrl}
                         alt={rosterArtist.displayName}
-                        referrerPolicy="no-referrer"
+                        fallbackType="avatar"
+                        fallbackLabel={rosterArtist.displayName}
                         className="w-10 h-10 rounded-full object-cover shrink-0"
                       />
                     ) : (
@@ -358,10 +362,10 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
                         onClick={() => playTrack(track, artistTracks)}
                         className="w-14 h-14 rounded-2xl overflow-hidden shrink-0"
                       >
-                        <img
+                        <SmartImage
                           src={track.coverUrl}
                           alt={track.title}
-                          referrerPolicy="no-referrer"
+                          fallbackType="music"
                           className="w-full h-full object-cover"
                         />
                       </button>
@@ -425,10 +429,10 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
                       onClick={() => onSelectAlbum(album.id)}
                       className="text-left block w-full"
                     >
-                      <img
+                      <SmartImage
                         src={album.coverUrl}
                         alt={album.title}
-                        referrerPolicy="no-referrer"
+                        fallbackType="music"
                         className="aspect-square w-full rounded-2xl object-cover mb-2"
                       />
                       <h4 className="font-bold text-sm text-[#071B3A] truncate">{album.title}</h4>
@@ -480,10 +484,11 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
                     className="text-left ios-card overflow-hidden card-3d"
                   >
                     <div className="relative aspect-video bg-[#071B3A]">
-                      <img
+                      <SmartImage
                         src={vid.thumbnailUrl}
+                        youtubeId={vid.youtubeId}
                         alt={vid.title}
-                        referrerPolicy="no-referrer"
+                        fallbackType="video"
                         className="w-full h-full object-cover"
                       />
                       <ZedvevoWatermark position="top-left" size="xs" />
@@ -577,7 +582,7 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
                           className="flex items-center gap-3 min-w-0 flex-1 text-left"
                         >
                           {u.avatarUrl ? (
-                            <img src={u.avatarUrl} alt={u.displayName} referrerPolicy="no-referrer" className="w-10 h-10 rounded-full object-cover shrink-0" />
+                            <SmartImage src={u.avatarUrl} alt={u.displayName} fallbackType="avatar" fallbackLabel={u.displayName} className="w-10 h-10 rounded-full object-cover shrink-0" />
                           ) : (
                             <div className="w-10 h-10 rounded-full bg-[#071B3A] text-white font-bold flex items-center justify-center shrink-0">
                               {u.displayName.charAt(0).toUpperCase()}
@@ -679,10 +684,11 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
                 >
                   <div className="aspect-square rounded-2xl overflow-hidden bg-[#F5F7FA] mb-3 relative">
                     {person.avatarUrl ? (
-                      <img
+                      <SmartImage
                         src={person.avatarUrl}
                         alt={person.displayName}
-                        referrerPolicy="no-referrer"
+                        fallbackType="avatar"
+                        fallbackLabel={person.displayName}
                         className="w-full h-full object-cover"
                       />
                     ) : (

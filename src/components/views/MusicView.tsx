@@ -21,6 +21,7 @@ import { useZedvevo, toMillis } from '../../context/ZedvevoContext';
 import { MusicTrack } from '../../types';
 import { AdSlot } from '../AdSlot';
 import { ZedvevoWatermark } from '../ZedvevoWatermark';
+import { SmartImage } from '../SmartImage';
 
 interface MusicViewProps {
   setActiveTab: (tab: string) => void;
@@ -246,10 +247,12 @@ export const MusicView: React.FC<MusicViewProps> = ({
           </button>
 
           <div className="bg-gradient-to-br from-[#071B3A] to-[#102D52] text-white rounded-[28px] p-6 md:p-8 flex flex-col sm:flex-row items-center sm:items-end gap-6 shadow-xl">
-            <img
+            <SmartImage
               src={selectedAlbum.coverUrl}
               alt={selectedAlbum.title}
-              referrerPolicy="no-referrer"
+              priority
+              fallbackLabel={selectedAlbum.title}
+              fallbackType="music"
               className="w-40 h-40 md:w-48 md:h-48 rounded-2xl object-cover shadow-2xl ring-2 ring-white/20"
             />
             <div className="text-center sm:text-left space-y-2 flex-1">
@@ -320,10 +323,11 @@ export const MusicView: React.FC<MusicViewProps> = ({
                     >
                       <span className="w-6 text-xs font-bold text-[#5A6B82] tabular-nums">{i + 1}</span>
                       <div className="relative w-11 h-11 rounded-xl overflow-hidden shrink-0">
-                        <img
+                        <SmartImage
                           src={t.coverUrl}
                           alt={t.title}
-                          referrerPolicy="no-referrer"
+                          fallbackLabel={t.title}
+                          fallbackType="music"
                           className="w-full h-full object-cover"
                         />
                         {isTrackActive && (
@@ -384,10 +388,11 @@ export const MusicView: React.FC<MusicViewProps> = ({
                       className="text-left block w-full"
                     >
                       <div className="relative aspect-square rounded-2xl overflow-hidden bg-[#F5F7FA] mb-2.5 cursor-pointer">
-                        <img
+                        <SmartImage
                           src={album.coverUrl}
                           alt={album.title}
-                          referrerPolicy="no-referrer"
+                          fallbackLabel={album.title}
+                          fallbackType="music"
                           className="w-full h-full object-cover"
                         />
                         <ZedvevoWatermark position="top-left" size="xs" />
@@ -545,10 +550,11 @@ export const MusicView: React.FC<MusicViewProps> = ({
                       onClick={() => (isTrackActive ? togglePlay() : playTrack(track, list))}
                       className="relative w-16 h-16 rounded-2xl overflow-hidden shrink-0 bg-[#F5F7FA]"
                     >
-                      <img
+                      <SmartImage
                         src={track.coverUrl}
                         alt={track.title}
-                        referrerPolicy="no-referrer"
+                        fallbackLabel={track.title}
+                        fallbackType="music"
                         className="w-full h-full object-cover"
                       />
                       <ZedvevoWatermark position="top-left" size="xs" />
@@ -680,10 +686,11 @@ export const MusicView: React.FC<MusicViewProps> = ({
         <div className="fixed inset-0 z-50 bg-[#071B3A]/60 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="ios-sheet max-w-lg w-full p-6 space-y-4 max-h-[85vh] overflow-y-auto">
             <div className="flex items-center gap-3">
-              <img
+              <SmartImage
                 src={inspectTrack.coverUrl}
                 alt={inspectTrack.title}
-                referrerPolicy="no-referrer"
+                fallbackLabel={inspectTrack.title}
+                fallbackType="music"
                 className="w-16 h-16 rounded-2xl object-cover"
               />
               <div className="min-w-0 flex-1">

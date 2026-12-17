@@ -384,6 +384,16 @@ export function getBrandedDownloadUrl(brandedAudioUrl: string, trackTitle: strin
   return `/api/audio/download?file=${encodeURIComponent(brandedAudioUrl)}&name=${encodeURIComponent(name)}`;
 }
 
+export function getAuthorizedVideoDownloadUrl(
+  fileUrl: string,
+  format: 'mp4' | 'mp3',
+  title: string,
+  artistName: string
+): string {
+  const name = `${title} - ${artistName}`.trim();
+  return `/api/video/download?file=${encodeURIComponent(fileUrl)}&format=${encodeURIComponent(format)}&name=${encodeURIComponent(name)}`;
+}
+
 export interface LipilaInitiateResponse {
   configured: boolean;
   alreadyPaid?: boolean;

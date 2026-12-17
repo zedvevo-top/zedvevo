@@ -26,6 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import { useZedvevo } from '../context/ZedvevoContext';
+import { SmartImage } from './SmartImage';
 
 const PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 2];
 
@@ -191,10 +192,11 @@ export const MusicPlayer: React.FC = () => {
               className="flex items-center gap-3 min-w-0 flex-1 text-left"
             >
             {currentTrack.coverUrl ? (
-              <img
+              <SmartImage
                 src={currentTrack.coverUrl}
                 alt={currentTrack.title}
-                referrerPolicy="no-referrer"
+                priority
+                fallbackType={isPodcast ? 'music' : 'music'}
                 className="w-11 h-11 rounded-2xl object-cover shrink-0 shadow-xs ring-1 ring-[#DCE6F2]"
               />
             ) : (
@@ -385,10 +387,11 @@ export const MusicPlayer: React.FC = () => {
 
           <div className="max-w-5xl mx-auto w-full grid grid-cols-1 md:grid-cols-2 gap-8 items-center my-6">
             <div className="flex flex-col items-center">
-              <img
+              <SmartImage
                 src={currentTrack.coverUrl}
                 alt={currentTrack.title}
-                referrerPolicy="no-referrer"
+                priority
+                fallbackType="music"
                 className="w-60 h-60 md:w-80 md:h-80 rounded-[28px] object-cover shadow-2xl ring-2 ring-white/20"
               />
               <div className="text-center mt-5">
@@ -450,10 +453,10 @@ export const MusicPlayer: React.FC = () => {
                       onClick={() => playTrack(qTrack, queue)}
                       className="flex items-center gap-3 flex-1 min-w-0 text-left"
                     >
-                      <img
+                      <SmartImage
                         src={qTrack.coverUrl}
                         alt={qTrack.title}
-                        referrerPolicy="no-referrer"
+                        fallbackType="music"
                         className="w-10 h-10 rounded-xl object-cover shrink-0"
                       />
                       <div className="min-w-0 flex-1">
@@ -509,10 +512,10 @@ export const MusicPlayer: React.FC = () => {
                         onClick={() => playPodcastEpisode(ep, [ep, ...relatedEpisodes.filter((x) => x.id !== ep.id)])}
                         className="w-full text-left flex items-center gap-3 p-2.5 rounded-2xl hover:bg-white/10 transition-colors"
                       >
-                        <img
+                        <SmartImage
                           src={ep.coverUrl}
                           alt={ep.title}
-                          referrerPolicy="no-referrer"
+                          fallbackType="music"
                           className="w-10 h-10 rounded-xl object-cover shrink-0"
                         />
                         <div className="min-w-0 flex-1">
@@ -535,10 +538,10 @@ export const MusicPlayer: React.FC = () => {
                       onClick={() => playTrack(rel, [rel, ...relatedTracks.filter((x) => x.id !== rel.id)])}
                       className="w-full text-left flex items-center gap-3 p-2.5 rounded-2xl hover:bg-white/10 transition-colors"
                     >
-                      <img
+                      <SmartImage
                         src={rel.coverUrl}
                         alt={rel.title}
-                        referrerPolicy="no-referrer"
+                        fallbackType="music"
                         className="w-10 h-10 rounded-xl object-cover shrink-0"
                       />
                       <div className="min-w-0 flex-1">

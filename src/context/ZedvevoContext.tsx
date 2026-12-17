@@ -97,6 +97,7 @@ import {
   AwardVote,
   AwardTransaction,
   AwardSettings,
+  UserVideoPreferences,
 } from '../types';
 import {
   computeFileSha256,
@@ -111,6 +112,7 @@ import {
   CentralUploadError,
   processTrackJingle,
   getBrandedDownloadUrl,
+  getAuthorizedVideoDownloadUrl,
   uploadDeviceFile,
   registerShareMetadata,
   resolveShareMetadata,
@@ -269,7 +271,104 @@ const DEFAULT_SETTINGS: AdminSettings = {
   socialLinks: {},
   googleAdSenseClientId: '',
   adsterraPublisherId: '',
+  playerBrandName: 'Zedvevo',
+  playerLogoUrl: '',
+  playerPrimaryColor: '#071B3A',
+  playerAccentColor: '#236BCE',
+  playerAutoplayDefault: true,
+  playerDefaultDownloadsEnabled: true,
+  playerShowDownloadMenu: true,
+  playerShowHomeSection: true,
+  playerRecommendationCategories: ['Up Next', 'Related', 'Top Zambian', 'Trending', 'More Videos'],
 };
+
+const DEFAULT_USER_VIDEO_PREFS: UserVideoPreferences = {
+  autoplay: true,
+  playbackRate: 1,
+  preferredQuality: 'auto',
+  captionsEnabled: false,
+  muted: false,
+  volume: 0.85,
+  notificationsChannelIds: [],
+};
+
+const CATALOG_CACHE_KEY = 'zedvevo_catalog_cache_v1';
+const VIDEO_PREFS_STORAGE_KEY = 'zedvevo_video_prefs_v1';
+const RECENT_YT_RECS_KEY = 'zedvevo_recent_yt_recs_v1';
+const GUEST_WATCH_HISTORY_KEY = 'zedvevo_guest_watch_history_v1';
+
+interface CachedCatalogSnapshot {
+  ts?: number;
+  adminSettings?: Partial<AdminSettings>;
+  profiles?: PublicProfile[];
+  artistProfiles?: ArtistProfile[];
+  tracks?: MusicTrack[];
+  albums?: AlbumItem[];
+  playlists?: PlaylistItem[];
+  videos?: VideoItem[];
+  feedPosts?: FeedPost[];
+  podcasts?: PodcastShow[];
+  podcastEpisodes?: PodcastEpisode[];
+  heroBanners?: HeroBanner[];
+  advertisements?: AdvertisementItem[];
+  officialZedvevoVideos?: YouTubeChannelVideo[];
+  youtubeDiscoverVideos?: YouTubeChannelVideo[];
+  awardsCampaigns?: AwardsCampaign[];
+  awardCategories?: AwardCategory[];
+  awardNominees?: AwardNominee[];
+}
+
+function readCatalogCache(): CachedCatalogSnapshot {
+  try {
+    const raw = localStorage.getItem(CATALOG_CACHE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as CachedCatalogSnapshot;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function readVideoPrefsLocal(): UserVideoPreferences {
+  try {
+    const raw = localStorage.getItem(VIDEO_PREFS_STORAGE_KEY);
+    if (!raw) return DEFAULT_USER_VIDEO_PREFS;
+    const parsed = JSON.parse(raw) as Partial<UserVideoPreferences>;
+    return { ...DEFAULT_USER_VIDEO_PREFS, ...parsed };
+  } catch {
+    return DEFAULT_USER_VIDEO_PREFS;
+  }
+}
+
+function readGuestWatchHistoryLocal(): WatchHistoryEntry[] {
+  try {
+    const raw = localStorage.getItem(GUEST_WATCH_HISTORY_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as WatchHistoryEntry[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function readRecentYtRecs(): string[] {
+  try {
+    const raw = localStorage.getItem(RECENT_YT_RECS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveRecentYtRecs(ids: string[]): void {
+  try {
+    localStorage.setItem(RECENT_YT_RECS_KEY, JSON.stringify(ids.slice(0, 45)));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 const DEFAULT_JINGLE_SETTINGS: JingleSettings = {
   enabled: true,
@@ -366,9 +465,12 @@ interface ZedvevoContextType {
   streamingHistory: StreamingHistoryEntry[];
   watchHistory: WatchHistoryEntry[];
   likedVideoIds: Set<string>;
+  dislikedVideoIds: Set<string>;
   savedVideoIds: Set<string>;
   likedVideoBookmarks: VideoBookmark[];
+  dislikedVideoBookmarks: VideoBookmark[];
   savedVideoBookmarks: VideoBookmark[];
+  userVideoPreferences: UserVideoPreferences;
   savedPostIds: Set<string>;
   reports: ContentReport[];
   adminLogs: AdminLog[];
@@ -591,6 +693,14 @@ interface ZedvevoContextType {
     thumbnailUrl: string;
     zedvevoVideoId?: string;
   }) => Promise<void>;
+  toggleDislikeVideoBookmark: (target: {
+    videoId: string;
+    youtubeId?: string;
+    title: string;
+    artistName: string;
+    thumbnailUrl: string;
+    zedvevoVideoId?: string;
+  }) => Promise<void>;
   toggleSaveVideoBookmark: (target: {
     videoId: string;
     youtubeId?: string;
@@ -598,6 +708,21 @@ interface ZedvevoContextType {
     artistName: string;
     thumbnailUrl: string;
   }) => Promise<void>;
+  updateUserVideoPreferences: (updates: Partial<UserVideoPreferences>) => Promise<void>;
+  toggleVideoChannelNotification: (channelKey: string) => Promise<boolean>;
+  downloadVideoMedia: (params: {
+    videoId: string;
+    title: string;
+    artistName: string;
+    fileUrl?: string;
+    format: 'mp4' | 'mp3';
+    downloadPermitted?: boolean;
+    isYouTube?: boolean;
+    authorizedUrl?: string;
+  }) => Promise<void>;
+  recordVideoWatch: (
+    target: { kind: 'zedvevo'; id: string; progressSec?: number } | { kind: 'youtube'; video: YouTubeChannelVideo; progressSec?: number }
+  ) => void;
   recordVideoView: (videoId: string) => Promise<void>;
   likePost: (postId: string) => Promise<void>;
 
@@ -648,7 +773,11 @@ interface ZedvevoContextType {
   refreshIntegrationsStatus: () => Promise<void>;
   syncYouTubeApisRealtime: () => Promise<void>;
   fetchOfficialChannelVideos: (refresh?: boolean) => Promise<YouTubeChannelVideo[]>;
-  searchYouTubeDiscover: (queryText?: string, refresh?: boolean) => Promise<YouTubeChannelVideo[]>;
+  searchYouTubeDiscover: (
+    queryText?: string,
+    refresh?: boolean,
+    options?: { random?: boolean }
+  ) => Promise<YouTubeChannelVideo[]>;
   openVideoInPlayer: (target: { kind: 'zedvevo'; id: string } | { kind: 'youtube'; video: YouTubeChannelVideo } | null) => void;
   clearSelectedPlayVideo: () => void;
   lookupYouTubeVideo: (input: string) => Promise<{
@@ -700,7 +829,7 @@ interface ZedvevoContextType {
   ) => Promise<void>;
   adminSetVideoFlags: (
     videoId: string,
-    flags: Partial<Pick<VideoItem, 'featured' | 'recommended' | 'isPublished'>>
+    flags: Partial<Pick<VideoItem, 'featured' | 'recommended' | 'isPublished' | 'downloadPermitted'>>
   ) => Promise<void>;
   adminSetAlbumFeatured: (albumId: string, featured: boolean) => Promise<void>;
   adminSetPlaylistEditorial: (playlistId: string, isEditorial: boolean) => Promise<void>;
@@ -806,6 +935,7 @@ interface ZedvevoContextType {
   adminDeleteAwardCategory: (categoryId: string) => Promise<void>;
   adminSaveAwardNominee: (data: Partial<AwardNominee> & { campaignId: string; categoryId: string; name: string }) => Promise<string>;
   adminSetAwardNomineeStatus: (nomineeId: string, status: AwardNominee['status']) => Promise<void>;
+  adminAdjustAwardNomineeVotes: (nomineeId: string, voteCount: number) => Promise<void>;
   adminDeleteAwardNominee: (nomineeId: string) => Promise<void>;
   adminAnnounceAwardWinners: (campaignId: string, categoryWinnersMap?: Record<string, string>) => Promise<void>;
   adminSaveAwardSettings: (updates: Partial<AwardSettings>) => Promise<void>;
@@ -814,6 +944,12 @@ interface ZedvevoContextType {
 const ZedvevoContext = createContext<ZedvevoContextType | undefined>(undefined);
 
 export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const initialCacheRef = useRef<CachedCatalogSnapshot | null>(null);
+  if (initialCacheRef.current === null) {
+    initialCacheRef.current = readCatalogCache();
+  }
+  const cachedInit = initialCacheRef.current;
+
   const [authReady, setAuthReady] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
@@ -821,43 +957,54 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [currentProfile, setCurrentProfile] = useState<PublicProfile | null>(null);
   const [currentPrivateUser, setCurrentPrivateUser] = useState<UserPrivate | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
-  const [loadingCatalog, setLoadingCatalog] = useState(true);
+  const [loadingCatalog, setLoadingCatalog] = useState(
+    !(cachedInit.tracks && cachedInit.tracks.length > 0)
+  );
 
-  const [profiles, setProfiles] = useState<PublicProfile[]>([]);
-  const [artistProfiles, setArtistProfiles] = useState<ArtistProfile[]>([]);
+  const [profiles, setProfiles] = useState<PublicProfile[]>(() => cachedInit.profiles || []);
+  const [artistProfiles, setArtistProfiles] = useState<ArtistProfile[]>(() => cachedInit.artistProfiles || []);
   const [allUsers, setAllUsers] = useState<UserPrivate[]>([]);
-  const [rawPublicTracks, setRawPublicTracks] = useState<MusicTrack[]>([]);
+  const [rawPublicTracks, setRawPublicTracks] = useState<MusicTrack[]>(() => cachedInit.tracks || []);
   const [myTracks, setMyTracks] = useState<MusicTrack[]>([]);
   const [allTracksAdmin, setAllTracksAdmin] = useState<MusicTrack[]>([]);
-  const [rawPublicAlbums, setRawPublicAlbums] = useState<AlbumItem[]>([]);
+  const [rawPublicAlbums, setRawPublicAlbums] = useState<AlbumItem[]>(() => cachedInit.albums || []);
   const [myAlbums, setMyAlbums] = useState<AlbumItem[]>([]);
-  const [rawPublicPlaylists, setRawPublicPlaylists] = useState<PlaylistItem[]>([]);
+  const [rawPublicPlaylists, setRawPublicPlaylists] = useState<PlaylistItem[]>(() => cachedInit.playlists || []);
   const [myPlaylists, setMyPlaylists] = useState<PlaylistItem[]>([]);
-  const [rawPublicVideos, setRawPublicVideos] = useState<VideoItem[]>([]);
+  const [rawPublicVideos, setRawPublicVideos] = useState<VideoItem[]>(() => cachedInit.videos || []);
   const [myVideos, setMyVideos] = useState<VideoItem[]>([]);
-  const [feedPosts, setFeedPosts] = useState<FeedPost[]>([]);
+  const [feedPosts, setFeedPosts] = useState<FeedPost[]>(() => cachedInit.feedPosts || []);
 
-  const [rawPodcasts, setRawPodcasts] = useState<PodcastShow[]>([]);
-  const [rawPodcastEpisodes, setRawPodcastEpisodes] = useState<PodcastEpisode[]>([]);
+  const [rawPodcasts, setRawPodcasts] = useState<PodcastShow[]>(() => cachedInit.podcasts || []);
+  const [rawPodcastEpisodes, setRawPodcastEpisodes] = useState<PodcastEpisode[]>(
+    () => cachedInit.podcastEpisodes || []
+  );
   const [weeklyTopSongsStored, setWeeklyTopSongsStored] = useState<WeeklyTopSongEntry[]>([]);
 
   const [officialYouTubeStatus, setOfficialYouTubeStatus] = useState<OfficialYouTubeStatus | null>(null);
-  const [officialZedvevoVideos, setOfficialZedvevoVideos] = useState<YouTubeChannelVideo[]>([]);
+  const [officialZedvevoVideos, setOfficialZedvevoVideos] = useState<YouTubeChannelVideo[]>(
+    () => cachedInit.officialZedvevoVideos || []
+  );
   const [loadingOfficialVideos, setLoadingOfficialVideos] = useState(false);
   const [youtubeUploadJobs, setYoutubeUploadJobs] = useState<YouTubeUploadJob[]>([]);
   const [youtubeUploadHistory, setYoutubeUploadHistory] = useState<YouTubeUploadHistoryEntry[]>([]);
 
-  const [advertisements, setAdvertisements] = useState<AdvertisementItem[]>([]);
+  const [advertisements, setAdvertisements] = useState<AdvertisementItem[]>(
+    () => cachedInit.advertisements || []
+  );
   const [adAnalyticsEvents, setAdAnalyticsEvents] = useState<AdvertisementAnalyticEvent[]>([]);
   const [ads, setAds] = useState<AdCampaign[]>([]);
-  const [heroBanners, setHeroBanners] = useState<HeroBanner[]>([]);
+  const [heroBanners, setHeroBanners] = useState<HeroBanner[]>(() => cachedInit.heroBanners || []);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [uploadRecords, setUploadRecords] = useState<UploadRecord[]>([]);
   const [uploadPayments, setUploadPayments] = useState<UploadPayment[]>([]);
   const [uploadProcessingJobs, setUploadProcessingJobs] = useState<UploadProcessingJob[]>([]);
   const [withdrawals, setWithdrawals] = useState<WithdrawalRequest[]>([]);
-  const [adminSettings, setAdminSettings] = useState<AdminSettings>(DEFAULT_SETTINGS);
+  const [adminSettings, setAdminSettings] = useState<AdminSettings>(() => ({
+    ...DEFAULT_SETTINGS,
+    ...(cachedInit.adminSettings || {}),
+  }));
   const [firestoreSiteMetrics, setFirestoreSiteMetrics] = useState<SiteMetrics>({
     id: 'global',
     totalViews: 0,
@@ -875,16 +1022,26 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [audioProcessingJobs, setAudioProcessingJobs] = useState<AudioProcessingJob[]>([]);
   const [downloadRecords, setDownloadRecords] = useState<DownloadRecord[]>([]);
   const [streamingHistory, setStreamingHistory] = useState<StreamingHistoryEntry[]>([]);
-  const [watchHistory, setWatchHistory] = useState<WatchHistoryEntry[]>([]);
+  const [watchHistory, setWatchHistory] = useState<WatchHistoryEntry[]>(() => readGuestWatchHistoryLocal());
   const [likedVideoBookmarks, setLikedVideoBookmarks] = useState<VideoBookmark[]>([]);
+  const [dislikedVideoBookmarks, setDislikedVideoBookmarks] = useState<VideoBookmark[]>([]);
   const [savedVideoBookmarks, setSavedVideoBookmarks] = useState<VideoBookmark[]>([]);
+  const [userVideoPreferences, setUserVideoPreferences] = useState<UserVideoPreferences>(() =>
+    readVideoPrefsLocal()
+  );
   const [savedPostIds, setSavedPostIds] = useState<Set<string>>(new Set());
   const [reports, setReports] = useState<ContentReport[]>([]);
   const [sharedRoutePostId, setSharedRoutePostId] = useState<string | null>(null);
   const [sharedRouteTab, setSharedRouteTab] = useState<'feed' | 'music' | 'videos' | 'awards' | null>(null);
-  const [awardsCampaigns, setAwardsCampaigns] = useState<AwardsCampaign[]>([]);
-  const [awardCategories, setAwardCategories] = useState<AwardCategory[]>([]);
-  const [awardNominees, setAwardNominees] = useState<AwardNominee[]>([]);
+  const [awardsCampaigns, setAwardsCampaigns] = useState<AwardsCampaign[]>(
+    () => cachedInit.awardsCampaigns || []
+  );
+  const [awardCategories, setAwardCategories] = useState<AwardCategory[]>(
+    () => cachedInit.awardCategories || []
+  );
+  const [awardNominees, setAwardNominees] = useState<AwardNominee[]>(
+    () => cachedInit.awardNominees || []
+  );
   const [awardSettings, setAwardSettings] = useState<AwardSettings>(DEFAULT_AWARD_SETTINGS);
   const [awardRegistrations, setAwardRegistrations] = useState<AwardRegistration[]>([]);
   const [awardVotes, setAwardVotes] = useState<AwardVote[]>([]);
@@ -909,8 +1066,12 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   });
 
-  const [youtubeDiscoverVideos, setYoutubeDiscoverVideos] = useState<YouTubeChannelVideo[]>([]);
-  const [loadingYouTubeDiscover, setLoadingYouTubeDiscover] = useState(true);
+  const [youtubeDiscoverVideos, setYoutubeDiscoverVideos] = useState<YouTubeChannelVideo[]>(
+    () => cachedInit.youtubeDiscoverVideos || []
+  );
+  const [loadingYouTubeDiscover, setLoadingYouTubeDiscover] = useState(
+    !(cachedInit.youtubeDiscoverVideos && cachedInit.youtubeDiscoverVideos.length > 0)
+  );
   const [youtubeDiscoverQuery, setYoutubeDiscoverQuery] = useState('Zambian music video official');
   const [youtubeDiscoverError, setYoutubeDiscoverError] = useState('');
   const [selectedPlayVideo, setSelectedPlayVideo] = useState<
@@ -974,12 +1135,97 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     playbackRateRef.current = playbackRate;
   }, [playbackRate]);
 
-  // Apply dynamic iOS Navy & White theme variables, SEO metadata, page title & favicon
+  // Ensure 0.1s initial interactive render even while live Firestore streams sync in the background
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setLoadingCatalog(false);
+    }, 100);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  // Persist lightweight catalog snapshot for instant 0.1s hydration on subsequent loads
+  useEffect(() => {
+    const saveTimer = window.setTimeout(() => {
+      try {
+        const snapshot: CachedCatalogSnapshot = {
+          ts: Date.now(),
+          adminSettings: {
+            appName: adminSettings.appName,
+            appDescription: adminSettings.appDescription,
+            logoUrl: adminSettings.logoUrl,
+            faviconUrl: adminSettings.faviconUrl,
+            heroBannerUrl: adminSettings.heroBannerUrl,
+            primaryColor: adminSettings.primaryColor,
+            secondaryColor: adminSettings.secondaryColor,
+            accentColor: adminSettings.accentColor,
+            playerBrandName: adminSettings.playerBrandName,
+            playerLogoUrl: adminSettings.playerLogoUrl,
+            playerPrimaryColor: adminSettings.playerPrimaryColor,
+            playerAccentColor: adminSettings.playerAccentColor,
+            playerAutoplayDefault: adminSettings.playerAutoplayDefault,
+            playerDefaultDownloadsEnabled: adminSettings.playerDefaultDownloadsEnabled,
+            playerShowDownloadMenu: adminSettings.playerShowDownloadMenu,
+            playerShowHomeSection: adminSettings.playerShowHomeSection,
+            playerRecommendationCategories: adminSettings.playerRecommendationCategories,
+            showHeroBanner: adminSettings.showHeroBanner,
+            showMostViewedHome: adminSettings.showMostViewedHome,
+            showSiteViewsCounter: adminSettings.showSiteViewsCounter,
+            enableYouTubeDiscovery: adminSettings.enableYouTubeDiscovery,
+            defaultDownloadsEnabled: adminSettings.defaultDownloadsEnabled,
+            homepageSections: adminSettings.homepageSections,
+            navLabels: adminSettings.navLabels,
+          },
+          profiles: profiles.slice(0, 60),
+          artistProfiles: artistProfiles.slice(0, 60),
+          tracks: rawPublicTracks.slice(0, 60),
+          albums: rawPublicAlbums.slice(0, 40),
+          playlists: rawPublicPlaylists.slice(0, 40),
+          videos: rawPublicVideos.slice(0, 60),
+          feedPosts: feedPosts.slice(0, 40),
+          podcasts: rawPodcasts.slice(0, 30),
+          podcastEpisodes: rawPodcastEpisodes.slice(0, 40),
+          heroBanners: heroBanners.slice(0, 12),
+          advertisements: advertisements.slice(0, 20),
+          officialZedvevoVideos: officialZedvevoVideos.slice(0, 30),
+          youtubeDiscoverVideos: youtubeDiscoverVideos.slice(0, 30),
+          awardsCampaigns: awardsCampaigns.slice(0, 15),
+          awardCategories: awardCategories.slice(0, 60),
+          awardNominees: awardNominees.slice(0, 120),
+        };
+        localStorage.setItem(CATALOG_CACHE_KEY, JSON.stringify(snapshot));
+      } catch {
+        // Ignore storage quota errors
+      }
+    }, 650);
+    return () => window.clearTimeout(saveTimer);
+  }, [
+    adminSettings,
+    profiles,
+    artistProfiles,
+    rawPublicTracks,
+    rawPublicAlbums,
+    rawPublicPlaylists,
+    rawPublicVideos,
+    feedPosts,
+    rawPodcasts,
+    rawPodcastEpisodes,
+    heroBanners,
+    advertisements,
+    officialZedvevoVideos,
+    youtubeDiscoverVideos,
+    awardsCampaigns,
+    awardCategories,
+    awardNominees,
+  ]);
+
+  // Apply dynamic iOS Navy & White theme variables + video player colors, SEO metadata, page title & favicon
   useEffect(() => {
     const root = document.documentElement;
     if (adminSettings.primaryColor) root.style.setProperty('--brand-primary', adminSettings.primaryColor);
     if (adminSettings.secondaryColor) root.style.setProperty('--brand-secondary', adminSettings.secondaryColor);
     if (adminSettings.accentColor) root.style.setProperty('--brand-accent', adminSettings.accentColor);
+    if (adminSettings.playerPrimaryColor) root.style.setProperty('--player-primary', adminSettings.playerPrimaryColor);
+    if (adminSettings.playerAccentColor) root.style.setProperty('--player-accent', adminSettings.playerAccentColor);
     const resolvedTitle =
       adminSettings.seoMetaTitle?.trim() ||
       (adminSettings.appName
@@ -1043,22 +1289,38 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const searchYouTubeDiscover = async (
     queryText = 'Zambian music video official',
-    refresh = false
+    refresh = false,
+    options?: { random?: boolean }
   ): Promise<YouTubeChannelVideo[]> => {
     const cleanQ = queryText.trim() || 'Zambian music video official';
     setYoutubeDiscoverQuery(cleanQ);
     setLoadingYouTubeDiscover(true);
     setYoutubeDiscoverError('');
     try {
-      const res = await fetch(
-        `/api/youtube/discover?q=${encodeURIComponent(cleanQ)}${refresh ? '&refresh=true' : ''}`
-      );
+      const recentWatchedIds = watchHistory
+        .map((w) => w.youtubeId)
+        .filter((id): id is string => Boolean(id));
+      const recentRecIds = readRecentYtRecs();
+      const excludeIds =
+        options?.random || refresh
+          ? Array.from(new Set([...recentWatchedIds, ...recentRecIds])).slice(0, 30)
+          : [];
+      const params = new URLSearchParams({ q: cleanQ });
+      if (refresh) params.set('refresh', 'true');
+      if (options?.random) params.set('random', 'true');
+      if (excludeIds.length > 0) params.set('exclude', excludeIds.join(','));
+
+      const res = await fetch(`/api/youtube/discover?${params.toString()}`);
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(data.error || 'Could not load videos right now.');
       }
       const list = Array.isArray(data.videos) ? (data.videos as YouTubeChannelVideo[]) : [];
       setYoutubeDiscoverVideos(list);
+      const nextRecent = Array.from(
+        new Set([...list.slice(0, 12).map((v) => v.youtubeId), ...recentRecIds])
+      ).slice(0, 45);
+      saveRecentYtRecs(nextRecent);
       return list;
     } catch (err) {
       setYoutubeDiscoverError(err instanceof Error ? err.message : 'Unable to load videos.');
@@ -1254,7 +1516,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   useEffect(() => {
     fetchOfficialChannelVideos().catch(() => {});
-    searchYouTubeDiscover('Zambian music video official');
+    void searchYouTubeDiscover('Zambian music video official', false, { random: true });
   }, []);
 
   useEffect(() => {
@@ -1270,7 +1532,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     void refreshIntegrationsStatus();
     refreshOfficialYouTubeStatus().catch(() => {});
     fetchOfficialChannelVideos(true).catch(() => {});
-    void searchYouTubeDiscover(youtubeDiscoverQuery || 'Zambian music video official', true);
+    void searchYouTubeDiscover(youtubeDiscoverQuery || 'Zambian music video official', true, { random: true });
   }, [adminSettings.youtubeSyncVersion]);
 
   // Auth listener & user bootstrap + verified email sync
@@ -1300,9 +1562,11 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setAudioProcessingJobs([]);
         setDownloadRecords([]);
         setStreamingHistory([]);
-        setWatchHistory([]);
+        setWatchHistory(readGuestWatchHistoryLocal());
         setLikedVideoBookmarks([]);
+        setDislikedVideoBookmarks([]);
         setSavedVideoBookmarks([]);
+        setUserVideoPreferences(readVideoPrefsLocal());
         setSavedPostIds(new Set());
         setReports([]);
         setYoutubeUploadJobs([]);
@@ -1996,9 +2260,35 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     unsubs.push(
       onSnapshot(
+        query(collection(db, 'videoDislikes'), where('userId', '==', uid), limit(60)),
+        (snap) => setDislikedVideoBookmarks(snap.docs.map((d) => d.data() as VideoBookmark)),
+        () => {}
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
         query(collection(db, 'savedVideos'), where('userId', '==', uid), limit(60)),
         (snap) => setSavedVideoBookmarks(snap.docs.map((d) => d.data() as VideoBookmark)),
         (err) => reportFirestoreListenerError(err, OperationType.LIST, 'savedVideos')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        doc(db, 'userPreferences', uid),
+        (snap) => {
+          if (snap.exists()) {
+            const prefs = { ...DEFAULT_USER_VIDEO_PREFS, ...(snap.data() as UserVideoPreferences) };
+            setUserVideoPreferences(prefs);
+            try {
+              localStorage.setItem(VIDEO_PREFS_STORAGE_KEY, JSON.stringify(prefs));
+            } catch {
+              // Ignore
+            }
+          }
+        },
+        () => {}
       )
     );
 
@@ -2210,26 +2500,91 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           (err) => reportFirestoreListenerError(err, OperationType.LIST, 'admins')
         )
       );
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'awards_campaigns'), limit(100)),
+          (snap) => {
+            const list = snap.docs
+              .map((d) => d.data() as AwardsCampaign)
+              .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+            setAwardsCampaigns(list);
+          },
+          (err) => reportFirestoreListenerError(err, OperationType.LIST, 'awards_campaigns')
+        )
+      );
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'award_categories'), limit(400)),
+          (snap) => {
+            const list = snap.docs
+              .map((d) => d.data() as AwardCategory)
+              .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.name.localeCompare(b.name));
+            setAwardCategories(list);
+          },
+          (err) => reportFirestoreListenerError(err, OperationType.LIST, 'award_categories')
+        )
+      );
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'award_nominees'), limit(600)),
+          (snap) => {
+            const list = snap.docs
+              .map((d) => d.data() as AwardNominee)
+              .sort((a, b) => (b.voteCount ?? 0) - (a.voteCount ?? 0) || a.name.localeCompare(b.name));
+            setAwardNominees(list);
+          },
+          (err) => reportFirestoreListenerError(err, OperationType.LIST, 'award_nominees')
+        )
+      );
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'award_registrations'), limit(300)),
+          (snap) => {
+            const list = snap.docs
+              .map((d) => d.data() as AwardRegistration)
+              .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+            setAwardRegistrations(list);
+          },
+          () => {}
+        )
+      );
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'award_votes'), limit(300)),
+          (snap) => {
+            const list = snap.docs
+              .map((d) => d.data() as AwardVote)
+              .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+            setAwardVotes(list);
+          },
+          () => {}
+        )
+      );
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'award_transactions'), limit(300)),
+          (snap) => {
+            const list = snap.docs
+              .map((d) => d.data() as AwardTransaction)
+              .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+            setAwardTransactions(list);
+          },
+          () => {}
+        )
+      );
       const loadAdminAwardsLedger = async () => {
         try {
           const res = await fetchAdminAwardsLedger();
           if (res) {
-            setAwardsCampaigns(res.campaigns || []);
-            setAwardCategories(res.categories || []);
-            setAwardNominees(res.nominees || []);
-            setAwardRegistrations(res.registrations || []);
-            setAwardVotes(res.votes || []);
-            setAwardTransactions(res.transactions || []);
+            if (res.registrations?.length) setAwardRegistrations(res.registrations);
+            if (res.votes?.length) setAwardVotes(res.votes);
+            if (res.transactions?.length) setAwardTransactions(res.transactions);
           }
         } catch {
-          // Ignore
+          // Live Firestore listeners already cover awards collections
         }
       };
       void loadAdminAwardsLedger();
-      const interval = setInterval(() => {
-        void loadAdminAwardsLedger();
-      }, 30000);
-      unsubs.push(() => clearInterval(interval));
     }
 
     unsubs.push(
@@ -2291,6 +2646,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   );
 
   const likedVideoIds = new Set(likedVideoBookmarks.map((b) => b.videoId));
+  const dislikedVideoIds = new Set(dislikedVideoBookmarks.map((b) => b.videoId));
   const savedVideoIds = new Set(savedVideoBookmarks.map((b) => b.videoId));
 
   // Real Weekly Top 5 Songs Ranking Engine
@@ -4073,6 +4429,16 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             createdAt: serverTimestamp(),
           })
         );
+        // Clear mutual dislike if present
+        if (dislikedVideoIds.has(cleanVidId)) {
+          await deleteDoc(doc(db, 'videoDislikes', likeId)).catch(() => {});
+          if (target.zedvevoVideoId) {
+            await updateDoc(doc(db, 'videos', target.zedvevoVideoId), {
+              dislikes: increment(-1),
+              updatedAt: serverTimestamp(),
+            }).catch(() => {});
+          }
+        }
       }
       if (target.zedvevoVideoId) {
         await toggleLikeItem('video', target.zedvevoVideoId, {
@@ -4083,6 +4449,65 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, `videoLikes/${likeId}`);
+    }
+  };
+
+  const toggleDislikeVideoBookmark = async (target: {
+    videoId: string;
+    youtubeId?: string;
+    title: string;
+    artistName: string;
+    thumbnailUrl: string;
+    zedvevoVideoId?: string;
+  }) => {
+    if (!firebaseUser) {
+      openAuthModal('login');
+      return;
+    }
+    const cleanVidId = target.videoId.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 80);
+    const dislikeId = `${cleanVidId}_${firebaseUser.uid}`;
+    const alreadyDisliked = dislikedVideoIds.has(cleanVidId);
+    try {
+      if (alreadyDisliked) {
+        await deleteDoc(doc(db, 'videoDislikes', dislikeId));
+        if (target.zedvevoVideoId) {
+          await updateDoc(doc(db, 'videos', target.zedvevoVideoId), {
+            dislikes: increment(-1),
+            updatedAt: serverTimestamp(),
+          }).catch(() => {});
+        }
+      } else {
+        await setDoc(
+          doc(db, 'videoDislikes', dislikeId),
+          cleanObject({
+            videoId: cleanVidId,
+            userId: firebaseUser.uid,
+            youtubeId: target.youtubeId,
+            title: target.title.slice(0, 190),
+            artistName: target.artistName.slice(0, 110),
+            thumbnailUrl: target.thumbnailUrl,
+            createdAt: serverTimestamp(),
+          })
+        );
+        if (target.zedvevoVideoId) {
+          await updateDoc(doc(db, 'videos', target.zedvevoVideoId), {
+            dislikes: increment(1),
+            updatedAt: serverTimestamp(),
+          }).catch(() => {});
+        }
+        if (likedVideoIds.has(cleanVidId)) {
+          await deleteDoc(doc(db, 'videoLikes', dislikeId)).catch(() => {});
+          if (target.zedvevoVideoId) {
+            await toggleLikeItem('video', target.zedvevoVideoId, {
+              title: target.title,
+              subtitle: target.artistName,
+              imageUrl: target.thumbnailUrl,
+            }).catch(() => {});
+          }
+        }
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `videoDislikes/${dislikeId}`);
     }
   };
 
@@ -4119,6 +4544,167 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, `savedVideos/${saveId}`);
+    }
+  };
+
+  const updateUserVideoPreferences = async (updates: Partial<UserVideoPreferences>) => {
+    const merged: UserVideoPreferences = {
+      ...userVideoPreferences,
+      ...updates,
+      notificationsChannelIds: Array.isArray(updates.notificationsChannelIds)
+        ? updates.notificationsChannelIds
+        : userVideoPreferences.notificationsChannelIds || [],
+    };
+    setUserVideoPreferences(merged);
+    try {
+      localStorage.setItem(VIDEO_PREFS_STORAGE_KEY, JSON.stringify(merged));
+    } catch {
+      // Ignore storage error
+    }
+    if (!firebaseUser) return;
+    try {
+      await setDoc(
+        doc(db, 'userPreferences', firebaseUser.uid),
+        cleanObjectDeep({
+          uid: firebaseUser.uid,
+          autoplay: Boolean(merged.autoplay),
+          playbackRate: Number(merged.playbackRate) || 1,
+          preferredQuality: merged.preferredQuality || 'auto',
+          captionsEnabled: Boolean(merged.captionsEnabled),
+          muted: Boolean(merged.muted),
+          volume: typeof merged.volume === 'number' ? Math.max(0, Math.min(1, merged.volume)) : 0.85,
+          notificationsChannelIds: (merged.notificationsChannelIds || []).slice(0, 100),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    } catch {
+      // Keep local preference active even if network fails
+    }
+  };
+
+  const toggleVideoChannelNotification = async (channelKey: string): Promise<boolean> => {
+    if (!firebaseUser) {
+      openAuthModal('login');
+      return false;
+    }
+    const current = userVideoPreferences.notificationsChannelIds || [];
+    const exists = current.includes(channelKey);
+    const next = exists ? current.filter((c) => c !== channelKey) : [channelKey, ...current].slice(0, 100);
+    await updateUserVideoPreferences({ notificationsChannelIds: next });
+    return !exists;
+  };
+
+  const downloadVideoMedia = async (params: {
+    videoId: string;
+    title: string;
+    artistName: string;
+    fileUrl?: string;
+    format: 'mp4' | 'mp3';
+    downloadPermitted?: boolean;
+    isYouTube?: boolean;
+    authorizedUrl?: string;
+  }) => {
+    if (
+      adminSettings.playerDefaultDownloadsEnabled === false ||
+      adminSettings.defaultDownloadsEnabled === false ||
+      params.downloadPermitted === false
+    ) {
+      throw new Error('Streaming available – Download not authorized.');
+    }
+
+    const candidateFileUrl = params.authorizedUrl || params.fileUrl || '';
+    const isAuthorizedLocalFile = candidateFileUrl.startsWith('/uploads/');
+    if ((params.isYouTube && !isAuthorizedLocalFile) || !isAuthorizedLocalFile) {
+      throw new Error('Streaming available – Download not authorized.');
+    }
+
+    const endpoint = getAuthorizedVideoDownloadUrl(
+      candidateFileUrl,
+      params.format,
+      params.title,
+      params.artistName
+    );
+    const progressKey = `${params.videoId}_${params.format}`;
+    setDownloadProgress((prev) => ({ ...prev, [progressKey]: 6 }));
+
+    try {
+      const response = await fetch(endpoint);
+      if (!response.ok) {
+        const errData = await response.json().catch(() => ({}));
+        throw new Error(errData.error || 'Streaming available – Download not authorized.');
+      }
+
+      const contentLength = Number(response.headers.get('content-length') || 0);
+      let blob: Blob;
+      const mime = params.format === 'mp3' ? 'audio/mpeg' : 'video/mp4';
+
+      if (response.body && contentLength > 0) {
+        const reader = response.body.getReader();
+        const chunks: BlobPart[] = [];
+        let received = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value) {
+            chunks.push(value);
+            received += value.length;
+            const pct = Math.min(98, Math.max(10, Math.round((received / contentLength) * 100)));
+            setDownloadProgress((prev) => ({ ...prev, [progressKey]: pct }));
+          }
+        }
+        blob = new Blob(chunks, { type: mime });
+      } else {
+        setDownloadProgress((prev) => ({ ...prev, [progressKey]: 65 }));
+        blob = await response.blob();
+      }
+
+      setDownloadProgress((prev) => ({ ...prev, [progressKey]: 100 }));
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      const ext = params.format === 'mp3' ? 'mp3' : 'mp4';
+      link.download = `${params.title} - ${params.artistName} (Zedvevo).${ext}`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 4000);
+
+      if (auth.currentUser) {
+        const dlId = makeId('dl');
+        setDoc(
+          doc(db, 'downloadRecords', dlId),
+          cleanObject({
+            id: dlId,
+            userId: auth.currentUser.uid,
+            trackId: params.videoId,
+            trackTitle: params.title.slice(0, 180),
+            artistName: params.artistName.slice(0, 120),
+            audioUrl: candidateFileUrl,
+            format: params.format,
+            itemType: 'video',
+            createdAt: serverTimestamp(),
+          })
+        ).catch(() => {});
+
+        const notifId = makeId('notif');
+        setDoc(doc(db, 'notifications', notifId), {
+          id: notifId,
+          userId: auth.currentUser.uid,
+          title: 'Download Complete',
+          message: `"${params.title}" (${params.format.toUpperCase()}) finished downloading.`,
+          type: 'system',
+          read: false,
+          createdAt: serverTimestamp(),
+        }).catch(() => {});
+      }
+    } finally {
+      setTimeout(() => {
+        setDownloadProgress((prev) => {
+          const next = { ...prev };
+          delete next[progressKey];
+          return next;
+        });
+      }, 1600);
     }
   };
 
@@ -4370,40 +4956,86 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   };
 
-  const openVideoInPlayer = (
-    target: { kind: 'zedvevo'; id: string } | { kind: 'youtube'; video: YouTubeChannelVideo } | null
+  const recordVideoWatch = (
+    target:
+      | { kind: 'zedvevo'; id: string; progressSec?: number }
+      | { kind: 'youtube'; video: YouTubeChannelVideo; progressSec?: number }
   ) => {
-    setSelectedPlayVideo(target);
-    if (!target) return;
-
-    if (audioRef.current && isPlaying) {
-      audioRef.current.pause();
-      setIsPlaying(false);
-    }
-
-    if (auth.currentUser) {
-      if (target.kind === 'zedvevo') {
-        const vid = videos.find((v) => v.id === target.id);
-        if (vid) {
-          recordVideoView(vid.id);
-          const whId = `wh_${auth.currentUser.uid}_${vid.id}`.slice(0, 128);
-          setDoc(
-            doc(db, 'watchHistory', whId),
-            cleanObject({
-              id: whId,
-              userId: auth.currentUser.uid,
-              videoId: vid.id,
-              youtubeId: vid.youtubeId,
-              title: vid.title.slice(0, 190),
-              artistName: vid.artistName.slice(0, 110),
-              thumbnailUrl: vid.thumbnailUrl,
-              watchedAt: serverTimestamp(),
-            })
-          ).catch(() => {});
-        }
+    if (target.kind === 'zedvevo') {
+      const vid = videos.find((v) => v.id === target.id);
+      if (!vid) return;
+      const guestEntry: WatchHistoryEntry = {
+        id: `wh_guest_${vid.id}`,
+        userId: auth.currentUser?.uid || 'guest',
+        videoId: vid.id,
+        youtubeId: vid.youtubeId,
+        title: vid.title.slice(0, 190),
+        artistName: vid.artistName.slice(0, 110),
+        thumbnailUrl: vid.thumbnailUrl,
+        duration: vid.duration,
+        progressSec: target.progressSec,
+        views: vid.views,
+        watchedAt: Date.now(),
+      };
+      if (!auth.currentUser) {
+        setWatchHistory((prev) => {
+          const next = [guestEntry, ...prev.filter((item) => item.videoId !== vid.id)].slice(0, 35);
+          try {
+            localStorage.setItem(GUEST_WATCH_HISTORY_KEY, JSON.stringify(next));
+          } catch {
+            // Ignore
+          }
+          return next;
+        });
       } else {
-        const yt = target.video;
-        const cleanYt = `yt_${yt.youtubeId}`.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 60);
+        const whId = `wh_${auth.currentUser.uid}_${vid.id}`.slice(0, 128);
+        setDoc(
+          doc(db, 'watchHistory', whId),
+          cleanObject({
+            id: whId,
+            userId: auth.currentUser.uid,
+            videoId: vid.id,
+            youtubeId: vid.youtubeId,
+            title: vid.title.slice(0, 190),
+            artistName: vid.artistName.slice(0, 110),
+            thumbnailUrl: vid.thumbnailUrl,
+            duration: vid.duration,
+            progressSec: target.progressSec,
+            views: vid.views,
+            watchedAt: serverTimestamp(),
+          })
+        ).catch(() => {});
+      }
+      if (vid.youtubeId) {
+        saveRecentYtRecs(Array.from(new Set([vid.youtubeId, ...readRecentYtRecs()])));
+      }
+    } else {
+      const yt = target.video;
+      const cleanYt = `yt_${yt.youtubeId}`.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 60);
+      const guestEntry: WatchHistoryEntry = {
+        id: `wh_guest_${cleanYt}`,
+        userId: auth.currentUser?.uid || 'guest',
+        videoId: cleanYt,
+        youtubeId: yt.youtubeId,
+        title: yt.title.slice(0, 190),
+        artistName: yt.channelTitle.slice(0, 110),
+        thumbnailUrl: yt.thumbnailUrl,
+        duration: yt.duration,
+        progressSec: target.progressSec,
+        views: yt.viewCount,
+        watchedAt: Date.now(),
+      };
+      if (!auth.currentUser) {
+        setWatchHistory((prev) => {
+          const next = [guestEntry, ...prev.filter((item) => item.youtubeId !== yt.youtubeId)].slice(0, 35);
+          try {
+            localStorage.setItem(GUEST_WATCH_HISTORY_KEY, JSON.stringify(next));
+          } catch {
+            // Ignore
+          }
+          return next;
+        });
+      } else {
         const whId = `wh_${auth.currentUser.uid}_${cleanYt}`.slice(0, 128);
         setDoc(
           doc(db, 'watchHistory', whId),
@@ -4415,11 +5047,32 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             title: yt.title.slice(0, 190),
             artistName: yt.channelTitle.slice(0, 110),
             thumbnailUrl: yt.thumbnailUrl,
+            duration: yt.duration,
+            progressSec: target.progressSec,
+            views: yt.viewCount,
             watchedAt: serverTimestamp(),
           })
         ).catch(() => {});
       }
+      saveRecentYtRecs(Array.from(new Set([yt.youtubeId, ...readRecentYtRecs()])));
     }
+  };
+
+  const openVideoInPlayer = (
+    target: { kind: 'zedvevo'; id: string } | { kind: 'youtube'; video: YouTubeChannelVideo } | null
+  ) => {
+    setSelectedPlayVideo(target);
+    if (!target) return;
+
+    if (audioRef.current && isPlaying) {
+      audioRef.current.pause();
+      setIsPlaying(false);
+    }
+
+    if (target.kind === 'zedvevo') {
+      recordVideoView(target.id);
+    }
+    recordVideoWatch(target);
   };
 
   const clearSelectedPlayVideo = () => {
@@ -5030,7 +5683,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const adminSetVideoFlags = async (
     videoId: string,
-    flags: Partial<Pick<VideoItem, 'featured' | 'recommended' | 'isPublished'>>
+    flags: Partial<Pick<VideoItem, 'featured' | 'recommended' | 'isPublished' | 'downloadPermitted'>>
   ) => {
     try {
       await updateDoc(doc(db, 'videos', videoId), { ...flags, updatedAt: serverTimestamp() });
@@ -5815,6 +6468,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         'seoKeywords',
         'googleAdSenseClientId',
         'adsterraPublisherId',
+        'playerLogoUrl',
         'website',
         'youtube',
         'instagram',
@@ -5874,6 +6528,18 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           socialLinks: mergedSocialLinks,
           googleAdSenseClientId: (settings.googleAdSenseClientId ?? baseSettings.googleAdSenseClientId ?? '').slice(0, 64),
           adsterraPublisherId: (settings.adsterraPublisherId ?? baseSettings.adsterraPublisherId ?? '').slice(0, 64),
+          playerBrandName: (settings.playerBrandName ?? baseSettings.playerBrandName ?? 'Zedvevo').trim().slice(0, 80) || 'Zedvevo',
+          playerLogoUrl: settings.playerLogoUrl ?? baseSettings.playerLogoUrl ?? '',
+          playerPrimaryColor: settings.playerPrimaryColor ?? baseSettings.playerPrimaryColor ?? '#071B3A',
+          playerAccentColor: settings.playerAccentColor ?? baseSettings.playerAccentColor ?? '#236BCE',
+          playerAutoplayDefault: settings.playerAutoplayDefault ?? baseSettings.playerAutoplayDefault ?? true,
+          playerDefaultDownloadsEnabled: settings.playerDefaultDownloadsEnabled ?? baseSettings.playerDefaultDownloadsEnabled ?? true,
+          playerShowDownloadMenu: settings.playerShowDownloadMenu ?? baseSettings.playerShowDownloadMenu ?? true,
+          playerShowHomeSection: settings.playerShowHomeSection ?? baseSettings.playerShowHomeSection ?? true,
+          playerRecommendationCategories:
+            settings.playerRecommendationCategories ??
+            baseSettings.playerRecommendationCategories ??
+            DEFAULT_SETTINGS.playerRecommendationCategories,
           youtubeSyncVersion: syncVersionInt,
           updatedAt: serverTimestamp(),
         },
@@ -5915,6 +6581,15 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           socialLinks: mergedData.socialLinks,
           googleAdSenseClientId: mergedData.googleAdSenseClientId,
           adsterraPublisherId: mergedData.adsterraPublisherId,
+          playerBrandName: mergedData.playerBrandName,
+          playerLogoUrl: mergedData.playerLogoUrl,
+          playerPrimaryColor: mergedData.playerPrimaryColor,
+          playerAccentColor: mergedData.playerAccentColor,
+          playerAutoplayDefault: mergedData.playerAutoplayDefault,
+          playerDefaultDownloadsEnabled: mergedData.playerDefaultDownloadsEnabled,
+          playerShowDownloadMenu: mergedData.playerShowDownloadMenu,
+          playerShowHomeSection: mergedData.playerShowHomeSection,
+          playerRecommendationCategories: mergedData.playerRecommendationCategories,
           youtubeSyncVersion: mergedData.youtubeSyncVersion,
           updatedAt: serverTimestamp(),
         },
@@ -6199,6 +6874,45 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   };
 
+  const adminAdjustAwardNomineeVotes = async (nomineeId: string, voteCount: number) => {
+    if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    const target = awardNominees.find((n) => n.id === nomineeId);
+    const nextVotes = Math.max(0, Math.round(Number(voteCount) || 0));
+    try {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'award_nominees', nomineeId), {
+        voteCount: nextVotes,
+        updatedAt: serverTimestamp(),
+      });
+
+      if (target) {
+        const updatedNominees = awardNominees.map((n) =>
+          n.id === nomineeId ? { ...n, voteCount: nextVotes } : n
+        );
+        const categoryTotal = updatedNominees
+          .filter((n) => n.categoryId === target.categoryId)
+          .reduce((sum, n) => sum + (Number(n.voteCount) || 0), 0);
+        const campaignTotal = updatedNominees
+          .filter((n) => n.campaignId === target.campaignId)
+          .reduce((sum, n) => sum + (Number(n.voteCount) || 0), 0);
+
+        batch.update(doc(db, 'award_categories', target.categoryId), {
+          totalVotes: categoryTotal,
+          updatedAt: serverTimestamp(),
+        });
+        batch.update(doc(db, 'awards_campaigns', target.campaignId), {
+          totalVotes: campaignTotal,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      await batch.commit();
+      logAdminAction('Adjusted Nominee Votes', 'award_nominee', nomineeId, `Votes set to ${nextVotes}`);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `award_nominees/${nomineeId}`);
+    }
+  };
+
   const adminDeleteAwardNominee = async (nomineeId: string) => {
     if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
     try {
@@ -6336,9 +7050,12 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         streamingHistory,
         watchHistory,
         likedVideoIds,
+        dislikedVideoIds,
         savedVideoIds,
         likedVideoBookmarks,
+        dislikedVideoBookmarks,
         savedVideoBookmarks,
+        userVideoPreferences,
         savedPostIds,
         reports,
         adminLogs,
@@ -6432,7 +7149,12 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         recordTrackDownload,
         likeVideo,
         toggleLikeVideoBookmark,
+        toggleDislikeVideoBookmark,
         toggleSaveVideoBookmark,
+        updateUserVideoPreferences,
+        toggleVideoChannelNotification,
+        downloadVideoMedia,
+        recordVideoWatch,
         recordVideoView,
         likePost,
         createUploadRecord,
@@ -6501,6 +7223,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         adminDeleteAwardCategory,
         adminSaveAwardNominee,
         adminSetAwardNomineeStatus,
+        adminAdjustAwardNomineeVotes,
         adminDeleteAwardNominee,
         adminAnnounceAwardWinners,
         adminSaveAwardSettings,

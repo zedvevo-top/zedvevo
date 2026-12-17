@@ -26,6 +26,7 @@ import { useZedvevo, DEFAULT_HOMEPAGE_SECTIONS, toMillis } from '../../context/Z
 import { YouTubeChannelVideo } from '../../types';
 import { AdSlot } from '../AdSlot';
 import { ZedvevoWatermark } from '../ZedvevoWatermark';
+import { SmartImage } from '../SmartImage';
 
 interface HomeViewProps {
   setActiveTab: (tab: string) => void;
@@ -250,10 +251,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   onClick={() => (active ? togglePlay() : playTrack(track, items))}
                   className="relative aspect-square w-full rounded-2xl overflow-hidden bg-[#F5F7FA] mb-2.5 block"
                 >
-                  <img
+                  <SmartImage
                     src={track.coverUrl}
                     alt={track.title}
-                    referrerPolicy="no-referrer"
+                    fallbackLabel={track.title}
+                    fallbackType="music"
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                   />
                   <ZedvevoWatermark position="top-left" size="xs" />
@@ -355,18 +357,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         className="text-left block w-full"
                       >
                         <div className="aspect-square rounded-2xl overflow-hidden bg-[#F5F7FA] mb-2.5">
-                          {artist.avatarUrl ? (
-                            <img
-                              src={artist.avatarUrl}
-                              alt={artist.displayName}
-                              referrerPolicy="no-referrer"
-                              className="w-full h-full object-cover"
-                            />
-                          ) : (
-                            <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-[#071B3A]/10 to-[#236BCE]/20 text-2xl font-extrabold text-[#071B3A]">
-                              {artist.displayName.charAt(0).toUpperCase()}
-                            </div>
-                          )}
+                          <SmartImage
+                            src={artist.avatarUrl}
+                            alt={artist.displayName}
+                            fallbackLabel={artist.displayName}
+                            fallbackType="avatar"
+                            className="w-full h-full object-cover"
+                          />
                         </div>
                         <h4 className="font-bold text-sm text-[#071B3A] flex items-center gap-1 truncate">
                           <span className="truncate">{artist.displayName}</span>
@@ -435,10 +432,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     >
                       <div className="flex md:block items-center gap-3 min-w-0 flex-1">
                         <div className="relative w-16 h-16 md:w-full md:aspect-square rounded-2xl overflow-hidden bg-[#F5F7FA] shrink-0 md:mb-2.5">
-                          <img
+                          <SmartImage
                             src={entry.coverUrl}
                             alt={entry.title}
-                            referrerPolicy="no-referrer"
+                            fallbackLabel={entry.title}
+                            fallbackType="music"
                             className="w-full h-full object-cover"
                           />
                           <span className="absolute top-2 left-2 min-w-[26px] h-[26px] px-1.5 rounded-xl bg-[#071B3A]/90 text-white text-xs font-extrabold flex items-center justify-center tabular-nums shadow">
@@ -535,10 +533,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     className="min-w-[172px] max-w-[185px] shrink-0 text-left ios-card p-3 card-3d group"
                   >
                     <div className="aspect-square rounded-2xl overflow-hidden bg-[#EDF3FC] mb-2.5 relative">
-                      <img
+                      <SmartImage
                         src={show.coverUrl}
                         alt={show.title}
-                        referrerPolicy="no-referrer"
+                        fallbackLabel={show.title}
+                        fallbackType="music"
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                       />
                     </div>
@@ -557,10 +556,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       className="min-w-[172px] max-w-[185px] shrink-0 text-left ios-card p-3 card-3d"
                     >
                       <div className="aspect-square rounded-2xl overflow-hidden bg-[#EDF3FC] mb-2.5">
-                        <img
+                        <SmartImage
                           src={ep.coverUrl}
                           alt={ep.title}
-                          referrerPolicy="no-referrer"
+                          fallbackLabel={ep.title}
+                          fallbackType="music"
                           className="w-full h-full object-cover"
                         />
                       </div>
@@ -600,6 +600,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         );
 
       case 'trending_videos':
+        if (adminSettings.playerShowHomeSection === false) return null;
         return (
           <React.Fragment key={section.id}>
             <section>
@@ -651,10 +652,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       className="min-w-[245px] max-w-[260px] shrink-0 text-left ios-card overflow-hidden card-3d group"
                     >
                       <div className="relative aspect-video bg-[#071B3A] overflow-hidden">
-                        <img
+                        <SmartImage
                           src={card.thumbnailUrl}
                           alt={card.title}
-                          referrerPolicy="no-referrer"
+                          youtubeId={card.kind === 'youtube' ? card.video.youtubeId : undefined}
+                          fallbackLabel={card.title}
+                          fallbackType="video"
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                         />
                         <ZedvevoWatermark position="top-left" size="xs" />
@@ -712,10 +715,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     className="min-w-[165px] max-w-[180px] shrink-0 text-left ios-card p-2.5 card-3d group"
                   >
                     <div className="aspect-square rounded-2xl overflow-hidden bg-[#F5F7FA] mb-2.5">
-                      <img
+                      <SmartImage
                         src={album.coverUrl}
                         alt={album.title}
-                        referrerPolicy="no-referrer"
+                        fallbackLabel={album.title}
+                        fallbackType="music"
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                       />
                     </div>
@@ -783,10 +787,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     >
                       <div className="aspect-square rounded-2xl overflow-hidden bg-gradient-to-br from-[#071B3A] to-[#236BCE] text-white flex items-center justify-center mb-2.5">
                         {pl.coverUrl ? (
-                          <img
+                          <SmartImage
                             src={pl.coverUrl}
                             alt={pl.title}
-                            referrerPolicy="no-referrer"
+                            fallbackLabel={pl.title}
+                            fallbackType="music"
                             className="w-full h-full object-cover"
                           />
                         ) : (
@@ -854,18 +859,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         className="text-left block w-full"
                       >
                         <div className="aspect-square rounded-2xl overflow-hidden bg-[#F5F7FA] mb-2.5">
-                          {creator.avatarUrl ? (
-                            <img
-                              src={creator.avatarUrl}
-                              alt={creator.displayName}
-                              referrerPolicy="no-referrer"
-                              className="w-full h-full object-cover"
-                            />
-                          ) : (
-                            <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-[#102D52]/15 to-[#236BCE]/25 text-2xl font-extrabold text-[#071B3A]">
-                              {creator.displayName.charAt(0).toUpperCase()}
-                            </div>
-                          )}
+                          <SmartImage
+                            src={creator.avatarUrl}
+                            alt={creator.displayName}
+                            fallbackLabel={creator.displayName}
+                            fallbackType="avatar"
+                            className="w-full h-full object-cover"
+                          />
                         </div>
                         <h4 className="font-bold text-sm text-[#071B3A] truncate flex items-center gap-1">
                           <span className="truncate">{creator.displayName}</span>
@@ -922,10 +922,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
       <section aria-label="Featured Showcase">
         {activeBanner ? (
           <div className="relative h-64 md:h-88 rounded-[28px] overflow-hidden shadow-xl bg-[#071B3A]">
-            <img
+            <SmartImage
               src={activeBanner.imageUrl}
               alt={activeBanner.title}
-              referrerPolicy="no-referrer"
+              priority
+              fallbackLabel={activeBanner.title}
+              fallbackType="banner"
               className="w-full h-full object-cover"
             />
             <div className="absolute inset-0 bg-gradient-to-t from-[#071B3A]/95 via-[#071B3A]/55 to-transparent flex flex-col justify-end p-6 md:p-10">
@@ -1108,10 +1110,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 className="min-w-[235px] max-w-[250px] shrink-0 text-left ios-card overflow-hidden card-3d group"
               >
                 <div className="relative aspect-video bg-[#071B3A] overflow-hidden">
-                  <img
+                  <SmartImage
                     src={card.thumbnailUrl}
                     alt={card.title}
-                    referrerPolicy="no-referrer"
+                    youtubeId={card.kind === 'youtube' ? card.video.youtubeId : undefined}
+                    fallbackLabel={card.title}
+                    fallbackType="video"
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                   />
                   <span className="absolute top-2 left-2 px-2 py-0.5 rounded-lg bg-[#071B3A]/90 text-white text-[10px] font-extrabold tabular-nums">

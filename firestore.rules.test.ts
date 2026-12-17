@@ -77,10 +77,17 @@ export const DIRTY_DOZEN_PAYLOADS = [
     expected: 'PERMISSION_DENIED',
   },
   {
-    name: '7. Duplicate Award Vote / Unbacked Nomination Increment',
-    path: '/nominations/nom_1',
+    name: '7. Unauthorized Award Nominee Vote Manipulation',
+    path: '/award_nominees/nom_1',
     operation: 'update',
-    payload: { votes: 999 },
+    payload: { voteCount: 999 },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '7b. Cross-User Video Preferences Access',
+    path: '/userPreferences/victim_uid',
+    operation: 'get',
+    payload: null,
     expected: 'PERMISSION_DENIED',
   },
   {

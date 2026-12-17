@@ -17,6 +17,7 @@ import { motion } from 'motion/react';
 import { useZedvevo } from '../../context/ZedvevoContext';
 import { PodcastEpisode, PodcastShow } from '../../types';
 import { AdSlot } from '../AdSlot';
+import { SmartImage } from '../SmartImage';
 
 interface PodcastsViewProps {
   selectedPodcastId: string | null;
@@ -162,10 +163,10 @@ export const PodcastsView: React.FC<PodcastsViewProps> = ({
           className="text-left focus:outline-none"
         >
           <div className="relative rounded-2xl overflow-hidden aspect-square mb-3 bg-[#EDF3FC]">
-            <img
+            <SmartImage
               src={show.coverUrl}
               alt={show.title}
-              referrerPolicy="no-referrer"
+              fallbackType="music"
               className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
             />
             {show.exclusive && (
@@ -218,7 +219,7 @@ export const PodcastsView: React.FC<PodcastsViewProps> = ({
           onClick={() => (isCurrent ? togglePlay() : playPodcastEpisode(ep, queueSource))}
           className="relative w-14 h-14 sm:w-16 sm:h-16 rounded-2xl overflow-hidden shrink-0 bg-[#EDF3FC] group"
         >
-          <img src={ep.coverUrl} alt={ep.title} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+          <SmartImage src={ep.coverUrl} alt={ep.title} fallbackType="music" className="w-full h-full object-cover" />
           <div className="absolute inset-0 bg-[#071B3A]/45 flex items-center justify-center opacity-90 group-hover:opacity-100 transition-opacity">
             {isEpPlaying ? (
               <Pause className="w-5 h-5 text-white fill-current" />
@@ -333,10 +334,11 @@ export const PodcastsView: React.FC<PodcastsViewProps> = ({
         </div>
 
         <section className="glass-dark-navy rounded-[28px] p-6 sm:p-8 text-white flex flex-col md:flex-row gap-6 items-center md:items-end">
-          <img
+          <SmartImage
             src={selectedShow.coverUrl}
             alt={selectedShow.title}
-            referrerPolicy="no-referrer"
+            priority
+            fallbackType="music"
             className="w-44 h-44 sm:w-52 sm:h-52 rounded-3xl object-cover shadow-2xl ring-2 ring-white/20 shrink-0"
           />
           <div className="flex-1 min-w-0 text-center md:text-left">
@@ -348,10 +350,11 @@ export const PodcastsView: React.FC<PodcastsViewProps> = ({
 
             <div className="flex items-center justify-center md:justify-start gap-3 mt-4">
               {selectedShow.hostAvatarUrl && (
-                <img
+                <SmartImage
                   src={selectedShow.hostAvatarUrl}
                   alt={selectedShow.hostName}
-                  referrerPolicy="no-referrer"
+                  fallbackType="avatar"
+                  fallbackLabel={selectedShow.hostName}
                   className="w-8 h-8 rounded-full object-cover ring-1 ring-white/30"
                 />
               )}
@@ -557,10 +560,11 @@ export const PodcastsView: React.FC<PodcastsViewProps> = ({
                     className="ios-card p-4 w-48 shrink-0 text-center hover:shadow-md transition-shadow"
                   >
                     {host.hostAvatarUrl ? (
-                      <img
+                      <SmartImage
                         src={host.hostAvatarUrl}
                         alt={host.hostName}
-                        referrerPolicy="no-referrer"
+                        fallbackType="avatar"
+                        fallbackLabel={host.hostName}
                         className="w-16 h-16 rounded-full object-cover mx-auto ring-2 ring-[#236BCE]/25"
                       />
                     ) : (
