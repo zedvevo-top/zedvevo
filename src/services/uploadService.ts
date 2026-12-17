@@ -39,16 +39,20 @@ function toMediaBlobDocId(filename: string): string {
 }
 
 function inferImageExtensionAndMime(file: File): { ext: string; mime: string } | null {
-  const mime = (file.type || '').toLowerCase();
+  const mime = (file.type || '').toLowerCase().split(';')[0].trim();
   if (mime === 'image/jpeg' || mime === 'image/jpg') return { ext: '.jpg', mime: 'image/jpeg' };
   if (mime === 'image/png') return { ext: '.png', mime: 'image/png' };
   if (mime === 'image/webp') return { ext: '.webp', mime: 'image/webp' };
+  if (mime === 'image/gif') return { ext: '.gif', mime: 'image/gif' };
+  if (mime === 'image/avif') return { ext: '.avif', mime: 'image/avif' };
   if (mime === 'image/svg+xml') return { ext: '.svg', mime: 'image/svg+xml' };
   if (mime === 'image/x-icon' || mime === 'image/vnd.microsoft.icon') return { ext: '.ico', mime: 'image/x-icon' };
   const lower = (file.name || '').toLowerCase();
   if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return { ext: '.jpg', mime: 'image/jpeg' };
   if (lower.endsWith('.png')) return { ext: '.png', mime: 'image/png' };
   if (lower.endsWith('.webp')) return { ext: '.webp', mime: 'image/webp' };
+  if (lower.endsWith('.gif')) return { ext: '.gif', mime: 'image/gif' };
+  if (lower.endsWith('.avif')) return { ext: '.avif', mime: 'image/avif' };
   if (lower.endsWith('.svg')) return { ext: '.svg', mime: 'image/svg+xml' };
   if (lower.endsWith('.ico')) return { ext: '.ico', mime: 'image/x-icon' };
   return null;
@@ -82,7 +86,7 @@ async function renderCanvasBlob(
 export async function optimizeImageFileForUpload(file: File): Promise<File> {
   const inferred = inferImageExtensionAndMime(file);
   if (!inferred) return file;
-  if (inferred.mime === 'image/svg+xml' || inferred.mime === 'image/x-icon') {
+  if (inferred.mime === 'image/svg+xml' || inferred.mime === 'image/x-icon' || inferred.mime === 'image/gif') {
     return file;
   }
   if (file.size <= 350 * 1024) {
@@ -234,20 +238,37 @@ function parseServerJsonResponse(status: number, responseText: string, defaultLa
 }
 
 function inferUploadMimeType(file: File): string {
-  if (file.type && file.type.trim() && file.type !== 'application/octet-stream') {
-    return file.type;
+  const rawType = (file.type || '').split(';')[0].trim().toLowerCase();
+  if (rawType && rawType !== 'application/octet-stream') {
+    return rawType;
   }
   const lower = (file.name || '').toLowerCase();
   if (lower.endsWith('.mp3')) return 'audio/mpeg';
   if (lower.endsWith('.wav')) return 'audio/wav';
   if (lower.endsWith('.flac')) return 'audio/flac';
   if (lower.endsWith('.ogg')) return 'audio/ogg';
+  if (lower.endsWith('.opus')) return 'audio/opus';
+  if (lower.endsWith('.amr')) return 'audio/amr';
   if (lower.endsWith('.m4a')) return 'audio/mp4';
   if (lower.endsWith('.aac')) return 'audio/aac';
   if (lower.endsWith('.mp4') || lower.endsWith('.m4v')) return 'video/mp4';
   if (lower.endsWith('.mov')) return 'video/quicktime';
   if (lower.endsWith('.webm')) return 'video/webm';
+  if (lower.endsWith('.mkv')) return 'video/x-matroska';
+  if (lower.endsWith('.avi')) return 'video/x-msvideo';
+  if (lower.endsWith('.mpg') || lower.endsWith('.mpeg')) return 'video/mpeg';
   return inferImageExtensionAndMime(file)?.mime || 'application/octet-stream';
+}
+
+async function waitForAuthUser(errorMessage: string) {
+  if (typeof auth.authStateReady === 'function') {
+    await auth.authStateReady().catch(() => undefined);
+  }
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error(errorMessage);
+  }
+  return user;
 }
 
 function createUploadSessionId(): string {
@@ -266,6 +287,7 @@ async function sendSingleXhrUpload(
     const xhr = new XMLHttpRequest();
     const formData = new FormData();
     formData.append('file', file);
+    xhr.timeout = 120_000;
 
     xhr.upload.addEventListener('progress', (event) => {
       if (event.lengthComputable && onProgress) {
@@ -309,10 +331,7 @@ async function uploadDeviceFileChunked(
   onProgress?: (percent: number) => void,
   chunkSizeBytes = 1500 * 1024
 ): Promise<UploadedMediaResult> {
-  const user = auth.currentUser;
-  if (!user) {
-    throw new Error('Please sign in before uploading files from your device.');
-  }
+  const user = await waitForAuthUser('Please sign in before uploading files from your device.');
 
   let token = await user.getIdToken();
   const uploadSessionId = createUploadSessionId();
@@ -339,6 +358,7 @@ async function uploadDeviceFileChunked(
           formData.append('originalName', originalName);
           formData.append('mimeType', mimeType);
           formData.append('chunk', slice, `${originalName}.part${chunkIndex}`);
+          xhr.timeout = 120_000;
 
           xhr.upload.addEventListener('progress', (event) => {
             if (event.lengthComputable && onProgress) {
@@ -368,6 +388,10 @@ async function uploadDeviceFileChunked(
             reject(new UploadHttpError('Network error while uploading file chunk.', 0, false));
           });
 
+          xhr.addEventListener('timeout', () => {
+            reject(new UploadHttpError('Chunk upload request timed out.', 408, false));
+          });
+
           xhr.open('POST', '/api/upload/chunk');
           xhr.setRequestHeader('Authorization', `Bearer ${token}`);
           xhr.send(formData);
@@ -379,8 +403,17 @@ async function uploadDeviceFileChunked(
           token = await user.getIdToken(true);
           continue;
         }
+        if (
+          chunkIndex === 0 &&
+          effectiveChunkSize > 512 * 1024 &&
+          httpErr &&
+          (httpErr.status === 413 || httpErr.isNonJson)
+        ) {
+          return await uploadDeviceFileChunked(file, onProgress, 512 * 1024);
+        }
         const canRetryTransient =
-          attempt === 1 && (httpErr?.status === 0 || (httpErr && httpErr.status >= 500));
+          attempt === 1 &&
+          (httpErr?.status === 0 || httpErr?.status === 408 || (httpErr && httpErr.status >= 500));
         if (canRetryTransient) {
           await new Promise((r) => setTimeout(r, 400));
           continue;
@@ -437,16 +470,13 @@ export async function uploadDeviceFile(
   file: File,
   onProgress?: (percent: number) => void
 ): Promise<UploadedMediaResult> {
-  const user = auth.currentUser;
-  if (!user) {
-    throw new Error('Please sign in before uploading files from your device.');
-  }
+  const user = await waitForAuthUser('Please sign in before uploading files from your device.');
   const [initialToken, preparedFile] = await Promise.all([
     user.getIdToken(),
     optimizeImageFileForUpload(file),
   ]);
   const inferredImg = inferImageExtensionAndMime(preparedFile);
-  const SINGLE_UPLOAD_THRESHOLD = 2 * 1024 * 1024;
+  const SINGLE_UPLOAD_THRESHOLD = 3.5 * 1024 * 1024;
 
   const attemptUpload = async (): Promise<UploadedMediaResult> => {
     if (preparedFile.size > SINGLE_UPLOAD_THRESHOLD) {
@@ -463,13 +493,27 @@ export async function uploadDeviceFile(
           return await sendSingleXhrUpload(preparedFile, refreshedToken, onProgress);
         } catch (retryErr) {
           const retryHttp = retryErr instanceof UploadHttpError ? retryErr : null;
-          if (retryHttp && (retryHttp.isNonJson || retryHttp.status === 413 || retryHttp.status >= 500 || retryHttp.status === 0)) {
+          if (
+            retryHttp &&
+            (retryHttp.isNonJson ||
+              retryHttp.status === 413 ||
+              retryHttp.status === 408 ||
+              retryHttp.status >= 500 ||
+              retryHttp.status === 0)
+          ) {
             return await uploadDeviceFileChunked(preparedFile, onProgress, 512 * 1024);
           }
           throw retryErr;
         }
       }
-      if (httpErr && (httpErr.isNonJson || httpErr.status === 413 || httpErr.status >= 500 || httpErr.status === 0)) {
+      if (
+        httpErr &&
+        (httpErr.isNonJson ||
+          httpErr.status === 413 ||
+          httpErr.status === 408 ||
+          httpErr.status >= 500 ||
+          httpErr.status === 0)
+      ) {
         return await uploadDeviceFileChunked(preparedFile, onProgress, 512 * 1024);
       }
       throw firstErr;
@@ -662,13 +706,10 @@ export async function uploadVideoToOfficialZedvevo(params: {
   adminDirect?: boolean;
   onProgress?: (percent: number) => void;
 }): Promise<CentralYouTubeUploadResult> {
-  const user = auth.currentUser;
-  if (!user) {
-    throw new Error('Please sign in before uploading a video to Zedvevo.');
-  }
+  const user = await waitForAuthUser('Please sign in before uploading a video to Zedvevo.');
 
   // Stage larger videos through chunked /api/upload so reverse proxies never reject with HTTP 413
-  if (params.file.size > 2 * 1024 * 1024) {
+  if (params.file.size > 3.5 * 1024 * 1024) {
     let resolvedThumbUrl = params.thumbnailUrl;
     if (!resolvedThumbUrl && params.thumbnailFile) {
       const upThumb = await uploadDeviceFile(params.thumbnailFile, (pct) => {
@@ -807,10 +848,9 @@ export async function retryOfficialYouTubeUpload(params: {
   privacyStatus: 'public' | 'unlisted' | 'private';
   fileHash?: string;
 }): Promise<CentralYouTubeUploadResult> {
-  const user = auth.currentUser;
-  if (!user) throw new Error('Administrator sign-in required.');
-  const token = await user.getIdToken();
-  const res = await fetch('/api/youtube/central-retry', {
+  const user = await waitForAuthUser('Administrator sign-in required.');
+  let token = await user.getIdToken();
+  let res = await fetch('/api/youtube/central-retry', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -818,11 +858,25 @@ export async function retryOfficialYouTubeUpload(params: {
     },
     body: JSON.stringify(params),
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data.error || 'Failed to retry publishing video.');
+  if (res.status === 401) {
+    token = await user.getIdToken(true);
+    res = await fetch('/api/youtube/central-retry', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(params),
+    });
   }
-  return data as CentralYouTubeUploadResult;
+  const rawText = await res.text().catch(() => '');
+  const data = parseServerJsonResponse(res.status, rawText, 'Video retry publish');
+  if (!res.ok) {
+    throw new Error(
+      (typeof data.error === 'string' && data.error) || `Failed to retry publishing video (HTTP ${res.status}).`
+    );
+  }
+  return data as unknown as CentralYouTubeUploadResult;
 }
 
 export interface JingleProcessingResult {
@@ -850,10 +904,7 @@ export async function processTrackJingle(params: {
   mode?: 'admin_reprocess' | 'admin_direct';
   adminDirect?: boolean;
 }): Promise<JingleProcessingResult> {
-  const user = auth.currentUser;
-  if (!user) {
-    throw new Error('Sign in required to process audio.');
-  }
+  const user = await waitForAuthUser('Sign in required to process audio.');
   let token = await user.getIdToken();
   let res = await fetch('/api/audio/process-jingle', {
     method: 'POST',
@@ -885,18 +936,29 @@ export async function processTrackJingle(params: {
 }
 
 export async function generateDefaultJingle(): Promise<{ url: string; filename: string }> {
-  const user = auth.currentUser;
-  if (!user) throw new Error('Sign in required.');
-  const token = await user.getIdToken();
-  const res = await fetch('/api/audio/generate-default-jingle', {
+  const user = await waitForAuthUser('Sign in required.');
+  let token = await user.getIdToken();
+  let res = await fetch('/api/audio/generate-default-jingle', {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${token}`,
     },
   });
-  const data = await res.json().catch(() => ({}));
+  if (res.status === 401) {
+    token = await user.getIdToken(true);
+    res = await fetch('/api/audio/generate-default-jingle', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    });
+  }
+  const rawText = await res.text().catch(() => '');
+  const data = parseServerJsonResponse(res.status, rawText, 'Default jingle generation');
   if (!res.ok) {
-    throw new Error(data.error || 'Failed to generate default jingle.');
+    throw new Error(
+      (typeof data.error === 'string' && data.error) || `Failed to generate default jingle (HTTP ${res.status}).`
+    );
   }
   return data as { url: string; filename: string };
 }
@@ -1277,21 +1339,34 @@ export async function resolveShareMetadata(type: 'video' | 'post' | 'song', slug
 
 export async function uploadAwardNomineePhoto(file: File): Promise<{ url: string; filename: string; mimeType: string; size: number }> {
   const preparedFile = await optimizeImageFileForUpload(file);
-  const formData = new FormData();
-  formData.append('file', preparedFile);
-  const headers: Record<string, string> = {};
-  if (auth.currentUser) {
-    const token = await auth.currentUser.getIdToken().catch(() => '');
-    if (token) headers.Authorization = `Bearer ${token}`;
+  if (typeof auth.authStateReady === 'function') {
+    await auth.authStateReady().catch(() => undefined);
   }
-  const res = await fetch('/api/awards/upload-photo', {
-    method: 'POST',
-    headers,
-    body: formData,
-  });
-  const data = await res.json().catch(() => ({}));
+
+  const sendPhotoUpload = async (token?: string) => {
+    const formData = new FormData();
+    formData.append('file', preparedFile);
+    const headers: Record<string, string> = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
+    return fetch('/api/awards/upload-photo', {
+      method: 'POST',
+      headers,
+      body: formData,
+    });
+  };
+
+  let token = auth.currentUser ? await auth.currentUser.getIdToken().catch(() => '') : '';
+  let res = await sendPhotoUpload(token || undefined);
+  if (res.status === 401 && auth.currentUser) {
+    token = await auth.currentUser.getIdToken(true).catch(() => '');
+    res = await sendPhotoUpload(token || undefined);
+  }
+  const rawText = await res.text().catch(() => '');
+  const data = parseServerJsonResponse(res.status, rawText, 'Nominee photo upload');
   if (!res.ok) {
-    throw new Error(data.error || 'Failed to upload nominee image.');
+    throw new Error(
+      (typeof data.error === 'string' && data.error) || `Failed to upload nominee image (HTTP ${res.status}).`
+    );
   }
   return data as { url: string; filename: string; mimeType: string; size: number };
 }

@@ -1746,7 +1746,7 @@ async function getFirebasePublicCerts(forceRefresh = false): Promise<Record<stri
     return cachedFirebaseCerts.certs;
   }
   try {
-    const res = await fetch(FIREBASE_CERTS_URL, { signal: AbortSignal.timeout(6_000) });
+    const res = await fetch(FIREBASE_CERTS_URL, { signal: AbortSignal.timeout(10_000) });
     if (!res.ok) {
       if (cachedFirebaseCerts?.certs) return cachedFirebaseCerts.certs;
       throw new Error(`Failed to fetch Firebase signing certificates (HTTP ${res.status}).`);
@@ -1856,7 +1856,7 @@ async function resolveIsAdminStatus(
     const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(dbName)}/documents/admins/${encodeURIComponent(uid)}`;
     const res = await fetch(url, {
       headers: { Authorization: `Bearer ${idToken}` },
-      signal: AbortSignal.timeout(3_500),
+      signal: AbortSignal.timeout(6_000),
     });
     const isAdminDoc = res.ok;
     firestoreAdminUidCache.set(uid, {
@@ -1979,11 +1979,16 @@ const ALLOWED_UPLOAD_TYPES: Record<string, { ext: string; mime: string; category
   'audio/aac': { ext: '.aac', mime: 'audio/aac', category: 'audio' },
   'audio/x-aac': { ext: '.aac', mime: 'audio/aac', category: 'audio' },
   'audio/webm': { ext: '.webm', mime: 'audio/webm', category: 'audio' },
+  'audio/opus': { ext: '.ogg', mime: 'audio/opus', category: 'audio' },
+  'audio/amr': { ext: '.amr', mime: 'audio/amr', category: 'audio' },
   'audio/3gpp': { ext: '.m4a', mime: 'audio/3gpp', category: 'audio' },
   'video/mp4': { ext: '.mp4', mime: 'video/mp4', category: 'video' },
   'video/x-m4v': { ext: '.mp4', mime: 'video/mp4', category: 'video' },
   'video/quicktime': { ext: '.mov', mime: 'video/quicktime', category: 'video' },
   'video/webm': { ext: '.webm', mime: 'video/webm', category: 'video' },
+  'video/x-matroska': { ext: '.mkv', mime: 'video/x-matroska', category: 'video' },
+  'video/x-msvideo': { ext: '.avi', mime: 'video/x-msvideo', category: 'video' },
+  'video/mpeg': { ext: '.mpg', mime: 'video/mpeg', category: 'video' },
   'video/3gpp': { ext: '.mp4', mime: 'video/mp4', category: 'video' },
   'image/jpeg': { ext: '.jpg', mime: 'image/jpeg', category: 'image' },
   'image/jpg': { ext: '.jpg', mime: 'image/jpeg', category: 'image' },
@@ -1991,6 +1996,8 @@ const ALLOWED_UPLOAD_TYPES: Record<string, { ext: string; mime: string; category
   'image/jfif': { ext: '.jpg', mime: 'image/jpeg', category: 'image' },
   'image/png': { ext: '.png', mime: 'image/png', category: 'image' },
   'image/webp': { ext: '.webp', mime: 'image/webp', category: 'image' },
+  'image/gif': { ext: '.gif', mime: 'image/gif', category: 'image' },
+  'image/avif': { ext: '.avif', mime: 'image/avif', category: 'image' },
   'image/svg+xml': { ext: '.svg', mime: 'image/svg+xml', category: 'image' },
   'image/x-icon': { ext: '.ico', mime: 'image/x-icon', category: 'image' },
   'image/vnd.microsoft.icon': { ext: '.ico', mime: 'image/x-icon', category: 'image' },
@@ -2001,16 +2008,24 @@ const ALLOWED_UPLOAD_EXT_INFO: Record<string, { ext: string; mime: string; categ
   '.wav': { ext: '.wav', mime: 'audio/wav', category: 'audio' },
   '.flac': { ext: '.flac', mime: 'audio/flac', category: 'audio' },
   '.ogg': { ext: '.ogg', mime: 'audio/ogg', category: 'audio' },
+  '.opus': { ext: '.ogg', mime: 'audio/opus', category: 'audio' },
   '.m4a': { ext: '.m4a', mime: 'audio/mp4', category: 'audio' },
   '.aac': { ext: '.aac', mime: 'audio/aac', category: 'audio' },
+  '.amr': { ext: '.amr', mime: 'audio/amr', category: 'audio' },
   '.mp4': { ext: '.mp4', mime: 'video/mp4', category: 'video' },
   '.m4v': { ext: '.mp4', mime: 'video/mp4', category: 'video' },
   '.mov': { ext: '.mov', mime: 'video/quicktime', category: 'video' },
   '.webm': { ext: '.webm', mime: 'video/webm', category: 'video' },
+  '.mkv': { ext: '.mkv', mime: 'video/x-matroska', category: 'video' },
+  '.avi': { ext: '.avi', mime: 'video/x-msvideo', category: 'video' },
+  '.mpg': { ext: '.mpg', mime: 'video/mpeg', category: 'video' },
+  '.mpeg': { ext: '.mpg', mime: 'video/mpeg', category: 'video' },
   '.jpg': { ext: '.jpg', mime: 'image/jpeg', category: 'image' },
   '.jpeg': { ext: '.jpg', mime: 'image/jpeg', category: 'image' },
   '.png': { ext: '.png', mime: 'image/png', category: 'image' },
   '.webp': { ext: '.webp', mime: 'image/webp', category: 'image' },
+  '.gif': { ext: '.gif', mime: 'image/gif', category: 'image' },
+  '.avif': { ext: '.avif', mime: 'image/avif', category: 'image' },
   '.svg': { ext: '.svg', mime: 'image/svg+xml', category: 'image' },
   '.ico': { ext: '.ico', mime: 'image/x-icon', category: 'image' },
 };
@@ -2044,13 +2059,19 @@ const UPLOAD_MIME_BY_EXT: Record<string, string> = {
   '.ogg': 'audio/ogg',
   '.m4a': 'audio/mp4',
   '.aac': 'audio/aac',
+  '.amr': 'audio/amr',
   '.mp4': 'video/mp4',
   '.mov': 'video/quicktime',
   '.webm': 'video/webm',
+  '.mkv': 'video/x-matroska',
+  '.avi': 'video/x-msvideo',
+  '.mpg': 'video/mpeg',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
   '.png': 'image/png',
   '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.avif': 'image/avif',
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
 };
@@ -2191,14 +2212,31 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       // Ignore cache write errors
     }
     const ext = path.extname(cleanName).toLowerCase();
+    const totalLength = stored.buffer.length;
     res.setHeader('Content-Type', stored.mimeType);
-    res.setHeader('Content-Length', String(stored.buffer.length));
     res.setHeader('Accept-Ranges', 'bytes');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
     if (ext === '.svg') {
       res.setHeader('Content-Security-Policy', 'sandbox');
     }
+
+    const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range : '';
+    const rangeMatch = rangeHeader.match(/^bytes=(\d*)-(\d*)$/i);
+    if (rangeMatch && totalLength > 0) {
+      const start = rangeMatch[1] ? Math.min(totalLength - 1, Number(rangeMatch[1])) : 0;
+      const end = rangeMatch[2] ? Math.min(totalLength - 1, Number(rangeMatch[2])) : totalLength - 1;
+      if (Number.isFinite(start) && Number.isFinite(end) && start <= end) {
+        const chunk = stored.buffer.subarray(start, end + 1);
+        res.status(206);
+        res.setHeader('Content-Range', `bytes ${start}-${end}/${totalLength}`);
+        res.setHeader('Content-Length', String(chunk.length));
+        res.send(chunk);
+        return;
+      }
+    }
+
+    res.setHeader('Content-Length', String(totalLength));
     res.send(stored.buffer);
   }));
   app.use('/uploads', (_req: Request, res: Response) => {
@@ -2743,6 +2781,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.status(403).json({ error: 'Only verified administrators can generate the official jingle.' });
       return;
     }
+    await fs.promises.mkdir(UPLOADS_DIR, { recursive: true });
     const outName = `jingle_${crypto.randomUUID()}.mp3`;
     const outPath = path.resolve(UPLOADS_DIR, outName);
     if (!outPath.startsWith(UPLOADS_DIR + path.sep)) {
@@ -2867,6 +2906,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       coverPath && ['.jpg', '.jpeg', '.png'].includes(path.extname(coverPath).toLowerCase())
     );
 
+    await fs.promises.mkdir(UPLOADS_DIR, { recursive: true });
     const outFilename = `branded_${crypto.randomUUID()}.mp3`;
     const outPath = path.resolve(UPLOADS_DIR, outFilename);
     if (!outPath.startsWith(UPLOADS_DIR + path.sep)) {
@@ -6575,8 +6615,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     storage,
     limits: { fileSize: 5 * 1024 * 1024, files: 1 },
     fileFilter: (_req, file, cb) => {
-      const info = ALLOWED_UPLOAD_TYPES[file.mimetype];
-      if (!info || info.category !== 'image') {
+      const info = resolveAllowedUploadType(file.mimetype, file.originalname);
+      if (!info || info.category !== 'image' || info.ext === '.svg' || info.ext === '.ico') {
         cb(new Error('Only JPG, PNG, or WEBP portrait images up to 5MB are allowed.'));
         return;
       }
@@ -6586,30 +6626,43 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
   app.post('/api/awards/upload-photo', awardsNominationRateLimiter, (req: AuthenticatedRequest, res: Response) => {
     awardPhotoUpload.single('file')(req, res, async (err: unknown) => {
-      if (err) {
-        res.status(400).json({ error: err instanceof Error ? err.message : 'Image upload rejected.' });
-        return;
+      try {
+        if (err) {
+          res.status(400).json({ error: err instanceof Error ? err.message : 'Image upload rejected.' });
+          return;
+        }
+        if (!req.file) {
+          res.status(400).json({ error: 'Please select an image file (JPG, PNG, or WEBP).' });
+          return;
+        }
+        await extractOptionalAuth(req);
+        const resolvedPath = path.resolve(UPLOADS_DIR, req.file.filename);
+        if (!resolvedPath.startsWith(UPLOADS_DIR + path.sep)) {
+          res.status(400).json({ error: 'Invalid upload destination.' });
+          return;
+        }
+        const info = resolveAllowedUploadType(req.file.mimetype, req.file.originalname);
+        const canonicalMime = info?.mime || req.file.mimetype || 'image/jpeg';
+        const persisted = await persistUploadToMediaStore({
+          filename: req.file.filename,
+          filePath: resolvedPath,
+          mimeType: canonicalMime,
+          uploadedBy: req.uid || 'awards_nominee',
+          authToken: req.authToken,
+        });
+        res.json({
+          url: `/uploads/${req.file.filename}`,
+          filename: req.file.filename,
+          mimeType: canonicalMime,
+          size: req.file.size,
+          persisted,
+        });
+      } catch (photoErr) {
+        console.error('[awards-upload-photo-error]', photoErr);
+        if (!res.headersSent) {
+          res.status(500).json({ error: 'Failed to store nominee portrait image.' });
+        }
       }
-      if (!req.file) {
-        res.status(400).json({ error: 'Please select an image file (JPG, PNG, or WEBP).' });
-        return;
-      }
-      await extractOptionalAuth(req);
-      const resolvedPath = path.resolve(UPLOADS_DIR, req.file.filename);
-      const persisted = await persistUploadToMediaStore({
-        filename: req.file.filename,
-        filePath: resolvedPath,
-        mimeType: req.file.mimetype,
-        uploadedBy: req.uid || 'awards_nominee',
-        authToken: req.authToken,
-      });
-      res.json({
-        url: `/uploads/${req.file.filename}`,
-        filename: req.file.filename,
-        mimeType: req.file.mimetype,
-        size: req.file.size,
-        persisted,
-      });
     });
   });
 

@@ -64,8 +64,11 @@ export async function createServerApp() {
 
 if (!process.env.VERCEL && !process.env.VERCEL_ENV) {
   createServerApp().then((app) => {
-    app.listen(PORT, '0.0.0.0', () => {
+    const server = app.listen(PORT, '0.0.0.0', () => {
       console.log(`Zedvevo server running on http://0.0.0.0:${PORT}`);
     });
+    server.keepAliveTimeout = 65_000;
+    server.headersTimeout = 66_000;
+    server.requestTimeout = 300_000;
   });
 }
