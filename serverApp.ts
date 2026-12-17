@@ -500,7 +500,8 @@ function createRateLimiter(options: { windowMs: number; max: number; label: stri
 }
 
 const paymentRateLimiter = createRateLimiter({ windowMs: 60_000, max: 25, label: 'payment' });
-const uploadRateLimiter = createRateLimiter({ windowMs: 60_000, max: 20, label: 'upload' });
+const uploadRateLimiter = createRateLimiter({ windowMs: 60_000, max: 30, label: 'upload' });
+const chunkUploadRateLimiter = createRateLimiter({ windowMs: 60_000, max: 300, label: 'chunked upload' });
 const adminRateLimiter = createRateLimiter({ windowMs: 60_000, max: 45, label: 'admin configuration' });
 const shareRateLimiter = createRateLimiter({ windowMs: 60_000, max: 60, label: 'share metadata' });
 const awardsVoteRateLimiter = createRateLimiter({ windowMs: 60_000, max: 15, label: 'awards voting' });
@@ -1956,33 +1957,85 @@ const requireFirebaseAuth = safeAsync(async (req: AuthenticatedRequest, res: Res
   }
 });
 
-const ALLOWED_UPLOAD_TYPES: Record<string, { ext: string; category: 'audio' | 'video' | 'image' }> = {
-  'audio/mpeg': { ext: '.mp3', category: 'audio' },
-  'audio/mp3': { ext: '.mp3', category: 'audio' },
-  'audio/x-mp3': { ext: '.mp3', category: 'audio' },
-  'audio/wav': { ext: '.wav', category: 'audio' },
-  'audio/x-wav': { ext: '.wav', category: 'audio' },
-  'audio/wave': { ext: '.wav', category: 'audio' },
-  'audio/flac': { ext: '.flac', category: 'audio' },
-  'audio/x-flac': { ext: '.flac', category: 'audio' },
-  'audio/ogg': { ext: '.ogg', category: 'audio' },
-  'audio/mp4': { ext: '.m4a', category: 'audio' },
-  'audio/m4a': { ext: '.m4a', category: 'audio' },
-  'audio/x-m4a': { ext: '.m4a', category: 'audio' },
-  'audio/aac': { ext: '.aac', category: 'audio' },
-  'audio/x-aac': { ext: '.aac', category: 'audio' },
-  'audio/webm': { ext: '.webm', category: 'audio' },
-  'video/mp4': { ext: '.mp4', category: 'video' },
-  'video/quicktime': { ext: '.mov', category: 'video' },
-  'video/webm': { ext: '.webm', category: 'video' },
-  'image/jpeg': { ext: '.jpg', category: 'image' },
-  'image/jpg': { ext: '.jpg', category: 'image' },
-  'image/png': { ext: '.png', category: 'image' },
-  'image/webp': { ext: '.webp', category: 'image' },
-  'image/svg+xml': { ext: '.svg', category: 'image' },
-  'image/x-icon': { ext: '.ico', category: 'image' },
-  'image/vnd.microsoft.icon': { ext: '.ico', category: 'image' },
+const ALLOWED_UPLOAD_TYPES: Record<string, { ext: string; mime: string; category: 'audio' | 'video' | 'image' }> = {
+  'audio/mpeg': { ext: '.mp3', mime: 'audio/mpeg', category: 'audio' },
+  'audio/mp3': { ext: '.mp3', mime: 'audio/mpeg', category: 'audio' },
+  'audio/mpeg3': { ext: '.mp3', mime: 'audio/mpeg', category: 'audio' },
+  'audio/x-mpeg-3': { ext: '.mp3', mime: 'audio/mpeg', category: 'audio' },
+  'audio/x-mpeg': { ext: '.mp3', mime: 'audio/mpeg', category: 'audio' },
+  'audio/x-mp3': { ext: '.mp3', mime: 'audio/mpeg', category: 'audio' },
+  'audio/wav': { ext: '.wav', mime: 'audio/wav', category: 'audio' },
+  'audio/x-wav': { ext: '.wav', mime: 'audio/wav', category: 'audio' },
+  'audio/vnd.wave': { ext: '.wav', mime: 'audio/wav', category: 'audio' },
+  'audio/wave': { ext: '.wav', mime: 'audio/wav', category: 'audio' },
+  'audio/l16': { ext: '.wav', mime: 'audio/wav', category: 'audio' },
+  'audio/flac': { ext: '.flac', mime: 'audio/flac', category: 'audio' },
+  'audio/x-flac': { ext: '.flac', mime: 'audio/flac', category: 'audio' },
+  'audio/ogg': { ext: '.ogg', mime: 'audio/ogg', category: 'audio' },
+  'audio/mp4': { ext: '.m4a', mime: 'audio/mp4', category: 'audio' },
+  'audio/mp4a-latm': { ext: '.m4a', mime: 'audio/mp4', category: 'audio' },
+  'audio/m4a': { ext: '.m4a', mime: 'audio/mp4', category: 'audio' },
+  'audio/x-m4a': { ext: '.m4a', mime: 'audio/mp4', category: 'audio' },
+  'audio/aac': { ext: '.aac', mime: 'audio/aac', category: 'audio' },
+  'audio/x-aac': { ext: '.aac', mime: 'audio/aac', category: 'audio' },
+  'audio/webm': { ext: '.webm', mime: 'audio/webm', category: 'audio' },
+  'audio/3gpp': { ext: '.m4a', mime: 'audio/3gpp', category: 'audio' },
+  'video/mp4': { ext: '.mp4', mime: 'video/mp4', category: 'video' },
+  'video/x-m4v': { ext: '.mp4', mime: 'video/mp4', category: 'video' },
+  'video/quicktime': { ext: '.mov', mime: 'video/quicktime', category: 'video' },
+  'video/webm': { ext: '.webm', mime: 'video/webm', category: 'video' },
+  'video/3gpp': { ext: '.mp4', mime: 'video/mp4', category: 'video' },
+  'image/jpeg': { ext: '.jpg', mime: 'image/jpeg', category: 'image' },
+  'image/jpg': { ext: '.jpg', mime: 'image/jpeg', category: 'image' },
+  'image/pjpeg': { ext: '.jpg', mime: 'image/jpeg', category: 'image' },
+  'image/jfif': { ext: '.jpg', mime: 'image/jpeg', category: 'image' },
+  'image/png': { ext: '.png', mime: 'image/png', category: 'image' },
+  'image/webp': { ext: '.webp', mime: 'image/webp', category: 'image' },
+  'image/svg+xml': { ext: '.svg', mime: 'image/svg+xml', category: 'image' },
+  'image/x-icon': { ext: '.ico', mime: 'image/x-icon', category: 'image' },
+  'image/vnd.microsoft.icon': { ext: '.ico', mime: 'image/x-icon', category: 'image' },
 };
+
+const ALLOWED_UPLOAD_EXT_INFO: Record<string, { ext: string; mime: string; category: 'audio' | 'video' | 'image' }> = {
+  '.mp3': { ext: '.mp3', mime: 'audio/mpeg', category: 'audio' },
+  '.wav': { ext: '.wav', mime: 'audio/wav', category: 'audio' },
+  '.flac': { ext: '.flac', mime: 'audio/flac', category: 'audio' },
+  '.ogg': { ext: '.ogg', mime: 'audio/ogg', category: 'audio' },
+  '.m4a': { ext: '.m4a', mime: 'audio/mp4', category: 'audio' },
+  '.aac': { ext: '.aac', mime: 'audio/aac', category: 'audio' },
+  '.mp4': { ext: '.mp4', mime: 'video/mp4', category: 'video' },
+  '.m4v': { ext: '.mp4', mime: 'video/mp4', category: 'video' },
+  '.mov': { ext: '.mov', mime: 'video/quicktime', category: 'video' },
+  '.webm': { ext: '.webm', mime: 'video/webm', category: 'video' },
+  '.jpg': { ext: '.jpg', mime: 'image/jpeg', category: 'image' },
+  '.jpeg': { ext: '.jpg', mime: 'image/jpeg', category: 'image' },
+  '.png': { ext: '.png', mime: 'image/png', category: 'image' },
+  '.webp': { ext: '.webp', mime: 'image/webp', category: 'image' },
+  '.svg': { ext: '.svg', mime: 'image/svg+xml', category: 'image' },
+  '.ico': { ext: '.ico', mime: 'image/x-icon', category: 'image' },
+};
+
+function resolveAllowedUploadType(
+  rawMime?: string,
+  originalName?: string
+): { ext: string; mime: string; category: 'audio' | 'video' | 'image' } | null {
+  const cleanMime = String(rawMime || '').split(';')[0].trim().toLowerCase();
+  if (cleanMime && ALLOWED_UPLOAD_TYPES[cleanMime]) {
+    return ALLOWED_UPLOAD_TYPES[cleanMime];
+  }
+  const isGenericOrEmpty =
+    !cleanMime ||
+    cleanMime === 'application/octet-stream' ||
+    cleanMime === 'binary/octet-stream' ||
+    cleanMime === 'application/unknown';
+  if (isGenericOrEmpty || cleanMime.startsWith('audio/') || cleanMime.startsWith('video/') || cleanMime.startsWith('image/')) {
+    const ext = path.extname(String(originalName || '')).toLowerCase();
+    if (ext && ALLOWED_UPLOAD_EXT_INFO[ext]) {
+      return ALLOWED_UPLOAD_EXT_INFO[ext];
+    }
+  }
+  return null;
+}
 
 const UPLOAD_MIME_BY_EXT: Record<string, string> = {
   '.mp3': 'audio/mpeg',
@@ -2004,10 +2057,15 @@ const UPLOAD_MIME_BY_EXT: Record<string, string> = {
 
 const storage = multer.diskStorage({
   destination: (_req, _file, cb) => {
+    try {
+      fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+    } catch {
+      // Best effort
+    }
     cb(null, UPLOADS_DIR);
   },
   filename: (_req, file, cb) => {
-    const allowed = ALLOWED_UPLOAD_TYPES[file.mimetype];
+    const allowed = resolveAllowedUploadType(file.mimetype, file.originalname);
     const safeExt = allowed ? allowed.ext : '.bin';
     const uniqueName = `${crypto.randomUUID()}${safeExt}`;
     cb(null, uniqueName);
@@ -2017,15 +2075,27 @@ const storage = multer.diskStorage({
 const upload = multer({
   storage,
   limits: {
-    fileSize: 100 * 1024 * 1024,
+    fileSize: 200 * 1024 * 1024,
     files: 1,
   },
   fileFilter: (_req, file, cb) => {
-    if (!ALLOWED_UPLOAD_TYPES[file.mimetype]) {
-      cb(new Error(`Unsupported file format (${file.mimetype}). Allowed: MP3, WAV, FLAC, M4A, MP4, MOV, WEBM, JPG, PNG, WEBP, SVG, ICO.`));
+    if (!resolveAllowedUploadType(file.mimetype, file.originalname)) {
+      cb(
+        new Error(
+          `Unsupported file format (${file.mimetype || path.extname(file.originalname) || 'unknown'}). Allowed: MP3, WAV, FLAC, M4A, AAC, OGG, MP4, MOV, WEBM, JPG, PNG, WEBP, SVG, ICO.`
+        )
+      );
       return;
     }
     cb(null, true);
+  },
+});
+
+const chunkUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: 4 * 1024 * 1024,
+    files: 1,
   },
 });
 
@@ -2384,40 +2454,239 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
   app.post('/api/upload', requireFirebaseAuth, uploadRateLimiter, (req: AuthenticatedRequest, res: Response) => {
     upload.single('file')(req, res, async (err: unknown) => {
-      if (err) {
-        const message = err instanceof Error ? err.message : 'File upload rejected.';
-        res.status(400).json({ error: message });
-        return;
+      try {
+        if (err) {
+          const message = err instanceof Error ? err.message : 'File upload rejected.';
+          res.status(400).json({ error: message });
+          return;
+        }
+        if (!req.file) {
+          res.status(400).json({ error: 'No file selected from device.' });
+          return;
+        }
+        const resolvedPath = path.resolve(UPLOADS_DIR, req.file.filename);
+        if (!resolvedPath.startsWith(UPLOADS_DIR + path.sep)) {
+          res.status(400).json({ error: 'Invalid upload destination.' });
+          return;
+        }
+        const uploadedFile = req.file;
+        const info = resolveAllowedUploadType(uploadedFile.mimetype, uploadedFile.originalname);
+        const canonicalMime = info?.mime || uploadedFile.mimetype || 'application/octet-stream';
+        const persisted = await persistUploadToMediaStore({
+          filename: uploadedFile.filename,
+          filePath: resolvedPath,
+          mimeType: canonicalMime,
+          uploadedBy: req.uid,
+          authToken: req.authToken,
+        });
+        res.json({
+          url: `/uploads/${uploadedFile.filename}`,
+          filename: uploadedFile.filename,
+          originalName: uploadedFile.originalname,
+          mimeType: canonicalMime,
+          size: uploadedFile.size,
+          category: info ? info.category : 'other',
+          persisted,
+        });
+      } catch (uploadErr) {
+        console.error('[api-upload-error]', uploadErr);
+        if (!res.headersSent) {
+          res.status(500).json({
+            error: uploadErr instanceof Error && uploadErr.message ? uploadErr.message : 'Failed to store uploaded file.',
+          });
+        }
       }
-      if (!req.file) {
-        res.status(400).json({ error: 'No file selected from device.' });
-        return;
-      }
-      const resolvedPath = path.resolve(UPLOADS_DIR, req.file.filename);
-      if (!resolvedPath.startsWith(UPLOADS_DIR + path.sep)) {
-        res.status(400).json({ error: 'Invalid upload destination.' });
-        return;
-      }
-      const uploadedFile = req.file;
-      const persisted = await persistUploadToMediaStore({
-        filename: uploadedFile.filename,
-        filePath: resolvedPath,
-        mimeType: uploadedFile.mimetype,
-        uploadedBy: req.uid,
-        authToken: req.authToken,
-      });
-      const info = ALLOWED_UPLOAD_TYPES[uploadedFile.mimetype];
-      res.json({
-        url: `/uploads/${uploadedFile.filename}`,
-        filename: uploadedFile.filename,
-        originalName: uploadedFile.originalname,
-        mimeType: uploadedFile.mimetype,
-        size: uploadedFile.size,
-        category: info ? info.category : 'other',
-        persisted,
-      });
     });
   });
+
+  const CHUNKS_ROOT_DIR = path.resolve(UPLOADS_DIR, '.chunks');
+  let lastChunkSweepAt = 0;
+
+  async function sweepStaleUploadChunks(): Promise<void> {
+    const now = Date.now();
+    if (now - lastChunkSweepAt < 10 * 60 * 1000) return;
+    lastChunkSweepAt = now;
+    try {
+      const entries = await fs.promises.readdir(CHUNKS_ROOT_DIR, { withFileTypes: true });
+      for (const entry of entries) {
+        if (!entry.isDirectory()) continue;
+        const dirPath = path.resolve(CHUNKS_ROOT_DIR, entry.name);
+        if (!dirPath.startsWith(CHUNKS_ROOT_DIR + path.sep)) continue;
+        const stat = await fs.promises.stat(dirPath).catch(() => null);
+        if (stat && now - stat.mtimeMs > 45 * 60 * 1000) {
+          await fs.promises.rm(dirPath, { recursive: true, force: true }).catch(() => {});
+        }
+      }
+    } catch {
+      // Ignore cleanup errors
+    }
+  }
+
+  function resolveUserChunkSessionDir(uid: string | undefined, sessionIdRaw: unknown): string | null {
+    const cleanUid = String(uid || '').replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 64);
+    const sessionId = typeof sessionIdRaw === 'string' ? sessionIdRaw.trim() : '';
+    if (!cleanUid || !/^[a-zA-Z0-9_\-]{8,80}$/.test(sessionId)) {
+      return null;
+    }
+    const dir = path.resolve(CHUNKS_ROOT_DIR, `${cleanUid}_${sessionId}`);
+    if (!dir.startsWith(CHUNKS_ROOT_DIR + path.sep)) {
+      return null;
+    }
+    return dir;
+  }
+
+  app.post('/api/upload/chunk', requireFirebaseAuth, chunkUploadRateLimiter, (req: AuthenticatedRequest, res: Response) => {
+    chunkUpload.single('chunk')(req, res, async (err: unknown) => {
+      try {
+        if (err) {
+          const message = err instanceof Error ? err.message : 'Upload chunk rejected.';
+          res.status(400).json({ error: message });
+          return;
+        }
+        if (!req.file || !req.file.buffer || req.file.buffer.length === 0) {
+          res.status(400).json({ error: 'Missing binary upload chunk.' });
+          return;
+        }
+        const sessionDir = resolveUserChunkSessionDir(req.uid, req.body?.uploadSessionId);
+        if (!sessionDir) {
+          res.status(400).json({ error: 'Invalid upload session identifier.' });
+          return;
+        }
+        const chunkIndex = Number(req.body?.chunkIndex);
+        const totalChunks = Number(req.body?.totalChunks);
+        if (
+          !Number.isInteger(chunkIndex) ||
+          !Number.isInteger(totalChunks) ||
+          totalChunks < 1 ||
+          totalChunks > 200 ||
+          chunkIndex < 0 ||
+          chunkIndex >= totalChunks
+        ) {
+          res.status(400).json({ error: 'Invalid upload chunk index or count.' });
+          return;
+        }
+        const originalName = typeof req.body?.originalName === 'string' ? req.body.originalName : 'media.bin';
+        const mimeType = typeof req.body?.mimeType === 'string' ? req.body.mimeType : '';
+        if (!resolveAllowedUploadType(mimeType, originalName)) {
+          res.status(400).json({
+            error: `Unsupported file format (${mimeType || path.extname(originalName) || 'unknown'}). Allowed: MP3, WAV, FLAC, M4A, AAC, OGG, MP4, MOV, WEBM, JPG, PNG, WEBP, SVG, ICO.`,
+          });
+          return;
+        }
+
+        await fs.promises.mkdir(sessionDir, { recursive: true });
+        void sweepStaleUploadChunks();
+
+        const chunkPath = path.resolve(sessionDir, `part_${chunkIndex}`);
+        if (!chunkPath.startsWith(sessionDir + path.sep)) {
+          res.status(400).json({ error: 'Invalid chunk path.' });
+          return;
+        }
+        await fs.promises.writeFile(chunkPath, req.file.buffer);
+        res.json({
+          ok: true,
+          chunkIndex,
+          totalChunks,
+          bytes: req.file.buffer.length,
+        });
+      } catch (chunkErr) {
+        console.error('[api-upload-chunk-error]', chunkErr);
+        if (!res.headersSent) {
+          res.status(500).json({
+            error: chunkErr instanceof Error && chunkErr.message ? chunkErr.message : 'Failed to store upload chunk.',
+          });
+        }
+      }
+    });
+  });
+
+  app.post('/api/upload/complete', requireFirebaseAuth, uploadRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const sessionDir = resolveUserChunkSessionDir(req.uid, body.uploadSessionId);
+    if (!sessionDir) {
+      res.status(400).json({ error: 'Invalid upload session identifier.' });
+      return;
+    }
+    const totalChunks = Number(body.totalChunks);
+    if (!Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > 200) {
+      res.status(400).json({ error: 'Invalid chunk count for completion.' });
+      return;
+    }
+    const originalName = typeof body.originalName === 'string' && body.originalName.trim() ? body.originalName.trim() : 'media.bin';
+    const rawMime = typeof body.mimeType === 'string' ? body.mimeType : '';
+    const info = resolveAllowedUploadType(rawMime, originalName);
+    if (!info) {
+      res.status(400).json({
+        error: `Unsupported file format (${rawMime || path.extname(originalName) || 'unknown'}).`,
+      });
+      return;
+    }
+
+    await fs.promises.mkdir(UPLOADS_DIR, { recursive: true });
+    const finalFilename = `${crypto.randomUUID()}${info.ext}`;
+    const finalPath = path.resolve(UPLOADS_DIR, finalFilename);
+    if (!finalPath.startsWith(UPLOADS_DIR + path.sep)) {
+      res.status(400).json({ error: 'Invalid assembled file destination.' });
+      return;
+    }
+
+    let totalSize = 0;
+    const MAX_ASSEMBLED_BYTES = 200 * 1024 * 1024;
+    const writeStream = fs.createWriteStream(finalPath);
+    try {
+      for (let i = 0; i < totalChunks; i++) {
+        const partPath = path.resolve(sessionDir, `part_${i}`);
+        if (!partPath.startsWith(sessionDir + path.sep) || !fs.existsSync(partPath)) {
+          throw Object.assign(new Error(`Upload chunk ${i + 1} of ${totalChunks} was missing on server.`), { status: 409 });
+        }
+        const buf = await fs.promises.readFile(partPath);
+        totalSize += buf.length;
+        if (totalSize > MAX_ASSEMBLED_BYTES) {
+          throw Object.assign(new Error('Combined file exceeds the 200 MB upload limit.'), { status: 413 });
+        }
+        if (!writeStream.write(buf)) {
+          await new Promise<void>((resolveDrain, rejectDrain) => {
+            writeStream.once('drain', resolveDrain);
+            writeStream.once('error', rejectDrain);
+          });
+        }
+      }
+      await new Promise<void>((resolveClose, rejectClose) => {
+        writeStream.once('finish', resolveClose);
+        writeStream.once('error', rejectClose);
+        writeStream.end();
+      });
+    } catch (assembleErr) {
+      writeStream.destroy();
+      await fs.promises.unlink(finalPath).catch(() => {});
+      await fs.promises.rm(sessionDir, { recursive: true, force: true }).catch(() => {});
+      const status = typeof (assembleErr as { status?: number })?.status === 'number' ? (assembleErr as { status: number }).status : 500;
+      res.status(status).json({
+        error: assembleErr instanceof Error ? assembleErr.message : 'Failed to assemble uploaded chunks.',
+      });
+      return;
+    }
+
+    await fs.promises.rm(sessionDir, { recursive: true, force: true }).catch(() => {});
+
+    const persisted = await persistUploadToMediaStore({
+      filename: finalFilename,
+      filePath: finalPath,
+      mimeType: info.mime,
+      uploadedBy: req.uid,
+      authToken: req.authToken,
+    });
+
+    res.json({
+      url: `/uploads/${finalFilename}`,
+      filename: finalFilename,
+      originalName: path.basename(originalName),
+      mimeType: info.mime,
+      size: totalSize,
+      category: info.category,
+      persisted,
+    });
+  }));
 
   function resolveUploadUrlPath(mediaUrl: unknown): string | null {
     if (typeof mediaUrl !== 'string' || !mediaUrl.startsWith('/uploads/')) return null;
@@ -2685,7 +2954,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         outPath
       );
 
-      await execFileAsync('ffmpeg', args, { timeout: 120_000 });
+      await execFileAsync('ffmpeg', args, { timeout: 45_000 });
       const finalDuration = (await probeAudioDuration(outPath)) || originalDuration;
       await persistUploadToMediaStore({
         filename: outFilename,
@@ -4933,18 +5202,17 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       files: 2,
     },
     fileFilter: (_req, file, cb) => {
+      const resolved = resolveAllowedUploadType(file.mimetype, file.originalname);
       if (file.fieldname === 'thumbnail') {
-        const allowedImages = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
-        if (!allowedImages.includes(file.mimetype)) {
+        if (!resolved || resolved.category !== 'image' || resolved.ext === '.svg' || resolved.ext === '.ico') {
           cb(new Error('Thumbnail must be JPG, PNG, or WEBP.'));
           return;
         }
         cb(null, true);
         return;
       }
-      const allowedVideos = ['video/mp4', 'video/quicktime', 'video/webm'];
-      if (!allowedVideos.includes(file.mimetype)) {
-        cb(new Error(`Unsupported video format (${file.mimetype}). Allowed formats: MP4, MOV, WEBM.`));
+      if (!resolved || resolved.category !== 'video') {
+        cb(new Error(`Unsupported video format (${file.mimetype || path.extname(file.originalname) || 'unknown'}). Allowed formats: MP4, MOV, WEBM.`));
         return;
       }
       cb(null, true);
@@ -5094,31 +5362,16 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   }
 
   app.post('/api/youtube/central-upload', requireFirebaseAuth, uploadRateLimiter, (req: AuthenticatedRequest, res: Response) => {
-    centralVideoUpload.fields([
-      { name: 'file', maxCount: 1 },
-      { name: 'thumbnail', maxCount: 1 },
-    ])(req, res, async (err: unknown) => {
-      if (err) {
-        const message = err instanceof Error ? err.message : 'Video file rejected.';
-        res.status(400).json({ error: message });
-        return;
-      }
-      const filesMap = (req.files || {}) as Record<string, Express.Multer.File[]>;
-      const videoFile = filesMap.file?.[0];
-      const thumbFile = filesMap.thumbnail?.[0];
-      if (!videoFile) {
-        res.status(400).json({ error: 'Please select a video file from your device.' });
-        return;
-      }
-
-      const resolvedPath = path.resolve(UPLOADS_DIR, videoFile.filename);
-      if (!resolvedPath.startsWith(UPLOADS_DIR + path.sep)) {
-        res.status(400).json({ error: 'Invalid upload destination.' });
-        return;
-      }
-
-      const uploadedThumbPath = thumbFile ? path.resolve(UPLOADS_DIR, thumbFile.filename) : await ensureUploadFileOnDisk(req.body?.thumbnailUrl);
-
+    const processCentralUpload = async (params: {
+      resolvedPath: string;
+      filename: string;
+      mimeType: string;
+      fileSize: number;
+      thumbFile?: Express.Multer.File;
+      uploadedThumbPath: string | null;
+      unlinkSourceOnFinish: boolean;
+    }) => {
+      const { resolvedPath, filename, mimeType, fileSize, thumbFile, uploadedThumbPath, unlinkSourceOnFinish } = params;
       let preserveForRetry = false;
       let verifiedPaymentRef: string | null = null;
       try {
@@ -5134,7 +5387,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           }
         }
         const ytFlags = readYouTubePublishingFlags();
-        const isAdminDirect = req.body?.adminDirect === 'true' && isVerifiedAdminRequest(req);
+        const isAdminDirect =
+          (req.body?.adminDirect === true || req.body?.adminDirect === 'true') && isVerifiedAdminRequest(req);
         if (!isAdminDirect) {
           const proofCheck = verifyUploadAuthToken(req.body?.uploadAuthToken, req.uid || '', 'video');
           if (!proofCheck.ok || !proofCheck.payload) {
@@ -5162,7 +5416,10 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
         let clientHashes: string[] = [];
         try {
-          const parsed = JSON.parse(typeof req.body?.existingHashes === 'string' ? req.body.existingHashes : '[]');
+          const rawHashes = req.body?.existingHashes;
+          const parsed = Array.isArray(rawHashes)
+            ? rawHashes
+            : JSON.parse(typeof rawHashes === 'string' ? rawHashes : '[]');
           if (Array.isArray(parsed)) {
             clientHashes = parsed.filter((h): h is string => typeof h === 'string');
           }
@@ -5178,19 +5435,25 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           return;
         }
 
-        if (!ytFlags.autoPublishYouTube && !isAdminDirect) {
-          const retryName = `yt_retry_${videoFile.filename}`;
+        const ensureRetryName = async (): Promise<string> => {
+          if (filename.startsWith('yt_retry_')) return filename;
+          const retryName = `yt_retry_${filename}`;
           const retryPath = path.resolve(UPLOADS_DIR, retryName);
           await fs.promises.rename(resolvedPath, retryPath);
           if (fileBytes.length <= 4 * 1024 * 1024) {
             void persistUploadToMediaStore({
               filename: retryName,
               filePath: retryPath,
-              mimeType: videoFile.mimetype,
+              mimeType,
               uploadedBy: req.uid || 'anonymous',
               authToken: req.authToken,
             });
           }
+          return retryName;
+        };
+
+        if (!ytFlags.autoPublishYouTube && !isAdminDirect) {
+          const retryName = await ensureRetryName();
           preserveForRetry = true;
           res.status(503).json({
             error: 'Automatic YouTube publishing is currently paused by administration. Saved locally for manual publishing.',
@@ -5202,18 +5465,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
         const ytToken = await refreshOfficialTokenIfNeeded();
         if (!ytToken || !officialYouTubeSession?.channelId) {
-          const retryName = `yt_retry_${videoFile.filename}`;
-          const retryPath = path.resolve(UPLOADS_DIR, retryName);
-          await fs.promises.rename(resolvedPath, retryPath);
-          if (fileBytes.length <= 4 * 1024 * 1024) {
-            void persistUploadToMediaStore({
-              filename: retryName,
-              filePath: retryPath,
-              mimeType: videoFile.mimetype,
-              uploadedBy: req.uid || 'anonymous',
-              authToken: req.authToken,
-            });
-          }
+          const retryName = await ensureRetryName();
           preserveForRetry = true;
           if (verifiedPaymentRef) {
             const ledger = readLedger();
@@ -5235,8 +5487,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
         const result = await executeResumableUploadToOfficialChannel({
           filePath: resolvedPath,
-          mimeType: videoFile.mimetype,
-          fileSize: videoFile.size,
+          mimeType,
+          fileSize,
           title,
           description,
           privacyStatus,
@@ -5246,18 +5498,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         });
 
         if (!result.ok || !result.video) {
-          const retryName = `yt_retry_${videoFile.filename}`;
-          const retryPath = path.resolve(UPLOADS_DIR, retryName);
-          await fs.promises.rename(resolvedPath, retryPath);
-          if (fileBytes.length <= 4 * 1024 * 1024) {
-            void persistUploadToMediaStore({
-              filename: retryName,
-              filePath: retryPath,
-              mimeType: videoFile.mimetype,
-              uploadedBy: req.uid || 'anonymous',
-              authToken: req.authToken,
-            });
-          }
+          const retryName = await ensureRetryName();
           preserveForRetry = true;
           if (verifiedPaymentRef) {
             const ledger = readLedger();
@@ -5303,9 +5544,11 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             writeLedger(ledger);
           }
         }
-        res.status(502).json({ error: 'Network error during centralized video publishing. Your K12 payment receipt remains valid to retry.' });
+        if (!res.headersSent) {
+          res.status(502).json({ error: 'Network error during centralized video publishing. Your K12 payment receipt remains valid to retry.' });
+        }
       } finally {
-        if (!preserveForRetry) {
+        if (!preserveForRetry && unlinkSourceOnFinish) {
           fs.promises.unlink(resolvedPath).catch(() => {});
         }
         if (thumbFile) {
@@ -5313,6 +5556,82 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           fs.promises.unlink(thumbResolved).catch(() => {});
         }
       }
+    };
+
+    const contentType = String(req.headers['content-type'] || '').toLowerCase();
+    if (contentType.includes('application/json')) {
+      void (async () => {
+        try {
+          const resolvedPath = await ensureUploadFileOnDisk(req.body?.videoUrl);
+          if (!resolvedPath) {
+            res.status(400).json({ error: 'Staged video file not found in /uploads/ storage.' });
+            return;
+          }
+          const stat = await fs.promises.stat(resolvedPath);
+          const filename = path.basename(resolvedPath);
+          const allowed = resolveAllowedUploadType(
+            typeof req.body?.mimeType === 'string' ? req.body.mimeType : '',
+            filename
+          );
+          if (!allowed || allowed.category !== 'video') {
+            res.status(400).json({ error: 'Unsupported staged video format.' });
+            return;
+          }
+          const uploadedThumbPath = await ensureUploadFileOnDisk(req.body?.thumbnailUrl);
+          await processCentralUpload({
+            resolvedPath,
+            filename,
+            mimeType: allowed.mime,
+            fileSize: stat.size,
+            uploadedThumbPath,
+            unlinkSourceOnFinish: true,
+          });
+        } catch (err) {
+          console.error('[central-upload-json-error]', err);
+          if (!res.headersSent) {
+            res.status(500).json({ error: 'Failed to initialize centralized video publish.' });
+          }
+        }
+      })();
+      return;
+    }
+
+    centralVideoUpload.fields([
+      { name: 'file', maxCount: 1 },
+      { name: 'thumbnail', maxCount: 1 },
+    ])(req, res, async (err: unknown) => {
+      if (err) {
+        const message = err instanceof Error ? err.message : 'Video file rejected.';
+        res.status(400).json({ error: message });
+        return;
+      }
+      const filesMap = (req.files || {}) as Record<string, Express.Multer.File[]>;
+      const videoFile = filesMap.file?.[0];
+      const thumbFile = filesMap.thumbnail?.[0];
+      if (!videoFile) {
+        res.status(400).json({ error: 'Please select a video file from your device.' });
+        return;
+      }
+
+      const resolvedPath = path.resolve(UPLOADS_DIR, videoFile.filename);
+      if (!resolvedPath.startsWith(UPLOADS_DIR + path.sep)) {
+        res.status(400).json({ error: 'Invalid upload destination.' });
+        return;
+      }
+      const allowed = resolveAllowedUploadType(videoFile.mimetype, videoFile.originalname);
+      const uploadedThumbPath = thumbFile
+        ? path.resolve(UPLOADS_DIR, thumbFile.filename)
+        : await ensureUploadFileOnDisk(req.body?.thumbnailUrl);
+
+      await processCentralUpload({
+        resolvedPath,
+        filename: videoFile.filename,
+        mimeType: allowed?.mime || videoFile.mimetype,
+        fileSize: videoFile.size,
+        thumbFile,
+        uploadedThumbPath,
+        unlinkSourceOnFinish: true,
+      });
     });
   });
 

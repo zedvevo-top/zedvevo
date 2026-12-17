@@ -186,24 +186,86 @@ async function persistMediaBlobFromClient(file: File, filename: string, uid: str
   return true;
 }
 
-export async function uploadDeviceFile(
+class UploadHttpError extends Error {
+  status: number;
+  isNonJson: boolean;
+
+  constructor(message: string, status: number, isNonJson = false) {
+    super(message);
+    this.status = status;
+    this.isNonJson = isNonJson;
+  }
+}
+
+function summarizeNonJsonResponse(rawText: string): string {
+  return rawText
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 160);
+}
+
+function parseServerJsonResponse(status: number, responseText: string, defaultLabel: string): Record<string, unknown> {
+  const trimmed = (responseText || '').trim();
+  if (!trimmed) {
+    if (status >= 200 && status < 300) {
+      return {};
+    }
+    throw new UploadHttpError(`${defaultLabel} failed (HTTP ${status}, empty server response).`, status, true);
+  }
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (parsed && typeof parsed === 'object') {
+      return parsed as Record<string, unknown>;
+    }
+    throw new Error('Unexpected JSON shape');
+  } catch {
+    const snippet = summarizeNonJsonResponse(trimmed);
+    throw new UploadHttpError(
+      snippet
+        ? `${defaultLabel} failed (HTTP ${status}): ${snippet}`
+        : `${defaultLabel} failed (HTTP ${status}, non-JSON response).`,
+      status,
+      true
+    );
+  }
+}
+
+function inferUploadMimeType(file: File): string {
+  if (file.type && file.type.trim() && file.type !== 'application/octet-stream') {
+    return file.type;
+  }
+  const lower = (file.name || '').toLowerCase();
+  if (lower.endsWith('.mp3')) return 'audio/mpeg';
+  if (lower.endsWith('.wav')) return 'audio/wav';
+  if (lower.endsWith('.flac')) return 'audio/flac';
+  if (lower.endsWith('.ogg')) return 'audio/ogg';
+  if (lower.endsWith('.m4a')) return 'audio/mp4';
+  if (lower.endsWith('.aac')) return 'audio/aac';
+  if (lower.endsWith('.mp4') || lower.endsWith('.m4v')) return 'video/mp4';
+  if (lower.endsWith('.mov')) return 'video/quicktime';
+  if (lower.endsWith('.webm')) return 'video/webm';
+  return inferImageExtensionAndMime(file)?.mime || 'application/octet-stream';
+}
+
+function createUploadSessionId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID().replace(/-/g, '');
+  }
+  return `sess_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
+}
+
+async function sendSingleXhrUpload(
   file: File,
+  token: string,
   onProgress?: (percent: number) => void
 ): Promise<UploadedMediaResult> {
-  const user = auth.currentUser;
-  if (!user) {
-    throw new Error('Please sign in before uploading files from your device.');
-  }
-  const [token, preparedFile] = await Promise.all([
-    user.getIdToken(),
-    optimizeImageFileForUpload(file),
-  ]);
-  const inferredImg = inferImageExtensionAndMime(preparedFile);
-
-  const serverResult = await new Promise<UploadedMediaResult>((resolve, reject) => {
+  return new Promise<UploadedMediaResult>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     const formData = new FormData();
-    formData.append('file', preparedFile);
+    formData.append('file', file);
 
     xhr.upload.addEventListener('progress', (event) => {
       if (event.lengthComputable && onProgress) {
@@ -214,25 +276,207 @@ export async function uploadDeviceFile(
 
     xhr.addEventListener('load', () => {
       try {
-        const data = JSON.parse(xhr.responseText || '{}');
+        const data = parseServerJsonResponse(xhr.status, xhr.responseText, 'Upload');
         if (xhr.status >= 200 && xhr.status < 300) {
-          resolve(data as UploadedMediaResult);
+          resolve(data as unknown as UploadedMediaResult);
         } else {
-          reject(new Error(data.error || `Upload failed (HTTP ${xhr.status}).`));
+          const msg =
+            (typeof data.error === 'string' && data.error.trim()) ||
+            `Upload failed (HTTP ${xhr.status}).`;
+          reject(new UploadHttpError(msg, xhr.status, false));
         }
-      } catch {
-        reject(new Error('Invalid response received from upload server.'));
+      } catch (err) {
+        reject(err);
       }
     });
 
     xhr.addEventListener('error', () => {
-      reject(new Error('Network error while uploading file from device.'));
+      reject(new UploadHttpError('Network error while uploading file from device.', 0, false));
+    });
+
+    xhr.addEventListener('timeout', () => {
+      reject(new UploadHttpError('Upload request timed out while communicating with server.', 408, false));
     });
 
     xhr.open('POST', '/api/upload');
     xhr.setRequestHeader('Authorization', `Bearer ${token}`);
     xhr.send(formData);
-  }).catch(async (err) => {
+  });
+}
+
+async function uploadDeviceFileChunked(
+  file: File,
+  onProgress?: (percent: number) => void,
+  chunkSizeBytes = 1500 * 1024
+): Promise<UploadedMediaResult> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('Please sign in before uploading files from your device.');
+  }
+
+  let token = await user.getIdToken();
+  const uploadSessionId = createUploadSessionId();
+  const effectiveChunkSize = Math.max(256 * 1024, chunkSizeBytes);
+  const totalChunks = Math.max(1, Math.ceil(file.size / effectiveChunkSize));
+  const mimeType = inferUploadMimeType(file);
+  const originalName = file.name || 'media.bin';
+
+  for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
+    const start = chunkIndex * effectiveChunkSize;
+    const end = Math.min(file.size, start + effectiveChunkSize);
+    const slice = file.slice(start, end, mimeType);
+
+    let attempt = 0;
+    while (attempt < 2) {
+      attempt += 1;
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const xhr = new XMLHttpRequest();
+          const formData = new FormData();
+          formData.append('uploadSessionId', uploadSessionId);
+          formData.append('chunkIndex', String(chunkIndex));
+          formData.append('totalChunks', String(totalChunks));
+          formData.append('originalName', originalName);
+          formData.append('mimeType', mimeType);
+          formData.append('chunk', slice, `${originalName}.part${chunkIndex}`);
+
+          xhr.upload.addEventListener('progress', (event) => {
+            if (event.lengthComputable && onProgress) {
+              const overallBytes = start + event.loaded;
+              const percent = Math.min(88, Math.round((overallBytes / Math.max(1, file.size)) * 88));
+              onProgress(percent);
+            }
+          });
+
+          xhr.addEventListener('load', () => {
+            try {
+              const data = parseServerJsonResponse(xhr.status, xhr.responseText, 'Chunk upload');
+              if (xhr.status >= 200 && xhr.status < 300) {
+                resolve();
+              } else {
+                const msg =
+                  (typeof data.error === 'string' && data.error.trim()) ||
+                  `Chunk upload failed (HTTP ${xhr.status}).`;
+                reject(new UploadHttpError(msg, xhr.status, false));
+              }
+            } catch (err) {
+              reject(err);
+            }
+          });
+
+          xhr.addEventListener('error', () => {
+            reject(new UploadHttpError('Network error while uploading file chunk.', 0, false));
+          });
+
+          xhr.open('POST', '/api/upload/chunk');
+          xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+          xhr.send(formData);
+        });
+        break;
+      } catch (chunkErr) {
+        const httpErr = chunkErr instanceof UploadHttpError ? chunkErr : null;
+        if (httpErr?.status === 401 && attempt === 1) {
+          token = await user.getIdToken(true);
+          continue;
+        }
+        const canRetryTransient =
+          attempt === 1 && (httpErr?.status === 0 || (httpErr && httpErr.status >= 500));
+        if (canRetryTransient) {
+          await new Promise((r) => setTimeout(r, 400));
+          continue;
+        }
+        throw chunkErr;
+      }
+    }
+  }
+
+  if (onProgress) onProgress(92);
+
+  let completeRes = await fetch('/api/upload/complete', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      uploadSessionId,
+      totalChunks,
+      originalName,
+      mimeType,
+    }),
+  });
+  if (completeRes.status === 401) {
+    token = await user.getIdToken(true);
+    completeRes = await fetch('/api/upload/complete', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        uploadSessionId,
+        totalChunks,
+        originalName,
+        mimeType,
+      }),
+    });
+  }
+
+  const rawComplete = await completeRes.text().catch(() => '');
+  const completeData = parseServerJsonResponse(completeRes.status, rawComplete, 'Upload assembly');
+  if (!completeRes.ok) {
+    const msg =
+      (typeof completeData.error === 'string' && completeData.error.trim()) ||
+      `Upload assembly failed (HTTP ${completeRes.status}).`;
+    throw new UploadHttpError(msg, completeRes.status, false);
+  }
+  return completeData as unknown as UploadedMediaResult;
+}
+
+export async function uploadDeviceFile(
+  file: File,
+  onProgress?: (percent: number) => void
+): Promise<UploadedMediaResult> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('Please sign in before uploading files from your device.');
+  }
+  const [initialToken, preparedFile] = await Promise.all([
+    user.getIdToken(),
+    optimizeImageFileForUpload(file),
+  ]);
+  const inferredImg = inferImageExtensionAndMime(preparedFile);
+  const SINGLE_UPLOAD_THRESHOLD = 2 * 1024 * 1024;
+
+  const attemptUpload = async (): Promise<UploadedMediaResult> => {
+    if (preparedFile.size > SINGLE_UPLOAD_THRESHOLD) {
+      return await uploadDeviceFileChunked(preparedFile, onProgress);
+    }
+
+    try {
+      return await sendSingleXhrUpload(preparedFile, initialToken, onProgress);
+    } catch (firstErr) {
+      const httpErr = firstErr instanceof UploadHttpError ? firstErr : null;
+      if (httpErr?.status === 401) {
+        const refreshedToken = await user.getIdToken(true);
+        try {
+          return await sendSingleXhrUpload(preparedFile, refreshedToken, onProgress);
+        } catch (retryErr) {
+          const retryHttp = retryErr instanceof UploadHttpError ? retryErr : null;
+          if (retryHttp && (retryHttp.isNonJson || retryHttp.status === 413 || retryHttp.status >= 500 || retryHttp.status === 0)) {
+            return await uploadDeviceFileChunked(preparedFile, onProgress, 512 * 1024);
+          }
+          throw retryErr;
+        }
+      }
+      if (httpErr && (httpErr.isNonJson || httpErr.status === 413 || httpErr.status >= 500 || httpErr.status === 0)) {
+        return await uploadDeviceFileChunked(preparedFile, onProgress, 512 * 1024);
+      }
+      throw firstErr;
+    }
+  };
+
+  const serverResult = await attemptUpload().catch(async (err) => {
     if (inferredImg && preparedFile.size <= 4_000_000) {
       const randomPart =
         typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -422,6 +666,71 @@ export async function uploadVideoToOfficialZedvevo(params: {
   if (!user) {
     throw new Error('Please sign in before uploading a video to Zedvevo.');
   }
+
+  // Stage larger videos through chunked /api/upload so reverse proxies never reject with HTTP 413
+  if (params.file.size > 2 * 1024 * 1024) {
+    let resolvedThumbUrl = params.thumbnailUrl;
+    if (!resolvedThumbUrl && params.thumbnailFile) {
+      const upThumb = await uploadDeviceFile(params.thumbnailFile, (pct) => {
+        params.onProgress?.(Math.round(pct * 0.1));
+      });
+      resolvedThumbUrl = upThumb.url;
+    }
+    const upVid = await uploadDeviceFile(params.file, (pct) => {
+      const base = resolvedThumbUrl ? 10 : 0;
+      const span = 82 - base;
+      params.onProgress?.(base + Math.round((pct / 100) * span));
+    });
+
+    let token = await user.getIdToken();
+    const jsonBody = JSON.stringify({
+      videoUrl: upVid.url,
+      mimeType: upVid.mimeType,
+      thumbnailUrl: resolvedThumbUrl,
+      title: params.title,
+      description: params.description,
+      category: params.category,
+      privacyStatus: params.privacyStatus,
+      existingHashes: params.existingHashes || [],
+      uploadAuthToken: params.uploadAuthToken,
+      adminDirect: Boolean(params.adminDirect),
+    });
+
+    let res = await fetch('/api/youtube/central-upload', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: jsonBody,
+    });
+    if (res.status === 401) {
+      token = await user.getIdToken(true);
+      res = await fetch('/api/youtube/central-upload', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: jsonBody,
+      });
+    }
+    const rawText = await res.text().catch(() => '');
+    const data = parseServerJsonResponse(res.status, rawText, 'Central video publish');
+    if (!res.ok) {
+      throw new CentralUploadError(
+        (typeof data.error === 'string' && data.error) || `Central video publish failed (HTTP ${res.status}).`,
+        {
+          retryFileUrl: typeof data.retryFileUrl === 'string' ? data.retryFileUrl : undefined,
+          fileHash: typeof data.fileHash === 'string' ? data.fileHash : undefined,
+          statusCode: res.status,
+        }
+      );
+    }
+    params.onProgress?.(100);
+    return data as unknown as CentralYouTubeUploadResult;
+  }
+
   const token = await user.getIdToken();
 
   return new Promise((resolve, reject) => {
@@ -459,21 +768,24 @@ export async function uploadVideoToOfficialZedvevo(params: {
 
     xhr.addEventListener('load', () => {
       try {
-        const data = JSON.parse(xhr.responseText || '{}');
+        const data = parseServerJsonResponse(xhr.status, xhr.responseText, 'Central video publish');
         if (xhr.status >= 200 && xhr.status < 300) {
           if (params.onProgress) params.onProgress(100);
-          resolve(data as CentralYouTubeUploadResult);
+          resolve(data as unknown as CentralYouTubeUploadResult);
         } else {
           reject(
-            new CentralUploadError(data.error || `Central video publish failed (HTTP ${xhr.status}).`, {
-              retryFileUrl: data.retryFileUrl,
-              fileHash: data.fileHash,
-              statusCode: xhr.status,
-            })
+            new CentralUploadError(
+              (typeof data.error === 'string' && data.error) || `Central video publish failed (HTTP ${xhr.status}).`,
+              {
+                retryFileUrl: typeof data.retryFileUrl === 'string' ? data.retryFileUrl : undefined,
+                fileHash: typeof data.fileHash === 'string' ? data.fileHash : undefined,
+                statusCode: xhr.status,
+              }
+            )
           );
         }
-      } catch {
-        reject(new Error('Invalid response received from Zedvevo central publishing server.'));
+      } catch (err) {
+        reject(err);
       }
     });
 
@@ -542,8 +854,8 @@ export async function processTrackJingle(params: {
   if (!user) {
     throw new Error('Sign in required to process audio.');
   }
-  const token = await user.getIdToken();
-  const res = await fetch('/api/audio/process-jingle', {
+  let token = await user.getIdToken();
+  let res = await fetch('/api/audio/process-jingle', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -551,11 +863,25 @@ export async function processTrackJingle(params: {
     },
     body: JSON.stringify(params),
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data.error || 'Failed to process audio jingle.');
+  if (res.status === 401) {
+    token = await user.getIdToken(true);
+    res = await fetch('/api/audio/process-jingle', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(params),
+    });
   }
-  return data as JingleProcessingResult;
+  const rawText = await res.text().catch(() => '');
+  const data = parseServerJsonResponse(res.status, rawText, 'Audio mastering');
+  if (!res.ok) {
+    throw new Error(
+      (typeof data.error === 'string' && data.error) || `Failed to process audio jingle (HTTP ${res.status}).`
+    );
+  }
+  return data as unknown as JingleProcessingResult;
 }
 
 export async function generateDefaultJingle(): Promise<{ url: string; filename: string }> {
