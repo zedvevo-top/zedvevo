@@ -180,6 +180,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
 
   const handleAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     setUploadingAvatar(true);
     setAvatarPct(5);
@@ -188,6 +189,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
       setPreviewAvatarUrl(uploaded.url);
       await updateMyProfile({ avatarUrl: uploaded.url });
       setProfileMsg('Profile photo updated.');
+    } catch (err) {
+      setProfileMsg(err instanceof Error ? err.message : 'Unable to upload profile photo.');
     } finally {
       setUploadingAvatar(false);
       setAvatarPct(0);
@@ -196,6 +199,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
 
   const handleCoverChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     setUploadingCover(true);
     setCoverPct(5);
@@ -204,6 +208,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
       setPreviewCoverUrl(uploaded.url);
       await updateMyProfile({ coverUrl: uploaded.url });
       setProfileMsg('Cover banner updated.');
+    } catch (err) {
+      setProfileMsg(err instanceof Error ? err.message : 'Unable to upload cover banner.');
     } finally {
       setUploadingCover(false);
       setCoverPct(0);
@@ -329,7 +335,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
             className="absolute inset-0 w-full h-full object-cover"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-[#071B3A]/75 via-[#071B3A]/20 to-transparent" />
-          <label className="relative z-10 absolute bottom-3 right-3 bg-white/90 hover:bg-white text-[#071B3A] text-[11px] font-bold px-3 py-1.5 rounded-xl cursor-pointer shadow tabular-nums">
+          <label className="absolute bottom-3 right-3 z-10 bg-white/90 hover:bg-white text-[#071B3A] text-[11px] font-bold px-3 py-1.5 rounded-xl cursor-pointer shadow tabular-nums">
             {uploadingCover ? `Uploading ${coverPct}%...` : 'Change Cover'}
             <input type="file" accept="image/jpeg,image/png,image/webp" onChange={handleCoverChange} className="hidden" />
           </label>

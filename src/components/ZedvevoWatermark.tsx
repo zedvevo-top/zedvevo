@@ -29,9 +29,9 @@ export const ZedvevoWatermark: React.FC<ZedvevoWatermarkProps> = ({
       className={`pointer-events-none select-none absolute ${posClass} ${sizeClass} flex items-center gap-1 rounded bg-[#071B3A]/65 backdrop-blur-sm border border-white/15 shadow-sm z-10 ${className}`}
     >
       <img
-        src="/assets/zedvevo-logo.svg"
+        src="/assets/zedvevo-icon.svg"
         alt=""
-        className={size === 'xs' ? 'w-3 h-3' : size === 'md' ? 'w-4 h-4' : 'w-3.5 h-3.5'}
+        className={size === 'xs' ? 'w-3 h-3 rounded-xs' : size === 'md' ? 'w-4 h-4 rounded-xs' : 'w-3.5 h-3.5 rounded-xs'}
       />
       <span className="font-bold tracking-wider uppercase text-white/90 leading-none">ZEDVEVO</span>
     </div>

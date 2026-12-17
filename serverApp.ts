@@ -635,41 +635,10 @@ async function persistUploadToMediaStore(params: {
     if (!blobId) return false;
     const chunkCount = chunks.length;
 
-    const adminDb = getAdminFirestore();
-    if (adminDb) {
-      const batch = adminDb.batch();
-      const mainRef = adminDb.collection('media_blobs').doc(blobId);
-      batch.set(mainRef, {
-        id: blobId,
-        filename: path.basename(params.filename),
-        mimeType: params.mimeType,
-        size: stat.size,
-        chunkCount,
-        dataBase64: chunkCount === 1 ? chunks[0] : '',
-        uploadedBy: params.uploadedBy || 'system',
-        createdAt: FieldValue.serverTimestamp(),
-      });
-      if (chunkCount > 1) {
-        for (let i = 0; i < chunkCount; i++) {
-          const chunkId = `${blobId}__c${i}`;
-          batch.set(adminDb.collection('media_blobs').doc(chunkId), {
-            id: chunkId,
-            filename: path.basename(params.filename),
-            mimeType: params.mimeType,
-            size: stat.size,
-            chunkCount,
-            chunkIndex: i,
-            dataBase64: chunks[i],
-            uploadedBy: params.uploadedBy || 'system',
-            createdAt: FieldValue.serverTimestamp(),
-          });
-        }
+    const persistViaRest = async (): Promise<boolean> => {
+      if (!firebaseProjectId || !firestoreDatabaseId || !params.authToken || !params.uploadedBy) {
+        return false;
       }
-      await batch.commit();
-      return true;
-    }
-
-    if (firebaseProjectId && firestoreDatabaseId && params.authToken && params.uploadedBy) {
       const commitUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents:commit`;
       const basePath = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents/media_blobs`;
       const writes: Array<Record<string, unknown>> = [
@@ -717,12 +686,67 @@ async function persistUploadToMediaStore(params: {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({ writes }),
-        signal: AbortSignal.timeout(12_000),
+        signal: AbortSignal.timeout(15_000),
       });
+      if (!res.ok) {
+        const errBody = await res.text().catch(() => '');
+        console.warn(`[media_blobs] Firestore REST commit HTTP ${res.status}:`, errBody.slice(0, 300));
+      }
       return res.ok;
+    };
+
+    const persistViaAdminSdk = async (): Promise<boolean> => {
+      const adminDb = getAdminFirestore();
+      if (!adminDb) return false;
+      try {
+        const batch = adminDb.batch();
+        const mainRef = adminDb.collection('media_blobs').doc(blobId);
+        batch.set(mainRef, {
+          id: blobId,
+          filename: path.basename(params.filename),
+          mimeType: params.mimeType,
+          size: stat.size,
+          chunkCount,
+          dataBase64: chunkCount === 1 ? chunks[0] : '',
+          uploadedBy: params.uploadedBy || 'system',
+          createdAt: FieldValue.serverTimestamp(),
+        });
+        if (chunkCount > 1) {
+          for (let i = 0; i < chunkCount; i++) {
+            const chunkId = `${blobId}__c${i}`;
+            batch.set(adminDb.collection('media_blobs').doc(chunkId), {
+              id: chunkId,
+              filename: path.basename(params.filename),
+              mimeType: params.mimeType,
+              size: stat.size,
+              chunkCount,
+              chunkIndex: i,
+              dataBase64: chunks[i],
+              uploadedBy: params.uploadedBy || 'system',
+              createdAt: FieldValue.serverTimestamp(),
+            });
+          }
+        }
+        await batch.commit();
+        return true;
+      } catch (adminErr) {
+        recordAdminSdkFailure(adminErr);
+        return false;
+      }
+    };
+
+    const preferAdminSdk = getAdminSdkStatus().credentialSource === 'service_account_env';
+    if (preferAdminSdk) {
+      if (await persistViaAdminSdk()) return true;
+      return await persistViaRest();
     }
-    return false;
-  } catch {
+
+    if (params.authToken && params.uploadedBy) {
+      if (await persistViaRest()) return true;
+    }
+    return await persistViaAdminSdk();
+  } catch (err) {
+    console.warn('[media_blobs] persistUploadToMediaStore error:', err instanceof Error ? err.message : err);
     return false;
   }
 }
@@ -732,33 +756,37 @@ async function readMediaBlobDoc(docId: string): Promise<{
   chunkCount?: number;
   dataBase64?: string;
 } | null> {
-  const adminDb = getAdminFirestore();
-  if (adminDb) {
-    try {
-      const snap = await adminDb.collection('media_blobs').doc(docId).get();
-      if (snap.exists) {
-        const d = snap.data() as Record<string, unknown>;
-        return {
-          mimeType: typeof d.mimeType === 'string' ? d.mimeType : undefined,
-          chunkCount: typeof d.chunkCount === 'number' ? d.chunkCount : 1,
-          dataBase64: typeof d.dataBase64 === 'string' ? d.dataBase64 : '',
-        };
+  if (getAdminSdkStatus().credentialSource === 'service_account_env') {
+    const adminDb = getAdminFirestore();
+    if (adminDb) {
+      try {
+        const snap = await adminDb.collection('media_blobs').doc(docId).get();
+        if (snap.exists) {
+          const d = snap.data() as Record<string, unknown>;
+          return {
+            mimeType: typeof d.mimeType === 'string' ? d.mimeType : undefined,
+            chunkCount: typeof d.chunkCount === 'number' ? d.chunkCount : 1,
+            dataBase64: typeof d.dataBase64 === 'string' ? d.dataBase64 : '',
+          };
+        }
+      } catch {
+        // Fallback to REST read
       }
-    } catch {
-      // Fallback to REST read
     }
   }
   if (!firebaseProjectId || !firestoreDatabaseId) return null;
   try {
     const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/media_blobs/${encodeURIComponent(docId)}`;
-    const res = await fetch(url, { signal: AbortSignal.timeout(5_000) });
+    const res = await fetch(url, { signal: AbortSignal.timeout(6_000) });
     if (!res.ok) return null;
-    const doc = (await res.json()) as { fields?: Record<string, { stringValue?: string; integerValue?: string }> };
+    const doc = (await res.json()) as {
+      fields?: Record<string, { stringValue?: string; integerValue?: string; doubleValue?: number }>;
+    };
     const f = doc.fields;
     if (!f) return null;
     return {
       mimeType: f.mimeType?.stringValue,
-      chunkCount: Number(f.chunkCount?.integerValue || '1'),
+      chunkCount: Number(f.chunkCount?.integerValue || f.chunkCount?.doubleValue || '1'),
       dataBase64: f.dataBase64?.stringValue || '',
     };
   } catch {
@@ -1125,9 +1153,10 @@ async function readServerConfigFromFirestore<T>(
   configId: 'youtube' | 'lipila' | 'youtube_session',
   authToken?: string
 ): Promise<T | null> {
-  // 1. Prefer Firebase Admin SDK (does not depend on client auth token)
-  const adminDb = getAdminFirestore();
-  if (adminDb) {
+  const preferAdminSdk = getAdminSdkStatus().credentialSource === 'service_account_env';
+  const readViaAdminSdk = async (): Promise<T | null> => {
+    const adminDb = getAdminFirestore();
+    if (!adminDb) return null;
     try {
       const snap = await adminDb.collection('serverConfig').doc(configId).get();
       if (snap.exists) {
@@ -1140,24 +1169,35 @@ async function readServerConfigFromFirestore<T>(
     } catch (err) {
       recordAdminSdkFailure(err);
     }
-  }
-
-  // 2. Fallback to Firestore REST using authenticated admin ID token
-  if (!firebaseProjectId || !firestoreDatabaseId || !authToken) return null;
-  try {
-    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/serverConfig/${encodeURIComponent(configId)}`;
-    const res = await fetch(url, {
-      headers: { Authorization: `Bearer ${authToken}` },
-      signal: AbortSignal.timeout(4_500),
-    });
-    if (!res.ok) return null;
-    const doc = (await res.json()) as { fields?: Record<string, unknown> };
-    const encrypted = extractFirestoreStringField(doc?.fields, 'encryptedPayload');
-    if (!encrypted) return null;
-    return decryptConfigJson<T>(encrypted);
-  } catch {
     return null;
+  };
+
+  const readViaRest = async (): Promise<T | null> => {
+    if (!firebaseProjectId || !firestoreDatabaseId || !authToken) return null;
+    try {
+      const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/serverConfig/${encodeURIComponent(configId)}`;
+      const res = await fetch(url, {
+        headers: { Authorization: `Bearer ${authToken}` },
+        signal: AbortSignal.timeout(4_500),
+      });
+      if (!res.ok) return null;
+      const doc = (await res.json()) as { fields?: Record<string, unknown> };
+      const encrypted = extractFirestoreStringField(doc?.fields, 'encryptedPayload');
+      if (!encrypted) return null;
+      return decryptConfigJson<T>(encrypted);
+    } catch {
+      return null;
+    }
+  };
+
+  if (preferAdminSdk || !authToken) {
+    const adminResult = await readViaAdminSdk();
+    if (adminResult) return adminResult;
+    return await readViaRest();
   }
+  const restResult = await readViaRest();
+  if (restResult) return restResult;
+  return await readViaAdminSdk();
 }
 
 async function writeServerConfigToFirestoreDetailed(
@@ -1171,10 +1211,17 @@ async function writeServerConfigToFirestoreDetailed(
     return { ok: false, status: 400, error: 'Encrypted configuration payload exceeds 16KB limit.' };
   }
 
-  // 1. Prefer Firebase Admin SDK first
-  const adminDb = getAdminFirestore();
+  const preferAdminSdk = getAdminSdkStatus().credentialSource === 'service_account_env';
   let adminErrMsg = '';
-  if (adminDb) {
+
+  const writeViaAdminSdk = async (): Promise<{
+    ok: boolean;
+    status?: number;
+    backend?: 'admin_sdk';
+    error?: string;
+  } | null> => {
+    const adminDb = getAdminFirestore();
+    if (!adminDb) return null;
     try {
       await adminDb.collection('serverConfig').doc(configId).set(
         {
@@ -1188,63 +1235,80 @@ async function writeServerConfigToFirestoreDetailed(
       return { ok: true, status: 200, backend: 'admin_sdk' };
     } catch (err) {
       adminErrMsg = recordAdminSdkFailure(err);
-      console.warn(`[serverConfig/${configId}] Admin SDK write error:`, adminErrMsg);
+      return null;
     }
-  }
+  };
 
-  // 2. Fallback to Firestore REST with admin ID token
-  if (!firebaseProjectId || !firestoreDatabaseId || !authToken) {
-    return {
-      ok: false,
-      error: adminErrMsg || 'Missing Firebase Admin SDK credentials or admin authentication token.',
-    };
-  }
-  try {
-    const commitUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents:commit`;
-    const docName = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents/serverConfig/${configId}`;
-    const res = await fetch(commitUrl, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${authToken}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        writes: [
-          {
-            update: {
-              name: docName,
-              fields: {
-                id: { stringValue: configId },
-                encryptedPayload: { stringValue: encryptedPayload },
-                updatedBy: { stringValue: (updatedBy || 'admin').slice(0, 128) },
-              },
-            },
-            updateTransforms: [
-              {
-                fieldPath: 'updatedAt',
-                setToServerValue: 'REQUEST_TIME',
-              },
-            ],
-          },
-        ],
-      }),
-      signal: AbortSignal.timeout(5_000),
-    });
-    if (!res.ok) {
-      const txt = await res.text().catch(() => '');
-      console.warn(`[serverConfig/${configId}] Firestore write HTTP ${res.status}:`, txt.slice(0, 200));
+  const writeViaRest = async (): Promise<{
+    ok: boolean;
+    status?: number;
+    backend?: 'firestore_rest';
+    error?: string;
+  }> => {
+    if (!firebaseProjectId || !firestoreDatabaseId || !authToken) {
       return {
         ok: false,
-        status: res.status,
-        error: adminErrMsg ? `Admin SDK: ${adminErrMsg} | REST HTTP ${res.status}` : txt.slice(0, 220) || `HTTP ${res.status}`,
+        error: adminErrMsg || 'Missing Firebase Admin SDK credentials or admin authentication token.',
       };
     }
-    return { ok: true, status: res.status, backend: 'firestore_rest' };
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Firestore write error';
-    console.warn(`[serverConfig/${configId}] Firestore write error:`, err);
-    return { ok: false, error: adminErrMsg ? `${adminErrMsg} | ${msg}` : msg };
+    try {
+      const commitUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents:commit`;
+      const docName = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents/serverConfig/${configId}`;
+      const res = await fetch(commitUrl, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${authToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          writes: [
+            {
+              update: {
+                name: docName,
+                fields: {
+                  id: { stringValue: configId },
+                  encryptedPayload: { stringValue: encryptedPayload },
+                  updatedBy: { stringValue: (updatedBy || 'admin').slice(0, 128) },
+                },
+              },
+              updateTransforms: [
+                {
+                  fieldPath: 'updatedAt',
+                  setToServerValue: 'REQUEST_TIME',
+                },
+              ],
+            },
+          ],
+        }),
+        signal: AbortSignal.timeout(5_000),
+      });
+      if (!res.ok) {
+        const txt = await res.text().catch(() => '');
+        console.warn(`[serverConfig/${configId}] Firestore write HTTP ${res.status}:`, txt.slice(0, 200));
+        return {
+          ok: false,
+          status: res.status,
+          error: adminErrMsg ? `Admin SDK: ${adminErrMsg} | REST HTTP ${res.status}` : txt.slice(0, 220) || `HTTP ${res.status}`,
+        };
+      }
+      return { ok: true, status: res.status, backend: 'firestore_rest' };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Firestore write error';
+      console.warn(`[serverConfig/${configId}] Firestore write error:`, err);
+      return { ok: false, error: adminErrMsg ? `${adminErrMsg} | ${msg}` : msg };
+    }
+  };
+
+  if (preferAdminSdk || !authToken) {
+    const adminRes = await writeViaAdminSdk();
+    if (adminRes?.ok) return adminRes;
+    return await writeViaRest();
   }
+
+  const restRes = await writeViaRest();
+  if (restRes.ok) return restRes;
+  const adminRes = await writeViaAdminSdk();
+  return adminRes?.ok ? adminRes : restRes;
 }
 
 async function writeServerConfigToFirestore(
@@ -2319,7 +2383,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   }));
 
   app.post('/api/upload', requireFirebaseAuth, uploadRateLimiter, (req: AuthenticatedRequest, res: Response) => {
-    upload.single('file')(req, res, (err: unknown) => {
+    upload.single('file')(req, res, async (err: unknown) => {
       if (err) {
         const message = err instanceof Error ? err.message : 'File upload rejected.';
         res.status(400).json({ error: message });
@@ -2335,22 +2399,22 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         return;
       }
       const uploadedFile = req.file;
-      void persistUploadToMediaStore({
+      const persisted = await persistUploadToMediaStore({
         filename: uploadedFile.filename,
         filePath: resolvedPath,
         mimeType: uploadedFile.mimetype,
         uploadedBy: req.uid,
         authToken: req.authToken,
-      }).finally(() => {
-        const info = ALLOWED_UPLOAD_TYPES[uploadedFile.mimetype];
-        res.json({
-          url: `/uploads/${uploadedFile.filename}`,
-          filename: uploadedFile.filename,
-          originalName: uploadedFile.originalname,
-          mimeType: uploadedFile.mimetype,
-          size: uploadedFile.size,
-          category: info ? info.category : 'other',
-        });
+      });
+      const info = ALLOWED_UPLOAD_TYPES[uploadedFile.mimetype];
+      res.json({
+        url: `/uploads/${uploadedFile.filename}`,
+        filename: uploadedFile.filename,
+        originalName: uploadedFile.originalname,
+        mimeType: uploadedFile.mimetype,
+        size: uploadedFile.size,
+        category: info ? info.category : 'other',
+        persisted,
       });
     });
   });
@@ -6159,7 +6223,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
       await extractOptionalAuth(req);
       const resolvedPath = path.resolve(UPLOADS_DIR, req.file.filename);
-      await persistUploadToMediaStore({
+      const persisted = await persistUploadToMediaStore({
         filename: req.file.filename,
         filePath: resolvedPath,
         mimeType: req.file.mimetype,
@@ -6171,6 +6235,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         filename: req.file.filename,
         mimeType: req.file.mimetype,
         size: req.file.size,
+        persisted,
       });
     });
   });

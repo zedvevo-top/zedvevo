@@ -1,4 +1,5 @@
-import { auth } from '../firebase';
+import { doc, serverTimestamp, writeBatch } from 'firebase/firestore';
+import { auth, db } from '../firebase';
 import type {
   AdminLog,
   AwardReceipt,
@@ -26,54 +27,97 @@ export interface UploadedMediaResult {
   mimeType: string;
   size: number;
   category: 'audio' | 'video' | 'image' | 'other';
+  persisted?: boolean;
+}
+
+function toMediaBlobDocId(filename: string): string {
+  return filename
+    .split('/')
+    .pop()!
+    .replace(/[^a-zA-Z0-9_\-]/g, '_')
+    .slice(0, 140);
+}
+
+function inferImageExtensionAndMime(file: File): { ext: string; mime: string } | null {
+  const mime = (file.type || '').toLowerCase();
+  if (mime === 'image/jpeg' || mime === 'image/jpg') return { ext: '.jpg', mime: 'image/jpeg' };
+  if (mime === 'image/png') return { ext: '.png', mime: 'image/png' };
+  if (mime === 'image/webp') return { ext: '.webp', mime: 'image/webp' };
+  if (mime === 'image/svg+xml') return { ext: '.svg', mime: 'image/svg+xml' };
+  if (mime === 'image/x-icon' || mime === 'image/vnd.microsoft.icon') return { ext: '.ico', mime: 'image/x-icon' };
+  const lower = (file.name || '').toLowerCase();
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return { ext: '.jpg', mime: 'image/jpeg' };
+  if (lower.endsWith('.png')) return { ext: '.png', mime: 'image/png' };
+  if (lower.endsWith('.webp')) return { ext: '.webp', mime: 'image/webp' };
+  if (lower.endsWith('.svg')) return { ext: '.svg', mime: 'image/svg+xml' };
+  if (lower.endsWith('.ico')) return { ext: '.ico', mime: 'image/x-icon' };
+  return null;
+}
+
+async function renderCanvasBlob(
+  img: HTMLImageElement,
+  maxDim: number,
+  targetMime: string,
+  quality: number
+): Promise<Blob | null> {
+  let width = img.naturalWidth || img.width;
+  let height = img.naturalHeight || img.height;
+  if (!width || !height) return null;
+  if (width > maxDim || height > maxDim) {
+    const ratio = Math.min(maxDim / width, maxDim / height);
+    width = Math.max(1, Math.round(width * ratio));
+    height = Math.max(1, Math.round(height * ratio));
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.drawImage(img, 0, 0, width, height);
+  return new Promise((resolve) => {
+    canvas.toBlob((blob) => resolve(blob), targetMime, quality);
+  });
 }
 
 export async function optimizeImageFileForUpload(file: File): Promise<File> {
-  const compressible = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
-  if (!compressible.includes(file.type.toLowerCase())) {
+  const inferred = inferImageExtensionAndMime(file);
+  if (!inferred) return file;
+  if (inferred.mime === 'image/svg+xml' || inferred.mime === 'image/x-icon') {
     return file;
   }
-  if (file.size <= 450 * 1024) {
+  if (file.size <= 350 * 1024) {
     return file;
   }
   return new Promise((resolve) => {
     const objectUrl = URL.createObjectURL(file);
     const img = new Image();
-    img.onload = () => {
+    img.onload = async () => {
       try {
-        const maxDim = 1600;
-        let width = img.naturalWidth || img.width;
-        let height = img.naturalHeight || img.height;
-        if (width > maxDim || height > maxDim) {
-          const ratio = Math.min(maxDim / width, maxDim / height);
-          width = Math.max(1, Math.round(width * ratio));
-          height = Math.max(1, Math.round(height * ratio));
+        const targetMime =
+          inferred.mime === 'image/png' || inferred.mime === 'image/webp' ? 'image/webp' : 'image/jpeg';
+        const targetExt = targetMime === 'image/webp' ? '.webp' : '.jpg';
+        const passes = [
+          { maxDim: 1600, quality: 0.85 },
+          { maxDim: 1280, quality: 0.78 },
+          { maxDim: 960, quality: 0.68 },
+        ];
+        let bestBlob: Blob | null = null;
+        for (const pass of passes) {
+          const candidate = await renderCanvasBlob(img, pass.maxDim, targetMime, pass.quality);
+          if (candidate && (!bestBlob || candidate.size < bestBlob.size)) {
+            bestBlob = candidate;
+          }
+          if (bestBlob && bestBlob.size <= 1.8 * 1024 * 1024) {
+            break;
+          }
         }
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          URL.revokeObjectURL(objectUrl);
+        URL.revokeObjectURL(objectUrl);
+        if (!bestBlob || (bestBlob.size >= file.size && file.size <= 3.5 * 1024 * 1024)) {
           resolve(file);
           return;
         }
-        ctx.drawImage(img, 0, 0, width, height);
-        const targetMime = file.type.toLowerCase() === 'image/png' ? 'image/webp' : file.type.toLowerCase() === 'image/webp' ? 'image/webp' : 'image/jpeg';
-        const targetExt = targetMime === 'image/webp' ? '.webp' : '.jpg';
-        canvas.toBlob(
-          (blob) => {
-            URL.revokeObjectURL(objectUrl);
-            if (!blob || blob.size >= file.size) {
-              resolve(file);
-              return;
-            }
-            const baseName = file.name.replace(/\.[^.]+$/, '') || 'image';
-            resolve(new File([blob], `${baseName}${targetExt}`, { type: targetMime }));
-          },
-          targetMime,
-          0.86
-        );
+        const baseName = file.name.replace(/\.[^.]+$/, '') || 'image';
+        resolve(new File([bestBlob], `${baseName}${targetExt}`, { type: targetMime }));
       } catch {
         URL.revokeObjectURL(objectUrl);
         resolve(file);
@@ -85,6 +129,61 @@ export async function optimizeImageFileForUpload(file: File): Promise<File> {
     };
     img.src = objectUrl;
   });
+}
+
+async function fileToBase64(file: File): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = '';
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + step));
+  }
+  return btoa(binary);
+}
+
+async function persistMediaBlobFromClient(file: File, filename: string, uid: string): Promise<boolean> {
+  if (file.size <= 0 || file.size > 4_194_304) return false;
+  const blobId = toMediaBlobDocId(filename);
+  if (!blobId || !uid) return false;
+  const b64 = await fileToBase64(file);
+  const CHUNK_LEN = 620_000;
+  const chunks: string[] = [];
+  for (let i = 0; i < b64.length; i += CHUNK_LEN) {
+    chunks.push(b64.slice(i, i + CHUNK_LEN));
+  }
+  const chunkCount = chunks.length;
+  if (chunkCount < 1 || chunkCount > 12) return false;
+  const mimeType = inferImageExtensionAndMime(file)?.mime || file.type || 'image/jpeg';
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'media_blobs', blobId), {
+    id: blobId,
+    filename,
+    mimeType,
+    size: file.size,
+    chunkCount,
+    dataBase64: chunkCount === 1 ? chunks[0] : '',
+    uploadedBy: uid,
+    createdAt: serverTimestamp(),
+  });
+  if (chunkCount > 1) {
+    for (let i = 0; i < chunkCount; i++) {
+      const chunkId = `${blobId}__c${i}`;
+      batch.set(doc(db, 'media_blobs', chunkId), {
+        id: chunkId,
+        filename,
+        mimeType,
+        size: file.size,
+        chunkCount,
+        chunkIndex: i,
+        dataBase64: chunks[i],
+        uploadedBy: uid,
+        createdAt: serverTimestamp(),
+      });
+    }
+  }
+  await batch.commit();
+  return true;
 }
 
 export async function uploadDeviceFile(
@@ -99,15 +198,16 @@ export async function uploadDeviceFile(
     user.getIdToken(),
     optimizeImageFileForUpload(file),
   ]);
+  const inferredImg = inferImageExtensionAndMime(preparedFile);
 
-  return new Promise((resolve, reject) => {
+  const serverResult = await new Promise<UploadedMediaResult>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     const formData = new FormData();
     formData.append('file', preparedFile);
 
     xhr.upload.addEventListener('progress', (event) => {
       if (event.lengthComputable && onProgress) {
-        const percent = Math.round((event.loaded / event.total) * 100);
+        const percent = Math.round((event.loaded / event.total) * 90);
         onProgress(percent);
       }
     });
@@ -132,7 +232,40 @@ export async function uploadDeviceFile(
     xhr.open('POST', '/api/upload');
     xhr.setRequestHeader('Authorization', `Bearer ${token}`);
     xhr.send(formData);
+  }).catch(async (err) => {
+    if (inferredImg && preparedFile.size <= 4_000_000) {
+      const randomPart =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      const fallbackFilename = `${randomPart}${inferredImg.ext}`;
+      const saved = await persistMediaBlobFromClient(preparedFile, fallbackFilename, user.uid).catch(() => false);
+      if (saved) {
+        if (onProgress) onProgress(100);
+        return {
+          url: `/uploads/${fallbackFilename}`,
+          filename: fallbackFilename,
+          originalName: file.name,
+          mimeType: inferredImg.mime,
+          size: preparedFile.size,
+          category: 'image' as const,
+          persisted: true,
+        };
+      }
+    }
+    throw err;
   });
+
+  if (
+    (serverResult.category === 'image' || Boolean(inferredImg)) &&
+    serverResult.persisted !== true &&
+    serverResult.filename
+  ) {
+    await persistMediaBlobFromClient(preparedFile, serverResult.filename, user.uid).catch(() => false);
+  }
+
+  if (onProgress) onProgress(100);
+  return serverResult;
 }
 
 export function readMediaDuration(file: File, kind: 'audio' | 'video'): Promise<{ formatted: string; seconds: number }> {
@@ -819,8 +952,14 @@ export async function uploadAwardNomineePhoto(file: File): Promise<{ url: string
   const preparedFile = await optimizeImageFileForUpload(file);
   const formData = new FormData();
   formData.append('file', preparedFile);
+  const headers: Record<string, string> = {};
+  if (auth.currentUser) {
+    const token = await auth.currentUser.getIdToken().catch(() => '');
+    if (token) headers.Authorization = `Bearer ${token}`;
+  }
   const res = await fetch('/api/awards/upload-photo', {
     method: 'POST',
+    headers,
     body: formData,
   });
   const data = await res.json().catch(() => ({}));

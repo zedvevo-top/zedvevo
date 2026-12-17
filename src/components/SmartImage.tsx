@@ -12,7 +12,18 @@ interface SmartImageProps extends React.ImgHTMLAttributes<HTMLImageElement> {
   fallbackClassName?: string;
 }
 
-const FAILED_URL_CACHE = new Set<string>();
+const FAILED_URL_TTL_MS = 15_000;
+const FAILED_URL_CACHE = new Map<string, number>();
+
+function isFailedUrlCached(url: string): boolean {
+  const ts = FAILED_URL_CACHE.get(url);
+  if (!ts) return false;
+  if (Date.now() - ts > FAILED_URL_TTL_MS) {
+    FAILED_URL_CACHE.delete(url);
+    return false;
+  }
+  return true;
+}
 
 function extractYouTubeIdFromThumbUrl(url?: string): string | null {
   if (!url) return null;
@@ -44,7 +55,7 @@ function buildCandidateUrls(src?: string, youtubeId?: string, fallbackSrc?: stri
   if (trimmedFallback && !candidates.includes(trimmedFallback)) {
     candidates.push(trimmedFallback);
   }
-  return candidates.filter((u) => !FAILED_URL_CACHE.has(u));
+  return candidates.filter((u) => !isFailedUrlCached(u));
 }
 
 export const SmartImage: React.FC<SmartImageProps> = ({
@@ -89,10 +100,10 @@ export const SmartImage: React.FC<SmartImageProps> = ({
       <div
         role="img"
         aria-label={alt}
-        className={`flex items-center justify-center bg-gradient-to-br from-[#041126] via-[#0B254D] to-[#1D5EC2] text-white/90 select-none overflow-hidden ${className} ${fallbackClassName}`}
+        className={`flex items-center justify-center bg-gradient-to-br from-[#041126] via-[#0B254D] to-[#1D5EC2] text-white/95 select-none overflow-hidden ${className} ${fallbackClassName}`}
       >
         {fallbackType === 'avatar' ? (
-          <span className="font-bold tracking-tight text-sm flex items-center justify-center gap-1">
+          <span className="font-extrabold tracking-tight text-base sm:text-xl flex items-center justify-center gap-1">
             {fallbackLabel ? initials : <User className="w-1/2 h-1/2 opacity-80" />}
           </span>
         ) : fallbackType === 'video' ? (
@@ -116,11 +127,12 @@ export const SmartImage: React.FC<SmartImageProps> = ({
       decoding={decoding || 'async'}
       referrerPolicy={referrerPolicy || 'no-referrer'}
       onLoad={(e) => {
+        FAILED_URL_CACHE.delete(activeSrc);
         setLoaded(true);
         if (onLoad) onLoad(e);
       }}
       onError={(e) => {
-        FAILED_URL_CACHE.add(activeSrc);
+        FAILED_URL_CACHE.set(activeSrc, Date.now());
         if (candidateIdx + 1 < candidates.length) {
           setCandidateIdx((prev) => prev + 1);
         } else {

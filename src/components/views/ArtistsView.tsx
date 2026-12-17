@@ -128,24 +128,24 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
               fallbackType="banner"
               className="absolute inset-0 w-full h-full object-cover"
             />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#071B3A]/85 via-[#071B3A]/35 to-transparent" />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#071B3A]/80 via-[#071B3A]/25 to-transparent" />
           </div>
           <div className="px-6 pb-6 -mt-12 relative flex flex-col md:flex-row md:items-end justify-between gap-4">
             <div className="flex flex-col sm:flex-row sm:items-end gap-4">
-              {selectedProfile.avatarUrl ? (
-                <SmartImage
-                  src={selectedProfile.avatarUrl}
-                  alt={selectedProfile.displayName}
-                  priority
-                  fallbackType="avatar"
-                  fallbackLabel={selectedProfile.displayName}
-                  className="w-24 h-24 md:w-28 md:h-28 rounded-3xl object-cover ring-4 ring-white shadow-xl bg-white"
-                />
-              ) : (
-                <div className="w-24 h-24 md:w-28 md:h-28 rounded-3xl bg-[#071B3A] text-white font-extrabold text-3xl flex items-center justify-center ring-4 ring-white shadow-xl">
-                  {selectedProfile.displayName.charAt(0).toUpperCase()}
-                </div>
-              )}
+              <SmartImage
+                src={selectedProfile.avatarUrl}
+                fallbackSrc={
+                  artistTracks.find((t) => t.coverUrl)?.coverUrl ||
+                  artistAlbums.find((a) => a.coverUrl)?.coverUrl ||
+                  selectedProfile.coverUrl ||
+                  undefined
+                }
+                alt={selectedProfile.displayName}
+                priority
+                fallbackType="avatar"
+                fallbackLabel={selectedProfile.displayName}
+                className="w-24 h-24 md:w-28 md:h-28 rounded-3xl object-cover ring-4 ring-white shadow-xl bg-white"
+              />
 
               <div className="space-y-1 pt-1">
                 <div className="flex items-center gap-2 flex-wrap">
@@ -669,8 +669,14 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
           {talent.map((person) => {
             const isFollowing = followedArtistIds.has(person.uid);
-            const songCount = tracks.filter((t) => t.artistId === person.uid).length;
+            const personTracks = tracks.filter((t) => t.artistId === person.uid);
+            const songCount = personTracks.length;
             const videoCount = videos.filter((v) => v.artistId === person.uid).length;
+            const personFallbackImg =
+              person.coverUrl ||
+              personTracks.find((t) => t.coverUrl)?.coverUrl ||
+              albums.find((a) => a.artistId === person.uid && a.coverUrl)?.coverUrl ||
+              undefined;
 
             return (
               <div
@@ -683,19 +689,14 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
                   className="text-left block w-full"
                 >
                   <div className="aspect-square rounded-2xl overflow-hidden bg-[#F5F7FA] mb-3 relative">
-                    {person.avatarUrl ? (
-                      <SmartImage
-                        src={person.avatarUrl}
-                        alt={person.displayName}
-                        fallbackType="avatar"
-                        fallbackLabel={person.displayName}
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-[#071B3A]/15 to-[#236BCE]/25 text-3xl font-extrabold text-[#071B3A]">
-                        {person.displayName.charAt(0).toUpperCase()}
-                      </div>
-                    )}
+                    <SmartImage
+                      src={person.avatarUrl}
+                      fallbackSrc={personFallbackImg}
+                      alt={person.displayName}
+                      fallbackType="avatar"
+                      fallbackLabel={person.displayName}
+                      className="w-full h-full object-cover"
+                    />
                     {person.featured && (
                       <span className="absolute top-2 left-2 bg-[#071B3A]/85 text-white text-[10px] font-bold px-2 py-0.5 rounded-lg inline-flex items-center gap-1">
                         <Sparkles className="w-2.5 h-2.5 text-[#8FB8FF]" /> Featured

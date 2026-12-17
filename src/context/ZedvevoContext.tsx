@@ -836,6 +836,7 @@ interface ZedvevoContextType {
   adminDeleteContent: (collectionName: 'musicTracks' | 'videos' | 'feedPosts' | 'albums' | 'playlists', id: string) => Promise<void>;
   adminVerifyArtist: (uid: string, verified: boolean) => Promise<void>;
   adminSetProfileFeatured: (uid: string, featured: boolean) => Promise<void>;
+  adminUpdateProfileMedia: (uid: string, media: { avatarUrl?: string; coverUrl?: string }) => Promise<void>;
   adminSetUserSuspended: (uid: string, suspended: boolean) => Promise<void>;
   adminSetUserRole: (uid: string, role: AccountRole) => Promise<void>;
   adminGrantAdminAccess: (uid: string, email: string) => Promise<void>;
@@ -853,6 +854,10 @@ interface ZedvevoContextType {
     imageUrl: string;
     targetTab: 'home' | 'music' | 'videos' | 'podcasts' | 'feed' | 'awards';
   }) => Promise<void>;
+  adminUpdateHeroBanner: (
+    id: string,
+    updates: Partial<Pick<HeroBanner, 'title' | 'subtitle' | 'badge' | 'imageUrl' | 'targetTab' | 'active'>>
+  ) => Promise<void>;
   adminDeleteHeroBanner: (id: string) => Promise<void>;
   adminCreateAdCampaign: (data: {
     title: string;
@@ -1256,15 +1261,22 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (adminSettings.seoKeywords?.trim()) {
       upsertMeta('name', 'keywords', adminSettings.seoKeywords.trim());
     }
-    if (adminSettings.faviconUrl) {
-      let link = document.querySelector<HTMLLinkElement>("link[rel~='icon']");
-      if (!link) {
-        link = document.createElement('link');
-        link.rel = 'icon';
-        document.head.appendChild(link);
-      }
-      link.href = adminSettings.faviconUrl;
+    const resolvedFavicon = (adminSettings.faviconUrl || '').trim();
+    let iconLink = document.querySelector<HTMLLinkElement>("link[rel~='icon']");
+    if (!iconLink) {
+      iconLink = document.createElement('link');
+      iconLink.rel = 'icon';
+      document.head.appendChild(iconLink);
     }
+    iconLink.href = resolvedFavicon || '/assets/zedvevo-icon.svg';
+
+    let appleLink = document.querySelector<HTMLLinkElement>("link[rel='apple-touch-icon']");
+    if (!appleLink) {
+      appleLink = document.createElement('link');
+      appleLink.rel = 'apple-touch-icon';
+      document.head.appendChild(appleLink);
+    }
+    appleLink.href = resolvedFavicon || '/assets/zedvevo-icon-512.png';
   }, [adminSettings]);
 
   const refreshOfficialYouTubeStatus = async (): Promise<OfficialYouTubeStatus> => {
@@ -5774,6 +5786,49 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   };
 
+  const adminUpdateProfileMedia = async (uid: string, media: { avatarUrl?: string; coverUrl?: string }) => {
+    if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    try {
+      const pubRec = profiles.find((p) => p.uid === uid);
+      const userRec = allUsers.find((u) => u.uid === uid);
+      const artRec = artistProfiles.find((a) => a.uid === uid);
+      const updates: Record<string, unknown> = { updatedAt: serverTimestamp() };
+      if (typeof media.avatarUrl === 'string') updates.avatarUrl = media.avatarUrl.trim();
+      if (typeof media.coverUrl === 'string') updates.coverUrl = media.coverUrl.trim();
+
+      if (pubRec) {
+        await updateDoc(doc(db, 'publicProfiles', uid), updates);
+      } else {
+        await setDoc(
+          doc(db, 'publicProfiles', uid),
+          cleanObject({
+            uid,
+            displayName: userRec?.displayName || artRec?.artistName || 'Zedvevo Member',
+            role: userRec?.role || 'artist',
+            verified: artRec?.verified ?? false,
+            followersCount: artRec?.followersCount ?? 0,
+            followingCount: artRec?.followingCount ?? 0,
+            avatarUrl: typeof media.avatarUrl === 'string' ? media.avatarUrl.trim() : artRec?.avatarUrl,
+            coverUrl: typeof media.coverUrl === 'string' ? media.coverUrl.trim() : undefined,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          })
+        );
+      }
+
+      if (artRec && typeof media.avatarUrl === 'string') {
+        await updateDoc(doc(db, 'artist_profiles', uid), {
+          avatarUrl: media.avatarUrl.trim(),
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+      }
+
+      logAdminAction('Updated Profile Photo/Cover', 'user', uid);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `publicProfiles/${uid}`);
+    }
+  };
+
   const adminSetUserSuspended = async (uid: string, suspended: boolean) => {
     try {
       const userRec = allUsers.find((u) => u.uid === uid);
@@ -6091,6 +6146,28 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       logAdminAction('Created Hero Banner', 'heroBanner', id, data.title);
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, `heroBanners/${id}`);
+    }
+  };
+
+  const adminUpdateHeroBanner = async (
+    id: string,
+    updates: Partial<Pick<HeroBanner, 'title' | 'subtitle' | 'badge' | 'imageUrl' | 'targetTab' | 'active'>>
+  ) => {
+    if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    try {
+      const payload = cleanObject({
+        title: typeof updates.title === 'string' ? updates.title.trim() : undefined,
+        subtitle: typeof updates.subtitle === 'string' ? updates.subtitle.trim() : undefined,
+        badge: typeof updates.badge === 'string' ? updates.badge.trim() : undefined,
+        imageUrl: typeof updates.imageUrl === 'string' ? updates.imageUrl.trim() : undefined,
+        targetTab: updates.targetTab,
+        active: typeof updates.active === 'boolean' ? updates.active : undefined,
+      });
+      if (Object.keys(payload).length === 0) return;
+      await updateDoc(doc(db, 'heroBanners', id), payload);
+      logAdminAction('Updated Hero Banner', 'heroBanner', id);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `heroBanners/${id}`);
     }
   };
 
@@ -7187,6 +7264,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         adminDeleteContent,
         adminVerifyArtist,
         adminSetProfileFeatured,
+        adminUpdateProfileMedia,
         adminSetUserSuspended,
         adminSetUserRole,
         adminGrantAdminAccess,
@@ -7198,6 +7276,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         adminSaveJingleSettings,
         adminReprocessTrackJingle,
         adminCreateHeroBanner,
+        adminUpdateHeroBanner,
         adminDeleteHeroBanner,
         adminCreateAdCampaign,
         adminToggleAd,

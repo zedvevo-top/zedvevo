@@ -179,6 +179,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
               {customLogoUrl && !customLogoBroken ? (
                 <>
                   <img
+                    key={customLogoUrl}
                     src={customLogoUrl}
                     alt={appName}
                     loading="eager"
@@ -187,7 +188,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                     onError={() => setCustomLogoBroken(true)}
                     className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl object-cover ring-1 ring-[#4B92FF]/45 shadow-[0_0_14px_rgba(35,107,206,0.45)]"
                   />
-                  <span className="hidden xs:inline sm:inline font-display text-base sm:text-lg font-extrabold tracking-tight text-white whitespace-nowrap">
+                  <span className="hidden sm:inline font-display text-base sm:text-lg font-extrabold tracking-tight text-white whitespace-nowrap">
                     {appName.slice(0, 3)}
                     <span className="text-[#4B92FF]">{appName.slice(3)}</span>
                   </span>
@@ -591,8 +592,10 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                   {customLogoUrl && !customLogoBroken ? (
                     <>
                       <img
+                        key={`drawer-${customLogoUrl}`}
                         src={customLogoUrl}
                         alt={appName}
+                        referrerPolicy="no-referrer"
                         onError={() => setCustomLogoBroken(true)}
                         className="w-9 h-9 rounded-xl object-cover ring-1 ring-[#4B92FF]/45"
                       />

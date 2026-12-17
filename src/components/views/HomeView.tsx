@@ -349,6 +349,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <div className="flex gap-4 overflow-x-auto pb-2 no-scrollbar">
                 {artistsOnly.slice(0, 24).map((artist) => {
                   const isFollowing = followedArtistIds.has(artist.uid);
+                  const fallbackArtistImg =
+                    artist.coverUrl ||
+                    tracks.find((t) => t.artistId === artist.uid && t.coverUrl)?.coverUrl ||
+                    albums.find((a) => a.artistId === artist.uid && a.coverUrl)?.coverUrl ||
+                    undefined;
                   return (
                     <div
                       key={artist.uid}
@@ -362,6 +367,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         <div className="aspect-square rounded-2xl overflow-hidden bg-[#F5F7FA] mb-2.5">
                           <SmartImage
                             src={artist.avatarUrl}
+                            fallbackSrc={fallbackArtistImg}
                             alt={artist.displayName}
                             fallbackLabel={artist.displayName}
                             fallbackType="avatar"
@@ -851,6 +857,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <div className="flex gap-4 overflow-x-auto pb-2 no-scrollbar">
                 {creatorsOnly.slice(0, 24).map((creator) => {
                   const isFollowing = followedArtistIds.has(creator.uid);
+                  const fallbackCreatorImg =
+                    creator.coverUrl ||
+                    tracks.find((t) => t.artistId === creator.uid && t.coverUrl)?.coverUrl ||
+                    albums.find((a) => a.artistId === creator.uid && a.coverUrl)?.coverUrl ||
+                    undefined;
                   return (
                     <div
                       key={creator.uid}
@@ -864,6 +875,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         <div className="aspect-square rounded-2xl overflow-hidden bg-[#F5F7FA] mb-2.5">
                           <SmartImage
                             src={creator.avatarUrl}
+                            fallbackSrc={fallbackCreatorImg}
                             alt={creator.displayName}
                             fallbackLabel={creator.displayName}
                             fallbackType="avatar"
@@ -924,17 +936,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
       {adminSettings.showHeroBanner !== false && (
       <section aria-label="Featured Showcase">
         {activeBanner ? (
-          <div className="relative h-64 md:h-88 rounded-[28px] overflow-hidden shadow-xl bg-[#071B3A]">
+          <div className="relative h-64 md:h-[360px] rounded-[28px] overflow-hidden shadow-xl bg-[#071B3A]">
             <SmartImage
               src={activeBanner.imageUrl}
-              fallbackSrc={[heroStageImg, heroStudioImg, heroAwardsImg][bannerIdx % 3]}
+              fallbackSrc={adminSettings.heroBannerUrl || [heroStageImg, heroStudioImg, heroAwardsImg][bannerIdx % 3]}
               alt={activeBanner.title}
               priority
               fallbackLabel={activeBanner.title}
               fallbackType="banner"
               className="w-full h-full object-cover"
             />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#071B3A]/95 via-[#071B3A]/55 to-transparent flex flex-col justify-end p-6 md:p-10">
+            <div className="absolute inset-0 bg-gradient-to-t from-[#071B3A]/85 via-[#071B3A]/30 to-transparent flex flex-col justify-end p-6 md:p-10">
               {activeBanner.badge && (
                 <span className="bg-[#236BCE] text-white text-xs font-bold px-3 py-1 rounded-xl w-max mb-2.5">
                   {activeBanner.badge}
@@ -1001,7 +1013,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               fallbackType="banner"
               className="absolute inset-0 w-full h-full object-cover"
             />
-            <div className="absolute inset-0 bg-gradient-to-r from-[#041126]/95 via-[#071B3A]/80 to-[#236BCE]/55" />
+            <div className="absolute inset-0 bg-gradient-to-r from-[#041126]/88 via-[#071B3A]/55 to-[#236BCE]/25" />
             <div className="relative z-10 max-w-2xl space-y-3">
               <p className="text-xs font-bold text-[#8FB8FF]">Zambia & Africa Streaming Network</p>
               <h2 className="font-display text-2xl md:text-4xl font-extrabold leading-tight text-balance">

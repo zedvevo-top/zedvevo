@@ -47,6 +47,7 @@ import { useZedvevo, DEFAULT_HOMEPAGE_SECTIONS, SUPER_ADMIN_EMAILS, toMillis } f
 import { SmartImage } from '../SmartImage';
 import { AdminAwardsSection } from '../admin/AdminAwardsSection';
 import { AdminPlayerControlsSection } from '../admin/AdminPlayerControlsSection';
+import heroStageImg from '../../assets/images/hero_zedvevo_stage_1797167434927.jpg';
 import {
   uploadDeviceFile,
   generateDefaultJingle,
@@ -139,6 +140,7 @@ export const AdminDashboard: React.FC = () => {
     adminBroadcastNotification,
     adminVerifyArtist,
     adminSetProfileFeatured,
+    adminUpdateProfileMedia,
     adminSetUserSuspended,
     adminSetUserRole,
     adminGrantAdminAccess,
@@ -146,6 +148,7 @@ export const AdminDashboard: React.FC = () => {
     adminSaveJingleSettings,
     adminReprocessTrackJingle,
     adminCreateHeroBanner,
+    adminUpdateHeroBanner,
     adminDeleteHeroBanner,
     adminCreateAdvertisement,
     adminUpdateAdvertisement,
@@ -454,6 +457,19 @@ export const AdminDashboard: React.FC = () => {
   const [bannerBadge, setBannerBadge] = useState('Featured');
   const [bannerTarget, setBannerTarget] = useState<'home' | 'music' | 'videos' | 'podcasts' | 'feed'>('music');
   const [bannerFile, setBannerFile] = useState<File | null>(null);
+  const [bannerPreviewUrl, setBannerPreviewUrl] = useState('');
+  const [updatingBannerId, setUpdatingBannerId] = useState<string | null>(null);
+  const [updatingUserPhotoUid, setUpdatingUserPhotoUid] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!bannerFile) {
+      setBannerPreviewUrl('');
+      return;
+    }
+    const objUrl = URL.createObjectURL(bannerFile);
+    setBannerPreviewUrl(objUrl);
+    return () => URL.revokeObjectURL(objUrl);
+  }, [bannerFile]);
 
   // Jingle Center state
   const [jingleEnabled, setJingleEnabled] = useState(jingleSettings.enabled);
@@ -1250,7 +1266,7 @@ export const AdminDashboard: React.FC = () => {
     try {
       const uploaded = await uploadDeviceFile(file);
       setter(uploaded.url);
-      showSuccess(`${label} uploaded. Click "Save Branding & Appearance" to apply.`);
+      showSuccess(`${label} uploaded. Click "Save Branding, SEO & Appearance" to apply.`);
     } catch (err) {
       showError(err, `Failed to upload ${label}.`);
     }
@@ -3536,9 +3552,14 @@ export const AdminDashboard: React.FC = () => {
                   Upload From Device
                   <input
                     type="file"
-                    accept="image/jpeg,image/png,image/webp,image/svg+xml"
+                    accept={
+                      asset.label === 'Favicon Icon'
+                        ? 'image/jpeg,image/png,image/webp,image/svg+xml,image/x-icon,image/vnd.microsoft.icon,.ico'
+                        : 'image/jpeg,image/png,image/webp,image/svg+xml'
+                    }
                     onChange={(e) => {
                       const f = e.target.files?.[0];
+                      e.target.value = '';
                       if (f) void handleAssetUpload(f, asset.setter, asset.label);
                     }}
                     className="hidden"
@@ -3843,12 +3864,21 @@ export const AdminDashboard: React.FC = () => {
                   <option value="feed">Feed Tab</option>
                 </select>
               </div>
-              <label className="block bg-[#F5F7FA] border border-dashed border-[#DCE6F2] rounded-xl p-3 text-center text-xs font-bold cursor-pointer">
+              {bannerPreviewUrl && (
+                <div className="rounded-xl overflow-hidden border border-[#DCE6F2] bg-[#071B3A] h-32">
+                  <img src={bannerPreviewUrl} alt="Banner preview" className="w-full h-full object-cover" />
+                </div>
+              )}
+              <label className="block bg-[#F5F7FA] border border-dashed border-[#DCE6F2] rounded-xl p-3 text-center text-xs font-bold cursor-pointer hover:border-[#236BCE]">
                 {bannerFile ? bannerFile.name : 'Select Banner Image From Device'}
                 <input
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
-                  onChange={(e) => setBannerFile(e.target.files?.[0] || null)}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0] || null;
+                    e.target.value = '';
+                    setBannerFile(f);
+                  }}
                   className="hidden"
                 />
               </label>
@@ -3864,25 +3894,79 @@ export const AdminDashboard: React.FC = () => {
             <div className="ios-card p-6 space-y-3">
               <h3 className="font-bold text-base text-[#071B3A]">Active Banners ({heroBanners.length})</h3>
               {heroBanners.map((b) => (
-                <div key={b.id} className="flex items-center justify-between gap-3 py-2 border-b border-[#DCE6F2] last:border-0">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <SmartImage src={b.imageUrl} alt={b.title} fallbackType="banner" className="w-16 h-10 rounded-lg object-cover" />
-                    <p className="text-xs font-bold truncate text-[#071B3A]">{b.title}</p>
+                <div key={b.id} className="flex flex-wrap items-center justify-between gap-3 py-2.5 border-b border-[#DCE6F2] last:border-0">
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <SmartImage
+                      src={b.imageUrl}
+                      fallbackSrc={heroStageImg}
+                      alt={b.title}
+                      fallbackType="banner"
+                      className="w-20 h-12 rounded-lg object-cover shrink-0 border border-[#DCE6F2]"
+                    />
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold truncate text-[#071B3A]">{b.title}</p>
+                      <p className="text-[11px] text-[#5A6B82] truncate">
+                        {b.badge || 'Banner'} · {b.targetTab} · {b.active ? 'Active' : 'Paused'}
+                      </p>
+                    </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      try {
-                        await adminDeleteHeroBanner(b.id);
-                        showSuccess(`Removed banner "${b.title}".`);
-                      } catch (err) {
-                        showError(err, 'Failed to delete banner.');
-                      }
-                    }}
-                    className="text-[#5A6B82] hover:text-[#071B3A] p-1.5"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <label className="px-2.5 py-1.5 rounded-xl bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] text-[11px] font-bold cursor-pointer">
+                      {updatingBannerId === b.id ? 'Uploading...' : 'Replace Image'}
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        disabled={updatingBannerId === b.id}
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = '';
+                          if (!file) return;
+                          setUpdatingBannerId(b.id);
+                          try {
+                            const uploaded = await uploadDeviceFile(file);
+                            await adminUpdateHeroBanner(b.id, { imageUrl: uploaded.url });
+                            showSuccess(`Updated image for hero banner "${b.title}".`);
+                          } catch (err) {
+                            showError(err, `Failed to update banner image for "${b.title}".`);
+                          } finally {
+                            setUpdatingBannerId(null);
+                          }
+                        }}
+                        className="hidden"
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await adminUpdateHeroBanner(b.id, { active: !b.active });
+                          showSuccess(`${b.active ? 'Paused' : 'Activated'} banner "${b.title}".`);
+                        } catch (err) {
+                          showError(err, 'Failed to toggle banner status.');
+                        }
+                      }}
+                      className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold ${
+                        b.active ? 'bg-emerald-50 text-emerald-700' : 'bg-[#F5F7FA] text-[#5A6B82]'
+                      }`}
+                    >
+                      {b.active ? 'Active' : 'Paused'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await adminDeleteHeroBanner(b.id);
+                          showSuccess(`Removed banner "${b.title}".`);
+                        } catch (err) {
+                          showError(err, 'Failed to delete banner.');
+                        }
+                      }}
+                      className="text-[#5A6B82] hover:text-[#071B3A] p-1.5"
+                      title="Delete banner"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -4879,6 +4963,11 @@ export const AdminDashboard: React.FC = () => {
                     <div className="flex items-center gap-3 min-w-0">
                       <SmartImage
                         src={p.avatarUrl}
+                        fallbackSrc={
+                          userSongs.find((t) => t.coverUrl)?.coverUrl ||
+                          albums.find((a) => a.artistId === p.uid && a.coverUrl)?.coverUrl ||
+                          undefined
+                        }
                         alt={p.displayName}
                         fallbackType="avatar"
                         fallbackLabel={p.displayName}
@@ -4962,6 +5051,31 @@ export const AdminDashboard: React.FC = () => {
                       >
                         <Star className="w-3.5 h-3.5" /> {p.featured ? 'Featured' : 'Feature'}
                       </button>
+                      <label className="px-3 py-1 rounded-xl text-xs font-bold bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] inline-flex items-center gap-1 cursor-pointer">
+                        <ImageIcon className="w-3.5 h-3.5" />
+                        {updatingUserPhotoUid === p.uid ? 'Uploading...' : 'Upload Photo'}
+                        <input
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp"
+                          disabled={updatingUserPhotoUid === p.uid}
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            e.target.value = '';
+                            if (!file) return;
+                            setUpdatingUserPhotoUid(p.uid);
+                            try {
+                              const uploaded = await uploadDeviceFile(file);
+                              await adminUpdateProfileMedia(p.uid, { avatarUrl: uploaded.url });
+                              showSuccess(`Updated profile photo for ${p.displayName}.`);
+                            } catch (err) {
+                              showError(err, `Failed to upload photo for ${p.displayName}.`);
+                            } finally {
+                              setUpdatingUserPhotoUid(null);
+                            }
+                          }}
+                          className="hidden"
+                        />
+                      </label>
                       <button
                         type="button"
                         onClick={async () => {
