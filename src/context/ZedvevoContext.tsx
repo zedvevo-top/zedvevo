@@ -60,6 +60,7 @@ import {
   AdvertisementAnalyticEvent,
   AdvertisementPlacement,
   AdvertisementFormat,
+  AdsterraConfig,
   DeviceTargeting,
   JingleSettings,
   AudioProcessingJob,
@@ -159,6 +160,184 @@ function cleanObjectDeep<T extends Record<string, unknown>>(
 
 function makeId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+const ADSTERRA_CONFIG_DOC_ID = 'zed_adsterra_integration_config';
+const ADSTERRA_CONFIG_MARKER = '__zed_adsterra_config__';
+const AD_META_FMT_PREFIX = '__fmt:';
+const AD_META_PUB_PREFIX = '__pub:';
+const AD_META_ZONE_PREFIX = '__zone:';
+const LEGACY_UNSUPPORTED_AD_FORMATS = new Set<AdvertisementFormat>([
+  'native_banner',
+  'social_bar',
+  'popunder',
+  'direct_link',
+]);
+
+interface FallbackAdsterraState {
+  updatedAtMs: number;
+  adsterraConfig?: AdsterraConfig;
+  extraSettings?: Partial<AdminSettings>;
+}
+
+function isPermissionDeniedError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') {
+    const msg = typeof err === 'string' ? err.toLowerCase() : '';
+    return msg.includes('permission-denied') || msg.includes('missing or insufficient permissions');
+  }
+  const code = (err as { code?: unknown }).code;
+  if (code === 'permission-denied') return true;
+  const message = String((err as { message?: unknown }).message || '').toLowerCase();
+  return message.includes('permission-denied') || message.includes('missing or insufficient permissions');
+}
+
+function omitObjectKeys<T extends Record<string, unknown>>(obj: T, keys: readonly string[]): Record<string, unknown> {
+  const drop = new Set(keys);
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (!drop.has(k)) out[k] = v;
+  }
+  return out;
+}
+
+function isAdsterraConfigDoc(ad: Partial<AdvertisementItem> | null | undefined, docId?: string): boolean {
+  const id = docId || ad?.id;
+  if (id === ADSTERRA_CONFIG_DOC_ID) return true;
+  return Array.isArray(ad?.targetSections) && ad.targetSections.includes(ADSTERRA_CONFIG_MARKER);
+}
+
+function parseFallbackAdsterraPayload(rawAdCode?: string): FallbackAdsterraState | null {
+  const raw = (rawAdCode || '').trim();
+  if (!raw || !raw.startsWith('{')) return null;
+  try {
+    const parsed = JSON.parse(raw) as {
+      v?: number;
+      updatedAtMs?: number;
+      adsterraConfig?: AdsterraConfig;
+      extraSettings?: Partial<AdminSettings>;
+    };
+    if (!parsed || typeof parsed !== 'object') return null;
+    if (!parsed.adsterraConfig && !parsed.extraSettings) return null;
+    const updatedAtMs = Number(parsed.updatedAtMs ?? parsed.adsterraConfig?.updatedAtMs ?? 0) || 1;
+    const normalizedConfig = parsed.adsterraConfig
+      ? {
+          ...parsed.adsterraConfig,
+          updatedAtMs: parsed.adsterraConfig.updatedAtMs ?? updatedAtMs,
+        }
+      : undefined;
+    return {
+      updatedAtMs,
+      adsterraConfig: normalizedConfig,
+      extraSettings: parsed.extraSettings,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function mergeAdsterraConfigs(
+  primary?: AdsterraConfig,
+  fallback?: AdsterraConfig
+): AdsterraConfig | undefined {
+  if (!primary && !fallback) return undefined;
+  if (!primary) return fallback;
+  if (!fallback) return primary;
+  const primaryTs = Number(primary.updatedAtMs ?? 0);
+  const fallbackTs = Number(fallback.updatedAtMs ?? 0);
+  return fallbackTs >= primaryTs ? fallback : primary;
+}
+
+function applyFallbackAdSettings(
+  base: AdminSettings,
+  fallback: FallbackAdsterraState | null
+): AdminSettings {
+  if (!fallback) return base;
+  const mergedAdsterra = mergeAdsterraConfigs(base.adsterraConfig, fallback.adsterraConfig);
+  const next: AdminSettings = {
+    ...base,
+    ...(fallback.extraSettings || {}),
+    ...(mergedAdsterra ? { adsterraConfig: mergedAdsterra } : {}),
+  };
+  if (mergedAdsterra?.publisherId && !next.adsterraPublisherId) {
+    next.adsterraPublisherId = mergedAdsterra.publisherId;
+  }
+  if (mergedAdsterra?.popunderUrl && !next.adsterraPopunderUrl) {
+    next.adsterraPopunderUrl = mergedAdsterra.popunderUrl;
+  }
+  return next;
+}
+
+function decodeLegacyAdvertisement(ad: AdvertisementItem): AdvertisementItem {
+  const sections = Array.isArray(ad.targetSections) ? ad.targetSections : [];
+  let decodedFmt = ad.adFormat;
+  let decodedPub = ad.publisherId;
+  let decodedZone = ad.zoneId;
+  const cleanSections: string[] = [];
+
+  for (const entry of sections) {
+    if (typeof entry !== 'string') continue;
+    if (entry.startsWith(AD_META_FMT_PREFIX)) {
+      const val = entry.slice(AD_META_FMT_PREFIX.length).trim() as AdvertisementFormat;
+      if (val) decodedFmt = val;
+    } else if (entry.startsWith(AD_META_PUB_PREFIX)) {
+      if (!decodedPub) decodedPub = entry.slice(AD_META_PUB_PREFIX.length).trim();
+    } else if (entry.startsWith(AD_META_ZONE_PREFIX)) {
+      if (!decodedZone) decodedZone = entry.slice(AD_META_ZONE_PREFIX.length).trim();
+    } else if (entry !== ADSTERRA_CONFIG_MARKER) {
+      cleanSections.push(entry);
+    }
+  }
+
+  return {
+    ...ad,
+    adFormat: decodedFmt,
+    publisherId: decodedPub,
+    zoneId: decodedZone,
+    targetSections: cleanSections,
+  };
+}
+
+function buildLegacyAdMetadataSections(
+  baseSections: string[] | undefined,
+  realFormat?: AdvertisementFormat,
+  publisherId?: string,
+  zoneId?: string
+): string[] {
+  const cleaned = (baseSections || []).filter(
+    (s) =>
+      typeof s === 'string' &&
+      !s.startsWith(AD_META_FMT_PREFIX) &&
+      !s.startsWith(AD_META_PUB_PREFIX) &&
+      !s.startsWith(AD_META_ZONE_PREFIX) &&
+      s !== ADSTERRA_CONFIG_MARKER
+  );
+  const meta: string[] = [];
+  if (realFormat && LEGACY_UNSUPPORTED_AD_FORMATS.has(realFormat)) {
+    meta.push(`${AD_META_FMT_PREFIX}${realFormat}`);
+  }
+  if (publisherId?.trim()) {
+    meta.push(`${AD_META_PUB_PREFIX}${publisherId.trim().slice(0, 64)}`);
+  }
+  if (zoneId?.trim()) {
+    meta.push(`${AD_META_ZONE_PREFIX}${zoneId.trim().slice(0, 128)}`);
+  }
+  return [...cleaned, ...meta].slice(0, 20);
+}
+
+function buildLegacyAdsterraCodeIfEmpty(
+  adCode: string | undefined,
+  zoneId: string | undefined,
+  adFormat: AdvertisementFormat | undefined
+): string | undefined {
+  if (adCode && adCode.trim()) return adCode;
+  const trimmedZone = (zoneId || '').trim();
+  if (!trimmedZone || adFormat === 'direct_link') return adCode;
+  if (/^https?:\/\//i.test(trimmedZone)) {
+    return `<script async="async" data-cfasync="false" src="${trimmedZone}"></script>`;
+  }
+  const safeZone = trimmedZone.replace(/[^a-zA-Z0-9_\-]/g, '');
+  if (!safeZone) return adCode;
+  return `<script type="text/javascript">\n  atOptions = {\n    'key' : '${safeZone}',\n    'format' : 'iframe',\n    'height' : 90,\n    'width' : 728,\n    'params' : {}\n  };\n</script>\n<script type="text/javascript" src="https://www.highperformanceformat.com/${safeZone}/invoke.js"></script>`;
 }
 
 export const SUPER_ADMIN_EMAILS = new Set([
@@ -271,6 +450,24 @@ const DEFAULT_SETTINGS: AdminSettings = {
   socialLinks: {},
   googleAdSenseClientId: '',
   adsterraPublisherId: '',
+  adsterraConfig: {
+    enabled: false,
+    publisherId: '',
+    socialBarEnabled: false,
+    socialBarZoneId: '',
+    socialBarCode: '',
+    popunderEnabled: false,
+    popunderZoneId: '',
+    popunderCode: '',
+    popunderUrl: '',
+    placements: {
+      homepage_hero: { enabled: false, zoneId: '', format: 'banner', adCode: '' },
+      music: { enabled: false, zoneId: '', format: 'banner', adCode: '' },
+      videos: { enabled: false, zoneId: '', format: 'banner', adCode: '' },
+      podcasts: { enabled: false, zoneId: '', format: 'banner', adCode: '' },
+      between_listings: { enabled: false, zoneId: '', format: 'native_banner', adCode: '' },
+    },
+  },
   playerBrandName: 'Zedvevo',
   playerLogoUrl: '',
   playerPrimaryColor: '#071B3A',
@@ -873,6 +1070,8 @@ interface ZedvevoContextType {
     provider: 'Direct' | 'Adsterra' | 'Google AdSense' | 'Custom Ad Network';
     mediaType: 'image' | 'video' | 'html' | 'script';
     adFormat?: AdvertisementFormat;
+    publisherId?: string;
+    zoneId?: string;
     adCode?: string;
     imageUrl?: string;
     videoUrl?: string;
@@ -1105,6 +1304,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const queueRef = useRef<MusicTrack[]>([]);
   const currentTrackRef = useRef<MusicTrack | null>(null);
+  const isPlayingRef = useRef(false);
   const shuffleRef = useRef(false);
   const repeatRef = useRef(false);
   const playbackRateRef = useRef(1);
@@ -1114,6 +1314,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const likePendingRef = useRef<Set<string>>(new Set());
   const adImpressionRecordedSessionRef = useRef<Set<string>>(new Set());
   const handledDeepLinkRef = useRef(false);
+  const fallbackAdsterraStateRef = useRef<FallbackAdsterraState | null>(null);
   const playedTrackCooldownRef = useRef<Record<string, number>>(
     (() => {
       try {
@@ -1131,8 +1332,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     currentTrackRef.current = currentTrack;
   }, [currentTrack]);
   useEffect(() => {
-    shuffleRef.current = shuffle;
-  }, [shuffle]);
+    isPlayingRef.current = isPlaying;
+  }, [isPlaying]);
   useEffect(() => {
     repeatRef.current = repeat;
   }, [repeat]);
@@ -1179,6 +1380,9 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             defaultDownloadsEnabled: adminSettings.defaultDownloadsEnabled,
             homepageSections: adminSettings.homepageSections,
             navLabels: adminSettings.navLabels,
+            adsterraPublisherId: adminSettings.adsterraPublisherId,
+            adsterraPopunderUrl: adminSettings.adsterraPopunderUrl,
+            adsterraConfig: adminSettings.adsterraConfig,
           },
           profiles: profiles.slice(0, 60),
           artistProfiles: artistProfiles.slice(0, 60),
@@ -1704,12 +1908,32 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         doc(db, 'publicConfig', 'global'),
         (snap) => {
           if (snap.exists()) {
-            setAdminSettings((prev) => ({
-              ...DEFAULT_SETTINGS,
-              ...prev,
-              ...(snap.data() as Partial<AdminSettings>),
-            }));
+            setAdminSettings((prev) =>
+              applyFallbackAdSettings(
+                {
+                  ...DEFAULT_SETTINGS,
+                  ...prev,
+                  ...(snap.data() as Partial<AdminSettings>),
+                },
+                fallbackAdsterraStateRef.current
+              )
+            );
           }
+        },
+        () => {}
+      )
+    );
+
+    // Public Adsterra fallback configuration doc (active == true allows public read under deployed rules)
+    unsubs.push(
+      onSnapshot(
+        doc(db, 'advertisements', ADSTERRA_CONFIG_DOC_ID),
+        (snap) => {
+          if (!snap.exists()) return;
+          const parsed = parseFallbackAdsterraPayload((snap.data() as Partial<AdvertisementItem>).adCode);
+          if (!parsed) return;
+          fallbackAdsterraStateRef.current = parsed;
+          setAdminSettings((prev) => applyFallbackAdSettings({ ...DEFAULT_SETTINGS, ...prev }, parsed));
         },
         () => {}
       )
@@ -2030,7 +2254,22 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     unsubs.push(
       onSnapshot(
         adsQ,
-        (snap) => setAdvertisements(snap.docs.map((d) => d.data() as AdvertisementItem)),
+        (snap) => {
+          const allDocs = snap.docs.map((d) => d.data() as AdvertisementItem);
+          const cfgDoc = allDocs.find((item) => isAdsterraConfigDoc(item));
+          if (cfgDoc) {
+            const parsed = parseFallbackAdsterraPayload(cfgDoc.adCode);
+            if (parsed) {
+              fallbackAdsterraStateRef.current = parsed;
+              setAdminSettings((prev) => applyFallbackAdSettings({ ...DEFAULT_SETTINGS, ...prev }, parsed));
+            }
+          }
+          setAdvertisements(
+            allDocs
+              .filter((item) => !isAdsterraConfigDoc(item))
+              .map((item) => decodeLegacyAdvertisement(item))
+          );
+        },
         (err) => reportFirestoreListenerError(err, OperationType.LIST, 'advertisements')
       )
     );
@@ -2440,11 +2679,16 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           doc(db, 'adminSettings', 'global'),
           (snap) => {
             if (snap.exists()) {
-              setAdminSettings((prev) => ({
-                ...DEFAULT_SETTINGS,
-                ...prev,
-                ...(snap.data() as AdminSettings),
-              }));
+              setAdminSettings((prev) =>
+                applyFallbackAdSettings(
+                  {
+                    ...DEFAULT_SETTINGS,
+                    ...prev,
+                    ...(snap.data() as AdminSettings),
+                  },
+                  fallbackAdsterraStateRef.current
+                )
+              );
             }
           },
           (err) => reportFirestoreListenerError(err, OperationType.GET, 'adminSettings/global')
@@ -2824,7 +3068,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // Persistent HTML5 Audio Player Setup
   useEffect(() => {
     const audio = new Audio();
-    audio.preload = 'metadata';
+    audio.preload = 'auto';
     audioRef.current = audio;
 
     const handleTimeUpdate = () => setCurrentTime(audio.currentTime);
@@ -2835,6 +3079,11 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const handleAudioElementError = () => {
       if (!audio.getAttribute('src')) return;
       handleAudioFailure();
+    };
+    const handleStalledOrWaiting = () => {
+      if (isPlayingRef.current && audio.paused && audio.getAttribute('src')) {
+        audio.play().catch(() => {});
+      }
     };
     const handleEnded = () => {
       if (repeatRef.current) {
@@ -2876,6 +3125,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     audio.addEventListener('timeupdate', handleTimeUpdate);
     audio.addEventListener('loadedmetadata', handleLoadedMetadata);
     audio.addEventListener('error', handleAudioElementError);
+    audio.addEventListener('stalled', handleStalledOrWaiting);
+    audio.addEventListener('waiting', handleStalledOrWaiting);
     audio.addEventListener('ended', handleEnded);
 
     return () => {
@@ -2883,6 +3134,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       audio.removeEventListener('timeupdate', handleTimeUpdate);
       audio.removeEventListener('loadedmetadata', handleLoadedMetadata);
       audio.removeEventListener('error', handleAudioElementError);
+      audio.removeEventListener('stalled', handleStalledOrWaiting);
+      audio.removeEventListener('waiting', handleStalledOrWaiting);
       audio.removeEventListener('ended', handleEnded);
     };
   }, []);
@@ -6207,6 +6460,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     provider: 'Direct' | 'Adsterra' | 'Google AdSense' | 'Custom Ad Network';
     mediaType: 'image' | 'video' | 'html' | 'script';
     adFormat?: AdvertisementFormat;
+    publisherId?: string;
+    zoneId?: string;
     adCode?: string;
     imageUrl?: string;
     videoUrl?: string;
@@ -6221,35 +6476,62 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     maxImpressionsPerSession?: number;
   }) => {
     const id = makeId('ad');
+    const fullPayload = cleanObject({
+      id,
+      title: data.title.trim(),
+      description: data.description?.trim(),
+      provider: data.provider,
+      mediaType: data.mediaType,
+      adFormat: data.adFormat || (data.mediaType === 'video' ? 'video' : 'banner'),
+      publisherId: data.publisherId?.trim(),
+      zoneId: data.zoneId?.trim(),
+      adCode: data.adCode,
+      imageUrl: data.imageUrl,
+      videoUrl: data.videoUrl,
+      targetUrl: data.targetUrl,
+      placement: data.placement,
+      targetSections: data.targetSections || [],
+      priority: Math.max(0, Math.min(1000, Math.round(data.priority ?? 100))),
+      deviceTargeting: data.deviceTargeting || 'all',
+      startDate: data.startDate,
+      endDate: data.endDate,
+      frequencyHours: data.frequencyHours ?? 0,
+      maxImpressionsPerSession: data.maxImpressionsPerSession ?? 5,
+      impressions: 0,
+      clicks: 0,
+      active: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
     try {
-      await setDoc(
-        doc(db, 'advertisements', id),
-        cleanObject({
-          id,
-          title: data.title.trim(),
-          description: data.description?.trim(),
-          provider: data.provider,
-          mediaType: data.mediaType,
-          adFormat: data.adFormat || (data.mediaType === 'video' ? 'video' : 'banner'),
-          adCode: data.adCode,
-          imageUrl: data.imageUrl,
-          videoUrl: data.videoUrl,
-          targetUrl: data.targetUrl,
-          placement: data.placement,
-          targetSections: data.targetSections || [],
-          priority: Math.max(0, Math.min(1000, Math.round(data.priority ?? 100))),
-          deviceTargeting: data.deviceTargeting || 'all',
-          startDate: data.startDate,
-          endDate: data.endDate,
-          frequencyHours: data.frequencyHours ?? 0,
-          maxImpressionsPerSession: data.maxImpressionsPerSession ?? 5,
-          impressions: 0,
-          clicks: 0,
-          active: true,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        })
-      );
+      try {
+        await setDoc(doc(db, 'advertisements', id), fullPayload);
+      } catch (primaryErr) {
+        if (!isPermissionDeniedError(primaryErr)) throw primaryErr;
+        const resolvedFormat = data.adFormat || (data.mediaType === 'video' ? 'video' : 'banner');
+        const legacyFormat: AdvertisementFormat = LEGACY_UNSUPPORTED_AD_FORMATS.has(resolvedFormat)
+          ? 'ad_network_script'
+          : resolvedFormat;
+        const legacyCode = buildLegacyAdsterraCodeIfEmpty(data.adCode, data.zoneId, resolvedFormat);
+        const legacyTargetUrl =
+          data.targetUrl ||
+          (resolvedFormat === 'direct_link' && data.zoneId?.trim().startsWith('http')
+            ? data.zoneId.trim()
+            : undefined);
+        const legacyPayload = cleanObject({
+          ...omitObjectKeys(fullPayload, ['publisherId', 'zoneId']),
+          adFormat: legacyFormat,
+          adCode: legacyCode,
+          targetUrl: legacyTargetUrl,
+          targetSections: buildLegacyAdMetadataSections(
+            data.targetSections,
+            resolvedFormat,
+            data.publisherId,
+            data.zoneId
+          ),
+        });
+        await setDoc(doc(db, 'advertisements', id), legacyPayload);
+      }
       logAdminAction('Created Advertisement', 'advertisement', id, `${data.title} (${data.placement})`);
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, `advertisements/${id}`);
@@ -6257,11 +6539,45 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const adminUpdateAdvertisement = async (adId: string, updates: Partial<AdvertisementItem>) => {
+    const cleanUpdates = cleanObjectDeep(
+      { ...updates, updatedAt: serverTimestamp() },
+      new Set(['publisherId', 'zoneId', 'description', 'targetUrl', 'adCode'])
+    );
     try {
-      await updateDoc(
-        doc(db, 'advertisements', adId),
-        cleanObject({ ...updates, updatedAt: serverTimestamp() })
-      );
+      try {
+        await updateDoc(doc(db, 'advertisements', adId), cleanUpdates);
+      } catch (primaryErr) {
+        if (!isPermissionDeniedError(primaryErr)) throw primaryErr;
+        const existingItem = advertisements.find((a) => a.id === adId);
+        const realFormat = updates.adFormat ?? existingItem?.adFormat;
+        const legacyFormat =
+          realFormat && LEGACY_UNSUPPORTED_AD_FORMATS.has(realFormat) ? 'ad_network_script' : realFormat;
+        const effectivePub = updates.publisherId ?? existingItem?.publisherId;
+        const effectiveZone = updates.zoneId ?? existingItem?.zoneId;
+        const effectiveSections = updates.targetSections ?? existingItem?.targetSections;
+        const legacyUpdates = cleanObjectDeep(
+          {
+            ...omitObjectKeys(cleanUpdates, ['publisherId', 'zoneId']),
+            ...(legacyFormat ? { adFormat: legacyFormat } : {}),
+            ...(updates.adFormat !== undefined ||
+            updates.publisherId !== undefined ||
+            updates.zoneId !== undefined ||
+            updates.targetSections !== undefined
+              ? {
+                  targetSections: buildLegacyAdMetadataSections(
+                    effectiveSections,
+                    realFormat,
+                    effectivePub,
+                    effectiveZone
+                  ),
+                }
+              : {}),
+            updatedAt: serverTimestamp(),
+          },
+          new Set(['description', 'targetUrl', 'adCode'])
+        );
+        await updateDoc(doc(db, 'advertisements', adId), legacyUpdates);
+      }
       logAdminAction('Updated Advertisement', 'advertisement', adId);
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `advertisements/${adId}`);
@@ -6518,9 +6834,12 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
     try {
       const serverSnap = await getDocFromServer(doc(db, 'adminSettings', 'global')).catch(() => null);
-      const baseSettings: AdminSettings = serverSnap?.exists()
-        ? { ...DEFAULT_SETTINGS, ...adminSettings, ...(serverSnap.data() as AdminSettings) }
-        : { ...DEFAULT_SETTINGS, ...adminSettings };
+      const baseSettings: AdminSettings = applyFallbackAdSettings(
+        serverSnap?.exists()
+          ? { ...DEFAULT_SETTINGS, ...adminSettings, ...(serverSnap.data() as AdminSettings) }
+          : { ...DEFAULT_SETTINGS, ...adminSettings },
+        fallbackAdsterraStateRef.current
+      );
 
       const rawSongFee = Number(settings.songPublishFeeZmw ?? baseSettings.songPublishFeeZmw);
       const rawAnnualFee = Number(settings.annualPlanFeeZmw ?? baseSettings.annualPlanFeeZmw);
@@ -6545,6 +6864,14 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         'seoKeywords',
         'googleAdSenseClientId',
         'adsterraPublisherId',
+        'publisherId',
+        'zoneId',
+        'adCode',
+        'socialBarZoneId',
+        'socialBarCode',
+        'popunderZoneId',
+        'popunderCode',
+        'popunderUrl',
         'playerLogoUrl',
         'website',
         'youtube',
@@ -6561,6 +6888,70 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         preserveEmptySettingKeys
       );
 
+      const defaultAdsterraPlacements = DEFAULT_SETTINGS.adsterraConfig?.placements || {};
+      const incomingAdsterra: Partial<AdsterraConfig> = settings.adsterraConfig || {};
+      const existingAdsterra: Partial<AdsterraConfig> =
+        mergeAdsterraConfigs(baseSettings.adsterraConfig, fallbackAdsterraStateRef.current?.adsterraConfig) || {};
+      const resolvedAdsterraPubId = (
+        incomingAdsterra.publisherId ??
+        settings.adsterraPublisherId ??
+        existingAdsterra.publisherId ??
+        baseSettings.adsterraPublisherId ??
+        ''
+      )
+        .trim()
+        .slice(0, 64);
+      const resolvedPopunderUrl = (
+        incomingAdsterra.popunderUrl ??
+        settings.adsterraPopunderUrl ??
+        existingAdsterra.popunderUrl ??
+        baseSettings.adsterraPopunderUrl ??
+        ''
+      )
+        .trim()
+        .slice(0, 2048);
+
+      const nowMs = Date.now();
+      const mergedAdsterraConfig: AdsterraConfig = {
+        enabled: incomingAdsterra.enabled ?? existingAdsterra.enabled ?? false,
+        publisherId: resolvedAdsterraPubId,
+        socialBarEnabled: incomingAdsterra.socialBarEnabled ?? existingAdsterra.socialBarEnabled ?? false,
+        socialBarZoneId: (incomingAdsterra.socialBarZoneId ?? existingAdsterra.socialBarZoneId ?? '').trim().slice(0, 128),
+        socialBarCode: (incomingAdsterra.socialBarCode ?? existingAdsterra.socialBarCode ?? '').slice(0, 12000),
+        popunderEnabled: incomingAdsterra.popunderEnabled ?? existingAdsterra.popunderEnabled ?? false,
+        popunderZoneId: (incomingAdsterra.popunderZoneId ?? existingAdsterra.popunderZoneId ?? '').trim().slice(0, 128),
+        popunderCode: (incomingAdsterra.popunderCode ?? existingAdsterra.popunderCode ?? '').slice(0, 12000),
+        popunderUrl: resolvedPopunderUrl,
+        updatedAtMs: nowMs,
+        placements: {
+          homepage_hero: {
+            ...(defaultAdsterraPlacements.homepage_hero || { enabled: false, format: 'banner' }),
+            ...(existingAdsterra.placements?.homepage_hero || {}),
+            ...(incomingAdsterra.placements?.homepage_hero || {}),
+          },
+          music: {
+            ...(defaultAdsterraPlacements.music || { enabled: false, format: 'banner' }),
+            ...(existingAdsterra.placements?.music || {}),
+            ...(incomingAdsterra.placements?.music || {}),
+          },
+          videos: {
+            ...(defaultAdsterraPlacements.videos || { enabled: false, format: 'banner' }),
+            ...(existingAdsterra.placements?.videos || {}),
+            ...(incomingAdsterra.placements?.videos || {}),
+          },
+          podcasts: {
+            ...(defaultAdsterraPlacements.podcasts || { enabled: false, format: 'banner' }),
+            ...(existingAdsterra.placements?.podcasts || {}),
+            ...(incomingAdsterra.placements?.podcasts || {}),
+          },
+          between_listings: {
+            ...(defaultAdsterraPlacements.between_listings || { enabled: false, format: 'native_banner' }),
+            ...(existingAdsterra.placements?.between_listings || {}),
+            ...(incomingAdsterra.placements?.between_listings || {}),
+          },
+        },
+      };
+
       const mergedData: Record<string, unknown> = cleanObjectDeep(
         {
           songPublishFeeZmw: Number.isFinite(rawSongFee) && rawSongFee >= 0 ? rawSongFee : 12,
@@ -6569,18 +6960,18 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             Number.isFinite(rawCommission) && rawCommission >= 0
               ? Math.min(100, rawCommission)
               : 20,
-          adsterraPopunderUrl: settings.adsterraPopunderUrl ?? baseSettings.adsterraPopunderUrl ?? '',
+          adsterraPopunderUrl: resolvedPopunderUrl,
           appName: (settings.appName ?? baseSettings.appName ?? 'Zedvevo').trim().slice(0, 80) || 'Zedvevo',
           appDescription: (settings.appDescription ?? baseSettings.appDescription ?? 'Music · Videos · Podcasts · Creators').slice(0, 400),
-          logoUrl: settings.logoUrl ?? baseSettings.logoUrl ?? '',
-          faviconUrl: settings.faviconUrl ?? baseSettings.faviconUrl ?? '',
-          heroBannerUrl: settings.heroBannerUrl ?? baseSettings.heroBannerUrl ?? '',
-          backgroundImageUrl: settings.backgroundImageUrl ?? baseSettings.backgroundImageUrl ?? '',
-          primaryColor: settings.primaryColor ?? baseSettings.primaryColor ?? '#071B3A',
-          secondaryColor: settings.secondaryColor ?? baseSettings.secondaryColor ?? '#102D52',
-          accentColor: settings.accentColor ?? baseSettings.accentColor ?? '#236BCE',
+          logoUrl: (settings.logoUrl ?? baseSettings.logoUrl ?? '').slice(0, 2048),
+          faviconUrl: (settings.faviconUrl ?? baseSettings.faviconUrl ?? '').slice(0, 2048),
+          heroBannerUrl: (settings.heroBannerUrl ?? baseSettings.heroBannerUrl ?? '').slice(0, 2048),
+          backgroundImageUrl: (settings.backgroundImageUrl ?? baseSettings.backgroundImageUrl ?? '').slice(0, 2048),
+          primaryColor: (settings.primaryColor ?? baseSettings.primaryColor ?? '#071B3A').slice(0, 24),
+          secondaryColor: (settings.secondaryColor ?? baseSettings.secondaryColor ?? '#102D52').slice(0, 24),
+          accentColor: (settings.accentColor ?? baseSettings.accentColor ?? '#236BCE').slice(0, 24),
           announcementText: (settings.announcementText ?? baseSettings.announcementText ?? '').slice(0, 300),
-          homepageSections: settings.homepageSections ?? baseSettings.homepageSections ?? DEFAULT_HOMEPAGE_SECTIONS,
+          homepageSections: (settings.homepageSections ?? baseSettings.homepageSections ?? DEFAULT_HOMEPAGE_SECTIONS).slice(0, 25),
           navLabels: settings.navLabels ?? baseSettings.navLabels ?? DEFAULT_SETTINGS.navLabels,
           officialYouTubeStatus: settings.officialYouTubeStatus ?? baseSettings.officialYouTubeStatus,
           autoPublishYouTube: settings.autoPublishYouTube ?? baseSettings.autoPublishYouTube,
@@ -6604,25 +6995,25 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           seoKeywords: (settings.seoKeywords ?? baseSettings.seoKeywords ?? '').slice(0, 300),
           socialLinks: mergedSocialLinks,
           googleAdSenseClientId: (settings.googleAdSenseClientId ?? baseSettings.googleAdSenseClientId ?? '').slice(0, 64),
-          adsterraPublisherId: (settings.adsterraPublisherId ?? baseSettings.adsterraPublisherId ?? '').slice(0, 64),
+          adsterraPublisherId: resolvedAdsterraPubId,
+          adsterraConfig: mergedAdsterraConfig,
           playerBrandName: (settings.playerBrandName ?? baseSettings.playerBrandName ?? 'Zedvevo').trim().slice(0, 80) || 'Zedvevo',
-          playerLogoUrl: settings.playerLogoUrl ?? baseSettings.playerLogoUrl ?? '',
-          playerPrimaryColor: settings.playerPrimaryColor ?? baseSettings.playerPrimaryColor ?? '#071B3A',
-          playerAccentColor: settings.playerAccentColor ?? baseSettings.playerAccentColor ?? '#236BCE',
+          playerLogoUrl: (settings.playerLogoUrl ?? baseSettings.playerLogoUrl ?? '').slice(0, 2048),
+          playerPrimaryColor: (settings.playerPrimaryColor ?? baseSettings.playerPrimaryColor ?? '#071B3A').slice(0, 24),
+          playerAccentColor: (settings.playerAccentColor ?? baseSettings.playerAccentColor ?? '#236BCE').slice(0, 24),
           playerAutoplayDefault: settings.playerAutoplayDefault ?? baseSettings.playerAutoplayDefault ?? true,
           playerDefaultDownloadsEnabled: settings.playerDefaultDownloadsEnabled ?? baseSettings.playerDefaultDownloadsEnabled ?? true,
           playerShowDownloadMenu: settings.playerShowDownloadMenu ?? baseSettings.playerShowDownloadMenu ?? true,
           playerShowHomeSection: settings.playerShowHomeSection ?? baseSettings.playerShowHomeSection ?? true,
           playerRecommendationCategories:
-            settings.playerRecommendationCategories ??
+            (settings.playerRecommendationCategories ??
             baseSettings.playerRecommendationCategories ??
-            DEFAULT_SETTINGS.playerRecommendationCategories,
+            DEFAULT_SETTINGS.playerRecommendationCategories).slice(0, 20),
           youtubeSyncVersion: syncVersionInt,
           updatedAt: serverTimestamp(),
         },
         preserveEmptySettingKeys
       );
-      await setDoc(doc(db, 'adminSettings', 'global'), mergedData);
 
       const publicSafeConfig = cleanObjectDeep(
         {
@@ -6658,6 +7049,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           socialLinks: mergedData.socialLinks,
           googleAdSenseClientId: mergedData.googleAdSenseClientId,
           adsterraPublisherId: mergedData.adsterraPublisherId,
+          adsterraConfig: mergedData.adsterraConfig,
           playerBrandName: mergedData.playerBrandName,
           playerLogoUrl: mergedData.playerLogoUrl,
           playerPrimaryColor: mergedData.playerPrimaryColor,
@@ -6672,13 +7064,173 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         },
         preserveEmptySettingKeys
       );
-      await setDoc(doc(db, 'publicConfig', 'global'), publicSafeConfig);
+
+      let usedLegacyFallback = false;
+      let strippedExtraSettings: Partial<AdminSettings> = {};
+
+      try {
+        await setDoc(doc(db, 'adminSettings', 'global'), mergedData);
+        await setDoc(doc(db, 'publicConfig', 'global'), publicSafeConfig);
+      } catch (primaryErr) {
+        if (!isPermissionDeniedError(primaryErr)) throw primaryErr;
+        usedLegacyFallback = true;
+
+        const stripTiers: readonly (readonly string[])[] = [
+          ['adsterraConfig'],
+          ['adsterraConfig', 'adsterraPublisherId', 'youtubeSyncVersion'],
+          [
+            'adsterraConfig',
+            'adsterraPublisherId',
+            'youtubeSyncVersion',
+            'playerBrandName',
+            'playerLogoUrl',
+            'playerPrimaryColor',
+            'playerAccentColor',
+            'playerAutoplayDefault',
+            'playerDefaultDownloadsEnabled',
+            'playerShowDownloadMenu',
+            'playerShowHomeSection',
+            'playerRecommendationCategories',
+            'showHeroBanner',
+            'showMostViewedHome',
+            'lipilaPublicConfig',
+          ],
+        ];
+
+        let adminWriteSucceeded = false;
+        let acceptedDropKeys: readonly string[] = stripTiers[0];
+        let lastTierErr: unknown = primaryErr;
+
+        for (const dropKeys of stripTiers) {
+          try {
+            await setDoc(doc(db, 'adminSettings', 'global'), omitObjectKeys(mergedData, dropKeys));
+            adminWriteSucceeded = true;
+            acceptedDropKeys = dropKeys;
+            break;
+          } catch (tierErr) {
+            lastTierErr = tierErr;
+            if (!isPermissionDeniedError(tierErr)) throw tierErr;
+          }
+        }
+        if (!adminWriteSucceeded) throw lastTierErr;
+
+        let publicWriteSucceeded = false;
+        for (const dropKeys of stripTiers) {
+          const combinedDrop = Array.from(new Set([...acceptedDropKeys, ...dropKeys]));
+          try {
+            await setDoc(doc(db, 'publicConfig', 'global'), omitObjectKeys(publicSafeConfig, combinedDrop));
+            publicWriteSucceeded = true;
+            acceptedDropKeys = combinedDrop;
+            break;
+          } catch (pubErr) {
+            if (!isPermissionDeniedError(pubErr)) throw pubErr;
+          }
+        }
+        if (!publicWriteSucceeded) {
+          await setDoc(
+            doc(db, 'publicConfig', 'global'),
+            omitObjectKeys(publicSafeConfig, stripTiers[stripTiers.length - 1])
+          ).catch(() => {});
+        }
+
+        const extra: Record<string, unknown> = {};
+        for (const k of acceptedDropKeys) {
+          if (k === 'adsterraConfig' || k === 'updatedAt') continue;
+          if (mergedData[k] !== undefined) {
+            extra[k] = mergedData[k];
+          }
+        }
+        strippedExtraSettings = extra as Partial<AdminSettings>;
+
+        const fallbackPayloadObj = {
+          v: 1,
+          updatedAtMs: nowMs,
+          adsterraConfig: mergedAdsterraConfig,
+          ...(Object.keys(strippedExtraSettings).length > 0 ? { extraSettings: strippedExtraSettings } : {}),
+        };
+        const serializedPayload = JSON.stringify(fallbackPayloadObj);
+        if (serializedPayload.length > 12000) {
+          throw new Error(
+            'Adsterra integration codes exceed the 12,000-character limit. Keep global codes concise or store large unit scripts in Create Ad / Code Placement.'
+          );
+        }
+
+        const cfgDocRef = doc(db, 'advertisements', ADSTERRA_CONFIG_DOC_ID);
+        const existingCfgSnap = await getDocFromServer(cfgDocRef).catch(() => null);
+        if (existingCfgSnap?.exists()) {
+          await updateDoc(cfgDocRef, {
+            title: 'Zedvevo Adsterra Config',
+            description: 'Internal Adsterra integration configuration',
+            provider: 'Adsterra',
+            mediaType: 'script',
+            adFormat: 'ad_network_script',
+            adCode: serializedPayload,
+            placement: 'all_placements',
+            targetSections: [ADSTERRA_CONFIG_MARKER],
+            priority: 0,
+            deviceTargeting: 'all',
+            active: true,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(cfgDocRef, {
+            id: ADSTERRA_CONFIG_DOC_ID,
+            title: 'Zedvevo Adsterra Config',
+            description: 'Internal Adsterra integration configuration',
+            provider: 'Adsterra',
+            mediaType: 'script',
+            adFormat: 'ad_network_script',
+            adCode: serializedPayload,
+            placement: 'all_placements',
+            targetSections: [ADSTERRA_CONFIG_MARKER],
+            priority: 0,
+            deviceTargeting: 'all',
+            impressions: 0,
+            clicks: 0,
+            active: true,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        fallbackAdsterraStateRef.current = {
+          updatedAtMs: nowMs,
+          adsterraConfig: mergedAdsterraConfig,
+          extraSettings: strippedExtraSettings,
+        };
+      }
+
+      if (!usedLegacyFallback && mergedData.adsterraConfig) {
+        fallbackAdsterraStateRef.current = {
+          updatedAtMs: nowMs,
+          adsterraConfig: mergedAdsterraConfig,
+        };
+      }
 
       const reloadedSnap = await getDocFromServer(doc(db, 'adminSettings', 'global')).catch(() => null);
       if (reloadedSnap?.exists()) {
-        setAdminSettings({ ...DEFAULT_SETTINGS, ...(reloadedSnap.data() as AdminSettings) });
+        const nextMerged = applyFallbackAdSettings(
+          {
+            ...DEFAULT_SETTINGS,
+            ...(reloadedSnap.data() as AdminSettings),
+            ...(usedLegacyFallback ? strippedExtraSettings : {}),
+            adsterraConfig: mergedAdsterraConfig,
+          },
+          fallbackAdsterraStateRef.current
+        );
+        setAdminSettings(nextMerged);
       } else {
-        setAdminSettings((prev) => ({ ...prev, ...settings }));
+        setAdminSettings((prev) =>
+          applyFallbackAdSettings(
+            {
+              ...DEFAULT_SETTINGS,
+              ...prev,
+              ...settings,
+              adsterraConfig: mergedAdsterraConfig,
+            },
+            fallbackAdsterraStateRef.current
+          )
+        );
       }
       logAdminAction('Saved Platform Branding & System Operations', 'adminSettings', 'global');
     } catch (error) {

@@ -47,6 +47,7 @@ import { useZedvevo, DEFAULT_HOMEPAGE_SECTIONS, SUPER_ADMIN_EMAILS, toMillis } f
 import { SmartImage } from '../SmartImage';
 import { AdminAwardsSection } from '../admin/AdminAwardsSection';
 import { AdminPlayerControlsSection } from '../admin/AdminPlayerControlsSection';
+import { AdminAdsterraSection } from '../admin/AdminAdsterraSection';
 import heroStageImg from '../../assets/images/hero_zedvevo_stage_1797167434927.jpg';
 import {
   uploadDeviceFile,
@@ -291,11 +292,6 @@ export const AdminDashboard: React.FC = () => {
   const [newAdminEmail, setNewAdminEmail] = useState('');
   const [adminAccessSaving, setAdminAccessSaving] = useState(false);
 
-  // Global Ad Network IDs state
-  const [googleAdSenseClientId, setGoogleAdSenseClientId] = useState(adminSettings.googleAdSenseClientId || '');
-  const [adsterraPublisherId, setAdsterraPublisherId] = useState(adminSettings.adsterraPublisherId || '');
-  const [adNetworksSaving, setAdNetworksSaving] = useState(false);
-
   // Lipila Admin Gateway Config state (keys write-only & masked)
   const [lipilaConfig, setLipilaConfig] = useState<LipilaAdminConfig | null>(null);
   const [lipilaEnabled, setLipilaEnabled] = useState(true);
@@ -361,6 +357,8 @@ export const AdminDashboard: React.FC = () => {
   const [adPlacement, setAdPlacement] = useState<AdvertisementPlacement>('homepage_hero');
   const [adMediaType, setAdMediaType] = useState<'image' | 'video' | 'html' | 'script'>('image');
   const [adFormat, setAdFormat] = useState<AdvertisementFormat>('banner');
+  const [adPublisherId, setAdPublisherId] = useState(adminSettings.adsterraPublisherId || '');
+  const [adZoneId, setAdZoneId] = useState('');
   const [adCode, setAdCode] = useState('');
   const [adPriority, setAdPriority] = useState('10');
   const [adDeviceTargeting, setAdDeviceTargeting] = useState<DeviceTargeting>('all');
@@ -511,8 +509,6 @@ export const AdminDashboard: React.FC = () => {
     setSocialInstagram(adminSettings.socialLinks?.instagram || '');
     setSocialFacebook(adminSettings.socialLinks?.facebook || '');
     setSocialTiktok(adminSettings.socialLinks?.tiktok || '');
-    setGoogleAdSenseClientId(adminSettings.googleAdSenseClientId || '');
-    setAdsterraPublisherId(adminSettings.adsterraPublisherId || '');
     if (adminSettings.navLabels) setNavLabels(adminSettings.navLabels);
     if (adminSettings.homepageSections?.length) setSections(adminSettings.homepageSections);
     setSongFee(String(adminSettings.songPublishFeeZmw));
@@ -1151,6 +1147,8 @@ export const AdminDashboard: React.FC = () => {
     setAdPlacement('homepage_hero');
     setAdMediaType('image');
     setAdFormat('banner');
+    setAdPublisherId(adminSettings.adsterraPublisherId || '');
+    setAdZoneId('');
     setAdCode('');
     setAdPriority('10');
     setAdDeviceTargeting('all');
@@ -1172,6 +1170,8 @@ export const AdminDashboard: React.FC = () => {
     setAdPlacement(ad.placement);
     setAdMediaType(ad.mediaType);
     setAdFormat(ad.adFormat || 'banner');
+    setAdPublisherId(ad.publisherId || adminSettings.adsterraPublisherId || '');
+    setAdZoneId(ad.zoneId || '');
     setAdCode(ad.adCode || '');
     setAdPriority(String(ad.priority ?? 10));
     setAdDeviceTargeting(ad.deviceTargeting || 'all');
@@ -1188,8 +1188,9 @@ export const AdminDashboard: React.FC = () => {
   const handleSaveAd = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!adTitle.trim()) return;
-    if ((adMediaType === 'html' || adMediaType === 'script') && !adCode.trim()) {
-      showError('Please paste your HTML or Adsterra/Google AdSense script code before saving.', 'Missing ad code.');
+    const isCodeBased = adMediaType === 'html' || adMediaType === 'script';
+    if (isCodeBased && !adCode.trim() && !(adProvider === 'Adsterra' && adZoneId.trim())) {
+      showError('Please paste your HTML/Adsterra/Google AdSense script code (or enter an Adsterra Zone ID) before saving.', 'Missing ad code.');
       return;
     }
     setAdSubmitting(true);
@@ -1218,7 +1219,9 @@ export const AdminDashboard: React.FC = () => {
           provider: adProvider,
           mediaType: adMediaType,
           adFormat,
-          adCode: adMediaType === 'html' || adMediaType === 'script' ? adCode.trim() : undefined,
+          publisherId: adPublisherId.trim(),
+          zoneId: adZoneId.trim(),
+          adCode: isCodeBased ? adCode.trim() : undefined,
           imageUrl: imageUrl ?? (adMediaType === 'image' ? existing?.imageUrl : undefined),
           videoUrl: videoUrl ?? (adMediaType === 'video' ? existing?.videoUrl : undefined),
           targetUrl: adTargetUrl.trim() || undefined,
@@ -1239,7 +1242,9 @@ export const AdminDashboard: React.FC = () => {
           provider: adProvider,
           mediaType: adMediaType,
           adFormat,
-          adCode: adMediaType === 'html' || adMediaType === 'script' ? adCode.trim() : undefined,
+          publisherId: adPublisherId.trim() || undefined,
+          zoneId: adZoneId.trim() || undefined,
+          adCode: isCodeBased ? adCode.trim() : undefined,
           imageUrl,
           videoUrl,
           targetUrl: adTargetUrl.trim() || undefined,
@@ -3082,7 +3087,13 @@ export const AdminDashboard: React.FC = () => {
                   <label className="text-[10px] font-bold text-[#5A6B82] block mb-0.5">Provider</label>
                   <select
                     value={adProvider}
-                    onChange={(e) => setAdProvider(e.target.value as 'Direct' | 'Adsterra' | 'Google AdSense')}
+                    onChange={(e) => {
+                      const next = e.target.value as 'Direct' | 'Adsterra' | 'Google AdSense' | 'Custom Ad Network';
+                      setAdProvider(next);
+                      if (next === 'Adsterra' && !adPublisherId && adminSettings.adsterraPublisherId) {
+                        setAdPublisherId(adminSettings.adsterraPublisherId);
+                      }
+                    }}
                     className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-semibold text-[#142238]"
                   >
                     <option value="Direct">Direct Sponsor</option>
@@ -3114,6 +3125,10 @@ export const AdminDashboard: React.FC = () => {
                     className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-semibold text-[#142238]"
                   >
                     <option value="banner">Banner Ad</option>
+                    <option value="native_banner">Adsterra Native Banner</option>
+                    <option value="social_bar">Adsterra Social Bar</option>
+                    <option value="popunder">Adsterra Popunder</option>
+                    <option value="direct_link">Adsterra Direct Link</option>
                     <option value="display">Display Ad</option>
                     <option value="responsive">Responsive Ad</option>
                     <option value="native">Native Ad</option>
@@ -3126,6 +3141,37 @@ export const AdminDashboard: React.FC = () => {
                   </select>
                 </div>
               </div>
+
+              {(adProvider === 'Adsterra' || adProvider === 'Custom Ad Network' || Boolean(adZoneId)) && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 bg-[#EDF3FC]/60 border border-[#DCE6F2] rounded-xl p-2.5">
+                  <div>
+                    <label className="text-[10px] font-bold text-[#071B3A] block mb-0.5">
+                      Publisher ID (optional)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={64}
+                      value={adPublisherId}
+                      onChange={(e) => setAdPublisherId(e.target.value)}
+                      placeholder={adminSettings.adsterraPublisherId || 'Adsterra Publisher ID'}
+                      className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-1.5 text-xs font-mono text-[#142238]"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-bold text-[#071B3A] block mb-0.5">
+                      Ad Unit / Zone ID
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={128}
+                      value={adZoneId}
+                      onChange={(e) => setAdZoneId(e.target.value)}
+                      placeholder="Adsterra Zone / Unit Key ID"
+                      className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-1.5 text-xs font-mono text-[#142238]"
+                    />
+                  </div>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <div className="sm:col-span-1">
@@ -3325,7 +3371,8 @@ export const AdminDashboard: React.FC = () => {
                           </span>
                         </p>
                         <p className="text-[11px] text-[#5A6B82] tabular-nums">
-                          {ad.provider} · {ad.placement} · P{ad.priority ?? 0} · {ad.deviceTargeting || 'all'} ·{' '}
+                          {ad.provider} · {ad.placement}
+                          {ad.zoneId ? ` · Zone ${ad.zoneId}` : ''} · P{ad.priority ?? 0} · {ad.deviceTargeting || 'all'} ·{' '}
                           {ad.impressions} impr · {ad.clicks} clicks ({ctr}% CTR)
                         </p>
                       </div>
@@ -3393,75 +3440,7 @@ export const AdminDashboard: React.FC = () => {
             </div>
           </div>
 
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              setAdNetworksSaving(true);
-              try {
-                await adminSaveSettings({
-                  googleAdSenseClientId: googleAdSenseClientId.trim(),
-                  adsterraPublisherId: adsterraPublisherId.trim(),
-                  adsterraPopunderUrl: popunderUrl.trim(),
-                });
-                showSuccess('Google AdSense & Adsterra publisher configuration saved to Firebase.');
-              } catch (err) {
-                showError(err, 'Failed to save ad network credentials.');
-              } finally {
-                setAdNetworksSaving(false);
-              }
-            }}
-            className="ios-card p-6 space-y-4"
-          >
-            <div>
-              <h3 className="font-display font-extrabold text-base text-[#071B3A]">
-                Global Google Ads &amp; Adsterra Publisher Settings
-              </h3>
-              <p className="text-xs text-[#5A6B82]">
-                Store your Google AdSense Client ID, Adsterra Publisher ID, and Adsterra pop-under URL in persistent Firebase config.
-              </p>
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              <div>
-                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Google AdSense Client ID</label>
-                <input
-                  type="text"
-                  maxLength={64}
-                  value={googleAdSenseClientId}
-                  onChange={(e) => setGoogleAdSenseClientId(e.target.value)}
-                  placeholder="ca-pub-xxxxxxxxxxxxxxxx"
-                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238] font-mono"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Adsterra Publisher ID</label>
-                <input
-                  type="text"
-                  maxLength={64}
-                  value={adsterraPublisherId}
-                  onChange={(e) => setAdsterraPublisherId(e.target.value)}
-                  placeholder="Adsterra Zone / Publisher ID"
-                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238] font-mono"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Adsterra Pop-under Script URL</label>
-                <input
-                  type="url"
-                  value={popunderUrl}
-                  onChange={(e) => setPopunderUrl(e.target.value)}
-                  placeholder="https://..."
-                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
-                />
-              </div>
-            </div>
-            <button
-              type="submit"
-              disabled={adNetworksSaving}
-              className="bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold px-5 py-2.5 rounded-xl text-xs"
-            >
-              {adNetworksSaving ? 'Saving Ad Network Settings...' : 'Save Ad Network Settings'}
-            </button>
-          </form>
+          <AdminAdsterraSection onSuccess={showSuccess} onError={showError} />
         </div>
       )}
 

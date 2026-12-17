@@ -3,6 +3,14 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <script>
+      try {
+        if ('scrollRestoration' in window.history) {
+          window.history.scrollRestoration = 'manual';
+        }
+        window.scrollTo(0, 0);
+      } catch (e) {}
+    </script>
     <meta name="theme-color" content="#071B3A" />
     <title>Zedvevo – Music, Video Streaming, Podcasts & Creator Platform</title>
     <meta name="description" content="Stream music, videos, and podcasts by Zedvevo, follow artists across Zambia and Africa, build playlists, and share official releases." />

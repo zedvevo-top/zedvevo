@@ -280,6 +280,10 @@ export type AdvertisementPlacement =
 
 export type AdvertisementFormat =
   | 'banner'
+  | 'native_banner'
+  | 'social_bar'
+  | 'popunder'
+  | 'direct_link'
   | 'display'
   | 'responsive'
   | 'native'
@@ -290,6 +294,34 @@ export type AdvertisementFormat =
   | 'custom_html'
   | 'ad_network_script';
 
+export type AdsterraPlacementKey =
+  | 'homepage_hero'
+  | 'music'
+  | 'videos'
+  | 'podcasts'
+  | 'between_listings';
+
+export interface AdsterraPlacementConfig {
+  enabled: boolean;
+  zoneId?: string;
+  format?: AdvertisementFormat;
+  adCode?: string;
+}
+
+export interface AdsterraConfig {
+  enabled: boolean;
+  publisherId?: string;
+  socialBarEnabled?: boolean;
+  socialBarZoneId?: string;
+  socialBarCode?: string;
+  popunderEnabled?: boolean;
+  popunderZoneId?: string;
+  popunderCode?: string;
+  popunderUrl?: string;
+  placements?: Partial<Record<AdsterraPlacementKey, AdsterraPlacementConfig>>;
+  updatedAtMs?: number;
+}
+
 export type DeviceTargeting = 'all' | 'mobile' | 'desktop';
 
 export interface AdvertisementItem {
@@ -299,6 +331,8 @@ export interface AdvertisementItem {
   provider: 'Direct' | 'Adsterra' | 'Google AdSense' | 'Custom Ad Network';
   mediaType: 'image' | 'video' | 'html' | 'script';
   adFormat?: AdvertisementFormat;
+  publisherId?: string;
+  zoneId?: string;
   adCode?: string;
   imageUrl?: string;
   videoUrl?: string;
@@ -794,6 +828,7 @@ export interface AdminSettings {
   };
   googleAdSenseClientId?: string;
   adsterraPublisherId?: string;
+  adsterraConfig?: AdsterraConfig;
   youtubeSyncVersion?: number;
   playerBrandName?: string;
   playerLogoUrl?: string;

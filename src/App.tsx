@@ -18,15 +18,48 @@ import { AdminDashboard } from './components/views/AdminDashboard';
 import { ProfileView } from './components/views/ProfileView';
 import { LocalAwardsView } from './components/views/LocalAwardsView';
 import { SearchView } from './components/SearchView';
+import { AdsterraGlobalScripts } from './components/AdsterraGlobalScripts';
+
+function scrollWindowToTop() {
+  if (typeof window === 'undefined') return;
+  try {
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+  } catch {
+    window.scrollTo(0, 0);
+  }
+  if (document.documentElement) document.documentElement.scrollTop = 0;
+  if (document.body) document.body.scrollTop = 0;
+}
 
 function ZedvevoAppContent() {
-  const { adminSettings, isAdmin, openAuthModal, sharedRouteTab, sharedRoutePostId, clearSharedRoute } = useZedvevo();
-  const [activeTab, setActiveTab] = useState<string>('home');
+  const { adminSettings, isAdmin, openAuthModal, sharedRouteTab, sharedRoutePostId, clearSharedRoute, selectedPlayVideo } =
+    useZedvevo();
+  const [activeTab, setActiveTabState] = useState<string>('home');
   const [selectedArtistId, setSelectedArtistId] = useState<string | null>(null);
   const [selectedAlbumId, setSelectedAlbumId] = useState<string | null>(null);
   const [selectedPodcastId, setSelectedPodcastId] = useState<string | null>(null);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [initialSearchQuery, setInitialSearchQuery] = useState('');
+
+  const setActiveTab = (nextTab: string) => {
+    setActiveTabState(nextTab);
+    scrollWindowToTop();
+  };
+
+  useEffect(() => {
+    try {
+      if ('scrollRestoration' in window.history) {
+        window.history.scrollRestoration = 'manual';
+      }
+    } catch {
+      // Ignore unsupported environments
+    }
+    scrollWindowToTop();
+  }, []);
+
+  useEffect(() => {
+    scrollWindowToTop();
+  }, [activeTab, selectedArtistId, selectedAlbumId, selectedPodcastId, sharedRouteTab, selectedPlayVideo]);
 
   useEffect(() => {
     if (sharedRouteTab) {
@@ -58,6 +91,7 @@ function ZedvevoAppContent() {
   const handleOpenSearch = (queryText?: string) => {
     setInitialSearchQuery(typeof queryText === 'string' ? queryText : '');
     setIsSearchOpen(true);
+    scrollWindowToTop();
   };
 
   if (adminSettings.maintenanceMode && !isAdmin) {
@@ -179,6 +213,7 @@ function ZedvevoAppContent() {
       )}
 
       <AuthModal />
+      <AdsterraGlobalScripts activeTab={activeTab} />
     </div>
   );
 }

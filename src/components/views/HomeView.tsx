@@ -1058,6 +1058,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
       </section>
       )}
 
+      {/* Immediate Top Homepage Ad Placement */}
+      <AdSlot placement="home_above" allowAnyActiveFallback />
+
       {/* Local Awards Live Spotlight Strip */}
       {(() => {
         const featuredAward =
@@ -1151,9 +1154,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </section>
       )}
 
-      {/* Homepage Hero & Top Ad Placements */}
-      <AdSlot placement="home_above" />
-      <AdSlot placement="homepage_hero" />
+      {/* Homepage Hero Ad Placement */}
+      <AdSlot placement="homepage_hero" allowAnyActiveFallback />
 
       {/* Dynamic Admin-Ordered Homepage Sections */}
       {sectionsConfig.map((section, idx) => (

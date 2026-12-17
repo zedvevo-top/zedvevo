@@ -343,7 +343,7 @@ service cloud.firestore {
     function isValidAdvertisement(data) {
       return data.keys().hasAll(['id', 'title', 'provider', 'mediaType', 'placement', 'impressions', 'clicks', 'active', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
-          'id', 'title', 'description', 'provider', 'mediaType', 'adFormat', 'adCode',
+          'id', 'title', 'description', 'provider', 'mediaType', 'adFormat', 'publisherId', 'zoneId', 'adCode',
           'imageUrl', 'videoUrl', 'targetUrl', 'placement', 'targetSections', 'priority',
           'deviceTargeting', 'startDate', 'endDate', 'frequencyHours', 'maxImpressionsPerSession',
           'impressions', 'clicks', 'active', 'createdAt', 'updatedAt'
@@ -353,7 +353,9 @@ service cloud.firestore {
         && (!('description' in data) || (data.description is string && data.description.size() <= 500))
         && data.provider in ['Direct', 'Adsterra', 'Google AdSense', 'Custom Ad Network']
         && data.mediaType in ['image', 'video', 'html', 'script']
-        && (!('adFormat' in data) || data.adFormat in ['banner', 'display', 'responsive', 'native', 'video', 'interstitial', 'promotional_banner', 'sponsored_content', 'custom_html', 'ad_network_script'])
+        && (!('adFormat' in data) || data.adFormat in ['banner', 'native_banner', 'social_bar', 'popunder', 'direct_link', 'display', 'responsive', 'native', 'video', 'interstitial', 'promotional_banner', 'sponsored_content', 'custom_html', 'ad_network_script'])
+        && (!('publisherId' in data) || (data.publisherId is string && data.publisherId.size() <= 64))
+        && (!('zoneId' in data) || (data.zoneId is string && data.zoneId.size() <= 128))
         && (!('adCode' in data) || (data.adCode is string && data.adCode.size() <= 12000))
         && (!('imageUrl' in data) || isValidUrlOrEmpty(data.imageUrl))
         && (!('videoUrl' in data) || isValidUrlOrEmpty(data.videoUrl))
@@ -496,7 +498,7 @@ service cloud.firestore {
           'autoPublishYouTube', 'maintenanceMode', 'maintenanceMessage', 'allowRegistrations', 'allowSongUploads', 'allowVideoUploads',
           'allowFeedPosts', 'allowComments', 'requireUploadFee', 'enableYouTubeDiscovery', 'showSiteViewsCounter',
           'showHeroBanner', 'showMostViewedHome', 'defaultDownloadsEnabled', 'seoMetaTitle', 'seoMetaDescription',
-          'seoKeywords', 'socialLinks', 'googleAdSenseClientId', 'adsterraPublisherId',
+          'seoKeywords', 'socialLinks', 'googleAdSenseClientId', 'adsterraPublisherId', 'adsterraConfig',
           'playerBrandName', 'playerLogoUrl', 'playerPrimaryColor', 'playerAccentColor',
           'playerAutoplayDefault', 'playerDefaultDownloadsEnabled', 'playerShowDownloadMenu',
           'playerShowHomeSection', 'playerRecommendationCategories',
@@ -534,6 +536,7 @@ service cloud.firestore {
         && (!('socialLinks' in data) || data.socialLinks is map)
         && (!('googleAdSenseClientId' in data) || (data.googleAdSenseClientId is string && data.googleAdSenseClientId.size() <= 64))
         && (!('adsterraPublisherId' in data) || (data.adsterraPublisherId is string && data.adsterraPublisherId.size() <= 64))
+        && (!('adsterraConfig' in data) || data.adsterraConfig is map)
         && (!('playerBrandName' in data) || (data.playerBrandName is string && data.playerBrandName.size() <= 80))
         && (!('playerLogoUrl' in data) || isValidUrlOrEmpty(data.playerLogoUrl))
         && (!('playerPrimaryColor' in data) || (data.playerPrimaryColor is string && data.playerPrimaryColor.size() <= 24))
@@ -873,7 +876,7 @@ service cloud.firestore {
           'maintenanceMode', 'maintenanceMessage', 'allowRegistrations', 'allowSongUploads', 'allowVideoUploads',
           'allowFeedPosts', 'allowComments', 'requireUploadFee', 'enableYouTubeDiscovery', 'showSiteViewsCounter',
           'showHeroBanner', 'showMostViewedHome', 'defaultDownloadsEnabled', 'seoMetaTitle', 'seoMetaDescription',
-          'seoKeywords', 'socialLinks', 'googleAdSenseClientId', 'adsterraPublisherId',
+          'seoKeywords', 'socialLinks', 'googleAdSenseClientId', 'adsterraPublisherId', 'adsterraConfig',
           'playerBrandName', 'playerLogoUrl', 'playerPrimaryColor', 'playerAccentColor',
           'playerAutoplayDefault', 'playerDefaultDownloadsEnabled', 'playerShowDownloadMenu',
           'playerShowHomeSection', 'playerRecommendationCategories',
@@ -918,6 +921,7 @@ service cloud.firestore {
         && (!('socialLinks' in data) || data.socialLinks is map)
         && (!('googleAdSenseClientId' in data) || (data.googleAdSenseClientId is string && data.googleAdSenseClientId.size() <= 64))
         && (!('adsterraPublisherId' in data) || (data.adsterraPublisherId is string && data.adsterraPublisherId.size() <= 64))
+        && (!('adsterraConfig' in data) || data.adsterraConfig is map)
         && (!('playerBrandName' in data) || (data.playerBrandName is string && data.playerBrandName.size() <= 80))
         && (!('playerLogoUrl' in data) || isValidUrlOrEmpty(data.playerLogoUrl))
         && (!('playerPrimaryColor' in data) || (data.playerPrimaryColor is string && data.playerPrimaryColor.size() <= 24))

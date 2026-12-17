@@ -1,7 +1,12 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { EyeOff, ExternalLink, PlayCircle, Sparkles, X } from 'lucide-react';
 import { useZedvevo } from '../context/ZedvevoContext';
-import { AdvertisementFormat, AdvertisementItem, AdvertisementPlacement } from '../types';
+import {
+  AdvertisementFormat,
+  AdvertisementItem,
+  AdvertisementPlacement,
+  AdsterraPlacementKey,
+} from '../types';
 import { SmartImage } from './SmartImage';
 
 export type AdSlotVariant = 'native_card' | 'video_below' | 'music_art' | 'mini_music';
@@ -26,6 +31,17 @@ function isValidAdScriptSrc(rawUrl: string): boolean {
   }
 }
 
+function isHttpUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.includes('<') || trimmed.includes('>')) return false;
+  try {
+    const parsed = new URL(trimmed.startsWith('//') ? `https:${trimmed}` : trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
 export function sanitizeAdCode(rawHtml: string): { safeHtml: string; blockedScripts: number } {
   let blockedScripts = 0;
   let cleaned = (rawHtml || '').replace(
@@ -33,9 +49,6 @@ export function sanitizeAdCode(rawHtml: string): { safeHtml: string; blockedScri
     '$1=$2#$2'
   );
 
-  // Scripts run inside an opaque-origin sandboxed iframe (no allow-same-origin),
-  // so all HTTP/HTTPS ad network tags (Adsterra, AdSense, Monetag, Propeller, custom HTML/JS)
-  // are safe from reading parent origin DOM, cookies, or auth state.
   cleaned = cleaned.replace(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi, (full, attrs: string) => {
     const srcMatch = attrs.match(/\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/i);
     if (srcMatch) {
@@ -55,21 +68,81 @@ export function sanitizeAdCode(rawHtml: string): { safeHtml: string; blockedScri
   return { safeHtml: cleaned, blockedScripts };
 }
 
-function getFrameHeightByFormat(format?: AdvertisementFormat, heightOverride?: number): number {
+function resolveAdsterraSnippet(
+  adCode?: string,
+  zoneId?: string,
+  adFormat?: AdvertisementFormat,
+  isMobile = false
+): { code: string; directLinkUrl?: string } {
+  const trimmedCode = (adCode || '').trim();
+  if (trimmedCode) {
+    if (isHttpUrl(trimmedCode)) {
+      if (adFormat === 'direct_link') {
+        return {
+          code: '',
+          directLinkUrl: trimmedCode.startsWith('//') ? `https:${trimmedCode}` : trimmedCode,
+        };
+      }
+      const normalized = trimmedCode.startsWith('//') ? `https:${trimmedCode}` : trimmedCode;
+      return {
+        code: `<script async="async" data-cfasync="false" src="${normalized}"></script>`,
+      };
+    }
+    return { code: trimmedCode };
+  }
+
+  const trimmedZone = (zoneId || '').trim();
+  if (!trimmedZone) return { code: '' };
+
+  if (isHttpUrl(trimmedZone)) {
+    const normalized = trimmedZone.startsWith('//') ? `https:${trimmedZone}` : trimmedZone;
+    if (adFormat === 'direct_link') {
+      return { code: '', directLinkUrl: normalized };
+    }
+    return {
+      code: `<script async="async" data-cfasync="false" src="${normalized}"></script>`,
+    };
+  }
+
+  const safeZone = trimmedZone.replace(/[^a-zA-Z0-9_\-]/g, '');
+  if (!safeZone) return { code: '' };
+
+  const width = isMobile ? 320 : 728;
+  const height = isMobile ? 50 : 90;
+  return {
+    code: `<script type="text/javascript">\n  atOptions = {\n    'key' : '${safeZone}',\n    'format' : 'iframe',\n    'height' : ${height},\n    'width' : ${width},\n    'params' : {}\n  };\n</script>\n<script type="text/javascript" src="https://www.highperformanceformat.com/${safeZone}/invoke.js"></script>`,
+  };
+}
+
+function parseAtOptionsHeight(adCode: string): number | undefined {
+  const match = adCode.match(/['"]height['"]\s*:\s*(\d{2,4})/i);
+  if (!match) return undefined;
+  const parsed = Number(match[1]);
+  if (Number.isFinite(parsed) && parsed >= 40 && parsed <= 600) {
+    return parsed;
+  }
+  return undefined;
+}
+
+function getFrameHeightByFormat(format?: AdvertisementFormat, heightOverride?: number, adCode?: string): number {
   if (typeof heightOverride === 'number' && heightOverride > 0) {
     return heightOverride;
   }
+  const detectedHeight = adCode ? parseAtOptionsHeight(adCode) : undefined;
+  if (detectedHeight) return Math.max(60, detectedHeight + 8);
+
   switch (format) {
     case 'interstitial':
       return 300;
     case 'video':
       return 240;
+    case 'native_banner':
     case 'native':
     case 'sponsored_content':
-      return 160;
+      return 180;
     case 'display':
     case 'responsive':
-      return 220;
+      return 250;
     case 'promotional_banner':
     case 'banner':
     default:
@@ -85,12 +158,35 @@ export const SandboxedAdCodeFrame: React.FC<{
   refreshKey?: string;
   onInteract?: () => void;
 }> = ({ adCode, title, adFormat, heightOverride, refreshKey, onInteract }) => {
+  const frameId = useId().replace(/:/g, '_');
   const { safeHtml } = useMemo(() => sanitizeAdCode(adCode), [adCode]);
-  const height = getFrameHeightByFormat(adFormat, heightOverride);
+  const baseHeight = getFrameHeightByFormat(adFormat, heightOverride, safeHtml);
+  const [dynamicHeight, setDynamicHeight] = useState<number>(baseHeight);
+
+  useEffect(() => {
+    setDynamicHeight(baseHeight);
+  }, [baseHeight, refreshKey]);
+
+  useEffect(() => {
+    if (typeof heightOverride === 'number' && heightOverride > 0) return;
+    const onMessage = (event: MessageEvent) => {
+      const data = event.data as { type?: string; frameId?: string; height?: number } | null;
+      if (!data || data.type !== 'zedvevo_ad_resize' || data.frameId !== frameId) return;
+      const nextH = Number(data.height);
+      if (Number.isFinite(nextH) && nextH >= 50 && nextH <= 420) {
+        setDynamicHeight(Math.ceil(nextH));
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [frameId, heightOverride]);
+
   const srcDoc = useMemo(
     () =>
-      `<!doctype html><html><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><style>*{box-sizing:border-box}html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;display:flex;align-items:center;justify-content:center;background:#071B3A;color:#E2EEFF;font-family:system-ui,-apple-system,sans-serif;}img,video,iframe,ins,div{max-width:100%!important;}a{color:#60A5FA;}</style></head><body>${safeHtml}</body></html>`,
-    [safeHtml]
+      `<!doctype html><html><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><style>*{box-sizing:border-box}html,body{margin:0;padding:0;width:100%;min-height:100%;overflow:hidden;display:flex;align-items:center;justify-content:center;background:#071B3A;color:#E2EEFF;font-family:system-ui,-apple-system,sans-serif;}#zed-ad-root{width:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;}img,video,iframe,ins,div{max-width:100%!important;}a{color:#60A5FA;}</style></head><body><div id="zed-ad-root">${safeHtml}</div><script>(function(){try{var root=document.getElementById('zed-ad-root');var notify=function(){if(!root||!window.parent)return;var h=Math.max(root.scrollHeight||0,document.body.scrollHeight||0);if(h>20){window.parent.postMessage({type:'zedvevo_ad_resize',frameId:${JSON.stringify(
+        frameId
+      )},height:h},'*');}};if(typeof ResizeObserver!=='undefined'&&root){new ResizeObserver(notify).observe(root);}setTimeout(notify,350);setTimeout(notify,1200);}catch(e){}})();</script></body></html>`,
+    [safeHtml, frameId]
   );
 
   if (!safeHtml.trim()) {
@@ -104,12 +200,19 @@ export const SandboxedAdCodeFrame: React.FC<{
   return (
     <div onClick={onInteract} className="w-full overflow-hidden bg-[#071B3A]">
       <iframe
-        key={refreshKey || `${title}_${height}_${safeHtml.length}`}
+        key={refreshKey || `${title}_${baseHeight}_${safeHtml.length}`}
         title={title}
         srcDoc={srcDoc}
-        sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox allow-forms allow-presentation"
+        sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-forms allow-presentation"
         referrerPolicy="no-referrer-when-downgrade"
-        style={{ width: '100%', height: `${height}px`, border: '0', display: 'block' }}
+        loading="lazy"
+        style={{
+          width: '100%',
+          height: `${heightOverride && heightOverride > 0 ? heightOverride : dynamicHeight}px`,
+          border: '0',
+          display: 'block',
+          transition: 'height 160ms ease',
+        }}
       />
     </div>
   );
@@ -171,10 +274,34 @@ function recordLocalCapState(ad: AdvertisementItem) {
 }
 
 function hasValidAdCreative(ad: AdvertisementItem): boolean {
+  if (ad.adFormat === 'social_bar' || ad.adFormat === 'popunder') return false;
   if (ad.mediaType === 'video') return Boolean(ad.videoUrl);
-  if (ad.mediaType === 'image') return Boolean(ad.imageUrl);
-  if (ad.mediaType === 'html' || ad.mediaType === 'script') return Boolean(ad.adCode?.trim());
+  if (ad.mediaType === 'image') return Boolean(ad.imageUrl || (ad.adFormat === 'direct_link' && ad.targetUrl));
+  if (ad.mediaType === 'html' || ad.mediaType === 'script') {
+    return Boolean(ad.adCode?.trim() || (ad.provider === 'Adsterra' && ad.zoneId?.trim()) || ad.targetUrl);
+  }
   return false;
+}
+
+function mapSlotPlacementToAdsterraKey(placement: AdvertisementPlacement): AdsterraPlacementKey | null {
+  switch (placement) {
+    case 'homepage_hero':
+      return 'homepage_hero';
+    case 'music':
+      return 'music';
+    case 'videos':
+      return 'videos';
+    case 'podcasts':
+      return 'podcasts';
+    case 'home_between_sections':
+    case 'between_collections':
+    case 'music_between_albums':
+    case 'videos_discovery':
+    case 'search_between_groups':
+      return 'between_listings';
+    default:
+      return null;
+  }
 }
 
 export const AdSlot: React.FC<AdSlotProps> = ({
@@ -184,7 +311,7 @@ export const AdSlot: React.FC<AdSlotProps> = ({
   variant = 'native_card',
   allowAnyActiveFallback = false,
 }) => {
-  const { advertisements, recordAdImpression, recordAdClick } = useZedvevo();
+  const { advertisements, adminSettings, recordAdImpression, recordAdClick } = useZedvevo();
   const recordedIdsRef = useRef<Set<string>>(new Set());
   const [hiddenOnSurface, setHiddenOnSurface] = useState(false);
   const [isMobile, setIsMobile] = useState(() =>
@@ -196,6 +323,36 @@ export const AdSlot: React.FC<AdSlotProps> = ({
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
+
+  const configuredAdsterraAd = useMemo<AdvertisementItem | null>(() => {
+    const cfg = adminSettings.adsterraConfig;
+    if (!cfg?.enabled) return null;
+    const mappedKey = mapSlotPlacementToAdsterraKey(placement);
+    if (!mappedKey) return null;
+
+    const unit = cfg.placements?.[mappedKey];
+    if (!unit?.enabled) return null;
+
+    const resolved = resolveAdsterraSnippet(unit.adCode, unit.zoneId, unit.format, isMobile);
+    if (!resolved.code && !resolved.directLinkUrl) return null;
+
+    return {
+      id: `adsterra_cfg_${mappedKey}`,
+      title: 'Featured Partner',
+      description: resolved.directLinkUrl ? 'Sponsored destination on Zedvevo' : undefined,
+      provider: 'Adsterra',
+      mediaType: resolved.directLinkUrl && !resolved.code ? 'image' : 'script',
+      adFormat: unit.format || 'banner',
+      publisherId: cfg.publisherId || adminSettings.adsterraPublisherId || '',
+      zoneId: unit.zoneId || '',
+      adCode: resolved.code,
+      targetUrl: resolved.directLinkUrl,
+      placement,
+      impressions: 0,
+      clicks: 0,
+      active: true,
+    };
+  }, [adminSettings.adsterraConfig, adminSettings.adsterraPublisherId, placement, isMobile]);
 
   const eligibleAd = useMemo(() => {
     const nowMs = Date.now();
@@ -213,55 +370,83 @@ export const AdSlot: React.FC<AdSlotProps> = ({
       return true;
     };
 
-    let candidates = advertisements.filter((ad) => baseFilter(ad, false));
-    if (candidates.length === 0 && allowAnyActiveFallback) {
-      // Exact placement or global placement without cap lockout first
-      candidates = advertisements.filter(
-        (ad) =>
-          (ad.placement === placement || ad.placement === 'all_placements') &&
-          baseFilter(ad, true)
-      );
-      // Fallback to any active campaign so playing videos and music art show admin ads immediately
-      if (candidates.length === 0) {
-        candidates = advertisements.filter((ad) => baseFilter(ad, true));
-      }
+    const candidates = advertisements.filter((ad) => baseFilter(ad, false));
+    const exactManualCandidates = candidates.filter((ad) => ad.placement === placement);
+    const wildcardManualCandidates = candidates.filter((ad) => ad.placement === 'all_placements');
+
+    const sortCampaigns = (list: AdvertisementItem[]) =>
+      [...list].sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0) || (a.impressions || 0) - (b.impressions || 0));
+
+    if (exactManualCandidates.length > 0) {
+      return sortCampaigns(exactManualCandidates)[0];
     }
 
-    if (candidates.length === 0) return null;
+    // Targeted Adsterra placement takes precedence over generic 'all_placements' wildcards
+    if (configuredAdsterraAd) {
+      return configuredAdsterraAd;
+    }
 
-    // Prefer exact placement match, then priority weight, then balanced impressions
-    return [...candidates].sort((a, b) => {
-      const aExact = a.placement === placement ? 1 : 0;
-      const bExact = b.placement === placement ? 1 : 0;
-      if (aExact !== bExact) return bExact - aExact;
-      return (b.priority ?? 0) - (a.priority ?? 0) || (a.impressions || 0) - (b.impressions || 0);
-    })[0];
-  }, [advertisements, placement, sectionId, isMobile, allowAnyActiveFallback]);
+    if (wildcardManualCandidates.length > 0) {
+      return sortCampaigns(wildcardManualCandidates)[0];
+    }
+
+    if (allowAnyActiveFallback) {
+      const fallbackExact = advertisements.filter(
+        (ad) => (ad.placement === placement || ad.placement === 'all_placements') && baseFilter(ad, true)
+      );
+      if (fallbackExact.length > 0) return sortCampaigns(fallbackExact)[0];
+
+      const fallbackAny = advertisements.filter((ad) => baseFilter(ad, true));
+      if (fallbackAny.length > 0) return sortCampaigns(fallbackAny)[0];
+    }
+
+    return null;
+  }, [advertisements, configuredAdsterraAd, placement, sectionId, isMobile, allowAnyActiveFallback]);
+
+  const isVirtualConfigAd = Boolean(eligibleAd?.id.startsWith('adsterra_cfg_'));
 
   useEffect(() => {
     if (!eligibleAd) return;
     setHiddenOnSurface(false);
+    if (isVirtualConfigAd) return;
     if (recordedIdsRef.current.has(eligibleAd.id)) return;
     recordedIdsRef.current.add(eligibleAd.id);
     recordLocalCapState(eligibleAd);
     void recordAdImpression(eligibleAd);
-  }, [eligibleAd, recordAdImpression]);
+  }, [eligibleAd, isVirtualConfigAd, recordAdImpression]);
 
   if (!eligibleAd) return null;
 
-  const isCodeAd = (eligibleAd.mediaType === 'html' || eligibleAd.mediaType === 'script') && Boolean(eligibleAd.adCode?.trim());
+  const resolvedManualCode =
+    eligibleAd.provider === 'Adsterra' && (eligibleAd.mediaType === 'html' || eligibleAd.mediaType === 'script')
+      ? resolveAdsterraSnippet(eligibleAd.adCode, eligibleAd.zoneId, eligibleAd.adFormat, isMobile)
+      : {
+          code: eligibleAd.adCode || '',
+          directLinkUrl:
+            eligibleAd.adFormat === 'direct_link' && eligibleAd.targetUrl ? eligibleAd.targetUrl : undefined,
+        };
+
+  const effectiveAdCode = resolvedManualCode.code;
+  const isCodeAd = (eligibleAd.mediaType === 'html' || eligibleAd.mediaType === 'script') && Boolean(effectiveAdCode.trim());
   const isVideo = eligibleAd.mediaType === 'video' && Boolean(eligibleAd.videoUrl);
+  const candidateHref = resolvedManualCode.directLinkUrl || eligibleAd.targetUrl;
   const safeHref =
-    eligibleAd.targetUrl && (eligibleAd.targetUrl.startsWith('https://') || eligibleAd.targetUrl.startsWith('http://'))
-      ? eligibleAd.targetUrl
+    candidateHref && (candidateHref.startsWith('https://') || candidateHref.startsWith('http://'))
+      ? candidateHref
       : undefined;
-  const codeRefreshKey = `${eligibleAd.id}_${eligibleAd.adFormat || ''}_${eligibleAd.adCode?.length || 0}_${String(
+  const codeRefreshKey = `${eligibleAd.id}_${eligibleAd.adFormat || ''}_${eligibleAd.zoneId || ''}_${effectiveAdCode.length}_${String(
     eligibleAd.updatedAt || ''
   )}`;
 
+  const handleTrackClick = () => {
+    if (!isVirtualConfigAd) {
+      void recordAdClick(eligibleAd);
+    }
+  };
+
   // 1. Compact Native Bar directly below a playing video
   if (variant === 'video_below') {
-    if (isCodeAd && eligibleAd.adCode) {
+    if (isCodeAd) {
       return (
         <aside
           aria-label={`Featured: ${eligibleAd.title}`}
@@ -274,12 +459,12 @@ export const AdSlot: React.FC<AdSlotProps> = ({
             <span className="text-blue-200/65 font-semibold">{eligibleAd.provider}</span>
           </div>
           <SandboxedAdCodeFrame
-            adCode={eligibleAd.adCode}
+            adCode={effectiveAdCode}
             title={eligibleAd.title}
             adFormat={eligibleAd.adFormat}
             heightOverride={isMobile ? 72 : 90}
             refreshKey={codeRefreshKey}
-            onInteract={() => void recordAdClick(eligibleAd)}
+            onInteract={handleTrackClick}
           />
         </aside>
       );
@@ -330,7 +515,7 @@ export const AdSlot: React.FC<AdSlotProps> = ({
             href={safeHref}
             target="_blank"
             rel="noopener noreferrer"
-            onClick={() => void recordAdClick(eligibleAd)}
+            onClick={handleTrackClick}
             className="min-h-[36px] px-3 sm:px-3.5 py-1.5 rounded-xl bg-[#236BCE] hover:bg-[#1D5EC2] text-white text-[11px] font-bold inline-flex items-center gap-1 shrink-0 shadow-[0_0_16px_rgba(35,107,206,0.45)] transition-colors"
           >
             <span>Open</span>
@@ -355,7 +540,7 @@ export const AdSlot: React.FC<AdSlotProps> = ({
       );
     }
 
-    if (isCodeAd && eligibleAd.adCode) {
+    if (isCodeAd) {
       return (
         <aside
           aria-label={`Featured: ${eligibleAd.title}`}
@@ -375,12 +560,12 @@ export const AdSlot: React.FC<AdSlotProps> = ({
             </button>
           </div>
           <SandboxedAdCodeFrame
-            adCode={eligibleAd.adCode}
+            adCode={effectiveAdCode}
             title={eligibleAd.title}
             adFormat={eligibleAd.adFormat}
             heightOverride={76}
             refreshKey={codeRefreshKey}
-            onInteract={() => void recordAdClick(eligibleAd)}
+            onInteract={handleTrackClick}
           />
         </aside>
       );
@@ -428,7 +613,7 @@ export const AdSlot: React.FC<AdSlotProps> = ({
               href={safeHref}
               target="_blank"
               rel="noopener noreferrer"
-              onClick={() => void recordAdClick(eligibleAd)}
+              onClick={handleTrackClick}
               className="px-2.5 py-1.5 rounded-xl bg-[#236BCE] hover:bg-[#1D5EC2] text-white text-[10px] font-bold inline-flex items-center gap-1"
             >
               Open <ExternalLink className="w-2.5 h-2.5" />
@@ -451,7 +636,7 @@ export const AdSlot: React.FC<AdSlotProps> = ({
   if (variant === 'mini_music') {
     if (hiddenOnSurface) return null;
 
-    if (isCodeAd && eligibleAd.adCode) {
+    if (isCodeAd) {
       return (
         <aside
           aria-label={`Featured: ${eligibleAd.title}`}
@@ -471,12 +656,12 @@ export const AdSlot: React.FC<AdSlotProps> = ({
             </button>
           </div>
           <SandboxedAdCodeFrame
-            adCode={eligibleAd.adCode}
+            adCode={effectiveAdCode}
             title={eligibleAd.title}
             adFormat={eligibleAd.adFormat}
             heightOverride={52}
             refreshKey={codeRefreshKey}
-            onInteract={() => void recordAdClick(eligibleAd)}
+            onInteract={handleTrackClick}
           />
         </aside>
       );
@@ -519,7 +704,7 @@ export const AdSlot: React.FC<AdSlotProps> = ({
             href={safeHref}
             target="_blank"
             rel="noopener noreferrer"
-            onClick={() => void recordAdClick(eligibleAd)}
+            onClick={handleTrackClick}
             className="px-2.5 py-1 rounded-lg bg-[#236BCE] hover:bg-[#1D5EC2] text-white text-[10px] font-bold shrink-0 inline-flex items-center gap-1"
           >
             Open <ExternalLink className="w-2.5 h-2.5" />
@@ -537,8 +722,8 @@ export const AdSlot: React.FC<AdSlotProps> = ({
     );
   }
 
-  // 4. Default App-Native Zedvevo Media Card (matches Home/Music/Videos/Feed navy-blue styling)
-  if (isCodeAd && eligibleAd.adCode) {
+  // 4. Default App-Native Zedvevo Media Card
+  if (isCodeAd) {
     return (
       <aside
         aria-label={`Featured: ${eligibleAd.title}`}
@@ -547,16 +732,18 @@ export const AdSlot: React.FC<AdSlotProps> = ({
         <div className="px-4 py-2 border-b border-white/10 flex items-center justify-between text-[11px]">
           <span className="font-bold text-[#7AB3FF] inline-flex items-center gap-1.5">
             <Sparkles className="w-3.5 h-3.5 text-[#4B92FF]" />
-            Featured Partner · {eligibleAd.provider}
+            Sponsored · {eligibleAd.provider}
           </span>
-          <span className="text-blue-100/75 font-semibold truncate max-w-[50%]">{eligibleAd.title}</span>
+          <span className="text-blue-100/75 font-semibold truncate max-w-[50%]">
+            {eligibleAd.zoneId ? `Unit ${eligibleAd.zoneId}` : eligibleAd.title}
+          </span>
         </div>
         <SandboxedAdCodeFrame
-          adCode={eligibleAd.adCode}
+          adCode={effectiveAdCode}
           title={eligibleAd.title}
           adFormat={eligibleAd.adFormat}
           refreshKey={codeRefreshKey}
-          onInteract={() => void recordAdClick(eligibleAd)}
+          onInteract={handleTrackClick}
         />
       </aside>
     );
@@ -620,7 +807,7 @@ export const AdSlot: React.FC<AdSlotProps> = ({
                 href={safeHref}
                 target="_blank"
                 rel="noopener noreferrer"
-                onClick={() => void recordAdClick(eligibleAd)}
+                onClick={handleTrackClick}
                 className="min-h-[40px] px-4 py-2 rounded-xl bg-[#236BCE] hover:bg-[#1D5EC2] text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors shadow-[0_0_20px_rgba(35,107,206,0.45)]"
               >
                 Explore <ExternalLink className="w-3.5 h-3.5" />
