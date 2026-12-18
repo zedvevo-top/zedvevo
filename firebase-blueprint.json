@@ -348,7 +348,7 @@
     },
     "MediaBlob": {
       "title": "MediaBlob",
-      "description": "Chunked binary media storage for Vercel serverless /uploads persistence.",
+      "description": "Chunked binary media storage (up to 32MB / 80 chunks) for /uploads persistence across restarts.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },

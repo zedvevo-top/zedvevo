@@ -145,8 +145,31 @@ async function fileToBase64(file: File): Promise<string> {
   return btoa(binary);
 }
 
+function inferUploadMimeType(file: File): string {
+  const rawType = (file.type || '').split(';')[0].trim().toLowerCase();
+  if (rawType && rawType !== 'application/octet-stream') {
+    return rawType;
+  }
+  const lower = (file.name || '').toLowerCase();
+  if (lower.endsWith('.mp3')) return 'audio/mpeg';
+  if (lower.endsWith('.wav')) return 'audio/wav';
+  if (lower.endsWith('.flac')) return 'audio/flac';
+  if (lower.endsWith('.ogg')) return 'audio/ogg';
+  if (lower.endsWith('.opus')) return 'audio/opus';
+  if (lower.endsWith('.amr')) return 'audio/amr';
+  if (lower.endsWith('.m4a')) return 'audio/mp4';
+  if (lower.endsWith('.aac')) return 'audio/aac';
+  if (lower.endsWith('.mp4') || lower.endsWith('.m4v')) return 'video/mp4';
+  if (lower.endsWith('.mov')) return 'video/quicktime';
+  if (lower.endsWith('.webm')) return 'video/webm';
+  if (lower.endsWith('.mkv')) return 'video/x-matroska';
+  if (lower.endsWith('.avi')) return 'video/x-msvideo';
+  if (lower.endsWith('.mpg') || lower.endsWith('.mpeg')) return 'video/mpeg';
+  return inferImageExtensionAndMime(file)?.mime || 'application/octet-stream';
+}
+
 async function persistMediaBlobFromClient(file: File, filename: string, uid: string): Promise<boolean> {
-  if (file.size <= 0 || file.size > 4_194_304) return false;
+  if (file.size <= 0 || file.size > 33_554_432) return false;
   const blobId = toMediaBlobDocId(filename);
   if (!blobId || !uid) return false;
   const b64 = await fileToBase64(file);
@@ -156,37 +179,52 @@ async function persistMediaBlobFromClient(file: File, filename: string, uid: str
     chunks.push(b64.slice(i, i + CHUNK_LEN));
   }
   const chunkCount = chunks.length;
-  if (chunkCount < 1 || chunkCount > 12) return false;
-  const mimeType = inferImageExtensionAndMime(file)?.mime || file.type || 'image/jpeg';
+  if (chunkCount < 1 || chunkCount > 80) return false;
+  const mimeType = inferUploadMimeType(file);
 
-  const batch = writeBatch(db);
-  batch.set(doc(db, 'media_blobs', blobId), {
-    id: blobId,
-    filename,
-    mimeType,
-    size: file.size,
-    chunkCount,
-    dataBase64: chunkCount === 1 ? chunks[0] : '',
-    uploadedBy: uid,
-    createdAt: serverTimestamp(),
-  });
-  if (chunkCount > 1) {
-    for (let i = 0; i < chunkCount; i++) {
-      const chunkId = `${blobId}__c${i}`;
-      batch.set(doc(db, 'media_blobs', chunkId), {
-        id: chunkId,
+  const ops: Array<{ id: string; data: Record<string, unknown> }> = [
+    {
+      id: blobId,
+      data: {
+        id: blobId,
         filename,
         mimeType,
         size: file.size,
         chunkCount,
-        chunkIndex: i,
-        dataBase64: chunks[i],
+        dataBase64: chunkCount === 1 ? chunks[0] : '',
         uploadedBy: uid,
         createdAt: serverTimestamp(),
+      },
+    },
+  ];
+  if (chunkCount > 1) {
+    for (let i = 0; i < chunkCount; i++) {
+      const chunkId = `${blobId}__c${i}`;
+      ops.push({
+        id: chunkId,
+        data: {
+          id: chunkId,
+          filename,
+          mimeType,
+          size: file.size,
+          chunkCount,
+          chunkIndex: i,
+          dataBase64: chunks[i],
+          uploadedBy: uid,
+          createdAt: serverTimestamp(),
+        },
       });
     }
   }
-  await batch.commit();
+
+  const COMMIT_BATCH_SIZE = 8;
+  for (let i = 0; i < ops.length; i += COMMIT_BATCH_SIZE) {
+    const batch = writeBatch(db);
+    for (const op of ops.slice(i, i + COMMIT_BATCH_SIZE)) {
+      batch.set(doc(db, 'media_blobs', op.id), op.data);
+    }
+    await batch.commit();
+  }
   return true;
 }
 
@@ -235,29 +273,6 @@ function parseServerJsonResponse(status: number, responseText: string, defaultLa
       true
     );
   }
-}
-
-function inferUploadMimeType(file: File): string {
-  const rawType = (file.type || '').split(';')[0].trim().toLowerCase();
-  if (rawType && rawType !== 'application/octet-stream') {
-    return rawType;
-  }
-  const lower = (file.name || '').toLowerCase();
-  if (lower.endsWith('.mp3')) return 'audio/mpeg';
-  if (lower.endsWith('.wav')) return 'audio/wav';
-  if (lower.endsWith('.flac')) return 'audio/flac';
-  if (lower.endsWith('.ogg')) return 'audio/ogg';
-  if (lower.endsWith('.opus')) return 'audio/opus';
-  if (lower.endsWith('.amr')) return 'audio/amr';
-  if (lower.endsWith('.m4a')) return 'audio/mp4';
-  if (lower.endsWith('.aac')) return 'audio/aac';
-  if (lower.endsWith('.mp4') || lower.endsWith('.m4v')) return 'video/mp4';
-  if (lower.endsWith('.mov')) return 'video/quicktime';
-  if (lower.endsWith('.webm')) return 'video/webm';
-  if (lower.endsWith('.mkv')) return 'video/x-matroska';
-  if (lower.endsWith('.avi')) return 'video/x-msvideo';
-  if (lower.endsWith('.mpg') || lower.endsWith('.mpeg')) return 'video/mpeg';
-  return inferImageExtensionAndMime(file)?.mime || 'application/octet-stream';
 }
 
 async function waitForAuthUser(errorMessage: string) {
@@ -545,11 +560,19 @@ export async function uploadDeviceFile(
   });
 
   if (
-    (serverResult.category === 'image' || Boolean(inferredImg)) &&
+    (serverResult.category === 'image' ||
+      serverResult.category === 'audio' ||
+      Boolean(inferredImg)) &&
     serverResult.persisted !== true &&
-    serverResult.filename
+    serverResult.filename &&
+    preparedFile.size <= 33_554_432
   ) {
-    await persistMediaBlobFromClient(preparedFile, serverResult.filename, user.uid).catch(() => false);
+    const clientPersisted = await persistMediaBlobFromClient(preparedFile, serverResult.filename, user.uid).catch(
+      () => false
+    );
+    if (clientPersisted) {
+      serverResult.persisted = true;
+    }
   }
 
   if (onProgress) onProgress(100);

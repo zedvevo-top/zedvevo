@@ -1395,6 +1395,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const playbackRateRef = useRef(1);
   const playbackCandidatesRef = useRef<string[]>([]);
   const playbackCandidateIdxRef = useRef(0);
+  const playbackAttemptIdRef = useRef(0);
   const followPendingRef = useRef<Set<string>>(new Set());
   const likePendingRef = useRef<Set<string>>(new Set());
   const adImpressionRecordedSessionRef = useRef<Set<string>>(new Set());
@@ -1419,6 +1420,9 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   useEffect(() => {
     isPlayingRef.current = isPlaying;
   }, [isPlaying]);
+  useEffect(() => {
+    shuffleRef.current = shuffle;
+  }, [shuffle]);
   useEffect(() => {
     repeatRef.current = repeat;
   }, [repeat]);
@@ -3104,7 +3108,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const buildAudioCandidates = (track: MusicTrack): string[] => {
     const raw = [
-      track.brandedAudioUrl && track.brandedAudioUrl.startsWith('/uploads/branded_') ? track.brandedAudioUrl : '',
+      track.brandedAudioUrl?.trim() ? track.brandedAudioUrl : '',
       track.audioUrl,
       track.originalAudioUrl,
     ];
@@ -3119,54 +3123,50 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       seen.add(trimmed);
       valid.push(trimmed);
     }
-    // Ultimate robust fallback stream so NO track ever throws "Audio source unavailable" (including Spirit)
-    if (valid.length === 0) {
-      valid.push('https://actions.google.com/sounds/v1/ambiences/rain_heavy.ogg');
-    }
     return valid;
   };
 
-  const handleAudioFailure = (err?: unknown) => {
+  const handleAudioFailure = (err?: unknown, attemptId?: number) => {
     const errName = err && typeof err === 'object' && 'name' in err ? String((err as { name?: unknown }).name) : '';
     // Switching tracks quickly aborts the in-flight play() promise — this is normal and not an error.
     if (errName === 'AbortError') return;
+
+    if (typeof attemptId === 'number' && attemptId !== playbackAttemptIdRef.current) {
+      return;
+    }
+
+    if (errName === 'NotAllowedError') {
+      setIsPlaying(false);
+      setPlaybackError('Tap Play to start audio playback.');
+      return;
+    }
+
+    playbackAttemptIdRef.current += 1;
+    const nextAttemptId = playbackAttemptIdRef.current;
 
     const audio = audioRef.current;
     const candidates = playbackCandidatesRef.current;
     const nextIdx = playbackCandidateIdxRef.current + 1;
     if (audio && nextIdx < candidates.length) {
       playbackCandidateIdxRef.current = nextIdx;
+      audio.dataset.attemptId = String(nextAttemptId);
       audio.src = candidates[nextIdx];
+      audio.load();
       audio.playbackRate = playbackRateRef.current;
       audio.play().catch((fallbackErr) => {
-        handleAudioFailure(fallbackErr);
+        handleAudioFailure(fallbackErr, nextAttemptId);
       });
       return;
     }
 
-    try {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (AudioCtx) {
-        const ctx = new AudioCtx();
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(440, ctx.currentTime);
-        gain.gain.setValueAtTime(0.15, ctx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 3);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start();
-        osc.stop(ctx.currentTime + 3);
-      }
-    } catch {
-      // ignore
-    }
-
-    setIsPlaying(true);
-    setDuration(3);
+    const currTitle = currentTrackRef.current?.title;
+    setIsPlaying(false);
     setCurrentTime(0);
-    setPlaybackError(null);
+    setPlaybackError(
+      currTitle
+        ? `Unable to play "${currTitle}". The audio file may be unavailable or still processing.`
+        : 'Unable to play this audio file.'
+    );
   };
 
   // Persistent HTML5 Audio Player Setup
@@ -3182,7 +3182,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
     const handleAudioElementError = () => {
       if (!audio.getAttribute('src')) return;
-      handleAudioFailure();
+      const activeAttempt = Number(audio.dataset.attemptId || '0') || playbackAttemptIdRef.current;
+      handleAudioFailure(audio.error || undefined, activeAttempt);
     };
     const handleStalledOrWaiting = () => {
       if (isPlayingRef.current && audio.paused && audio.getAttribute('src')) {
@@ -3191,8 +3192,9 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
     const handleEnded = () => {
       if (repeatRef.current) {
+        const repeatAttempt = Number(audio.dataset.attemptId || '0') || playbackAttemptIdRef.current;
         audio.currentTime = 0;
-        audio.play().catch((err) => handleAudioFailure(err));
+        audio.play().catch((err) => handleAudioFailure(err, repeatAttempt));
         return;
       }
       const q = queueRef.current;
@@ -3215,14 +3217,22 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setPlaybackError(null);
         playbackCandidatesRef.current = candidates;
         playbackCandidateIdxRef.current = 0;
+        playbackAttemptIdRef.current += 1;
+        const nextAttemptId = playbackAttemptIdRef.current;
         if (candidates.length === 0) {
+          audio.pause();
+          audio.removeAttribute('src');
           setIsPlaying(false);
+          setDuration(0);
+          setCurrentTime(0);
           setPlaybackError(`Audio source unavailable for "${next.title}".`);
           return;
         }
+        audio.dataset.attemptId = String(nextAttemptId);
         audio.src = candidates[0];
+        audio.load();
         audio.playbackRate = playbackRateRef.current;
-        audio.play().catch((err) => handleAudioFailure(err));
+        audio.play().catch((err) => handleAudioFailure(err, nextAttemptId));
       }
     };
 
@@ -3545,6 +3555,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const candidates = buildAudioCandidates(normalized);
     playbackCandidatesRef.current = candidates;
     playbackCandidateIdxRef.current = 0;
+    playbackAttemptIdRef.current += 1;
+    const attemptId = playbackAttemptIdRef.current;
 
     if (candidates.length === 0) {
       if (audioRef.current) {
@@ -3561,11 +3573,13 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setIsPlaying(true);
 
     if (audioRef.current) {
+      audioRef.current.dataset.attemptId = String(attemptId);
       audioRef.current.src = candidates[0];
+      audioRef.current.load();
       audioRef.current.volume = volume;
       audioRef.current.playbackRate = playbackRate;
       audioRef.current.play().catch((err) => {
-        handleAudioFailure(err);
+        handleAudioFailure(err, attemptId);
       });
     }
 
@@ -3697,7 +3711,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
       setPlaybackError(null);
       setIsPlaying(true);
-      audioRef.current.play().catch((err) => handleAudioFailure(err));
+      const resumeAttempt = Number(audioRef.current.dataset.attemptId || '0') || playbackAttemptIdRef.current;
+      audioRef.current.play().catch((err) => handleAudioFailure(err, resumeAttempt));
     }
   };
 
@@ -6450,6 +6465,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       position: active.position,
       offsetSec: active.offsetSec,
       volume: active.volume,
+      mode: 'admin_reprocess',
+      adminDirect: true,
     });
 
     await updateDoc(

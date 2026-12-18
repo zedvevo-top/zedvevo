@@ -482,8 +482,8 @@ service cloud.firestore {
         && isValidId(data.id)
         && data.filename is string && data.filename.size() >= 1 && data.filename.size() <= 200
         && data.mimeType is string && data.mimeType.size() >= 3 && data.mimeType.size() <= 100
-        && data.size is int && data.size > 0 && data.size <= 4194304
-        && data.chunkCount is int && data.chunkCount >= 1 && data.chunkCount <= 12
+        && data.size is int && data.size > 0 && data.size <= 33554432
+        && data.chunkCount is int && data.chunkCount >= 1 && data.chunkCount <= 80
         && (!('chunkIndex' in data) || (data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex < data.chunkCount))
         && data.dataBase64 is string && data.dataBase64.size() <= 900000
         && isValidId(data.uploadedBy)

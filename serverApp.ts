@@ -619,7 +619,7 @@ async function persistUploadToMediaStore(params: {
   uploadedBy?: string;
   authToken?: string;
 }): Promise<boolean> {
-  const MAX_PERSIST_BYTES = 4 * 1024 * 1024;
+  const MAX_PERSIST_BYTES = 32 * 1024 * 1024;
   try {
     const stat = await fs.promises.stat(params.filePath);
     if (!stat.isFile() || stat.size <= 0 || stat.size > MAX_PERSIST_BYTES) {
@@ -635,6 +635,7 @@ async function persistUploadToMediaStore(params: {
     const blobId = toMediaBlobDocId(params.filename);
     if (!blobId) return false;
     const chunkCount = chunks.length;
+    if (chunkCount < 1 || chunkCount > 80) return false;
 
     const persistViaRest = async (): Promise<boolean> => {
       if (!firebaseProjectId || !firestoreDatabaseId || !params.authToken || !params.uploadedBy) {
@@ -680,55 +681,73 @@ async function persistUploadToMediaStore(params: {
           });
         }
       }
-      const res = await fetch(commitUrl, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${params.authToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ writes }),
-        signal: AbortSignal.timeout(15_000),
-      });
-      if (!res.ok) {
-        const errBody = await res.text().catch(() => '');
-        console.warn(`[media_blobs] Firestore REST commit HTTP ${res.status}:`, errBody.slice(0, 300));
+      const BATCH_SIZE = 8;
+      for (let offset = 0; offset < writes.length; offset += BATCH_SIZE) {
+        const slice = writes.slice(offset, offset + BATCH_SIZE);
+        const res = await fetch(commitUrl, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${params.authToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ writes: slice }),
+          signal: AbortSignal.timeout(30_000),
+        });
+        if (!res.ok) {
+          const errBody = await res.text().catch(() => '');
+          console.warn(`[media_blobs] Firestore REST commit HTTP ${res.status}:`, errBody.slice(0, 300));
+          return false;
+        }
       }
-      return res.ok;
+      return true;
     };
 
     const persistViaAdminSdk = async (): Promise<boolean> => {
       const adminDb = getAdminFirestore();
       if (!adminDb) return false;
       try {
-        const batch = adminDb.batch();
-        const mainRef = adminDb.collection('media_blobs').doc(blobId);
-        batch.set(mainRef, {
-          id: blobId,
-          filename: path.basename(params.filename),
-          mimeType: params.mimeType,
-          size: stat.size,
-          chunkCount,
-          dataBase64: chunkCount === 1 ? chunks[0] : '',
-          uploadedBy: params.uploadedBy || 'system',
-          createdAt: FieldValue.serverTimestamp(),
-        });
-        if (chunkCount > 1) {
-          for (let i = 0; i < chunkCount; i++) {
-            const chunkId = `${blobId}__c${i}`;
-            batch.set(adminDb.collection('media_blobs').doc(chunkId), {
-              id: chunkId,
+        const docs: Array<{ id: string; payload: Record<string, unknown> }> = [
+          {
+            id: blobId,
+            payload: {
+              id: blobId,
               filename: path.basename(params.filename),
               mimeType: params.mimeType,
               size: stat.size,
               chunkCount,
-              chunkIndex: i,
-              dataBase64: chunks[i],
+              dataBase64: chunkCount === 1 ? chunks[0] : '',
               uploadedBy: params.uploadedBy || 'system',
               createdAt: FieldValue.serverTimestamp(),
+            },
+          },
+        ];
+        if (chunkCount > 1) {
+          for (let i = 0; i < chunkCount; i++) {
+            const chunkId = `${blobId}__c${i}`;
+            docs.push({
+              id: chunkId,
+              payload: {
+                id: chunkId,
+                filename: path.basename(params.filename),
+                mimeType: params.mimeType,
+                size: stat.size,
+                chunkCount,
+                chunkIndex: i,
+                dataBase64: chunks[i],
+                uploadedBy: params.uploadedBy || 'system',
+                createdAt: FieldValue.serverTimestamp(),
+              },
             });
           }
         }
-        await batch.commit();
+        const BATCH_SIZE = 8;
+        for (let offset = 0; offset < docs.length; offset += BATCH_SIZE) {
+          const batch = adminDb.batch();
+          for (const item of docs.slice(offset, offset + BATCH_SIZE)) {
+            batch.set(adminDb.collection('media_blobs').doc(item.id), item.payload);
+          }
+          await batch.commit();
+        }
         return true;
       } catch (adminErr) {
         recordAdminSdkFailure(adminErr);
@@ -778,7 +797,7 @@ async function readMediaBlobDoc(docId: string): Promise<{
   if (!firebaseProjectId || !firestoreDatabaseId) return null;
   try {
     const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/media_blobs/${encodeURIComponent(docId)}`;
-    const res = await fetch(url, { signal: AbortSignal.timeout(6_000) });
+    const res = await fetch(url, { signal: AbortSignal.timeout(20_000) });
     if (!res.ok) return null;
     const doc = (await res.json()) as {
       fields?: Record<string, { stringValue?: string; integerValue?: string; doubleValue?: number }>;
@@ -807,13 +826,21 @@ async function readUploadFromMediaStore(filename: string): Promise<{ buffer: Buf
   if (count === 1 && meta.dataBase64) {
     return { buffer: Buffer.from(meta.dataBase64, 'base64'), mimeType };
   }
-  if (count > 1 && count <= 12) {
-    const chunkDocs = await Promise.all(
-      Array.from({ length: count }, (_v, idx) => readMediaBlobDoc(`${blobId}__c${idx}`))
-    );
-    if (chunkDocs.some((c) => !c?.dataBase64)) return null;
-    const joined = chunkDocs.map((c) => c!.dataBase64!).join('');
-    return { buffer: Buffer.from(joined, 'base64'), mimeType };
+  if (count > 1 && count <= 80) {
+    const chunkParts: string[] = new Array(count);
+    const CONCURRENCY = 6;
+    for (let offset = 0; offset < count; offset += CONCURRENCY) {
+      const end = Math.min(count, offset + CONCURRENCY);
+      const batch = await Promise.all(
+        Array.from({ length: end - offset }, (_v, idx) => readMediaBlobDoc(`${blobId}__c${offset + idx}`))
+      );
+      for (let i = 0; i < batch.length; i++) {
+        const part = batch[i]?.dataBase64;
+        if (!part) return null;
+        chunkParts[offset + i] = part;
+      }
+    }
+    return { buffer: Buffer.from(chunkParts.join(''), 'base64'), mimeType };
   }
   return null;
 }
@@ -2057,6 +2084,7 @@ const UPLOAD_MIME_BY_EXT: Record<string, string> = {
   '.wav': 'audio/wav',
   '.flac': 'audio/flac',
   '.ogg': 'audio/ogg',
+  '.opus': 'audio/ogg',
   '.m4a': 'audio/mp4',
   '.aac': 'audio/aac',
   '.amr': 'audio/amr',
@@ -2223,10 +2251,17 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
     const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range : '';
     const rangeMatch = rangeHeader.match(/^bytes=(\d*)-(\d*)$/i);
-    if (rangeMatch && totalLength > 0) {
-      const start = rangeMatch[1] ? Math.min(totalLength - 1, Number(rangeMatch[1])) : 0;
-      const end = rangeMatch[2] ? Math.min(totalLength - 1, Number(rangeMatch[2])) : totalLength - 1;
-      if (Number.isFinite(start) && Number.isFinite(end) && start <= end) {
+    if (rangeMatch && totalLength > 0 && (rangeMatch[1] !== '' || rangeMatch[2] !== '')) {
+      let start = 0;
+      let end = totalLength - 1;
+      if (rangeMatch[1] === '' && rangeMatch[2] !== '') {
+        const suffixLen = Number(rangeMatch[2]);
+        start = Math.max(0, totalLength - suffixLen);
+      } else {
+        start = Number(rangeMatch[1]);
+        end = rangeMatch[2] !== '' ? Math.min(totalLength - 1, Number(rangeMatch[2])) : totalLength - 1;
+      }
+      if (Number.isFinite(start) && Number.isFinite(end) && start >= 0 && start <= end && start < totalLength) {
         const chunk = stored.buffer.subarray(start, end + 1);
         res.status(206);
         res.setHeader('Content-Range', `bytes ${start}-${end}/${totalLength}`);
@@ -2980,7 +3015,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         '-c:a',
         'libmp3lame',
         '-b:a',
-        '256k',
+        '192k',
         '-id3v2_version',
         '3',
         '-metadata',
