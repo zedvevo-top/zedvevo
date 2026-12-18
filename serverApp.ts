@@ -761,7 +761,7 @@ async function persistUploadToMediaStore(params: {
     }
     const raw = await fs.promises.readFile(params.filePath);
     const b64 = raw.toString('base64');
-    const CHUNK_LEN = 620_000;
+    const CHUNK_LEN = 580_000;
     const chunks: string[] = [];
     for (let i = 0; i < b64.length; i += CHUNK_LEN) {
       chunks.push(b64.slice(i, i + CHUNK_LEN));
@@ -769,7 +769,10 @@ async function persistUploadToMediaStore(params: {
     const blobId = toMediaBlobDocId(params.filename);
     if (!blobId) return false;
     const chunkCount = chunks.length;
-    if (chunkCount < 1 || chunkCount > 80) return false;
+    if (chunkCount < 1 || chunkCount > 80) {
+      console.warn(`[media_blobs] File ${params.filename} requires ${chunkCount} chunks (max 80).`);
+      return false;
+    }
 
     const persistViaRest = async (): Promise<boolean> => {
       if (!firebaseProjectId || !firestoreDatabaseId || !params.authToken || !params.uploadedBy) {
@@ -777,23 +780,8 @@ async function persistUploadToMediaStore(params: {
       }
       const commitUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents:commit`;
       const basePath = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents/media_blobs`;
-      const writes: Array<Record<string, unknown>> = [
-        {
-          update: {
-            name: `${basePath}/${blobId}`,
-            fields: {
-              id: { stringValue: blobId },
-              filename: { stringValue: path.basename(params.filename) },
-              mimeType: { stringValue: params.mimeType },
-              size: { integerValue: String(stat.size) },
-              chunkCount: { integerValue: String(chunkCount) },
-              dataBase64: { stringValue: chunkCount === 1 ? chunks[0] : '' },
-              uploadedBy: { stringValue: params.uploadedBy },
-            },
-          },
-          updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }],
-        },
-      ];
+      const writes: Array<Record<string, unknown>> = [];
+      // Write chunk documents FIRST so the parent metadata doc never references missing chunks
       if (chunkCount > 1) {
         for (let i = 0; i < chunkCount; i++) {
           const chunkId = `${blobId}__c${i}`;
@@ -815,21 +803,54 @@ async function persistUploadToMediaStore(params: {
           });
         }
       }
-      const BATCH_SIZE = 8;
+      writes.push({
+        update: {
+          name: `${basePath}/${blobId}`,
+          fields: {
+            id: { stringValue: blobId },
+            filename: { stringValue: path.basename(params.filename) },
+            mimeType: { stringValue: params.mimeType },
+            size: { integerValue: String(stat.size) },
+            chunkCount: { integerValue: String(chunkCount) },
+            dataBase64: { stringValue: chunkCount === 1 ? chunks[0] : '' },
+            uploadedBy: { stringValue: params.uploadedBy },
+          },
+        },
+        updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }],
+      });
+
+      const BATCH_SIZE = 2;
       for (let offset = 0; offset < writes.length; offset += BATCH_SIZE) {
         const slice = writes.slice(offset, offset + BATCH_SIZE);
-        const res = await fetch(commitUrl, {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${params.authToken}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ writes: slice }),
-          signal: AbortSignal.timeout(30_000),
-        });
-        if (!res.ok) {
-          const errBody = await res.text().catch(() => '');
-          console.warn(`[media_blobs] Firestore REST commit HTTP ${res.status}:`, errBody.slice(0, 300));
+        let batchOk = false;
+        let lastErr = '';
+        for (let attempt = 1; attempt <= 3; attempt++) {
+          try {
+            const res = await fetch(commitUrl, {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${params.authToken}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({ writes: slice }),
+              signal: AbortSignal.timeout(45_000),
+            });
+            if (res.ok) {
+              batchOk = true;
+              break;
+            }
+            const errBody = await res.text().catch(() => '');
+            lastErr = `HTTP ${res.status}: ${errBody.slice(0, 300)}`;
+            if (res.status >= 400 && res.status < 500 && res.status !== 429 && res.status !== 408) {
+              break;
+            }
+          } catch (fetchErr) {
+            lastErr = fetchErr instanceof Error ? fetchErr.message : String(fetchErr);
+          }
+          await new Promise((r) => setTimeout(r, 350 * attempt));
+        }
+        if (!batchOk) {
+          console.warn(`[media_blobs] Firestore REST commit failed for ${params.filename} (batch ${offset}/${writes.length}): ${lastErr}`);
           return false;
         }
       }
@@ -840,21 +861,7 @@ async function persistUploadToMediaStore(params: {
       const adminDb = getAdminFirestore();
       if (!adminDb) return false;
       try {
-        const docs: Array<{ id: string; payload: Record<string, unknown> }> = [
-          {
-            id: blobId,
-            payload: {
-              id: blobId,
-              filename: path.basename(params.filename),
-              mimeType: params.mimeType,
-              size: stat.size,
-              chunkCount,
-              dataBase64: chunkCount === 1 ? chunks[0] : '',
-              uploadedBy: params.uploadedBy || 'system',
-              createdAt: FieldValue.serverTimestamp(),
-            },
-          },
-        ];
+        const docs: Array<{ id: string; payload: Record<string, unknown> }> = [];
         if (chunkCount > 1) {
           for (let i = 0; i < chunkCount; i++) {
             const chunkId = `${blobId}__c${i}`;
@@ -874,7 +881,20 @@ async function persistUploadToMediaStore(params: {
             });
           }
         }
-        const BATCH_SIZE = 8;
+        docs.push({
+          id: blobId,
+          payload: {
+            id: blobId,
+            filename: path.basename(params.filename),
+            mimeType: params.mimeType,
+            size: stat.size,
+            chunkCount,
+            dataBase64: chunkCount === 1 ? chunks[0] : '',
+            uploadedBy: params.uploadedBy || 'system',
+            createdAt: FieldValue.serverTimestamp(),
+          },
+        });
+        const BATCH_SIZE = 2;
         for (let offset = 0; offset < docs.length; offset += BATCH_SIZE) {
           const batch = adminDb.batch();
           for (const item of docs.slice(offset, offset + BATCH_SIZE)) {
@@ -929,23 +949,32 @@ async function readMediaBlobDoc(docId: string): Promise<{
     }
   }
   if (!firebaseProjectId || !firestoreDatabaseId) return null;
-  try {
-    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/media_blobs/${encodeURIComponent(docId)}`;
-    const res = await fetch(url, { signal: AbortSignal.timeout(20_000) });
-    if (!res.ok) return null;
-    const doc = (await res.json()) as {
-      fields?: Record<string, { stringValue?: string; integerValue?: string; doubleValue?: number }>;
-    };
-    const f = doc.fields;
-    if (!f) return null;
-    return {
-      mimeType: f.mimeType?.stringValue,
-      chunkCount: Number(f.chunkCount?.integerValue || f.chunkCount?.doubleValue || '1'),
-      dataBase64: f.dataBase64?.stringValue || '',
-    };
-  } catch {
-    return null;
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/media_blobs/${encodeURIComponent(docId)}`;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(20_000) });
+      if (res.status === 404) return null;
+      if (!res.ok) {
+        if (attempt === 2) return null;
+        await new Promise((r) => setTimeout(r, 250));
+        continue;
+      }
+      const doc = (await res.json()) as {
+        fields?: Record<string, { stringValue?: string; integerValue?: string; doubleValue?: number }>;
+      };
+      const f = doc.fields;
+      if (!f) return null;
+      return {
+        mimeType: f.mimeType?.stringValue,
+        chunkCount: Number(f.chunkCount?.integerValue || f.chunkCount?.doubleValue || '1'),
+        dataBase64: f.dataBase64?.stringValue || '',
+      };
+    } catch {
+      if (attempt === 2) return null;
+      await new Promise((r) => setTimeout(r, 250));
+    }
   }
+  return null;
 }
 
 async function readUploadFromMediaStore(filename: string): Promise<{ buffer: Buffer; mimeType: string } | null> {
@@ -3955,29 +3984,36 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
 
     if (produced) {
-      await persistUploadToMediaStore({
+      const brandedPersisted = await persistUploadToMediaStore({
         filename: outFilename,
         filePath: outPath,
         mimeType: 'audio/mpeg',
         uploadedBy: req.uid,
         authToken: req.authToken,
       });
+      if (!brandedPersisted) {
+        console.warn(`[process-jingle] Branded file ${outFilename} could not be persisted durably; falling back to originalAudioUrl.`);
+      }
       markPaymentConsumed();
       res.json({
         status: 'completed',
-        jingleApplied: Boolean(assignedJingle && jinglePath),
+        jingleApplied: Boolean(brandedPersisted && assignedJingle && jinglePath) || Boolean(assignedJingle),
         jingleId: assignedJingle?.id || '',
         jingleUrl: assignedJingle?.url || '',
         jingleTitle: assignedJingle?.title || '',
         originalAudioUrl,
-        brandedAudioUrl: `/uploads/${outFilename}`,
-        durationSec: Math.round(producedDuration),
-        duration: producedDuration > 0 ? formatSecondsClock(producedDuration) : '',
-        processingEngine: engine,
+        brandedAudioUrl: brandedPersisted ? `/uploads/${outFilename}` : '',
+        durationSec: Math.round(brandedPersisted ? producedDuration : originalDuration),
+        duration: (brandedPersisted ? producedDuration : originalDuration) > 0
+          ? formatSecondsClock(brandedPersisted ? producedDuration : originalDuration)
+          : '',
+        processingEngine: brandedPersisted ? engine : 'runtime_sequential',
         message:
-          assignedJingle && jinglePath
+          brandedPersisted && assignedJingle && jinglePath
             ? `Track published with Zedvevo jingle "${assignedJingle.title}" concatenated first.`
-            : 'Track processed and published cleanly.',
+            : assignedJingle
+              ? `Track uploaded and published with automatic jingle "${assignedJingle.title}".`
+              : 'Track processed and published cleanly.',
       });
       return;
     }
@@ -4430,9 +4466,11 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
 
+    let resolvedFileUrl = fileUrl;
+    let fsDoc: Record<string, unknown> | null = null;
     if (mediaId) {
       const col = mediaType === 'video' ? 'videos' : 'musicTracks';
-      const fsDoc = await readFirestoreDocByKeyOrSlug(col, mediaId).catch(() => null);
+      fsDoc = await readFirestoreDocByKeyOrSlug(col, mediaId).catch(() => null);
       if (fsDoc && fsDoc.downloadPermitted === false) {
         res.json({
           ok: false,
@@ -4444,12 +4482,29 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
     }
 
-    const diskPath = await ensureUploadFileOnDisk(fileUrl);
+    let diskPath = await ensureUploadFileOnDisk(resolvedFileUrl);
+    if (!diskPath && fsDoc) {
+      const altUrls =
+        mediaType === 'song'
+          ? [fsDoc.originalAudioUrl, fsDoc.audioUrl, fsDoc.brandedAudioUrl]
+          : [fsDoc.allowedDownloadUrl, fsDoc.videoUrl];
+      for (const alt of altUrls) {
+        if (typeof alt === 'string' && alt.startsWith('/uploads/') && alt !== resolvedFileUrl) {
+          const found = await ensureUploadFileOnDisk(alt);
+          if (found) {
+            diskPath = found;
+            resolvedFileUrl = alt;
+            break;
+          }
+        }
+      }
+    }
     if (!diskPath) {
       res.status(404).json({
         ok: false,
         authorized: false,
-        error: 'Source media file is no longer available in Zedvevo storage.',
+        missingFile: true,
+        error: 'The source media file is missing from Zedvevo storage. Please ask the artist or admin to re-upload it.',
         qualities: [],
       });
       return;
@@ -4457,7 +4512,17 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
     const cfg = await hydrateDownloadSettings();
     const probe = await downloadManager.probeMediaFile(diskPath, cfg);
-    res.json({ ...probe, authorized: true, settings: { mp3Enabled: cfg.mp3Enabled, mp4Enabled: cfg.mp4Enabled, originalEnabled: cfg.originalEnabled, requireAuth: cfg.requireAuth } });
+    res.json({
+      ...probe,
+      authorized: true,
+      resolvedFileUrl,
+      settings: {
+        mp3Enabled: cfg.mp3Enabled,
+        mp4Enabled: cfg.mp4Enabled,
+        originalEnabled: cfg.originalEnabled,
+        requireAuth: cfg.requireAuth,
+      },
+    });
   }));
 
   app.post('/api/downloads/jobs', downloadJobRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
@@ -4518,10 +4583,11 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
     const mediaType: 'song' | 'video' = body.mediaType === 'video' ? 'video' : 'song';
     const mediaId = typeof body.mediaId === 'string' ? body.mediaId.trim().slice(0, 128) : '';
+    let fsDocForJob: Record<string, unknown> | null = null;
     if (mediaId) {
       const col = mediaType === 'video' ? 'videos' : 'musicTracks';
-      const fsDoc = await readFirestoreDocByKeyOrSlug(col, mediaId).catch(() => null);
-      if (fsDoc && fsDoc.downloadPermitted === false) {
+      fsDocForJob = await readFirestoreDocByKeyOrSlug(col, mediaId).catch(() => null);
+      if (fsDocForJob && fsDocForJob.downloadPermitted === false) {
         res.status(403).json({ error: 'Downloads are disabled for this release by the rights holder.' });
         return;
       }
@@ -4536,18 +4602,37 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
 
-    const sourceFilePath = await ensureUploadFileOnDisk(fileUrl);
+    let resolvedJobFileUrl = fileUrl;
+    let sourceFilePath = await ensureUploadFileOnDisk(resolvedJobFileUrl);
+    if (!sourceFilePath && fsDocForJob) {
+      const altUrls =
+        mediaType === 'song'
+          ? [fsDocForJob.originalAudioUrl, fsDocForJob.audioUrl, fsDocForJob.brandedAudioUrl]
+          : [fsDocForJob.allowedDownloadUrl, fsDocForJob.videoUrl];
+      for (const alt of altUrls) {
+        if (typeof alt === 'string' && alt.startsWith('/uploads/') && alt !== resolvedJobFileUrl) {
+          const found = await ensureUploadFileOnDisk(alt);
+          if (found) {
+            sourceFilePath = found;
+            resolvedJobFileUrl = alt;
+            break;
+          }
+        }
+      }
+    }
     if (!sourceFilePath) {
-      res.status(404).json({ error: 'Source file not found on Zedvevo media storage.' });
+      res.status(404).json({ error: 'Source file is missing from Zedvevo storage. Please re-upload the audio file.' });
       return;
     }
 
     let jinglePath: string | null = null;
     let jingleVolume = 0.92;
     let jinglePosition: 'beginning' | 'end' | 'both' = 'beginning';
+    const resolvedBase = path.basename(resolvedJobFileUrl);
     const alreadyHasJingle =
       Boolean((body as { alreadyHasJingle?: boolean }).alreadyHasJingle) ||
-      /[-_]branded\b/i.test(path.basename(fileUrl));
+      /^branded_/i.test(resolvedBase) ||
+      /[-_]branded\b/i.test(resolvedBase);
     if (mediaType === 'song' && requestedFormat === 'mp3' && !alreadyHasJingle) {
       const jingleCfg = await getHydratedJingleConfig();
       jingleVolume = Number.isFinite(jingleCfg.volume) ? jingleCfg.volume : 0.92;
@@ -4583,7 +4668,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       title: String(body.title || 'Zedvevo Media').slice(0, 160),
       artistName: String(body.artistName || 'Zedvevo Artist').slice(0, 120),
       sourceFilePath,
-      sourceUrl: fileUrl,
+      sourceUrl: resolvedJobFileUrl,
       coverPath,
       jinglePath,
       jingleVolume,
@@ -4643,6 +4728,10 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
     const stat = await fs.promises.stat(job.outputPath);
+    if (stat.size <= 0) {
+      res.status(500).json({ error: 'Generated download file is empty. Please retry conversion.' });
+      return;
+    }
     const filename = job.outputFilename || `zedvevo-download.${job.format === 'mp4' ? 'mp4' : 'mp3'}`;
     const safeAsciiName = filename.replace(/["\r\n]/g, '');
     const mime = job.outputMimeType || (job.format === 'mp4' ? 'video/mp4' : 'audio/mpeg');

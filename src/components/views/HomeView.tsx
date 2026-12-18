@@ -319,6 +319,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
                             thumbnailUrl: track.coverUrl,
                             coverUrl: track.coverUrl,
                             fileUrl: track.brandedAudioUrl || track.originalAudioUrl || track.audioUrl,
+                            fallbackFileUrls: [track.originalAudioUrl, track.audioUrl, track.brandedAudioUrl].filter(
+                              (u): u is string => Boolean(u)
+                            ),
                             jingleUrl: track.jingleUrl,
                             album: track.album,
                             duration: track.duration,
@@ -558,6 +561,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
                                   thumbnailUrl: fullTrack.coverUrl,
                                   coverUrl: fullTrack.coverUrl,
                                   fileUrl: fullTrack.brandedAudioUrl || fullTrack.originalAudioUrl || fullTrack.audioUrl,
+                                  fallbackFileUrls: [fullTrack.originalAudioUrl, fullTrack.audioUrl, fullTrack.brandedAudioUrl].filter(
+                                    (u): u is string => Boolean(u)
+                                  ),
                                   jingleUrl: fullTrack.jingleUrl,
                                   album: fullTrack.album,
                                   duration: fullTrack.duration,

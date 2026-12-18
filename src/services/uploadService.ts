@@ -176,7 +176,7 @@ async function persistMediaBlobFromClient(file: File, filename: string, uid: str
   const blobId = toMediaBlobDocId(filename);
   if (!blobId || !uid) return false;
   const b64 = await fileToBase64(file);
-  const CHUNK_LEN = 620_000;
+  const CHUNK_LEN = 580_000;
   const chunks: string[] = [];
   for (let i = 0; i < b64.length; i += CHUNK_LEN) {
     chunks.push(b64.slice(i, i + CHUNK_LEN));
@@ -185,21 +185,8 @@ async function persistMediaBlobFromClient(file: File, filename: string, uid: str
   if (chunkCount < 1 || chunkCount > 80) return false;
   const mimeType = inferUploadMimeType(file);
 
-  const ops: Array<{ id: string; data: Record<string, unknown> }> = [
-    {
-      id: blobId,
-      data: {
-        id: blobId,
-        filename,
-        mimeType,
-        size: file.size,
-        chunkCount,
-        dataBase64: chunkCount === 1 ? chunks[0] : '',
-        uploadedBy: uid,
-        createdAt: serverTimestamp(),
-      },
-    },
-  ];
+  // Write chunk documents FIRST so the parent metadata doc never references missing chunks
+  const ops: Array<{ id: string; data: Record<string, unknown> }> = [];
   if (chunkCount > 1) {
     for (let i = 0; i < chunkCount; i++) {
       const chunkId = `${blobId}__c${i}`;
@@ -219,14 +206,44 @@ async function persistMediaBlobFromClient(file: File, filename: string, uid: str
       });
     }
   }
+  ops.push({
+    id: blobId,
+    data: {
+      id: blobId,
+      filename,
+      mimeType,
+      size: file.size,
+      chunkCount,
+      dataBase64: chunkCount === 1 ? chunks[0] : '',
+      uploadedBy: uid,
+      createdAt: serverTimestamp(),
+    },
+  });
 
-  const COMMIT_BATCH_SIZE = 8;
+  const COMMIT_BATCH_SIZE = 2;
   for (let i = 0; i < ops.length; i += COMMIT_BATCH_SIZE) {
-    const batch = writeBatch(db);
-    for (const op of ops.slice(i, i + COMMIT_BATCH_SIZE)) {
-      batch.set(doc(db, 'media_blobs', op.id), op.data);
+    const slice = ops.slice(i, i + COMMIT_BATCH_SIZE);
+    let committed = false;
+    let lastErr: unknown = null;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        const batch = writeBatch(db);
+        for (const op of slice) {
+          batch.set(doc(db, 'media_blobs', op.id), op.data);
+        }
+        await batch.commit();
+        committed = true;
+        break;
+      } catch (err) {
+        lastErr = err;
+        if (attempt < 2) {
+          await new Promise((r) => setTimeout(r, 400));
+        }
+      }
     }
-    await batch.commit();
+    if (!committed) {
+      throw lastErr || new Error('Failed to persist media chunk to cloud storage.');
+    }
   }
   return true;
 }
@@ -570,11 +587,21 @@ export async function uploadDeviceFile(
     serverResult.filename &&
     preparedFile.size <= 33_554_432
   ) {
+    let clientErrMsg = '';
     const clientPersisted = await persistMediaBlobFromClient(preparedFile, serverResult.filename, user.uid).catch(
-      () => false
+      (err) => {
+        clientErrMsg = err instanceof Error ? err.message : '';
+        return false;
+      }
     );
     if (clientPersisted) {
       serverResult.persisted = true;
+    } else if (serverResult.category === 'audio') {
+      throw new Error(
+        clientErrMsg
+          ? `Audio file could not be saved permanently to Zedvevo storage (${clientErrMsg}). Please try uploading again.`
+          : 'Audio file could not be saved permanently to Zedvevo storage. Please check your connection and try uploading again.'
+      );
     }
   }
 

@@ -479,6 +479,8 @@ export interface MediaProbeResponse {
   ffmpegAvailable?: boolean;
   qualities: MediaQualityOption[];
   error?: string;
+  missingFile?: boolean;
+  resolvedFileUrl?: string;
   settings?: {
     mp3Enabled: boolean;
     mp4Enabled: boolean;
@@ -552,6 +554,7 @@ export interface DownloadCenterTarget {
   artistName: string;
   thumbnailUrl?: string;
   fileUrl?: string;
+  fallbackFileUrls?: string[];
   coverUrl?: string;
   jingleUrl?: string;
   album?: string;

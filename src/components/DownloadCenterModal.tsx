@@ -46,6 +46,7 @@ export const DownloadCenterModal: React.FC = () => {
 
   const [probing, setProbing] = useState(false);
   const [probe, setProbe] = useState<MediaProbeResponse | null>(null);
+  const [resolvedFileUrl, setResolvedFileUrl] = useState<string>('');
   const [selectedFormat, setSelectedFormat] = useState<DownloadFormatOption>('mp3');
   const [selectedQualityId, setSelectedQualityId] = useState<string>('');
   const [job, setJob] = useState<DownloadJobInfo | null>(null);
@@ -69,6 +70,7 @@ export const DownloadCenterModal: React.FC = () => {
     if (!downloadCenterTarget) {
       if (pollRef.current) window.clearInterval(pollRef.current);
       setProbe(null);
+      setResolvedFileUrl('');
       setJob(null);
       setErrorMessage('');
       setDoneMessage('');
@@ -79,6 +81,7 @@ export const DownloadCenterModal: React.FC = () => {
 
     let cancelled = false;
     setProbe(null);
+    setResolvedFileUrl('');
     setJob(null);
     setErrorMessage('');
     setDoneMessage('');
@@ -86,10 +89,14 @@ export const DownloadCenterModal: React.FC = () => {
     setSavedBlob(null);
     setProbing(true);
 
-    const fileUrl = (downloadCenterTarget.fileUrl || '').trim();
-    const isPermitted =
-      downloadCenterTarget.downloadPermitted !== false &&
-      Boolean(fileUrl && fileUrl.startsWith('/uploads/'));
+    const candidates = Array.from(
+      new Set(
+        [downloadCenterTarget.fileUrl, ...(downloadCenterTarget.fallbackFileUrls || [])]
+          .map((u) => (typeof u === 'string' ? u.trim() : ''))
+          .filter((u) => u.startsWith('/uploads/'))
+      )
+    );
+    const isPermitted = downloadCenterTarget.downloadPermitted !== false && candidates.length > 0;
 
     if (!isPermitted) {
       setProbing(false);
@@ -104,39 +111,58 @@ export const DownloadCenterModal: React.FC = () => {
       return;
     }
 
-    void probeDownloadMedia({
-      fileUrl,
-      mediaType: downloadCenterTarget.mediaType,
-      mediaId: downloadCenterTarget.mediaId,
-    })
-      .then((res) => {
-        if (cancelled) return;
-        setProbe(res);
-        if (res.ok && res.qualities.length > 0) {
-          const defaultFormat: DownloadFormatOption =
-            downloadCenterTarget.mediaType === 'video' && res.qualities.some((q) => q.format === 'mp4')
-              ? 'mp4'
-              : res.qualities.some((q) => q.format === 'mp3')
-                ? 'mp3'
-                : res.qualities[0].format;
-          setSelectedFormat(defaultFormat);
-          const matching = res.qualities.filter((q) => q.format === defaultFormat);
-          const rec = matching.find((q) => q.recommended) || matching[0];
-          setSelectedQualityId(rec?.id || '');
+    void (async () => {
+      let lastRes: MediaProbeResponse | null = null;
+      let winningUrl = candidates[0];
+      for (const candidateUrl of candidates) {
+        try {
+          const res = await probeDownloadMedia({
+            fileUrl: candidateUrl,
+            mediaType: downloadCenterTarget.mediaType,
+            mediaId: downloadCenterTarget.mediaId,
+          });
+          lastRes = res;
+          if (res.ok && res.authorized && Array.isArray(res.qualities) && res.qualities.length > 0) {
+            winningUrl = res.resolvedFileUrl || candidateUrl;
+            break;
+          }
+          if (res && !res.missingFile && !res.authorized && res.error) {
+            break;
+          }
+        } catch (err) {
+          lastRes = {
+            ok: false,
+            authorized: false,
+            qualities: [],
+            error: err instanceof Error ? err.message : 'Unable to inspect source media file.',
+          };
         }
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setProbe({
-          ok: false,
-          authorized: false,
-          qualities: [],
-          error: err instanceof Error ? err.message : 'Unable to inspect source media file.',
-        });
-      })
-      .finally(() => {
-        if (!cancelled) setProbing(false);
-      });
+      }
+      if (cancelled) return;
+      const finalRes: MediaProbeResponse = lastRes || {
+        ok: false,
+        authorized: false,
+        missingFile: true,
+        qualities: [],
+        error: 'The source media file is missing from Zedvevo storage. Please ask the artist or admin to re-upload it.',
+      };
+      setProbe(finalRes);
+      setResolvedFileUrl(winningUrl);
+      if (finalRes.ok && finalRes.qualities.length > 0) {
+        const defaultFormat: DownloadFormatOption =
+          downloadCenterTarget.mediaType === 'video' && finalRes.qualities.some((q) => q.format === 'mp4')
+            ? 'mp4'
+            : finalRes.qualities.some((q) => q.format === 'mp3')
+              ? 'mp3'
+              : finalRes.qualities[0].format;
+        setSelectedFormat(defaultFormat);
+        const matching = finalRes.qualities.filter((q) => q.format === defaultFormat);
+        const rec = matching.find((q) => q.recommended) || matching[0];
+        setSelectedQualityId(rec?.id || '');
+      }
+    })().finally(() => {
+      if (!cancelled) setProbing(false);
+    });
 
     return () => {
       cancelled = true;
@@ -202,6 +228,10 @@ export const DownloadCenterModal: React.FC = () => {
       } else {
         setDownloadPct(60);
         blob = await response.blob();
+      }
+
+      if (blob.size < 128) {
+        throw new Error('The downloaded file was empty or incomplete. Please retry or ask the artist to re-upload the track.');
       }
 
       setDownloadPct(100);
@@ -292,7 +322,8 @@ export const DownloadCenterModal: React.FC = () => {
   };
 
   const handleStartDownload = async () => {
-    if (!downloadCenterTarget.fileUrl || !activeQuality || isBusy) return;
+    const targetUrl = resolvedFileUrl || downloadCenterTarget.fileUrl || '';
+    if (!targetUrl || !activeQuality || isBusy) return;
     setErrorMessage('');
     setDoneMessage('');
     setSavedBlob(null);
@@ -317,7 +348,7 @@ export const DownloadCenterModal: React.FC = () => {
         mediaType: downloadCenterTarget.mediaType,
         title: downloadCenterTarget.title,
         artistName: downloadCenterTarget.artistName,
-        fileUrl: downloadCenterTarget.fileUrl,
+        fileUrl: targetUrl,
         coverUrl: downloadCenterTarget.coverUrl || downloadCenterTarget.thumbnailUrl,
         jingleUrl: downloadCenterTarget.jingleUrl,
         album: downloadCenterTarget.album,
@@ -453,15 +484,27 @@ export const DownloadCenterModal: React.FC = () => {
             </div>
           )}
 
-          {!probing && probe && !probe.authorized && (
+          {!probing && (!probe || !probe.authorized || probe.qualities.length === 0) && (
             <div className="p-4 rounded-2xl bg-white/[0.06] border border-white/15 space-y-3">
               <div className="flex items-start gap-2.5">
-                <Lock className="w-5 h-5 text-[#60A5FA] shrink-0 mt-0.5" />
+                {probe?.missingFile ? (
+                  <AlertCircle className="w-5 h-5 text-amber-300 shrink-0 mt-0.5" />
+                ) : (
+                  <Lock className="w-5 h-5 text-[#60A5FA] shrink-0 mt-0.5" />
+                )}
                 <div className="space-y-1">
-                  <p className="text-xs font-bold text-white">Download Not Authorized</p>
+                  <p className="text-xs font-bold text-white">
+                    {probe?.missingFile
+                      ? 'Audio File Unavailable'
+                      : probe?.authorized && probe.qualities.length === 0
+                        ? 'No Download Formats Available'
+                        : 'Download Not Authorized'}
+                  </p>
                   <p className="text-xs text-blue-100/80 leading-relaxed">
-                    {probe.error ||
-                      'Streaming is available inside Zedvevo, but downloading requires rights-holder authorization.'}
+                    {probe?.error ||
+                      (probe?.authorized && probe.qualities.length === 0
+                        ? 'No download formats are currently enabled for this file.'
+                        : 'Streaming is available inside Zedvevo, but downloading requires rights-holder authorization.')}
                   </p>
                 </div>
               </div>

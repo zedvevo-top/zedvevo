@@ -120,6 +120,9 @@ export const MusicView: React.FC<MusicViewProps> = ({
       thumbnailUrl: track.coverUrl,
       coverUrl: track.coverUrl,
       fileUrl: track.brandedAudioUrl || track.originalAudioUrl || track.audioUrl,
+      fallbackFileUrls: [track.originalAudioUrl, track.audioUrl, track.brandedAudioUrl].filter(
+        (u): u is string => Boolean(u)
+      ),
       jingleUrl: track.jingleUrl,
       album: track.album,
       duration: track.duration,

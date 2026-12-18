@@ -467,6 +467,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       thumbnailUrl: track.coverUrl,
                       coverUrl: track.coverUrl,
                       fileUrl: track.brandedAudioUrl || track.originalAudioUrl || track.audioUrl,
+                      fallbackFileUrls: [track.originalAudioUrl, track.audioUrl, track.brandedAudioUrl].filter(
+                        (u): u is string => Boolean(u)
+                      ),
                       jingleUrl: track.jingleUrl,
                       album: track.album,
                       duration: track.duration,
@@ -575,6 +578,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                               thumbnailUrl: foundTrack.coverUrl,
                               coverUrl: foundTrack.coverUrl,
                               fileUrl: foundTrack.brandedAudioUrl || foundTrack.originalAudioUrl || foundTrack.audioUrl,
+                              fallbackFileUrls: [foundTrack.originalAudioUrl, foundTrack.audioUrl, foundTrack.brandedAudioUrl].filter(
+                                (u): u is string => Boolean(u)
+                              ),
                               jingleUrl: foundTrack.jingleUrl,
                               album: foundTrack.album,
                               duration: foundTrack.duration,

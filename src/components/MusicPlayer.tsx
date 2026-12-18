@@ -165,6 +165,9 @@ export const MusicPlayer: React.FC = () => {
       thumbnailUrl: currentTrack.coverUrl,
       coverUrl: currentTrack.coverUrl,
       fileUrl: currentTrack.brandedAudioUrl || currentTrack.originalAudioUrl || currentTrack.audioUrl,
+      fallbackFileUrls: [currentTrack.originalAudioUrl, currentTrack.audioUrl, currentTrack.brandedAudioUrl].filter(
+        (u): u is string => Boolean(u)
+      ),
       jingleUrl: currentTrack.jingleUrl,
       album: currentTrack.album,
       duration: currentTrack.duration,
