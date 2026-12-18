@@ -83,6 +83,7 @@ export interface ConversionJobRecord {
   mediaType: 'song' | 'video';
   title: string;
   artistName: string;
+  albumArtist?: string;
   sourceFilePath: string;
   sourceUrl: string;
   coverPath?: string | null;
@@ -91,6 +92,9 @@ export interface ConversionJobRecord {
   jinglePosition?: 'beginning' | 'end' | 'both';
   alreadyHasJingle?: boolean;
   album?: string;
+  genre?: string;
+  year?: string;
+  copyright?: string;
   format: DownloadFormatOption;
   qualityId: string;
   qualityLabel: string;
@@ -732,15 +736,59 @@ export function createDownloadManager(options: {
         throw new Error(`Source file exceeds the ${cfg.maxFileSizeMb} MB download processing limit.`);
       }
 
-      // Case 1: Original quality download — stream directly without re-encoding
+      // Case 1: Original quality download — stream directly without re-encoding,
+      // except embed fresh ID3v2.3 metadata & cover art for MP3 songs (zero audio re-encode).
       if (job.format === 'original') {
         const srcExt = path.extname(job.sourceFilePath).toLowerCase() || '.mp3';
         const mime = MIME_BY_EXT[srcExt] || 'application/octet-stream';
+        let finalPath = job.sourceFilePath;
+        let finalSize = srcStat.size;
+        let finalDuration: number | undefined;
+
+        if (job.mediaType === 'song' && srcExt === '.mp3' && srcStat.size <= 40 * 1024 * 1024) {
+          try {
+            fs.mkdirSync(tempDir, { recursive: true });
+            const outPath = path.resolve(tempDir, `${job.id}-orig.mp3`);
+            if (outPath.startsWith(tempDir + path.sep)) {
+              const songBuf = await fs.promises.readFile(job.sourceFilePath);
+              const coverBuf = job.coverPath && fs.existsSync(job.coverPath)
+                ? await fs.promises.readFile(job.coverPath).catch(() => null)
+                : null;
+              const coverMime =
+                job.coverPath && path.extname(job.coverPath).toLowerCase() === '.png'
+                  ? 'image/png'
+                  : 'image/jpeg';
+              const tagged = concatenateMp3WithId3({
+                songBuffer: songBuf,
+                title: job.title,
+                artist: job.artistName || 'Zedvevo',
+                albumArtist: job.albumArtist || job.artistName || 'Zedvevo',
+                album: job.album || 'Zedvevo Release',
+                genre: job.genre,
+                year: job.year,
+                copyright: job.copyright || 'Zedvevo',
+                comment: job.alreadyHasJingle ? 'Zedvevo Branded Audio' : 'Zedvevo Authorized Download',
+                coverBuffer: coverBuf,
+                coverMime,
+              });
+              if (tagged.ok && tagged.buffer.length >= 512) {
+                await fs.promises.writeFile(outPath, tagged.buffer);
+                finalPath = outPath;
+                finalSize = tagged.buffer.length;
+                finalDuration = tagged.durationSec || undefined;
+              }
+            }
+          } catch {
+            // Fall back cleanly to original untouched file
+          }
+        }
+
         const expiresAtMs = Date.now() + ttlMs;
-        job.outputPath = job.sourceFilePath;
+        job.outputPath = finalPath;
         job.outputFilename = `${baseName}${srcExt}`;
         job.outputMimeType = mime;
-        job.outputSizeBytes = srcStat.size;
+        job.outputSizeBytes = finalSize;
+        if (finalDuration) job.outputDurationSec = finalDuration;
         job.signedToken = signDownloadToken(job.id, expiresAtMs);
         job.expiresAt = new Date(expiresAtMs).toISOString();
         job.progress = 100;
@@ -785,7 +833,7 @@ export function createDownloadManager(options: {
         const hasCover = Boolean(
           job.coverPath &&
             fs.existsSync(job.coverPath) &&
-            ['.jpg', '.jpeg', '.png'].includes(path.extname(job.coverPath).toLowerCase())
+            ['.jpg', '.jpeg', '.png', '.webp'].includes(path.extname(job.coverPath).toLowerCase())
         );
 
         const completePureNodeSongMp3 = async (): Promise<void> => {
@@ -822,7 +870,11 @@ export function createDownloadManager(options: {
                 songBuffer: songBuf,
                 title: job.title,
                 artist: job.artistName || 'Zedvevo',
+                albumArtist: job.albumArtist || job.artistName || 'Zedvevo',
                 album: job.album || 'Zedvevo Release',
+                genre: job.genre,
+                year: job.year,
+                copyright: job.copyright || 'Zedvevo',
                 comment: jingleBuf || job.alreadyHasJingle ? 'Zedvevo Branded Audio' : 'Zedvevo Audio',
                 coverBuffer: coverBuf,
                 coverMime,
@@ -837,7 +889,11 @@ export function createDownloadManager(options: {
               const id3 = buildId3v23Tag({
                 title: job.title,
                 artist: job.artistName || 'Zedvevo',
+                albumArtist: job.albumArtist || job.artistName || 'Zedvevo',
                 album: job.album || 'Zedvevo Release',
+                genre: job.genre,
+                year: job.year,
+                copyright: job.copyright || 'Zedvevo',
                 comment: jingleFrames.isValidMp3 || job.alreadyHasJingle ? 'Zedvevo Branded Audio' : 'Zedvevo Audio',
                 coverBuffer: coverBuf,
                 coverMime,
@@ -981,8 +1037,22 @@ export function createDownloadManager(options: {
             args.push('-map', '0:a:0');
           }
           if (hasCover && coverIdx > 0) {
-            args.push('-map', `${coverIdx}:0`, '-c:v', 'mjpeg', '-disposition:v', 'attached_pic');
+            args.push(
+              '-map',
+              `${coverIdx}:0`,
+              '-c:v',
+              'mjpeg',
+              '-q:v',
+              '2',
+              '-metadata:s:v',
+              'title=Album cover',
+              '-metadata:s:v',
+              'comment=Cover (front)',
+              '-disposition:v',
+              'attached_pic'
+            );
           }
+          const cleanYear = (job.year || '').match(/\b(19\d{2}|20\d{2}|21\d{2})\b/)?.[1] || '';
           args.push(
             '-c:a',
             'libmp3lame',
@@ -994,12 +1064,20 @@ export function createDownloadManager(options: {
             '2',
             '-id3v2_version',
             '3',
+            '-write_id3v1',
+            '1',
             '-metadata',
             `title=${job.title}`,
             '-metadata',
             `artist=${job.artistName || 'Zedvevo'}`,
             '-metadata',
+            `album_artist=${job.albumArtist || job.artistName || 'Zedvevo'}`,
+            '-metadata',
             `album=${job.album || 'Zedvevo Release'}`,
+            ...(job.genre ? ['-metadata', `genre=${job.genre}`] : []),
+            ...(cleanYear ? ['-metadata', `date=${cleanYear}`, '-metadata', `year=${cleanYear}`] : []),
+            '-metadata',
+            `copyright=${job.copyright || 'Zedvevo'}`,
             '-metadata',
             `comment=${hasJingle || job.alreadyHasJingle ? 'Zedvevo Branded Audio' : 'Zedvevo Audio'}`,
             outPath
@@ -1098,7 +1176,25 @@ export function createDownloadManager(options: {
       }
 
       if (!ffmpegOk) {
-        throw new Error('FFmpeg media processor is unavailable on this runtime for MP4 transcoding.');
+        if (srcExt === '.mp4') {
+          const expiresAtMs = Date.now() + ttlMs;
+          job.outputPath = job.sourceFilePath;
+          job.outputFilename = `${baseName} (${probe.height ? `${probe.height}p` : 'HD'}).mp4`;
+          job.outputMimeType = 'video/mp4';
+          job.outputSizeBytes = srcStat.size;
+          job.signedToken = signDownloadToken(job.id, expiresAtMs);
+          job.expiresAt = new Date(expiresAtMs).toISOString();
+          job.progress = 100;
+          job.stage = 'Ready to download (Original MP4)';
+          job.status = 'completed';
+          job.updatedAt = new Date().toISOString();
+          const stats = readStats();
+          stats.completedConversions += 1;
+          writeStats(stats);
+          persistJobsToDisk();
+          return;
+        }
+        throw new Error('Video transcoding to MP4 requires FFmpeg on the server. Please download the Original file option instead.');
       }
 
       const videoArgs: string[] = ['-i', job.sourceFilePath];

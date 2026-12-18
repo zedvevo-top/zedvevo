@@ -1346,26 +1346,36 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const cachedInit = initialCacheRef.current;
 
   const initialUser = auth.currentUser;
-  const initialAuthCache = initialUser ? readAuthProfileCache(initialUser.uid) : null;
+  // Read cached auth profile synchronously on frame 0 even before Firebase Auth finishes restoring from IndexedDB
+  const initialAuthCache = initialUser ? readAuthProfileCache(initialUser.uid) : readAuthProfileCache();
   const initialEmailAdmin = Boolean(
     initialUser?.email && SUPER_ADMIN_EMAILS.has(initialUser.email.trim().toLowerCase())
   );
+  const hasAnyCachedCatalog = Boolean(
+    (cachedInit.tracks && cachedInit.tracks.length > 0) ||
+    (cachedInit.videos && cachedInit.videos.length > 0) ||
+    (cachedInit.albums && cachedInit.albums.length > 0) ||
+    (cachedInit.podcasts && cachedInit.podcasts.length > 0) ||
+    (cachedInit.profiles && cachedInit.profiles.length > 0) ||
+    (cachedInit.feedPosts && cachedInit.feedPosts.length > 0) ||
+    (cachedInit.heroBanners && cachedInit.heroBanners.length > 0)
+  );
 
-  const [authReady, setAuthReady] = useState(Boolean(initialUser));
+  const [authReady, setAuthReady] = useState(Boolean(initialUser || initialAuthCache));
   const [firebaseUser, setFirebaseUser] = useState<User | null>(initialUser);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [authModalMode, setAuthModalMode] = useState<'login' | 'register'>('login');
   const [currentProfile, setCurrentProfile] = useState<PublicProfile | null>(() => {
-    if (!initialUser) return null;
-    return initialAuthCache?.profile || buildImmediateFallbackProfile(initialUser, cachedInit.profiles || []);
+    if (initialUser) {
+      return initialAuthCache?.profile || buildImmediateFallbackProfile(initialUser, cachedInit.profiles || []);
+    }
+    return initialAuthCache?.profile || null;
   });
   const [currentPrivateUser, setCurrentPrivateUser] = useState<UserPrivate | null>(null);
   const [isAdmin, setIsAdmin] = useState<boolean>(
     initialEmailAdmin || Boolean(initialAuthCache?.isAdmin)
   );
-  const [loadingCatalog, setLoadingCatalog] = useState(
-    !(cachedInit.tracks && cachedInit.tracks.length > 0)
-  );
+  const [loadingCatalog, setLoadingCatalog] = useState(!hasAnyCachedCatalog);
 
   const [profiles, setProfiles] = useState<PublicProfile[]>(() => cachedInit.profiles || []);
   const [artistProfiles, setArtistProfiles] = useState<ArtistProfile[]>(() => cachedInit.artistProfiles || []);
@@ -1575,11 +1585,11 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     playbackRateRef.current = playbackRate;
   }, [playbackRate]);
 
-  // Ensure 0.1s initial interactive render even while live Firestore streams sync in the background
+  // Ensure instant 0.01s interactive render even while live Firestore streams sync in the background
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setLoadingCatalog(false);
-    }, 100);
+    }, 10);
     return () => window.clearTimeout(timer);
   }, []);
 
@@ -1639,7 +1649,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       } catch {
         // Ignore storage quota errors
       }
-    }, 650);
+    }, 200);
     return () => window.clearTimeout(saveTimer);
   }, [
     adminSettings,

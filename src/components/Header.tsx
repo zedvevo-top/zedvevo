@@ -460,7 +460,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
             </div>
 
             <div ref={profileRef} className="relative">
-              {firebaseUser && currentProfile ? (
+              {currentProfile ? (
                 <>
                   <button
                     type="button"
@@ -487,7 +487,9 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                           {currentProfile.displayName}
                           {currentProfile.verified && <CheckCircle2 className="w-3.5 h-3.5 text-[#4B92FF] shrink-0" />}
                         </p>
-                        <p className="text-xs text-blue-200/75 truncate">{firebaseUser.email}</p>
+                        {firebaseUser?.email && (
+                          <p className="text-xs text-blue-200/75 truncate">{firebaseUser.email}</p>
+                        )}
                         <p className="text-[11px] font-semibold text-[#6BA8FF] mt-1">
                           {isAdmin
                             ? 'Administrator'

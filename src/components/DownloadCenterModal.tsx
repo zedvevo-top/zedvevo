@@ -438,15 +438,24 @@ export const DownloadCenterModal: React.FC = () => {
     }
 
     try {
+      const releaseRaw = matchedTrack?.releaseDate || matchedTrack?.createdAt || '';
+      const yearMatch = typeof releaseRaw === 'string' ? releaseRaw.match(/\b(19\d{2}|20\d{2}|21\d{2})\b/) : null;
       const created = await startDownloadConversionJob({
         mediaId: downloadCenterTarget.mediaId,
         mediaType: downloadCenterTarget.mediaType,
-        title: downloadCenterTarget.title,
-        artistName: downloadCenterTarget.artistName,
+        title: downloadCenterTarget.title || matchedTrack?.title || 'Zedvevo Track',
+        artistName: downloadCenterTarget.artistName || matchedTrack?.artistName || 'Zedvevo Artist',
+        albumArtist: downloadCenterTarget.artistName || matchedTrack?.artistName || 'Zedvevo Artist',
         fileUrl: targetUrl,
-        coverUrl: downloadCenterTarget.coverUrl || downloadCenterTarget.thumbnailUrl,
+        coverUrl:
+          downloadCenterTarget.coverUrl ||
+          downloadCenterTarget.thumbnailUrl ||
+          matchedTrack?.coverUrl ||
+          '',
         jingleUrl: downloadCenterTarget.jingleUrl,
-        album: downloadCenterTarget.album,
+        album: downloadCenterTarget.album || matchedTrack?.album || 'Zedvevo Release',
+        genre: matchedTrack?.genre || undefined,
+        year: yearMatch?.[1] || undefined,
         format: activeQuality.format,
         qualityId: activeQuality.id,
         bitrateKbps: activeQuality.bitrateKbps,

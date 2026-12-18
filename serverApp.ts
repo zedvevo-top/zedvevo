@@ -4842,10 +4842,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       mediaType?: 'song' | 'video';
       title?: string;
       artistName?: string;
+      albumArtist?: string;
       fileUrl?: string;
       coverUrl?: string;
       jingleUrl?: string;
       album?: string;
+      genre?: string;
+      year?: string;
+      releaseDate?: string;
       format?: DownloadFormatOption;
       qualityId?: string;
       bitrateKbps?: number;
@@ -4953,7 +4957,104 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         jinglePath = await ensureUploadFileOnDisk(assigned.url);
       }
     }
-    const coverPath = body.coverUrl ? await ensureUploadFileOnDisk(body.coverUrl) : null;
+    const resolveCoverPathForJob = async (rawCover: unknown): Promise<string | null> => {
+      const candidate = typeof rawCover === 'string' ? rawCover.trim() : '';
+      if (!candidate) return null;
+      if (candidate.startsWith('/uploads/')) {
+        return ensureUploadFileOnDisk(candidate);
+      }
+      if (candidate.startsWith('/assets/')) {
+        const assetRel = candidate.replace(/^\/+/, '');
+        const publicFile = path.resolve(process.cwd(), 'public', assetRel);
+        if (publicFile.startsWith(path.resolve(process.cwd(), 'public') + path.sep) && fs.existsSync(publicFile)) {
+          return publicFile;
+        }
+        return null;
+      }
+      if (candidate.startsWith('data:image/')) {
+        const m = candidate.match(/^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=\s]+)$/i);
+        if (!m) return null;
+        try {
+          const ext = m[1].toLowerCase() === 'png' ? '.png' : m[1].toLowerCase() === 'webp' ? '.webp' : '.jpg';
+          const buf = Buffer.from(m[2], 'base64');
+          if (buf.length < 32 || buf.length > 5 * 1024 * 1024) return null;
+          const tmpCover = path.join(os.tmpdir(), `zv-cover-${crypto.randomBytes(6).toString('hex')}${ext}`);
+          await fs.promises.writeFile(tmpCover, buf);
+          return tmpCover;
+        } catch {
+          return null;
+        }
+      }
+      if (/^https?:\/\//i.test(candidate)) {
+        try {
+          const parsed = new URL(candidate);
+          const host = parsed.hostname.toLowerCase();
+          if (
+            host === 'localhost' ||
+            host.endsWith('.local') ||
+            /^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host) ||
+            host === '::1'
+          ) {
+            return null;
+          }
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 5_000);
+          try {
+            const resp = await fetch(parsed.toString(), { signal: controller.signal });
+            if (!resp.ok) return null;
+            const ct = (resp.headers.get('content-type') || '').toLowerCase();
+            if (!ct.startsWith('image/')) return null;
+            const arr = new Uint8Array(await resp.arrayBuffer());
+            if (arr.byteLength < 32 || arr.byteLength > 5 * 1024 * 1024) return null;
+            const ext = ct.includes('png') ? '.png' : ct.includes('webp') ? '.webp' : '.jpg';
+            const tmpCover = path.join(os.tmpdir(), `zv-cover-${crypto.randomBytes(6).toString('hex')}${ext}`);
+            await fs.promises.writeFile(tmpCover, Buffer.from(arr));
+            return tmpCover;
+          } finally {
+            clearTimeout(timer);
+          }
+        } catch {
+          return null;
+        }
+      }
+      return null;
+    };
+
+    const coverCandidate =
+      body.coverUrl ||
+      (fsDocForJob ? fsDocForJob.coverUrl || fsDocForJob.thumbnailUrl : '') ||
+      '';
+    const coverPath = await resolveCoverPathForJob(coverCandidate);
+
+    const resolvedArtistName = String(
+      body.artistName ||
+        (fsDocForJob ? fsDocForJob.artistName || fsDocForJob.artist : '') ||
+        'Zedvevo Artist'
+    ).slice(0, 120);
+    const resolvedTitle = String(
+      body.title || (fsDocForJob ? fsDocForJob.title : '') || 'Zedvevo Media'
+    ).slice(0, 160);
+    const resolvedAlbum = String(
+      (typeof body.album === 'string' && body.album.trim()) ||
+        (fsDocForJob && typeof fsDocForJob.album === 'string' && fsDocForJob.album.trim()) ||
+        (fsDocForJob && typeof fsDocForJob.albumTitle === 'string' && fsDocForJob.albumTitle.trim()) ||
+        'Zedvevo Release'
+    ).slice(0, 120);
+    const resolvedGenre = String(
+      (typeof body.genre === 'string' && body.genre.trim()) ||
+        (fsDocForJob && typeof fsDocForJob.genre === 'string' && fsDocForJob.genre.trim()) ||
+        ''
+    ).slice(0, 64);
+    const rawYearSource = String(
+      (typeof body.year === 'string' && body.year) ||
+        (typeof body.releaseDate === 'string' && body.releaseDate) ||
+        (fsDocForJob && (fsDocForJob.releaseDate || fsDocForJob.year || fsDocForJob.createdAt)) ||
+        ''
+    );
+    const resolvedYear = rawYearSource.match(/\b(19\d{2}|20\d{2}|21\d{2})\b/)?.[1] || String(new Date().getFullYear());
+    const resolvedAlbumArtist = String(
+      (typeof body.albumArtist === 'string' && body.albumArtist.trim()) || resolvedArtistName
+    ).slice(0, 120);
 
     const targetBitrateKbps =
       body.bitrateKbps === 128 || body.bitrateKbps === 192 || body.bitrateKbps === 320
@@ -4976,8 +5077,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const job = downloadManager.createJob({
       mediaId: mediaId || path.basename(sourceFilePath),
       mediaType,
-      title: String(body.title || 'Zedvevo Media').slice(0, 160),
-      artistName: String(body.artistName || 'Zedvevo Artist').slice(0, 120),
+      title: resolvedTitle,
+      artistName: resolvedArtistName,
+      albumArtist: resolvedAlbumArtist,
       sourceFilePath,
       sourceUrl: resolvedJobFileUrl,
       coverPath,
@@ -4985,7 +5087,10 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       jingleVolume,
       jinglePosition,
       alreadyHasJingle,
-      album: typeof body.album === 'string' ? body.album.slice(0, 120) : 'Zedvevo Release',
+      album: resolvedAlbum,
+      genre: resolvedGenre || undefined,
+      year: resolvedYear,
+      copyright: 'Zedvevo',
       format: requestedFormat,
       qualityId: String(body.qualityId || `${requestedFormat}_${targetBitrateKbps || targetHeight || 'src'}`).slice(0, 48),
       qualityLabel,

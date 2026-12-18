@@ -68,10 +68,13 @@ export async function startDownloadConversionJob(payload: {
   mediaType: 'song' | 'video';
   title: string;
   artistName: string;
+  albumArtist?: string;
   fileUrl: string;
   coverUrl?: string;
   jingleUrl?: string;
   album?: string;
+  genre?: string;
+  year?: string;
   format: DownloadFormatOption;
   qualityId: string;
   bitrateKbps?: number;

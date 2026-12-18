@@ -17,7 +17,11 @@ export interface Mp3ConcatParams {
   songBuffer: Buffer;
   title?: string;
   artist?: string;
+  albumArtist?: string;
   album?: string;
+  genre?: string;
+  year?: string;
+  copyright?: string;
   comment?: string;
   coverBuffer?: Buffer | null;
   coverMime?: string;
@@ -309,9 +313,21 @@ function createId3v23CommentFrame(commentText: string): Buffer {
   return Buffer.concat([header, payload]);
 }
 
+function detectImageMime(buffer: Buffer, fallback = 'image/jpeg'): string | null {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 16) return null;
+  // JPEG magic: FF D8 FF
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return 'image/jpeg';
+  // PNG magic: 89 50 4E 47
+  if (buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) return 'image/png';
+  // WebP magic: RIFF....WEBP (ID3v2.3 players broadly only support JPEG/PNG; skip raw WebP bytes)
+  if (buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WEBP') return null;
+  return fallback.toLowerCase().includes('png') ? 'image/png' : 'image/jpeg';
+}
+
 function createId3v23ApicFrame(coverBuffer: Buffer, coverMime = 'image/jpeg'): Buffer {
   if (!Buffer.isBuffer(coverBuffer) || coverBuffer.length < 32) return Buffer.alloc(0);
-  const safeMime = coverMime.toLowerCase().includes('png') ? 'image/png' : 'image/jpeg';
+  const safeMime = detectImageMime(coverBuffer, coverMime);
+  if (!safeMime) return Buffer.alloc(0);
   // Encoding (0x00 ISO-8859-1), MIME + 0x00, Picture type 0x03 (Front Cover), Description ("Cover" + 0x00), Binary image
   const metaPart = Buffer.concat([
     Buffer.from([0x00]),
@@ -328,10 +344,20 @@ function createId3v23ApicFrame(coverBuffer: Buffer, coverMime = 'image/jpeg'): B
   return Buffer.concat([header, payload]);
 }
 
+function normalizeYear(raw?: string): string {
+  if (!raw) return '';
+  const match = String(raw).match(/\b(19\d{2}|20\d{2}|21\d{2})\b/);
+  return match ? match[1] : '';
+}
+
 export function buildId3v23Tag(params: {
   title?: string;
   artist?: string;
+  albumArtist?: string;
   album?: string;
+  genre?: string;
+  year?: string;
+  copyright?: string;
   comment?: string;
   coverBuffer?: Buffer | null;
   coverMime?: string;
@@ -339,10 +365,18 @@ export function buildId3v23Tag(params: {
   const frames: Buffer[] = [];
   if (params.title) frames.push(createId3v23TextFrame('TIT2', params.title));
   if (params.artist) frames.push(createId3v23TextFrame('TPE1', params.artist));
+  if (params.albumArtist || params.artist) {
+    frames.push(createId3v23TextFrame('TPE2', params.albumArtist || params.artist || ''));
+  }
   if (params.album) frames.push(createId3v23TextFrame('TALB', params.album));
+  if (params.genre) frames.push(createId3v23TextFrame('TCON', params.genre));
+  const cleanYear = normalizeYear(params.year);
+  if (cleanYear) frames.push(createId3v23TextFrame('TYER', cleanYear));
+  if (params.copyright) frames.push(createId3v23TextFrame('TCOP', params.copyright));
   if (params.comment) frames.push(createId3v23CommentFrame(params.comment));
   if (params.coverBuffer && params.coverBuffer.length > 32) {
-    frames.push(createId3v23ApicFrame(params.coverBuffer, params.coverMime));
+    const apic = createId3v23ApicFrame(params.coverBuffer, params.coverMime);
+    if (apic.length > 0) frames.push(apic);
   }
 
   const body = Buffer.concat(frames);
@@ -391,7 +425,11 @@ export function concatenateMp3WithId3(params: Mp3ConcatParams): {
   const id3 = buildId3v23Tag({
     title: params.title,
     artist: params.artist,
+    albumArtist: params.albumArtist || params.artist,
     album: params.album || 'Zedvevo Release',
+    genre: params.genre,
+    year: params.year,
+    copyright: params.copyright || 'Zedvevo',
     comment: params.comment || (jingleExtracted ? 'Zedvevo Branded Audio' : 'Zedvevo Audio'),
     coverBuffer: params.coverBuffer,
     coverMime: params.coverMime,
