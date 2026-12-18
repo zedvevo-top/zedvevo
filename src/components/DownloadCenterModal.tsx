@@ -27,6 +27,8 @@ import {
   startDownloadConversionJob,
 } from '../services/downloadMetaService';
 import { triggerAdsterraPopunderOnDownload } from '../utils/adsterraPopunder';
+import { getAudioFromVault } from '../utils/audioVault';
+import { rehydrateMissingAudioFromVault } from '../services/uploadService';
 import type {
   DownloadFormatOption,
   DownloadJobInfo,
@@ -53,6 +55,12 @@ export const DownloadCenterModal: React.FC = () => {
   const [downloadPct, setDownloadPct] = useState<number>(0);
   const [savingToDevice, setSavingToDevice] = useState(false);
   const [savedBlob, setSavedBlob] = useState<{ blob: Blob; filename: string; mime: string } | null>(null);
+  const [vaultRecovery, setVaultRecovery] = useState<{
+    blob: Blob;
+    mime: string;
+    filename: string;
+    sourceUrl: string;
+  } | null>(null);
   const [doneMessage, setDoneMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const pollRef = useRef<number | null>(null);
@@ -76,6 +84,7 @@ export const DownloadCenterModal: React.FC = () => {
       setDoneMessage('');
       setDownloadPct(0);
       setSavedBlob(null);
+      setVaultRecovery(null);
       return;
     }
 
@@ -87,6 +96,7 @@ export const DownloadCenterModal: React.FC = () => {
     setDoneMessage('');
     setDownloadPct(0);
     setSavedBlob(null);
+    setVaultRecovery(null);
     setProbing(true);
 
     const candidates = Array.from(
@@ -139,13 +149,55 @@ export const DownloadCenterModal: React.FC = () => {
         }
       }
       if (cancelled) return;
-      const finalRes: MediaProbeResponse = lastRes || {
+      let finalRes: MediaProbeResponse = lastRes || {
         ok: false,
         authorized: false,
         missingFile: true,
         qualities: [],
         error: 'The source media file is missing from Zedvevo storage. Please ask the artist or admin to re-upload it.',
       };
+
+      // If the server is missing the file, check this browser's IndexedDB Audio Vault
+      if (finalRes.missingFile && downloadCenterTarget.mediaType !== 'video') {
+        for (const candidateUrl of candidates) {
+          const rec = await getAudioFromVault(candidateUrl).catch(() => null);
+          if (rec && rec.blob && rec.blob.size >= 128) {
+            if (cancelled) return;
+            const extMatch = (rec.filename || candidateUrl).match(/\.([a-z0-9]{2,5})$/i);
+            const ext = extMatch ? extMatch[1].toLowerCase() : 'mp3';
+            const cleanBase = `${downloadCenterTarget.artistName} - ${downloadCenterTarget.title}`
+              .replace(/[<>:"/\\|?*]+/g, ' ')
+              .trim();
+            setVaultRecovery({
+              blob: rec.blob,
+              mime: rec.mimeType || 'audio/mpeg',
+              filename: `${cleanBase || 'Zedvevo-Audio'}.${ext}`,
+              sourceUrl: candidateUrl,
+            });
+            winningUrl = candidateUrl;
+            finalRes = {
+              ok: true,
+              authorized: true,
+              mediaKind: 'audio',
+              resolvedFileUrl: candidateUrl,
+              sizeBytes: rec.blob.size,
+              durationFormatted: downloadCenterTarget.duration,
+              qualities: [
+                {
+                  id: 'vault-original',
+                  format: 'original',
+                  label: `Original Quality (${ext.toUpperCase()}) · Local Vault`,
+                  estimatedBytes: rec.blob.size,
+                  recommended: true,
+                },
+              ],
+            };
+            void rehydrateMissingAudioFromVault(candidateUrl);
+            break;
+          }
+        }
+      }
+
       setProbe(finalRes);
       setResolvedFileUrl(winningUrl);
       if (finalRes.ok && finalRes.qualities.length > 0) {
@@ -342,6 +394,34 @@ export const DownloadCenterModal: React.FC = () => {
       },
     });
 
+    if (vaultRecovery && activeQuality.id === 'vault-original') {
+      setSavingToDevice(true);
+      setDownloadPct(100);
+      try {
+        const { blob, filename, mime, sourceUrl } = vaultRecovery;
+        setSavedBlob({ blob, filename, mime });
+        const objectUrl = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = objectUrl;
+        a.download = filename;
+        a.rel = 'noopener';
+        a.style.display = 'none';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 15_000);
+        void rehydrateMissingAudioFromVault(sourceUrl);
+        setDoneMessage(
+          `Recovered from browser Audio Vault & downloaded "${filename}" (${formatBytes(blob.size)}). Re-syncing copy to Zedvevo storage.`
+        );
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : 'Unable to save vault file.');
+      } finally {
+        setSavingToDevice(false);
+      }
+      return;
+    }
+
     try {
       const created = await startDownloadConversionJob({
         mediaId: downloadCenterTarget.mediaId,
@@ -535,6 +615,11 @@ export const DownloadCenterModal: React.FC = () => {
 
           {!probing && probe?.authorized && probe.qualities.length > 0 && (
             <>
+              {vaultRecovery && (
+                <div className="p-3 rounded-2xl bg-amber-500/15 border border-amber-300/35 text-[11px] text-amber-100 leading-relaxed">
+                  Recovered directly from this browser&apos;s Audio Vault while syncing back to Zedvevo cloud storage.
+                </div>
+              )}
               {/* Format Selector */}
               <div className="space-y-2">
                 <label className="text-[11px] font-bold uppercase tracking-wider text-blue-200/80">

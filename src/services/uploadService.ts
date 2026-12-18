@@ -1,5 +1,6 @@
 import { doc, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { auth, db } from '../firebase';
+import { getAudioFromVault, putAudioInVault } from '../utils/audioVault';
 import type {
   AdminLog,
   AwardReceipt,
@@ -31,6 +32,8 @@ export interface UploadedMediaResult {
   size: number;
   category: 'audio' | 'video' | 'image' | 'other';
   persisted?: boolean;
+  storageBackend?: string;
+  persistError?: string;
 }
 
 function toMediaBlobDocId(filename: string): string {
@@ -176,16 +179,18 @@ async function persistMediaBlobFromClient(file: File, filename: string, uid: str
   const blobId = toMediaBlobDocId(filename);
   if (!blobId || !uid) return false;
   const b64 = await fileToBase64(file);
-  const CHUNK_LEN = 580_000;
+  // Use smaller 260k char chunks for files <= 12 MB (multiple of 4) for reliability against strict payload/rule limits
+  const CHUNK_LEN = file.size <= 12 * 1024 * 1024 ? 260_000 : 580_000;
   const chunks: string[] = [];
   for (let i = 0; i < b64.length; i += CHUNK_LEN) {
     chunks.push(b64.slice(i, i + CHUNK_LEN));
   }
   const chunkCount = chunks.length;
-  if (chunkCount < 1 || chunkCount > 80) return false;
+  if (chunkCount < 1 || chunkCount > 100) return false;
   const mimeType = inferUploadMimeType(file);
 
-  // Write chunk documents FIRST so the parent metadata doc never references missing chunks
+  // Write chunk documents FIRST so the parent metadata doc never references missing chunks.
+  // Omit optional chunkIndex for maximum compatibility with deployed Firestore rules.
   const ops: Array<{ id: string; data: Record<string, unknown> }> = [];
   if (chunkCount > 1) {
     for (let i = 0; i < chunkCount; i++) {
@@ -198,7 +203,6 @@ async function persistMediaBlobFromClient(file: File, filename: string, uid: str
           mimeType,
           size: file.size,
           chunkCount,
-          chunkIndex: i,
           dataBase64: chunks[i],
           uploadedBy: uid,
           createdAt: serverTimestamp(),
@@ -555,7 +559,7 @@ export async function uploadDeviceFile(
     }
   };
 
-  const serverResult = await attemptUpload().catch(async (err) => {
+  const serverResult: UploadedMediaResult = await attemptUpload().catch(async (err): Promise<UploadedMediaResult> => {
     if (inferredImg && preparedFile.size <= 4_000_000) {
       const randomPart =
         typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -571,18 +575,30 @@ export async function uploadDeviceFile(
           originalName: file.name,
           mimeType: inferredImg.mime,
           size: preparedFile.size,
-          category: 'image' as const,
+          category: 'image',
           persisted: true,
+          storageBackend: 'firestore_media_blobs',
         };
       }
     }
     throw err;
   });
 
+  const isAudioUpload =
+    serverResult.category === 'audio' || inferUploadMimeType(preparedFile).startsWith('audio/');
+
+  if (isAudioUpload && serverResult.filename) {
+    void putAudioInVault({
+      filename: serverResult.filename,
+      url: serverResult.url,
+      blob: preparedFile,
+      mimeType: serverResult.mimeType || inferUploadMimeType(preparedFile),
+      originalName: file.name,
+    }).catch(() => undefined);
+  }
+
   if (
-    (serverResult.category === 'image' ||
-      serverResult.category === 'audio' ||
-      Boolean(inferredImg)) &&
+    (serverResult.category === 'image' || isAudioUpload || Boolean(inferredImg)) &&
     serverResult.persisted !== true &&
     serverResult.filename &&
     preparedFile.size <= 33_554_432
@@ -596,10 +612,12 @@ export async function uploadDeviceFile(
     );
     if (clientPersisted) {
       serverResult.persisted = true;
-    } else if (serverResult.category === 'audio') {
+      serverResult.storageBackend = serverResult.storageBackend || 'firestore_media_blobs';
+    } else if (isAudioUpload) {
+      const detail = serverResult.persistError || clientErrMsg;
       throw new Error(
-        clientErrMsg
-          ? `Audio file could not be saved permanently to Zedvevo storage (${clientErrMsg}). Please try uploading again.`
+        detail
+          ? `Audio file could not be saved permanently to Zedvevo storage (${detail}). Please try uploading again.`
           : 'Audio file could not be saved permanently to Zedvevo storage. Please check your connection and try uploading again.'
       );
     }
@@ -607,6 +625,64 @@ export async function uploadDeviceFile(
 
   if (onProgress) onProgress(100);
   return serverResult;
+}
+
+const inFlightRehydrates = new Map<string, Promise<{ restored: boolean; blob?: Blob; url?: string }>>();
+
+export async function rehydrateMissingAudioFromVault(
+  urlOrFilename: string
+): Promise<{ restored: boolean; blob?: Blob; url?: string }> {
+  const key = (urlOrFilename || '').trim();
+  if (!key) return { restored: false };
+  const existing = inFlightRehydrates.get(key);
+  if (existing) return existing;
+
+  const task = (async (): Promise<{ restored: boolean; blob?: Blob; url?: string }> => {
+    const rec = await getAudioFromVault(key);
+    if (!rec || !rec.blob || rec.blob.size < 128) {
+      return { restored: false };
+    }
+    const targetUrl = rec.url || (rec.filename ? `/uploads/${rec.filename}` : key);
+    const user = auth.currentUser;
+    if (!user) {
+      return { restored: false, blob: rec.blob, url: targetUrl };
+    }
+    try {
+      const token = await user.getIdToken();
+      const formData = new FormData();
+      formData.append('filename', rec.filename);
+      formData.append(
+        'file',
+        rec.blob,
+        rec.originalName || rec.filename || 'restored-audio.mp3'
+      );
+      const res = await fetch('/api/upload/rehydrate', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body: formData,
+      });
+      if (!res.ok) {
+        return { restored: false, blob: rec.blob, url: targetUrl };
+      }
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        persisted?: boolean;
+        url?: string;
+      };
+      return {
+        restored: Boolean(data.ok && data.persisted !== false),
+        blob: rec.blob,
+        url: data.url || targetUrl,
+      };
+    } catch {
+      return { restored: false, blob: rec.blob, url: targetUrl };
+    } finally {
+      inFlightRehydrates.delete(key);
+    }
+  })();
+
+  inFlightRehydrates.set(key, task);
+  return task;
 }
 
 export function readMediaDuration(file: File, kind: 'audio' | 'video'): Promise<{ formatted: string; seconds: number }> {

@@ -12,7 +12,11 @@ import {
   Music2,
   FileAudio,
   Loader2,
+  Cloud,
+  Database,
 } from 'lucide-react';
+import { auth } from '../../firebase';
+import { getVaultStorageSummary } from '../../utils/audioVault';
 import {
   cleanupAdminDownloadTemp,
   fetchAdminDownloadConfig,
@@ -24,15 +28,52 @@ import {
 } from '../../services/downloadMetaService';
 import type { DownloadSettingsConfig } from '../../types';
 
+interface StorageHealthStatus {
+  ok: boolean;
+  activeBackend: string;
+  unlimitedConfigured: boolean;
+  s3Configured: boolean;
+  firebaseStorageReachable: boolean;
+  firebaseStorageStatus: string;
+  ephemeralDisk: boolean;
+  firestoreFallbackLimitMb: number;
+  s3Bucket?: string;
+  s3EndpointHost?: string;
+  firebaseStorageBucket?: string;
+  localCacheFiles?: number;
+  localCacheBytes?: number;
+}
+
 export const AdminDownloadsSection: React.FC = () => {
   const [config, setConfig] = useState<DownloadSettingsConfig | null>(null);
   const [statsData, setStatsData] = useState<AdminDownloadStatsResponse | null>(null);
+  const [storageStatus, setStorageStatus] = useState<StorageHealthStatus | null>(null);
+  const [vaultSummary, setVaultSummary] = useState<{ count: number; totalBytes: number } | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [cleaning, setCleaning] = useState(false);
   const [retryingId, setRetryingId] = useState<string | null>(null);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
+
+  const loadStorageHealth = async () => {
+    try {
+      const headers: Record<string, string> = {};
+      if (auth.currentUser) {
+        headers.Authorization = `Bearer ${await auth.currentUser.getIdToken()}`;
+      }
+      const [statusRes, vault] = await Promise.all([
+        fetch('/api/storage/status', { headers }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        getVaultStorageSummary().catch(() => ({ count: 0, totalBytes: 0 })),
+      ]);
+      if (statusRes && statusRes.ok) {
+        setStorageStatus(statusRes as StorageHealthStatus);
+      }
+      setVaultSummary(vault);
+    } catch {
+      // ignore storage status read errors
+    }
+  };
 
   const loadAll = async () => {
     setLoading(true);
@@ -41,6 +82,7 @@ export const AdminDownloadsSection: React.FC = () => {
       const [cfg, st] = await Promise.all([
         fetchAdminDownloadConfig(),
         fetchAdminDownloadStats(),
+        loadStorageHealth(),
       ]);
       setConfig(cfg);
       setStatsData(st);
@@ -192,6 +234,100 @@ export const AdminDownloadsSection: React.FC = () => {
               {statsData.tempStorage.files} file(s)
             </p>
           </div>
+        </div>
+      )}
+
+      {/* Real Persistent Audio Storage Health */}
+      {storageStatus && (
+        <div className="ios-card p-5 space-y-4 border border-[#DCE6F2]">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h4 className="font-bold text-sm text-[#071B3A] flex items-center gap-2">
+                <Cloud className="w-4 h-4 text-[#236BCE]" /> Persistent Audio Storage Health
+              </h4>
+              <p className="text-[11px] text-[#5A6B82] mt-0.5">
+                Live verification of backend object storage, fallback persistence, and this browser&apos;s IndexedDB Audio Vault.
+              </p>
+            </div>
+            <span
+              className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase tracking-wide self-start sm:self-center ${
+                storageStatus.unlimitedConfigured
+                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                  : 'bg-amber-50 text-amber-800 border border-amber-200'
+              }`}
+            >
+              {storageStatus.unlimitedConfigured ? 'Cloud Object Storage Active' : 'Fallback Mode (Not Unlimited)'}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+            <div className="p-3 rounded-xl bg-[#F5F7FA] border border-[#E2E9F3] space-y-1">
+              <p className="text-[10px] font-bold uppercase text-[#5A6B82] flex items-center gap-1">
+                <Database className="w-3 h-3 text-[#236BCE]" /> Active Backend
+              </p>
+              <p className="font-extrabold text-[#071B3A]">
+                {storageStatus.activeBackend === 's3_r2'
+                  ? 'S3 / R2 Object Storage'
+                  : storageStatus.activeBackend === 'firebase_storage'
+                    ? 'Firebase Storage'
+                    : `Firestore media_blobs (≤ ${storageStatus.firestoreFallbackLimitMb} MB/file)`}
+              </p>
+              {storageStatus.s3Configured && storageStatus.s3Bucket && (
+                <p className="text-[10px] text-[#5A6B82] truncate">
+                  {storageStatus.s3Bucket} ({storageStatus.s3EndpointHost || 'custom'})
+                </p>
+              )}
+            </div>
+
+            <div className="p-3 rounded-xl bg-[#F5F7FA] border border-[#E2E9F3] space-y-1">
+              <p className="text-[10px] font-bold uppercase text-[#5A6B82]">Firebase Storage Bucket</p>
+              <p className={`font-extrabold ${storageStatus.firebaseStorageReachable ? 'text-emerald-700' : 'text-amber-700'}`}>
+                {storageStatus.firebaseStorageReachable ? 'Reachable & Ready' : 'Not Activated'}
+              </p>
+              <p className="text-[10px] text-[#5A6B82] truncate">
+                {storageStatus.firebaseStorageBucket || storageStatus.firebaseStorageStatus}
+              </p>
+            </div>
+
+            <div className="p-3 rounded-xl bg-[#F5F7FA] border border-[#E2E9F3] space-y-1">
+              <p className="text-[10px] font-bold uppercase text-[#5A6B82]">Server Local Disk Cache</p>
+              <p className="font-extrabold text-[#071B3A] tabular-nums">
+                {typeof storageStatus.localCacheBytes === 'number'
+                  ? formatBytes(storageStatus.localCacheBytes)
+                  : '—'}
+              </p>
+              <p className="text-[10px] text-[#5A6B82] tabular-nums">
+                {typeof storageStatus.localCacheFiles === 'number'
+                  ? `${storageStatus.localCacheFiles} file(s) · Ephemeral on restart`
+                  : 'Ephemeral on restart'}
+              </p>
+            </div>
+
+            <div className="p-3 rounded-xl bg-[#F5F7FA] border border-[#E2E9F3] space-y-1">
+              <p className="text-[10px] font-bold uppercase text-[#5A6B82]">This Browser Audio Vault</p>
+              <p className="font-extrabold text-[#071B3A] tabular-nums">
+                {vaultSummary ? formatBytes(vaultSummary.totalBytes) : '0 B'}
+              </p>
+              <p className="text-[10px] text-[#5A6B82] tabular-nums">
+                {vaultSummary ? `${vaultSummary.count} cached audio file(s)` : '0 cached'}
+              </p>
+            </div>
+          </div>
+
+          {!storageStatus.unlimitedConfigured && (
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900 leading-relaxed">
+              <strong>To enable true unlimited persistent audio storage:</strong> Activate{' '}
+              <strong>Storage</strong> in Firebase Console for bucket{' '}
+              <code className="px-1 py-0.5 rounded bg-amber-100 font-mono text-[10px]">
+                {storageStatus.firebaseStorageBucket || 'your project bucket'}
+              </code>
+              , <em>or</em> configure <code className="px-1 py-0.5 rounded bg-amber-100 font-mono text-[10px]">S3_ENDPOINT</code>,{' '}
+              <code className="px-1 py-0.5 rounded bg-amber-100 font-mono text-[10px]">S3_BUCKET</code>,{' '}
+              <code className="px-1 py-0.5 rounded bg-amber-100 font-mono text-[10px]">S3_ACCESS_KEY_ID</code>, and{' '}
+              <code className="px-1 py-0.5 rounded bg-amber-100 font-mono text-[10px]">S3_SECRET_ACCESS_KEY</code>{' '}
+              (Cloudflare R2 / S3 / Backblaze B2). Zedvevo automatically promotes uploads to it with no code changes.
+            </div>
+          )}
         </div>
       )}
 

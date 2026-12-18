@@ -125,11 +125,13 @@ import {
   getBrandedDownloadUrl,
   getAuthorizedVideoDownloadUrl,
   uploadDeviceFile,
+  rehydrateMissingAudioFromVault,
   registerShareMetadata,
   resolveShareMetadata,
   JingleProcessingResult,
   fetchAdminAwardsLedger,
 } from '../services/uploadService';
+import { getAudioFromVault } from '../utils/audioVault';
 import {
   buildSongMetadataFields,
   buildVideoMetadataFields,
@@ -1534,6 +1536,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const playbackCandidatesRef = useRef<string[]>([]);
   const playbackCandidateIdxRef = useRef(0);
   const playbackAttemptIdRef = useRef(0);
+  const vaultTriedKeyRef = useRef<string>('');
+  const vaultObjectUrlRef = useRef<string | null>(null);
   const followPendingRef = useRef<Set<string>>(new Set());
   const likePendingRef = useRef<Set<string>>(new Set());
   const adImpressionRecordedSessionRef = useRef<Set<string>>(new Set());
@@ -3453,7 +3457,59 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return;
     }
 
+    const currTrackId = currentTrackRef.current?.id || '';
     const currTitle = currentTrackRef.current?.title;
+    const vaultAttemptKey = `${currTrackId}|${candidates.join(',')}`;
+    if (
+      audio &&
+      playbackPhaseRef.current === 'song' &&
+      candidates.length > 0 &&
+      vaultTriedKeyRef.current !== vaultAttemptKey
+    ) {
+      vaultTriedKeyRef.current = vaultAttemptKey;
+      void (async () => {
+        for (const candidateUrl of candidates) {
+          if (!candidateUrl.startsWith('/uploads/')) continue;
+          const rec = await getAudioFromVault(candidateUrl).catch(() => null);
+          if (rec && rec.blob && rec.blob.size >= 128) {
+            if (playbackAttemptIdRef.current !== nextAttemptId) return;
+            if (vaultObjectUrlRef.current) {
+              try {
+                URL.revokeObjectURL(vaultObjectUrlRef.current);
+              } catch {
+                // ignore
+              }
+            }
+            const objUrl = URL.createObjectURL(rec.blob);
+            vaultObjectUrlRef.current = objUrl;
+            const vaultPlayAttempt = playbackAttemptIdRef.current + 1;
+            playbackAttemptIdRef.current = vaultPlayAttempt;
+            audio.dataset.attemptId = String(vaultPlayAttempt);
+            audio.src = objUrl;
+            audio.load();
+            audio.volume = volume;
+            audio.playbackRate = playbackRateRef.current;
+            setPlaybackError(null);
+            audio.play().catch((vaultErr) => {
+              handleAudioFailure(vaultErr, vaultPlayAttempt);
+            });
+            // Silently restore the missing audio back to Zedvevo cloud/server storage
+            void rehydrateMissingAudioFromVault(candidateUrl);
+            return;
+          }
+        }
+        if (playbackAttemptIdRef.current !== nextAttemptId) return;
+        setIsPlaying(false);
+        setCurrentTime(0);
+        setPlaybackError(
+          currTitle
+            ? `Unable to play "${currTitle}". The audio file is missing from storage — please re-upload it.`
+            : 'Unable to play this audio file.'
+        );
+      })();
+      return;
+    }
+
     setIsPlaying(false);
     setCurrentTime(0);
     setPlaybackError(

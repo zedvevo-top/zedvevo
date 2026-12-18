@@ -30,6 +30,12 @@ import {
   createMetaManager,
   type StoredMetaConfig,
 } from './server/metaIntegration.ts';
+import {
+  getObjectFromCloudStorage,
+  getObjectStorageStatus,
+  putObjectToCloudStorage,
+  type ActiveStorageBackend,
+} from './server/objectStorage.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -746,42 +752,74 @@ function toMediaBlobDocId(filename: string): string {
   return path.basename(filename).replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 140);
 }
 
-async function persistUploadToMediaStore(params: {
+export interface PersistMediaResult {
+  persisted: boolean;
+  backend: ActiveStorageBackend;
+  error?: string;
+}
+
+async function persistUploadToMediaStoreDetailed(params: {
   filename: string;
   filePath: string;
   mimeType: string;
   uploadedBy?: string;
   authToken?: string;
-}): Promise<boolean> {
-  const MAX_PERSIST_BYTES = 32 * 1024 * 1024;
+}): Promise<PersistMediaResult> {
+  const MAX_FIRESTORE_PERSIST_BYTES = 32 * 1024 * 1024;
   try {
     const stat = await fs.promises.stat(params.filePath);
-    if (!stat.isFile() || stat.size <= 0 || stat.size > MAX_PERSIST_BYTES) {
-      return false;
+    if (!stat.isFile() || stat.size <= 0) {
+      return { persisted: false, backend: 'ephemeral_disk', error: 'Uploaded file is empty or unreadable.' };
     }
     const raw = await fs.promises.readFile(params.filePath);
+
+    // 1. Try true unlimited cloud object storage FIRST (S3/R2 -> Firebase Storage)
+    const objPut = await putObjectToCloudStorage({
+      filename: params.filename,
+      buffer: raw,
+      mimeType: params.mimeType,
+      authToken: params.authToken,
+    });
+    if (objPut.ok && objPut.backend) {
+      return { persisted: true, backend: objPut.backend };
+    }
+    let lastError = objPut.error || '';
+
+    // 2. Active durable fallback: Firestore media_blobs with adaptive safe chunking & readback verification
+    if (stat.size > MAX_FIRESTORE_PERSIST_BYTES) {
+      return {
+        persisted: false,
+        backend: 'ephemeral_disk',
+        error:
+          lastError ||
+          'File exceeds 32 MB Firestore media_blobs fallback cap. Enable Firebase Storage or configure S3/R2 for unlimited file sizes.',
+      };
+    }
+
     const b64 = raw.toString('base64');
-    const CHUNK_LEN = 580_000;
+    // Use smaller 260 KB base64 chunks (multiple of 4) for <= 12 MB files for maximum Firestore rules & network reliability;
+    // step up to 580 KB for 12-32 MB files so total chunks stays <= 80.
+    const CHUNK_LEN = stat.size <= 12 * 1024 * 1024 ? 260_000 : 580_000;
     const chunks: string[] = [];
     for (let i = 0; i < b64.length; i += CHUNK_LEN) {
       chunks.push(b64.slice(i, i + CHUNK_LEN));
     }
     const blobId = toMediaBlobDocId(params.filename);
-    if (!blobId) return false;
+    if (!blobId) return { persisted: false, backend: 'ephemeral_disk', error: 'Invalid media filename.' };
     const chunkCount = chunks.length;
     if (chunkCount < 1 || chunkCount > 80) {
       console.warn(`[media_blobs] File ${params.filename} requires ${chunkCount} chunks (max 80).`);
-      return false;
+      return { persisted: false, backend: 'ephemeral_disk', error: `File requires ${chunkCount} storage chunks (limit 80).` };
     }
 
-    const persistViaRest = async (): Promise<boolean> => {
+    const persistViaRest = async (): Promise<{ ok: boolean; error?: string }> => {
       if (!firebaseProjectId || !firestoreDatabaseId || !params.authToken || !params.uploadedBy) {
-        return false;
+        return { ok: false, error: 'Missing Firebase auth context for durable storage.' };
       }
       const commitUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents:commit`;
       const basePath = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents/media_blobs`;
       const writes: Array<Record<string, unknown>> = [];
-      // Write chunk documents FIRST so the parent metadata doc never references missing chunks
+      // Write chunk documents FIRST (without optional chunkIndex for maximum compatibility across deployed rules)
       if (chunkCount > 1) {
         for (let i = 0; i < chunkCount; i++) {
           const chunkId = `${blobId}__c${i}`;
@@ -794,7 +832,6 @@ async function persistUploadToMediaStore(params: {
                 mimeType: { stringValue: params.mimeType },
                 size: { integerValue: String(stat.size) },
                 chunkCount: { integerValue: String(chunkCount) },
-                chunkIndex: { integerValue: String(i) },
                 dataBase64: { stringValue: chunks[i] },
                 uploadedBy: { stringValue: params.uploadedBy },
               },
@@ -823,7 +860,7 @@ async function persistUploadToMediaStore(params: {
       for (let offset = 0; offset < writes.length; offset += BATCH_SIZE) {
         const slice = writes.slice(offset, offset + BATCH_SIZE);
         let batchOk = false;
-        let lastErr = '';
+        let batchErr = '';
         for (let attempt = 1; attempt <= 3; attempt++) {
           try {
             const res = await fetch(commitUrl, {
@@ -840,26 +877,31 @@ async function persistUploadToMediaStore(params: {
               break;
             }
             const errBody = await res.text().catch(() => '');
-            lastErr = `HTTP ${res.status}: ${errBody.slice(0, 300)}`;
+            batchErr = `HTTP ${res.status}: ${errBody.slice(0, 260)}`;
             if (res.status >= 400 && res.status < 500 && res.status !== 429 && res.status !== 408) {
               break;
             }
           } catch (fetchErr) {
-            lastErr = fetchErr instanceof Error ? fetchErr.message : String(fetchErr);
+            batchErr = fetchErr instanceof Error ? fetchErr.message : String(fetchErr);
           }
           await new Promise((r) => setTimeout(r, 350 * attempt));
         }
         if (!batchOk) {
-          console.warn(`[media_blobs] Firestore REST commit failed for ${params.filename} (batch ${offset}/${writes.length}): ${lastErr}`);
-          return false;
+          console.warn(`[media_blobs] Firestore REST commit failed for ${params.filename} (batch ${offset}/${writes.length}): ${batchErr}`);
+          return { ok: false, error: batchErr };
         }
       }
-      return true;
+      // Verify parent metadata doc is actually readable before declaring persisted
+      const verify = await readMediaBlobDoc(blobId);
+      if (!verify) {
+        return { ok: false, error: 'Firestore storage write could not be verified on readback.' };
+      }
+      return { ok: true };
     };
 
-    const persistViaAdminSdk = async (): Promise<boolean> => {
+    const persistViaAdminSdk = async (): Promise<{ ok: boolean; error?: string }> => {
       const adminDb = getAdminFirestore();
-      if (!adminDb) return false;
+      if (!adminDb) return { ok: false, error: 'Admin SDK unavailable.' };
       try {
         const docs: Array<{ id: string; payload: Record<string, unknown> }> = [];
         if (chunkCount > 1) {
@@ -873,7 +915,6 @@ async function persistUploadToMediaStore(params: {
                 mimeType: params.mimeType,
                 size: stat.size,
                 chunkCount,
-                chunkIndex: i,
                 dataBase64: chunks[i],
                 uploadedBy: params.uploadedBy || 'system',
                 createdAt: FieldValue.serverTimestamp(),
@@ -902,27 +943,51 @@ async function persistUploadToMediaStore(params: {
           }
           await batch.commit();
         }
-        return true;
+        return { ok: true };
       } catch (adminErr) {
-        recordAdminSdkFailure(adminErr);
-        return false;
+        const msg = recordAdminSdkFailure(adminErr);
+        return { ok: false, error: msg };
       }
     };
 
     const preferAdminSdk = getAdminSdkStatus().credentialSource === 'service_account_env';
     if (preferAdminSdk) {
-      if (await persistViaAdminSdk()) return true;
-      return await persistViaRest();
+      const adminRes = await persistViaAdminSdk();
+      if (adminRes.ok) return { persisted: true, backend: 'firestore_media_blobs' };
+      lastError = adminRes.error || lastError;
+      const restRes = await persistViaRest();
+      if (restRes.ok) return { persisted: true, backend: 'firestore_media_blobs' };
+      return { persisted: false, backend: 'ephemeral_disk', error: restRes.error || lastError };
     }
 
     if (params.authToken && params.uploadedBy) {
-      if (await persistViaRest()) return true;
+      const restRes = await persistViaRest();
+      if (restRes.ok) return { persisted: true, backend: 'firestore_media_blobs' };
+      lastError = restRes.error || lastError;
     }
-    return await persistViaAdminSdk();
+    const adminRes = await persistViaAdminSdk();
+    if (adminRes.ok) return { persisted: true, backend: 'firestore_media_blobs' };
+    return {
+      persisted: false,
+      backend: 'ephemeral_disk',
+      error: lastError || adminRes.error || 'Could not save file to durable storage.',
+    };
   } catch (err) {
-    console.warn('[media_blobs] persistUploadToMediaStore error:', err instanceof Error ? err.message : err);
-    return false;
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn('[media_blobs] persistUploadToMediaStoreDetailed error:', msg);
+    return { persisted: false, backend: 'ephemeral_disk', error: msg };
   }
+}
+
+async function persistUploadToMediaStore(params: {
+  filename: string;
+  filePath: string;
+  mimeType: string;
+  uploadedBy?: string;
+  authToken?: string;
+}): Promise<boolean> {
+  const res = await persistUploadToMediaStoreDetailed(params);
+  return res.persisted;
 }
 
 async function readMediaBlobDoc(docId: string): Promise<{
@@ -979,11 +1044,24 @@ async function readMediaBlobDoc(docId: string): Promise<{
 
 async function readUploadFromMediaStore(filename: string): Promise<{ buffer: Buffer; mimeType: string } | null> {
   const cleanName = path.basename(filename);
+  const ext = path.extname(cleanName).toLowerCase();
+
+  // 1. Check unlimited cloud object storage first (S3/R2 -> Firebase Storage)
+  const fromCloud = await getObjectFromCloudStorage(cleanName);
+  if (fromCloud && fromCloud.buffer.length > 0) {
+    return {
+      buffer: fromCloud.buffer,
+      mimeType: fromCloud.mimeType && fromCloud.mimeType !== 'application/octet-stream'
+        ? fromCloud.mimeType
+        : UPLOAD_MIME_BY_EXT[ext] || 'application/octet-stream',
+    };
+  }
+
+  // 2. Fallback to Firestore media_blobs
   const blobId = toMediaBlobDocId(cleanName);
   if (!blobId) return null;
   const meta = await readMediaBlobDoc(blobId);
   if (!meta) return null;
-  const ext = path.extname(cleanName).toLowerCase();
   const mimeType = meta.mimeType || UPLOAD_MIME_BY_EXT[ext] || 'application/octet-stream';
   const count = Math.max(1, Number(meta.chunkCount || 1));
   if (count === 1 && meta.dataBase64) {
@@ -2311,6 +2389,14 @@ const chunkUpload = multer({
   },
 });
 
+const rehydrateUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: 34 * 1024 * 1024,
+    files: 1,
+  },
+});
+
 export interface CreateApiAppOptions {
   isProd?: boolean;
   transformHtml?: (url: string, html: string) => Promise<string>;
@@ -2713,7 +2799,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         const uploadedFile = req.file;
         const info = resolveAllowedUploadType(uploadedFile.mimetype, uploadedFile.originalname);
         const canonicalMime = info?.mime || uploadedFile.mimetype || 'application/octet-stream';
-        const persisted = await persistUploadToMediaStore({
+        const persistRes = await persistUploadToMediaStoreDetailed({
           filename: uploadedFile.filename,
           filePath: resolvedPath,
           mimeType: canonicalMime,
@@ -2727,7 +2813,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           mimeType: canonicalMime,
           size: uploadedFile.size,
           category: info ? info.category : 'other',
-          persisted,
+          persisted: persistRes.persisted,
+          storageBackend: persistRes.backend,
+          ...(persistRes.error ? { persistError: persistRes.error } : {}),
         });
       } catch (uploadErr) {
         console.error('[api-upload-error]', uploadErr);
@@ -2910,7 +2998,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
     await fs.promises.rm(sessionDir, { recursive: true, force: true }).catch(() => {});
 
-    const persisted = await persistUploadToMediaStore({
+    const persistRes = await persistUploadToMediaStoreDetailed({
       filename: finalFilename,
       filePath: finalPath,
       mimeType: info.mime,
@@ -2925,9 +3013,104 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       mimeType: info.mime,
       size: totalSize,
       category: info.category,
-      persisted,
+      persisted: persistRes.persisted,
+      storageBackend: persistRes.backend,
+      ...(persistRes.error ? { persistError: persistRes.error } : {}),
     });
   }));
+
+  app.get('/api/storage/status', safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    await extractOptionalAuth(req);
+    const isAdminCaller = isVerifiedAdminRequest(req);
+    const objStatus = await getObjectStorageStatus();
+    let localFiles = 0;
+    let localBytes = 0;
+    try {
+      if (fs.existsSync(UPLOADS_DIR)) {
+        const entries = await fs.promises.readdir(UPLOADS_DIR, { withFileTypes: true });
+        for (const entry of entries) {
+          if (!entry.isFile()) continue;
+          const st = await fs.promises.stat(path.join(UPLOADS_DIR, entry.name)).catch(() => null);
+          if (st) {
+            localFiles += 1;
+            localBytes += st.size;
+          }
+        }
+      }
+    } catch {
+      // ignore disk stat errors
+    }
+    res.json({
+      ok: true,
+      activeBackend: objStatus.recommendedBackend,
+      unlimitedConfigured: objStatus.s3Configured || objStatus.firebaseStorageReachable,
+      s3Configured: objStatus.s3Configured,
+      firebaseStorageReachable: objStatus.firebaseStorageReachable,
+      firebaseStorageStatus: objStatus.firebaseStorageStatus,
+      ephemeralDisk: true,
+      firestoreFallbackLimitMb: 32,
+      ...(isAdminCaller
+        ? {
+            s3Bucket: objStatus.s3Bucket,
+            s3EndpointHost: objStatus.s3EndpointHost,
+            firebaseStorageBucket: objStatus.firebaseStorageBucket,
+            localCacheFiles: localFiles,
+            localCacheBytes: localBytes,
+          }
+        : {}),
+    });
+  }));
+
+  app.post('/api/upload/rehydrate', requireFirebaseAuth, uploadRateLimiter, (req: AuthenticatedRequest, res: Response) => {
+    rehydrateUpload.single('file')(req, res, async (err: unknown) => {
+      try {
+        if (err || !req.file || !req.file.buffer || req.file.buffer.length <= 0) {
+          res.status(400).json({ error: err instanceof Error ? err.message : 'Missing audio file payload.' });
+          return;
+        }
+        const requestedName = path.basename(String(req.body?.filename || '').trim());
+        if (!requestedName || !/^[a-zA-Z0-9._\-]+\.(mp3|m4a|wav|aac|ogg|opus|flac|amr|webm)$/i.test(requestedName)) {
+          res.status(400).json({ error: 'Invalid audio filename for storage restore.' });
+          return;
+        }
+        const existing = await ensureUploadFileOnDisk(`/uploads/${requestedName}`);
+        if (existing) {
+          res.json({ ok: true, alreadyExists: true, persisted: true, url: `/uploads/${requestedName}` });
+          return;
+        }
+        const info = resolveAllowedUploadType(req.file.mimetype, requestedName);
+        if (!info || info.category !== 'audio') {
+          res.status(400).json({ error: 'Only authorized audio files can be restored.' });
+          return;
+        }
+        await fs.promises.mkdir(UPLOADS_DIR, { recursive: true });
+        const targetPath = path.resolve(UPLOADS_DIR, requestedName);
+        if (!targetPath.startsWith(UPLOADS_DIR + path.sep)) {
+          res.status(400).json({ error: 'Invalid restore path.' });
+          return;
+        }
+        await fs.promises.writeFile(targetPath, req.file.buffer);
+        const persistRes = await persistUploadToMediaStoreDetailed({
+          filename: requestedName,
+          filePath: targetPath,
+          mimeType: info.mime,
+          uploadedBy: req.uid,
+          authToken: req.authToken,
+        });
+        res.json({
+          ok: true,
+          url: `/uploads/${requestedName}`,
+          persisted: persistRes.persisted,
+          storageBackend: persistRes.backend,
+          ...(persistRes.error ? { persistError: persistRes.error } : {}),
+        });
+      } catch (rehydrateErr) {
+        res.status(500).json({
+          error: rehydrateErr instanceof Error ? rehydrateErr.message : 'Failed to restore audio file to storage.',
+        });
+      }
+    });
+  });
 
   function resolveUploadUrlPath(mediaUrl: unknown): string | null {
     if (typeof mediaUrl !== 'string' || !mediaUrl.startsWith('/uploads/')) return null;
@@ -3863,26 +4046,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
     const originalPath = await ensureUploadFileOnDisk(originalAudioUrl);
     if (!originalPath) {
-      if (typeof originalAudioUrl === 'string' && originalAudioUrl.startsWith('/uploads/')) {
-        markPaymentConsumed();
-        res.status(200).json({
-          status: 'completed',
-          jingleApplied: Boolean(assignedJingle),
-          jingleId: assignedJingle?.id || '',
-          jingleUrl: assignedJingle?.url || '',
-          jingleTitle: assignedJingle?.title || '',
-          originalAudioUrl,
-          brandedAudioUrl: '',
-          durationSec: 0,
-          duration: '',
-          processingEngine: 'runtime_sequential',
-          message: assignedJingle
-            ? `Track uploaded and published with automatic jingle "${assignedJingle.title}".`
-            : 'Track uploaded and published successfully.',
-        });
-        return;
-      }
-      res.status(400).json({ error: 'Valid uploaded original audio file in /uploads/ is required.' });
+      res.status(404).json({
+        error: 'Uploaded audio file could not be verified in Zedvevo storage. Please retry uploading.',
+      });
       return;
     }
 
