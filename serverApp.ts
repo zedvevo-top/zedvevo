@@ -1015,13 +1015,13 @@ async function readMediaBlobDoc(docId: string): Promise<{
   }
   if (!firebaseProjectId || !firestoreDatabaseId) return null;
   const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/media_blobs/${encodeURIComponent(docId)}`;
-  for (let attempt = 1; attempt <= 2; attempt++) {
+  for (let attempt = 1; attempt <= 3; attempt++) {
     try {
       const res = await fetch(url, { signal: AbortSignal.timeout(20_000) });
       if (res.status === 404) return null;
       if (!res.ok) {
-        if (attempt === 2) return null;
-        await new Promise((r) => setTimeout(r, 250));
+        if (attempt === 3) return null;
+        await new Promise((r) => setTimeout(r, 250 * attempt));
         continue;
       }
       const doc = (await res.json()) as {
@@ -1035,8 +1035,8 @@ async function readMediaBlobDoc(docId: string): Promise<{
         dataBase64: f.dataBase64?.stringValue || '',
       };
     } catch {
-      if (attempt === 2) return null;
-      await new Promise((r) => setTimeout(r, 250));
+      if (attempt === 3) return null;
+      await new Promise((r) => setTimeout(r, 250 * attempt));
     }
   }
   return null;
@@ -2829,12 +2829,67 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   });
 
   const CHUNKS_ROOT_DIR = path.resolve(UPLOADS_DIR, '.chunks');
+  const CHUNK_MEMORY_TTL_MS = 30 * 60 * 1000;
+  const CHUNK_MEMORY_MAX_BYTES = 80 * 1024 * 1024;
+  interface MemoryChunkSession {
+    chunks: Map<number, Buffer>;
+    totalChunks: number;
+    totalBytes: number;
+    updatedAt: number;
+  }
+  const uploadChunkMemoryCache = new Map<string, MemoryChunkSession>();
+  let uploadChunkMemoryBytes = 0;
   let lastChunkSweepAt = 0;
+
+  function dropMemoryChunkSession(sessionKey: string): void {
+    const existing = uploadChunkMemoryCache.get(sessionKey);
+    if (!existing) return;
+    uploadChunkMemoryBytes = Math.max(0, uploadChunkMemoryBytes - existing.totalBytes);
+    uploadChunkMemoryCache.delete(sessionKey);
+  }
+
+  function sweepMemoryChunkSessions(): void {
+    const now = Date.now();
+    for (const [key, session] of uploadChunkMemoryCache.entries()) {
+      if (now - session.updatedAt > CHUNK_MEMORY_TTL_MS) {
+        dropMemoryChunkSession(key);
+      }
+    }
+    if (uploadChunkMemoryBytes > CHUNK_MEMORY_MAX_BYTES) {
+      const oldestFirst = Array.from(uploadChunkMemoryCache.entries()).sort((a, b) => a[1].updatedAt - b[1].updatedAt);
+      for (const [key] of oldestFirst) {
+        if (uploadChunkMemoryBytes <= CHUNK_MEMORY_MAX_BYTES * 0.7) break;
+        dropMemoryChunkSession(key);
+      }
+    }
+  }
+
+  function storeMemoryChunk(sessionKey: string, chunkIndex: number, totalChunks: number, buf: Buffer): void {
+    sweepMemoryChunkSessions();
+    let session = uploadChunkMemoryCache.get(sessionKey);
+    if (!session) {
+      session = { chunks: new Map<number, Buffer>(), totalChunks, totalBytes: 0, updatedAt: Date.now() };
+      uploadChunkMemoryCache.set(sessionKey, session);
+    }
+    const prev = session.chunks.get(chunkIndex);
+    if (prev) {
+      session.totalBytes = Math.max(0, session.totalBytes - prev.length);
+      uploadChunkMemoryBytes = Math.max(0, uploadChunkMemoryBytes - prev.length);
+    }
+    const copy = Buffer.from(buf);
+    session.chunks.set(chunkIndex, copy);
+    session.totalChunks = totalChunks;
+    session.totalBytes += copy.length;
+    uploadChunkMemoryBytes += copy.length;
+    session.updatedAt = Date.now();
+    sweepMemoryChunkSessions();
+  }
 
   async function sweepStaleUploadChunks(): Promise<void> {
     const now = Date.now();
     if (now - lastChunkSweepAt < 10 * 60 * 1000) return;
     lastChunkSweepAt = now;
+    sweepMemoryChunkSessions();
     try {
       const entries = await fs.promises.readdir(CHUNKS_ROOT_DIR, { withFileTypes: true });
       for (const entry of entries) {
@@ -2851,17 +2906,21 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
   }
 
-  function resolveUserChunkSessionDir(uid: string | undefined, sessionIdRaw: unknown): string | null {
+  function resolveUserChunkSessionInfo(
+    uid: string | undefined,
+    sessionIdRaw: unknown
+  ): { key: string; dir: string } | null {
     const cleanUid = String(uid || '').replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 64);
     const sessionId = typeof sessionIdRaw === 'string' ? sessionIdRaw.trim() : '';
     if (!cleanUid || !/^[a-zA-Z0-9_\-]{8,80}$/.test(sessionId)) {
       return null;
     }
-    const dir = path.resolve(CHUNKS_ROOT_DIR, `${cleanUid}_${sessionId}`);
+    const key = `${cleanUid}_${sessionId}`;
+    const dir = path.resolve(CHUNKS_ROOT_DIR, key);
     if (!dir.startsWith(CHUNKS_ROOT_DIR + path.sep)) {
       return null;
     }
-    return dir;
+    return { key, dir };
   }
 
   app.post('/api/upload/chunk', requireFirebaseAuth, chunkUploadRateLimiter, (req: AuthenticatedRequest, res: Response) => {
@@ -2876,11 +2935,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           res.status(400).json({ error: 'Missing binary upload chunk.' });
           return;
         }
-        const sessionDir = resolveUserChunkSessionDir(req.uid, req.body?.uploadSessionId);
-        if (!sessionDir) {
+        const sessionInfo = resolveUserChunkSessionInfo(req.uid, req.body?.uploadSessionId);
+        if (!sessionInfo) {
           res.status(400).json({ error: 'Invalid upload session identifier.' });
           return;
         }
+        const sessionDir = sessionInfo.dir;
         const chunkIndex = Number(req.body?.chunkIndex);
         const totalChunks = Number(req.body?.totalChunks);
         if (
@@ -2903,25 +2963,32 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           return;
         }
 
-        await fs.promises.mkdir(sessionDir, { recursive: true });
-        void sweepStaleUploadChunks();
+        // Save in memory cache immediately and write atomically to disk so chunks cannot vanish mid-session.
+        storeMemoryChunk(sessionInfo.key, chunkIndex, totalChunks, req.file.buffer);
+        try {
+          await fs.promises.mkdir(sessionDir, { recursive: true });
+          void sweepStaleUploadChunks();
 
-        const chunkPath = path.resolve(sessionDir, `part_${chunkIndex}`);
-        if (!chunkPath.startsWith(sessionDir + path.sep)) {
-          res.status(400).json({ error: 'Invalid chunk path.' });
-          return;
-        }
-        await fs.promises.writeFile(chunkPath, req.file.buffer);
-        const writtenStat = await fs.promises.stat(chunkPath).catch(() => null);
-        if (!writtenStat || writtenStat.size !== req.file.buffer.length) {
-          res.status(500).json({ error: `Failed to verify upload chunk ${chunkIndex + 1} of ${totalChunks} on server.` });
-          return;
+          const chunkPath = path.resolve(sessionDir, `part_${chunkIndex}`);
+          if (!chunkPath.startsWith(sessionDir + path.sep)) {
+            res.status(400).json({ error: 'Invalid chunk path.' });
+            return;
+          }
+          const tmpChunkPath = `${chunkPath}.${process.pid}.${Date.now()}.tmp`;
+          await fs.promises.writeFile(tmpChunkPath, req.file.buffer);
+          await fs.promises.rename(tmpChunkPath, chunkPath);
+          const writtenStat = await fs.promises.stat(chunkPath).catch(() => null);
+          if (!writtenStat || writtenStat.size !== req.file.buffer.length) {
+            console.warn(`[api-upload-chunk] Disk verify mismatch for ${sessionInfo.key} part_${chunkIndex}; keeping in memory cache.`);
+          }
+        } catch (diskErr) {
+          console.warn(`[api-upload-chunk] Disk write failed for ${sessionInfo.key} part_${chunkIndex}; keeping in memory cache:`, diskErr);
         }
         res.json({
           ok: true,
           chunkIndex,
           totalChunks,
-          bytes: writtenStat.size,
+          bytes: req.file.buffer.length,
         });
       } catch (chunkErr) {
         console.error('[api-upload-chunk-error]', chunkErr);
@@ -2936,11 +3003,13 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
   app.post('/api/upload/complete', requireFirebaseAuth, uploadRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
     const body = (req.body || {}) as Record<string, unknown>;
-    const sessionDir = resolveUserChunkSessionDir(req.uid, body.uploadSessionId);
-    if (!sessionDir) {
+    const sessionInfo = resolveUserChunkSessionInfo(req.uid, body.uploadSessionId);
+    if (!sessionInfo) {
       res.status(400).json({ error: 'Invalid upload session identifier.' });
       return;
     }
+    const sessionDir = sessionInfo.dir;
+    const memSession = uploadChunkMemoryCache.get(sessionInfo.key);
     const totalChunks = Number(body.totalChunks);
     if (!Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > 200) {
       res.status(400).json({ error: 'Invalid chunk count for completion.' });
@@ -2956,10 +3025,18 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
 
+    const hasChunkOnDisk = async (idx: number): Promise<string | null> => {
+      const partPath = path.resolve(sessionDir, `part_${idx}`);
+      if (!partPath.startsWith(sessionDir + path.sep)) return null;
+      const st = await fs.promises.stat(partPath).catch(() => null);
+      return st && st.isFile() && st.size > 0 ? partPath : null;
+    };
+
     const missingChunkIndices: number[] = [];
     for (let i = 0; i < totalChunks; i++) {
-      const partPath = path.resolve(sessionDir, `part_${i}`);
-      if (!partPath.startsWith(sessionDir + path.sep) || !fs.existsSync(partPath)) {
+      const diskPath = await hasChunkOnDisk(i);
+      const memBuf = memSession?.chunks.get(i);
+      if (!diskPath && (!memBuf || memBuf.length === 0)) {
         missingChunkIndices.push(i);
       }
     }
@@ -2985,13 +3062,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const writeStream = fs.createWriteStream(finalPath);
     try {
       for (let i = 0; i < totalChunks; i++) {
-        const partPath = path.resolve(sessionDir, `part_${i}`);
-        if (!partPath.startsWith(sessionDir + path.sep) || !fs.existsSync(partPath)) {
+        const diskPath = await hasChunkOnDisk(i);
+        const buf = diskPath ? await fs.promises.readFile(diskPath) : memSession?.chunks.get(i);
+        if (!buf || buf.length === 0) {
           throw Object.assign(new Error(`Upload chunk ${i + 1} of ${totalChunks} was missing on server.`), {
             status: 409,
+            missingChunkIndices: [i],
           });
         }
-        const buf = await fs.promises.readFile(partPath);
         totalSize += buf.length;
         if (totalSize > MAX_ASSEMBLED_BYTES) {
           throw Object.assign(new Error('Combined file exceeds the 200 MB upload limit.'), { status: 413 });
@@ -3011,15 +3089,24 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     } catch (assembleErr) {
       writeStream.destroy();
       await fs.promises.unlink(finalPath).catch(() => {});
-      await fs.promises.rm(sessionDir, { recursive: true, force: true }).catch(() => {});
-      const status = typeof (assembleErr as { status?: number })?.status === 'number' ? (assembleErr as { status: number }).status : 500;
+      const errWithMeta = assembleErr as { status?: number; missingChunkIndices?: number[] };
+      const status = typeof errWithMeta?.status === 'number' ? errWithMeta.status : 500;
+      // Preserve surviving chunks on 409 so the client retry only needs to resend missing parts.
+      if (status !== 409) {
+        await fs.promises.rm(sessionDir, { recursive: true, force: true }).catch(() => {});
+        dropMemoryChunkSession(sessionInfo.key);
+      }
       res.status(status).json({
         error: assembleErr instanceof Error ? assembleErr.message : 'Failed to assemble uploaded chunks.',
+        ...(Array.isArray(errWithMeta?.missingChunkIndices)
+          ? { missingChunkIndices: errWithMeta.missingChunkIndices }
+          : {}),
       });
       return;
     }
 
     await fs.promises.rm(sessionDir, { recursive: true, force: true }).catch(() => {});
+    dropMemoryChunkSession(sessionInfo.key);
 
     const persistRes = await persistUploadToMediaStoreDetailed({
       filename: finalFilename,
@@ -3141,7 +3228,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     if (!filename || filename === '.' || filename === '..' || filename.includes('..')) return null;
     const resolved = path.resolve(UPLOADS_DIR, filename);
     if (!resolved.startsWith(UPLOADS_DIR + path.sep)) return null;
-    if (!fs.existsSync(resolved)) return null;
+    try {
+      const st = fs.statSync(resolved);
+      if (!st.isFile() || st.size <= 0) return null;
+    } catch {
+      return null;
+    }
     return resolved;
   }
 
@@ -3154,9 +3246,11 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const resolved = path.resolve(UPLOADS_DIR, filename);
     if (!resolved.startsWith(UPLOADS_DIR + path.sep)) return null;
     const stored = await readUploadFromMediaStore(filename);
-    if (!stored) return null;
+    if (!stored || stored.buffer.length <= 0) return null;
     fs.mkdirSync(UPLOADS_DIR, { recursive: true });
-    await fs.promises.writeFile(resolved, stored.buffer);
+    const tmpPath = `${resolved}.${process.pid}.${Date.now()}.tmp`;
+    await fs.promises.writeFile(tmpPath, stored.buffer);
+    await fs.promises.rename(tmpPath, resolved);
     return resolved;
   }
 

@@ -13,7 +13,10 @@ import {
   Lock,
   Smartphone,
   HardDrive,
+  Upload,
 } from 'lucide-react';
+import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
+import { db } from '../firebase';
 import { useZedvevo } from '../context/ZedvevoContext';
 import { SmartImage } from './SmartImage';
 import {
@@ -28,7 +31,11 @@ import {
 } from '../services/downloadMetaService';
 import { triggerAdsterraPopunderOnDownload } from '../utils/adsterraPopunder';
 import { getAudioFromVault } from '../utils/audioVault';
-import { rehydrateMissingAudioFromVault } from '../services/uploadService';
+import {
+  processTrackJingle,
+  rehydrateMissingAudioFromVault,
+  uploadDeviceFile,
+} from '../services/uploadService';
 import type {
   DownloadFormatOption,
   DownloadJobInfo,
@@ -44,6 +51,11 @@ export const DownloadCenterModal: React.FC = () => {
     openFacebookShare,
     buildPublicShareLink,
     adminSettings,
+    isAdmin,
+    firebaseUser,
+    tracks,
+    allTracksAdmin,
+    jingleSettings,
   } = useZedvevo();
 
   const [probing, setProbing] = useState(false);
@@ -63,6 +75,9 @@ export const DownloadCenterModal: React.FC = () => {
   } | null>(null);
   const [doneMessage, setDoneMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
+  const [repairingAudio, setRepairingAudio] = useState(false);
+  const [repairPct, setRepairPct] = useState(0);
+  const repairInputRef = useRef<HTMLInputElement | null>(null);
   const pollRef = useRef<number | null>(null);
 
   const ios = useMemo(() => isIosDevice(), []);
@@ -488,8 +503,84 @@ export const DownloadCenterModal: React.FC = () => {
     }
   };
 
+  const matchedTrack =
+    downloadCenterTarget.mediaType === 'song'
+      ? [...allTracksAdmin, ...tracks].find((t) => t.id === downloadCenterTarget.mediaId)
+      : undefined;
+  const canRepairMissingAudio = Boolean(
+    probe?.missingFile &&
+      downloadCenterTarget.mediaType === 'song' &&
+      (isAdmin || (firebaseUser?.uid && matchedTrack?.artistId === firebaseUser.uid))
+  );
+
+  const handleRepairAudioFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || repairingAudio) return;
+    setRepairingAudio(true);
+    setRepairPct(5);
+    setErrorMessage('');
+    setDoneMessage('');
+    try {
+      const uploaded = await uploadDeviceFile(file, (pct) => setRepairPct(Math.max(5, Math.round(pct * 0.78))));
+      let durableBrandedUrl: string | undefined;
+      if (isAdmin) {
+        try {
+          const mixed = await processTrackJingle({
+            originalAudioUrl: uploaded.url,
+            coverUrl: downloadCenterTarget.coverUrl || downloadCenterTarget.thumbnailUrl,
+            title: downloadCenterTarget.title,
+            artistName: downloadCenterTarget.artistName,
+            album: downloadCenterTarget.album,
+            jingleUrl: downloadCenterTarget.jingleUrl || jingleSettings.jingleUrl || '',
+            enabled: jingleSettings.enabled,
+            position: jingleSettings.position || 'beginning',
+            offsetSec: Number(jingleSettings.offsetSec || 0),
+            volume: Number(jingleSettings.volume ?? 0.72),
+            mode: 'admin_reprocess',
+            adminDirect: true,
+          });
+          if (mixed.brandedAudioUrl && mixed.persisted !== false) {
+            durableBrandedUrl = mixed.brandedAudioUrl;
+          }
+        } catch {
+          // Non-fatal: keep durably persisted original uploaded audio URL
+        }
+      }
+      setRepairPct(90);
+      const nextPrimaryUrl = durableBrandedUrl || uploaded.url;
+      await updateDoc(doc(db, 'musicTracks', downloadCenterTarget.mediaId), {
+        audioUrl: nextPrimaryUrl,
+        originalAudioUrl: uploaded.url,
+        ...(durableBrandedUrl ? { brandedAudioUrl: durableBrandedUrl } : {}),
+        updatedAt: serverTimestamp(),
+      });
+      const freshProbe = await probeDownloadMedia({
+        fileUrl: nextPrimaryUrl,
+        mediaType: 'song',
+        mediaId: downloadCenterTarget.mediaId,
+      });
+      setProbe(freshProbe);
+      setResolvedFileUrl(freshProbe.resolvedFileUrl || nextPrimaryUrl);
+      if (freshProbe.ok && freshProbe.qualities.length > 0) {
+        const defaultFormat: DownloadFormatOption = freshProbe.qualities.some((q) => q.format === 'mp3')
+          ? 'mp3'
+          : freshProbe.qualities[0].format;
+        setSelectedFormat(defaultFormat);
+        const matching = freshProbe.qualities.filter((q) => q.format === defaultFormat);
+        setSelectedQualityId((matching.find((q) => q.recommended) || matching[0])?.id || '');
+      }
+      setRepairPct(100);
+      setDoneMessage('Audio file re-uploaded and restored to Zedvevo cloud storage.');
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Failed to re-upload audio file.');
+    } finally {
+      setRepairingAudio(false);
+    }
+  };
+
   const isBusy =
-    savingToDevice || job?.status === 'queued' || job?.status === 'processing';
+    savingToDevice || repairingAudio || job?.status === 'queued' || job?.status === 'processing';
 
   return (
     <div
@@ -588,6 +679,40 @@ export const DownloadCenterModal: React.FC = () => {
                   </p>
                 </div>
               </div>
+              {canRepairMissingAudio && (
+                <div className="space-y-2">
+                  <input
+                    ref={repairInputRef}
+                    type="file"
+                    accept="audio/*,.mp3,.wav,.flac,.m4a,.aac,.ogg,.opus,.amr"
+                    onChange={handleRepairAudioFile}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    disabled={repairingAudio}
+                    onClick={() => repairInputRef.current?.click()}
+                    className="w-full min-h-[44px] rounded-xl bg-[#236BCE] hover:bg-[#3B82F6] disabled:opacity-60 text-white text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors"
+                  >
+                    {repairingAudio ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        Restoring Audio ({repairPct}%)...
+                      </>
+                    ) : (
+                      <>
+                        <Upload className="w-4 h-4" />
+                        Re-upload Audio File
+                      </>
+                    )}
+                  </button>
+                  {errorMessage && (
+                    <p className="text-[11px] text-rose-200 bg-rose-500/20 border border-rose-300/30 rounded-xl px-3 py-2">
+                      {errorMessage}
+                    </p>
+                  )}
+                </div>
+              )}
               <button
                 type="button"
                 onClick={() => {

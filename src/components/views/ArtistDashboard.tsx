@@ -524,6 +524,9 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       setMusicProgress(95);
       setMusicStepLabel('Publishing release to catalog...');
 
+      const durableBrandedUrl =
+        jingleRes.brandedAudioUrl && jingleRes.persisted !== false ? jingleRes.brandedAudioUrl : undefined;
+
       const createdTrackId = await uploadTrackRecord({
         title: titleSnap,
         genre: draft.songGenre,
@@ -537,9 +540,9 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
         ogImageUrl: finalOgImageUrl,
         mobileThumbnailUrl: finalMobileThumbUrl,
         thumbnailVariants: finalVariants,
-        audioUrl: jingleRes.brandedAudioUrl || uploadedAudio.url,
+        audioUrl: durableBrandedUrl || uploadedAudio.url,
         originalAudioUrl: uploadedAudio.url,
-        brandedAudioUrl: jingleRes.brandedAudioUrl || undefined,
+        brandedAudioUrl: durableBrandedUrl,
         jingleApplied: jingleRes.jingleApplied,
         jingleStatus: jingleRes.status,
         downloadPermitted: draft.downloadPermitted,

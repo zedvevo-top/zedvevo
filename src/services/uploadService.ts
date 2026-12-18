@@ -1,4 +1,4 @@
-import { doc, serverTimestamp, writeBatch } from 'firebase/firestore';
+import { doc, getDoc, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { auth, db } from '../firebase';
 import { getAudioFromVault, putAudioInVault } from '../utils/audioVault';
 import type {
@@ -241,6 +241,40 @@ async function persistMediaBlobFromClient(file: File, filename: string, uid: str
         break;
       } catch (err) {
         lastErr = err;
+        // If a partial previous attempt already created one of these immutable chunk docs,
+        // verify it exists with matching filename/size and only write the missing docs.
+        const errCode = (err as { code?: string })?.code || '';
+        const errMsg = err instanceof Error ? err.message : String(err);
+        if (errCode === 'permission-denied' || errMsg.toLowerCase().includes('permission')) {
+          const remaining: Array<{ id: string; data: Record<string, unknown> }> = [];
+          for (const op of slice) {
+            const existing = await getDoc(doc(db, 'media_blobs', op.id)).catch(() => null);
+            if (existing?.exists()) {
+              const d = existing.data() as { filename?: string; size?: number };
+              if (d?.filename === filename && Number(d?.size) === file.size) {
+                continue;
+              }
+            }
+            remaining.push(op);
+          }
+          if (remaining.length === 0) {
+            committed = true;
+            break;
+          }
+          if (remaining.length < slice.length) {
+            try {
+              const retryBatch = writeBatch(db);
+              for (const op of remaining) {
+                retryBatch.set(doc(db, 'media_blobs', op.id), op.data);
+              }
+              await retryBatch.commit();
+              committed = true;
+              break;
+            } catch (retryErr) {
+              lastErr = retryErr;
+            }
+          }
+        }
         if (attempt < 2) {
           await new Promise((r) => setTimeout(r, 400));
         }
@@ -250,7 +284,8 @@ async function persistMediaBlobFromClient(file: File, filename: string, uid: str
       throw lastErr || new Error('Failed to persist media chunk to cloud storage.');
     }
   }
-  return true;
+  const verifyParent = await getDoc(doc(db, 'media_blobs', blobId)).catch(() => null);
+  return Boolean(verifyParent?.exists());
 }
 
 class UploadHttpError extends Error {
@@ -369,7 +404,7 @@ async function sendSingleXhrUpload(
 async function uploadDeviceFileChunked(
   file: File,
   onProgress?: (percent: number) => void,
-  chunkSizeBytes = 1500 * 1024
+  chunkSizeBytes = 512 * 1024
 ): Promise<UploadedMediaResult> {
   const user = await waitForAuthUser('Please sign in before uploading files from your device.');
 
@@ -553,13 +588,17 @@ async function uploadDeviceFileChunked(
           .filter((n) => Number.isInteger(n) && n >= 0 && n < totalChunks)
       : Array.from({ length: totalChunks }, (_v, idx) => idx);
     for (const idx of missingIndices) {
-      await uploadSingleChunk(idx).catch(() => undefined);
+      try {
+        await uploadSingleChunk(idx);
+      } catch (resendErr) {
+        console.warn(`[uploadService] Resend chunk ${idx + 1}/${totalChunks} failed:`, resendErr);
+      }
     }
     complete = await callComplete();
   }
 
-  if (complete.status === 409 && file.size <= 32 * 1024 * 1024) {
-    // Final safety fallback: send the entire file atomically in one request so multi-instance routing cannot split chunks
+  if (complete.status === 409 && file.size <= 28 * 1024 * 1024) {
+    // Safety fallback: send the entire file atomically in one request so multi-instance routing cannot split chunks
     return await sendSingleXhrUpload(file, token, onProgress);
   }
 
@@ -628,23 +667,51 @@ export async function uploadDeviceFile(
     }
   };
 
+  const buildFallbackExt = (f: File, fallbackMime: string): string => {
+    const lower = (f.name || '').toLowerCase();
+    const match = lower.match(/\.(mp3|wav|flac|ogg|opus|amr|m4a|aac|mp4|mov|webm|mkv|jpg|jpeg|png|webp|gif|svg|ico)$/);
+    if (match) return match[1] === 'jpeg' ? '.jpg' : `.${match[1]}`;
+    if (fallbackMime === 'audio/mpeg') return '.mp3';
+    if (fallbackMime === 'audio/wav') return '.wav';
+    if (fallbackMime === 'audio/flac') return '.flac';
+    if (fallbackMime === 'audio/mp4') return '.m4a';
+    if (fallbackMime === 'audio/aac') return '.aac';
+    if (fallbackMime === 'audio/ogg' || fallbackMime === 'audio/opus') return '.ogg';
+    if (fallbackMime === 'audio/amr') return '.amr';
+    if (fallbackMime === 'video/mp4') return '.mp4';
+    return inferredImg?.ext || '.bin';
+  };
+
+  const makeFallbackFilename = (f: File, mime: string): string => {
+    const randomPart =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    return `${randomPart}${buildFallbackExt(f, mime)}`;
+  };
+
+  const preparedMime = inferUploadMimeType(preparedFile);
+  const preparedIsAudio = preparedMime.startsWith('audio/');
+
   const serverResult: UploadedMediaResult = await attemptUpload().catch(async (err): Promise<UploadedMediaResult> => {
-    if (inferredImg && preparedFile.size <= 4_000_000) {
-      const randomPart =
-        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-          ? crypto.randomUUID()
-          : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-      const fallbackFilename = `${randomPart}${inferredImg.ext}`;
-      const saved = await persistMediaBlobFromClient(preparedFile, fallbackFilename, user.uid).catch(() => false);
+    const canClientPersistFallback =
+      (Boolean(inferredImg) && preparedFile.size <= 4_000_000) ||
+      (preparedIsAudio && preparedFile.size <= 33_554_432);
+    if (canClientPersistFallback) {
+      const fallbackFilename = makeFallbackFilename(preparedFile, preparedMime);
+      const saved = await persistMediaBlobFromClient(preparedFile, fallbackFilename, user.uid).catch((persistErr) => {
+        console.warn('[uploadService] Direct cloud fallback failed:', persistErr);
+        return false;
+      });
       if (saved) {
         if (onProgress) onProgress(100);
         return {
           url: `/uploads/${fallbackFilename}`,
           filename: fallbackFilename,
           originalName: file.name,
-          mimeType: inferredImg.mime,
+          mimeType: preparedIsAudio ? preparedMime : inferredImg?.mime || preparedMime,
           size: preparedFile.size,
-          category: 'image',
+          category: preparedIsAudio ? 'audio' : 'image',
           persisted: true,
           storageBackend: 'firestore_media_blobs',
         };
@@ -654,14 +721,14 @@ export async function uploadDeviceFile(
   });
 
   const isAudioUpload =
-    serverResult.category === 'audio' || inferUploadMimeType(preparedFile).startsWith('audio/');
+    serverResult.category === 'audio' || preparedIsAudio;
 
   if (isAudioUpload && serverResult.filename) {
     void putAudioInVault({
       filename: serverResult.filename,
       url: serverResult.url,
       blob: preparedFile,
-      mimeType: serverResult.mimeType || inferUploadMimeType(preparedFile),
+      mimeType: serverResult.mimeType || preparedMime,
       originalName: file.name,
     }).catch(() => undefined);
   }
@@ -673,35 +740,47 @@ export async function uploadDeviceFile(
     preparedFile.size <= 33_554_432
   ) {
     let clientErrMsg = '';
-    const clientPersisted = await persistMediaBlobFromClient(preparedFile, serverResult.filename, user.uid).catch(
+    let clientPersisted = await persistMediaBlobFromClient(preparedFile, serverResult.filename, user.uid).catch(
       (err) => {
         clientErrMsg = err instanceof Error ? err.message : '';
         return false;
       }
     );
-    if (clientPersisted) {
-      serverResult.persisted = true;
-      serverResult.storageBackend = serverResult.storageBackend || 'firestore_media_blobs';
-    } else if (isAudioUpload) {
-      const detail = serverResult.persistError || clientErrMsg;
-      if (serverResult.url && serverResult.url.startsWith('/uploads/') && serverResult.filename) {
-        // Real audio file IS live on server disk AND cached in browser IndexedDB Audio Vault.
-        // Do not block real-time upload, FFmpeg jingle mixing, playback, or downloads while cloud rules/storage are pending.
-        serverResult.persisted = false;
-        serverResult.storageBackend = 'ephemeral_disk_and_vault';
-        serverResult.persistError = detail || 'Cloud backup unavailable.';
-        serverResult.storageWarning = detail
-          ? `Live on server disk & browser Audio Vault; cloud backup pending (${detail}).`
-          : 'Live on server disk & browser Audio Vault; cloud backup pending.';
-        console.warn('[uploadService] Proceeding with live server + vault audio:', serverResult.storageWarning);
-      } else {
-        throw new Error(
-          detail
-            ? `Audio file could not be saved permanently to Zedvevo storage (${detail}). Please try uploading again.`
-            : 'Audio file could not be saved permanently to Zedvevo storage. Please check your connection and try uploading again.'
-        );
+    // If reusing the server filename failed (e.g., partial immutable chunk conflict), retry once with a fresh filename.
+    if (!clientPersisted && isAudioUpload) {
+      const freshFilename = makeFallbackFilename(preparedFile, serverResult.mimeType || preparedMime);
+      const freshSaved = await persistMediaBlobFromClient(preparedFile, freshFilename, user.uid).catch((err) => {
+        if (!clientErrMsg) clientErrMsg = err instanceof Error ? err.message : '';
+        return false;
+      });
+      if (freshSaved) {
+        clientPersisted = true;
+        serverResult.filename = freshFilename;
+        serverResult.url = `/uploads/${freshFilename}`;
+        void putAudioInVault({
+          filename: freshFilename,
+          url: serverResult.url,
+          blob: preparedFile,
+          mimeType: serverResult.mimeType || preparedMime,
+          originalName: file.name,
+        }).catch(() => undefined);
       }
     }
+    if (clientPersisted) {
+      serverResult.persisted = true;
+      serverResult.storageBackend = 'firestore_media_blobs';
+    } else if (isAudioUpload) {
+      const detail = serverResult.persistError || clientErrMsg;
+      throw new Error(
+        detail
+          ? `Audio file could not be saved permanently to Zedvevo storage (${detail}). Please retry uploading.`
+          : 'Audio file could not be saved permanently to Zedvevo storage. Please check your connection and retry uploading.'
+      );
+    }
+  } else if (isAudioUpload && serverResult.persisted !== true && preparedFile.size > 33_554_432) {
+    throw new Error(
+      'Audio file exceeds the 32 MB cloud storage limit. Please compress it to MP3 under 32 MB (or configure S3/R2 or Firebase Storage) and retry.'
+    );
   }
 
   if (onProgress) onProgress(100);
