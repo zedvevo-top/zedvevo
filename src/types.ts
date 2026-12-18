@@ -102,6 +102,10 @@ export interface MusicTrack {
   brandedAudioUrl?: string;
   jingleApplied?: boolean;
   jingleStatus?: 'completed' | 'pending_jingle' | 'none';
+  jingleId?: string;
+  jingleUrl?: string;
+  jingleTitle?: string;
+  audioHash?: string;
   downloadPermitted?: boolean;
   featured?: boolean;
   editorsPick?: boolean;
@@ -381,6 +385,16 @@ export interface AdvertisementAnalyticEvent {
   createdAt?: unknown;
 }
 
+export interface JingleItem {
+  id: string;
+  title: string;
+  url: string;
+  durationSec?: number;
+  active: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface JingleSettings {
   enabled: boolean;
   jingleUrl: string;
@@ -388,6 +402,11 @@ export interface JingleSettings {
   position: 'beginning' | 'end';
   offsetSec: number;
   volume: number;
+  rotationMode?: 'random' | 'fixed';
+  activeJingleId?: string;
+  jingles?: JingleItem[];
+  workerUrl?: string;
+  hasWorkerUrl?: boolean;
   updatedAt?: unknown;
   updatedBy?: string;
 }
@@ -400,7 +419,9 @@ export interface AudioProcessingJob {
   artistName: string;
   originalAudioUrl: string;
   brandedAudioUrl?: string;
+  jingleId?: string;
   jingleUrl?: string;
+  jingleTitle?: string;
   status: 'completed' | 'pending_jingle' | 'failed';
   message?: string;
   createdAt?: unknown;

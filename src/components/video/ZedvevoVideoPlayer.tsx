@@ -225,8 +225,24 @@ export const ZedvevoVideoPlayer: React.FC<ZedvevoVideoPlayerProps> = ({
     const onFsChange = () => {
       setIsFullscreen(Boolean(document.fullscreenElement));
     };
+    const handleGlobalPauseVideo = () => {
+      if (ytPlayerRef.current) {
+        try {
+          ytPlayerRef.current.pauseVideo();
+        } catch {
+          // Ignore YT pause errors
+        }
+      }
+      if (videoElRef.current && !videoElRef.current.paused) {
+        videoElRef.current.pause();
+      }
+    };
     document.addEventListener('fullscreenchange', onFsChange);
-    return () => document.removeEventListener('fullscreenchange', onFsChange);
+    window.addEventListener('zedvevo:pause-video', handleGlobalPauseVideo);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      window.removeEventListener('zedvevo:pause-video', handleGlobalPauseVideo);
+    };
   }, []);
 
   // Reset per video change
@@ -306,6 +322,7 @@ export const ZedvevoVideoPlayer: React.FC<ZedvevoVideoPlayerProps> = ({
               const p = ev.target;
               const state = ev.data;
               if (state === 1) {
+                window.dispatchEvent(new CustomEvent('zedvevo:pause-audio'));
                 setHasStarted(true);
                 setIsPlaying(true);
                 setIsBuffering(false);
@@ -403,6 +420,7 @@ export const ZedvevoVideoPlayer: React.FC<ZedvevoVideoPlayerProps> = ({
         if (isPlaying) {
           p.pauseVideo();
         } else {
+          window.dispatchEvent(new CustomEvent('zedvevo:pause-audio'));
           setHasStarted(true);
           p.playVideo();
         }
@@ -412,6 +430,7 @@ export const ZedvevoVideoPlayer: React.FC<ZedvevoVideoPlayerProps> = ({
     } else if (videoElRef.current) {
       const el = videoElRef.current;
       if (el.paused) {
+        window.dispatchEvent(new CustomEvent('zedvevo:pause-audio'));
         setHasStarted(true);
         void el.play().catch(() => {});
       } else {
@@ -624,6 +643,7 @@ export const ZedvevoVideoPlayer: React.FC<ZedvevoVideoPlayerProps> = ({
             setCurrentTime(e.currentTarget.currentTime || 0);
           }}
           onPlay={() => {
+            window.dispatchEvent(new CustomEvent('zedvevo:pause-audio'));
             setHasStarted(true);
             setIsPlaying(true);
             setIsBuffering(false);

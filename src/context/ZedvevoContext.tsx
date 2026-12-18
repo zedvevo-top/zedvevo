@@ -62,6 +62,7 @@ import {
   AdvertisementFormat,
   AdsterraConfig,
   DeviceTargeting,
+  JingleItem,
   JingleSettings,
   AudioProcessingJob,
   DownloadRecord,
@@ -114,6 +115,9 @@ import {
   CentralUploadError,
   processTrackJingle,
   processMediaThumbnailApi,
+  fetchJinglesConfigApi,
+  saveJinglesConfigApi,
+  deleteJingleApi,
   getBrandedDownloadUrl,
   getAuthorizedVideoDownloadUrl,
   uploadDeviceFile,
@@ -661,7 +665,9 @@ const DEFAULT_JINGLE_SETTINGS: JingleSettings = {
   jingleName: 'No official jingle configured',
   position: 'beginning',
   offsetSec: 0,
-  volume: 0.72,
+  volume: 0.9,
+  rotationMode: 'random',
+  jingles: [],
 };
 
 const DEFAULT_AWARD_SETTINGS: AwardSettings = {
@@ -799,6 +805,8 @@ interface ZedvevoContextType {
   // Audio player state (Music + Podcasts)
   currentTrack: MusicTrack | null;
   isPlaying: boolean;
+  playbackPhase: 'idle' | 'jingle' | 'song';
+  activeJingleTitle: string;
   currentTime: number;
   duration: number;
   volume: number;
@@ -842,6 +850,8 @@ interface ZedvevoContextType {
   playTrack: (track: MusicTrack, queueList?: MusicTrack[]) => void;
   playPodcastEpisode: (episode: PodcastEpisode, queueEpisodes?: PodcastEpisode[]) => void;
   togglePlay: () => void;
+  pauseAudioPlayback: () => void;
+  closePlayer: () => void;
   nextTrack: () => void;
   previousTrack: () => void;
   seekTo: (time: number) => void;
@@ -856,6 +866,7 @@ interface ZedvevoContextType {
   clearQueue: () => void;
 
   // Media, Albums, Playlists & Community Actions
+  assignJingleForUpload: () => JingleItem | null;
   uploadTrackRecord: (data: {
     title: string;
     genre: string;
@@ -878,11 +889,16 @@ interface ZedvevoContextType {
     brandedAudioUrl?: string;
     jingleApplied?: boolean;
     jingleStatus?: 'completed' | 'pending_jingle' | 'none';
+    jingleId?: string;
+    jingleUrl?: string;
+    jingleTitle?: string;
+    audioHash?: string;
     downloadPermitted?: boolean;
     lyrics?: string;
     description?: string;
     isPublished: boolean;
   }) => Promise<string>;
+  deleteTrack: (trackId: string) => Promise<void>;
   updateTrackDetails: (
     trackId: string,
     updates: Partial<
@@ -1190,6 +1206,7 @@ interface ZedvevoContextType {
   adminDeleteVideoComment: (videoId: string, commentId: string) => Promise<void>;
   adminBroadcastNotification: (title: string, message: string, targetUserId?: string) => Promise<void>;
   adminSaveJingleSettings: (settings: Partial<JingleSettings>) => Promise<void>;
+  adminDeleteJingle: (jingleId: string) => Promise<void>;
   adminReprocessTrackJingle: (track: MusicTrack, overrideSettings?: Partial<JingleSettings>) => Promise<JingleProcessingResult>;
   adminCreateHeroBanner: (data: {
     title: string;
@@ -1449,6 +1466,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // Audio player state
   const [currentTrack, setCurrentTrack] = useState<MusicTrack | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [playbackPhase, setPlaybackPhase] = useState<'idle' | 'jingle' | 'song'>('idle');
+  const [activeJingleTitle, setActiveJingleTitle] = useState('');
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [volume, setVolume] = useState(0.85);
@@ -1463,6 +1482,10 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const queueRef = useRef<MusicTrack[]>([]);
   const currentTrackRef = useRef<MusicTrack | null>(null);
   const isPlayingRef = useRef(false);
+  const playbackPhaseRef = useRef<'idle' | 'jingle' | 'song'>('idle');
+  const pendingSongCandidatesRef = useRef<string[]>([]);
+  const jinglePlayedSessionKeyRef = useRef<string>('');
+  const jingleSettingsRef = useRef<JingleSettings>(DEFAULT_JINGLE_SETTINGS);
   const shuffleRef = useRef(false);
   const repeatRef = useRef(false);
   const playbackRateRef = useRef(1);
@@ -1493,6 +1516,9 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   useEffect(() => {
     isPlayingRef.current = isPlaying;
   }, [isPlaying]);
+  useEffect(() => {
+    jingleSettingsRef.current = jingleSettings;
+  }, [jingleSettings]);
   useEffect(() => {
     shuffleRef.current = shuffle;
   }, [shuffle]);
@@ -1689,13 +1715,16 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       upsertMeta('name', 'keywords', adminSettings.seoKeywords.trim());
     }
     const resolvedFavicon = (adminSettings.faviconUrl || '').trim();
-    let iconLink = document.querySelector<HTMLLinkElement>("link[rel~='icon']");
-    if (!iconLink) {
-      iconLink = document.createElement('link');
+    const iconHref = resolvedFavicon || '/assets/zedvevo-icon-192.png';
+    document.querySelectorAll<HTMLLinkElement>("link[rel~='icon']").forEach((el) => {
+      el.href = iconHref;
+    });
+    if (!document.querySelector("link[rel~='icon']")) {
+      const iconLink = document.createElement('link');
       iconLink.rel = 'icon';
+      iconLink.href = iconHref;
       document.head.appendChild(iconLink);
     }
-    iconLink.href = resolvedFavicon || '/assets/zedvevo-icon.svg';
 
     let appleLink = document.querySelector<HTMLLinkElement>("link[rel='apple-touch-icon']");
     if (!appleLink) {
@@ -2193,6 +2222,18 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         () => {}
       )
     );
+
+    // Hydrate active multi-jingle rotation configuration from public backend
+    void fetchJinglesConfigApi().then((cfg) => {
+      if (cfg) {
+        setJingleSettings((prev) => ({
+          ...DEFAULT_JINGLE_SETTINGS,
+          ...prev,
+          ...cfg,
+          jingles: Array.isArray(cfg.jingles) && cfg.jingles.length > 0 ? cfg.jingles : prev.jingles || [],
+        }));
+      }
+    });
 
     return () => {
       unsubs.forEach((u) => u());
@@ -3240,11 +3281,51 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return computedWeeklyRankings.slice(0, 5);
   }, [weeklyTopSongsStored, computedWeeklyRankings, weeklyPeriodInfo, tracks]);
 
+  const resolveAssignedJingleForTrack = (track: MusicTrack): { id: string; title: string; url: string } | null => {
+    if (track.mediaKind === 'podcast_episode') return null;
+    const settings = jingleSettingsRef.current;
+    if (settings.enabled === false) return null;
+
+    // Anti-duplicate guard for legacy pre-mixed tracks that lack a clean originalAudioUrl
+    if (!track.originalAudioUrl && track.audioUrl?.includes('/uploads/branded_') && track.jingleApplied) {
+      return null;
+    }
+
+    if (track.jingleUrl && track.jingleUrl.trim()) {
+      return {
+        id: track.jingleId || 'track_jingle',
+        title: track.jingleTitle || settings.jingleName || 'Zedvevo Intro Jingle',
+        url: track.jingleUrl.trim(),
+      };
+    }
+
+    const activePool = (settings.jingles || []).filter((j) => j.active && j.url?.trim());
+    if (activePool.length > 0) {
+      if (settings.rotationMode === 'fixed' && settings.activeJingleId) {
+        const fixed = activePool.find((j) => j.id === settings.activeJingleId);
+        if (fixed) return { id: fixed.id, title: fixed.title, url: fixed.url };
+      }
+      const pick = activePool[Math.floor(Math.random() * activePool.length)];
+      return { id: pick.id, title: pick.title, url: pick.url };
+    }
+
+    if (settings.jingleUrl && settings.jingleUrl.trim()) {
+      return {
+        id: settings.activeJingleId || 'primary_jingle',
+        title: settings.jingleName || 'Zedvevo Official Jingle',
+        url: settings.jingleUrl.trim(),
+      };
+    }
+    return null;
+  };
+
   const buildAudioCandidates = (track: MusicTrack): string[] => {
+    // Prefer the clean un-jinkled originalAudioUrl whenever available so sequential runtime jingle never duplicates
     const raw = [
-      track.brandedAudioUrl?.trim() ? track.brandedAudioUrl : '',
-      track.audioUrl,
       track.originalAudioUrl,
+      track.audioUrl && track.audioUrl !== track.brandedAudioUrl ? track.audioUrl : '',
+      track.audioUrl,
+      track.brandedAudioUrl,
     ];
     const seen = new Set<string>();
     const valid: string[] = [];
@@ -3252,7 +3333,6 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (typeof item !== 'string') continue;
       const trimmed = item.trim();
       if (!trimmed || trimmed === '#' || seen.has(trimmed)) continue;
-      // Ignore obvious webpage URLs that cannot stream directly in <audio>
       if (/^https?:\/\/(www\.)?(youtube\.com|youtu\.be)\//i.test(trimmed)) continue;
       seen.add(trimmed);
       valid.push(trimmed);
@@ -3260,9 +3340,40 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return valid;
   };
 
+  const transitionToPendingSong = (attemptId?: number) => {
+    const audio = audioRef.current;
+    const songCandidates = pendingSongCandidatesRef.current;
+    playbackPhaseRef.current = 'song';
+    setPlaybackPhase('song');
+    setActiveJingleTitle('');
+
+    if (!audio || songCandidates.length === 0) {
+      setIsPlaying(false);
+      setCurrentTime(0);
+      setDuration(0);
+      return;
+    }
+
+    const nextAttemptId = attemptId ?? (playbackAttemptIdRef.current + 1);
+    playbackAttemptIdRef.current = nextAttemptId;
+    playbackCandidatesRef.current = songCandidates;
+    playbackCandidateIdxRef.current = 0;
+    pendingSongCandidatesRef.current = [];
+
+    audio.dataset.attemptId = String(nextAttemptId);
+    audio.src = songCandidates[0];
+    audio.load();
+    audio.volume = volume;
+    audio.playbackRate = playbackRateRef.current;
+    setCurrentTime(0);
+    setDuration(currentTrackRef.current?.durationSec || 0);
+    audio.play().catch((err) => {
+      handleAudioFailure(err, nextAttemptId);
+    });
+  };
+
   const handleAudioFailure = (err?: unknown, attemptId?: number) => {
     const errName = err && typeof err === 'object' && 'name' in err ? String((err as { name?: unknown }).name) : '';
-    // Switching tracks quickly aborts the in-flight play() promise — this is normal and not an error.
     if (errName === 'AbortError') return;
 
     if (typeof attemptId === 'number' && attemptId !== playbackAttemptIdRef.current) {
@@ -3272,6 +3383,13 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (errName === 'NotAllowedError') {
       setIsPlaying(false);
       setPlaybackError('Tap Play to start audio playback.');
+      return;
+    }
+
+    // If the jingle failed to load/play, skip straight to the song cleanly without blocking playback
+    if (playbackPhaseRef.current === 'jingle' && pendingSongCandidatesRef.current.length > 0) {
+      playbackAttemptIdRef.current += 1;
+      transitionToPendingSong(playbackAttemptIdRef.current);
       return;
     }
 
@@ -3325,16 +3443,29 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
     };
     const handleEnded = () => {
+      // Strictly complete jingle FIRST, then start the full song automatically
+      if (playbackPhaseRef.current === 'jingle' && pendingSongCandidatesRef.current.length > 0) {
+        playbackAttemptIdRef.current += 1;
+        transitionToPendingSong(playbackAttemptIdRef.current);
+        return;
+      }
+
       if (repeatRef.current) {
+        // Repeat song only — never re-trigger jingle inside the same repeat loop
         const repeatAttempt = Number(audio.dataset.attemptId || '0') || playbackAttemptIdRef.current;
+        playbackPhaseRef.current = 'song';
+        setPlaybackPhase('song');
         audio.currentTime = 0;
         audio.play().catch((err) => handleAudioFailure(err, repeatAttempt));
         return;
       }
+
       const q = queueRef.current;
       const curr = currentTrackRef.current;
       if (!curr || q.length === 0) {
         setIsPlaying(false);
+        playbackPhaseRef.current = 'idle';
+        setPlaybackPhase('idle');
         return;
       }
       let nextIdx = 0;
@@ -3346,27 +3477,56 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
       const next = q[nextIdx];
       if (next) {
-        const candidates = buildAudioCandidates(next);
+        const songCandidates = buildAudioCandidates(next);
+        const jingle = resolveAssignedJingleForTrack(next);
         setCurrentTrack(next);
+        currentTrackRef.current = next;
         setPlaybackError(null);
-        playbackCandidatesRef.current = candidates;
-        playbackCandidateIdxRef.current = 0;
         playbackAttemptIdRef.current += 1;
         const nextAttemptId = playbackAttemptIdRef.current;
-        if (candidates.length === 0) {
+
+        if (songCandidates.length === 0) {
           audio.pause();
           audio.removeAttribute('src');
           setIsPlaying(false);
+          playbackPhaseRef.current = 'idle';
+          setPlaybackPhase('idle');
           setDuration(0);
           setCurrentTime(0);
           setPlaybackError(`Audio source unavailable for "${next.title}".`);
           return;
         }
-        audio.dataset.attemptId = String(nextAttemptId);
-        audio.src = candidates[0];
+
+        if (jingle && jingle.url && jingleSettingsRef.current.position !== 'end') {
+          jinglePlayedSessionKeyRef.current = `${next.id}:${nextAttemptId}`;
+          playbackPhaseRef.current = 'jingle';
+          setPlaybackPhase('jingle');
+          setActiveJingleTitle(jingle.title);
+          pendingSongCandidatesRef.current = songCandidates;
+          playbackCandidatesRef.current = [jingle.url];
+          playbackCandidateIdxRef.current = 0;
+          audio.dataset.attemptId = String(nextAttemptId);
+          audio.src = jingle.url;
+        } else {
+          playbackPhaseRef.current = 'song';
+          setPlaybackPhase('song');
+          setActiveJingleTitle('');
+          pendingSongCandidatesRef.current = [];
+          playbackCandidatesRef.current = songCandidates;
+          playbackCandidateIdxRef.current = 0;
+          audio.dataset.attemptId = String(nextAttemptId);
+          audio.src = songCandidates[0];
+        }
         audio.load();
         audio.playbackRate = playbackRateRef.current;
         audio.play().catch((err) => handleAudioFailure(err, nextAttemptId));
+      }
+    };
+
+    const handleGlobalPauseAudio = () => {
+      if (audio && !audio.paused) {
+        audio.pause();
+        setIsPlaying(false);
       }
     };
 
@@ -3376,6 +3536,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     audio.addEventListener('stalled', handleStalledOrWaiting);
     audio.addEventListener('waiting', handleStalledOrWaiting);
     audio.addEventListener('ended', handleEnded);
+    window.addEventListener('zedvevo:pause-audio', handleGlobalPauseAudio);
 
     return () => {
       audio.pause();
@@ -3385,6 +3546,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       audio.removeEventListener('stalled', handleStalledOrWaiting);
       audio.removeEventListener('waiting', handleStalledOrWaiting);
       audio.removeEventListener('ended', handleEnded);
+      window.removeEventListener('zedvevo:pause-audio', handleGlobalPauseAudio);
     };
   }, []);
 
@@ -3674,7 +3836,30 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // Unified Player Actions
   const clearPlaybackError = () => setPlaybackError(null);
 
+  const pauseAudioPlayback = () => {
+    if (audioRef.current && !audioRef.current.paused) {
+      audioRef.current.pause();
+    }
+    setIsPlaying(false);
+  };
+
+  const closePlayer = () => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.currentTime = 0;
+    }
+    setIsPlaying(false);
+    playbackPhaseRef.current = 'idle';
+    setPlaybackPhase('idle');
+    setActiveJingleTitle('');
+    pendingSongCandidatesRef.current = [];
+    setPlayerMode('hidden');
+  };
+
   const playTrack = (track: MusicTrack, queueList?: MusicTrack[]) => {
+    // Pause any active video player so audio and video never play simultaneously
+    window.dispatchEvent(new CustomEvent('zedvevo:pause-video'));
+
     const normalized: MusicTrack = { ...track, mediaKind: track.mediaKind || 'track' };
     setCurrentTrack(normalized);
     currentTrackRef.current = normalized;
@@ -3686,18 +3871,19 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setPlayerMode('mini');
     setPlaybackError(null);
 
-    const candidates = buildAudioCandidates(normalized);
-    playbackCandidatesRef.current = candidates;
-    playbackCandidateIdxRef.current = 0;
+    const songCandidates = buildAudioCandidates(normalized);
+    const assignedJingle = resolveAssignedJingleForTrack(normalized);
     playbackAttemptIdRef.current += 1;
     const attemptId = playbackAttemptIdRef.current;
 
-    if (candidates.length === 0) {
+    if (songCandidates.length === 0) {
       if (audioRef.current) {
         audioRef.current.pause();
         audioRef.current.removeAttribute('src');
       }
       setIsPlaying(false);
+      playbackPhaseRef.current = 'idle';
+      setPlaybackPhase('idle');
       setDuration(0);
       setCurrentTime(0);
       setPlaybackError(`Audio source unavailable for "${normalized.title}".`);
@@ -3707,11 +3893,30 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setIsPlaying(true);
 
     if (audioRef.current) {
-      audioRef.current.dataset.attemptId = String(attemptId);
-      audioRef.current.src = candidates[0];
+      if (assignedJingle && assignedJingle.url && jingleSettingsRef.current.position !== 'end') {
+        jinglePlayedSessionKeyRef.current = `${normalized.id}:${attemptId}`;
+        playbackPhaseRef.current = 'jingle';
+        setPlaybackPhase('jingle');
+        setActiveJingleTitle(assignedJingle.title);
+        pendingSongCandidatesRef.current = songCandidates;
+        playbackCandidatesRef.current = [assignedJingle.url];
+        playbackCandidateIdxRef.current = 0;
+        audioRef.current.dataset.attemptId = String(attemptId);
+        audioRef.current.src = assignedJingle.url;
+      } else {
+        playbackPhaseRef.current = 'song';
+        setPlaybackPhase('song');
+        setActiveJingleTitle('');
+        pendingSongCandidatesRef.current = [];
+        playbackCandidatesRef.current = songCandidates;
+        playbackCandidateIdxRef.current = 0;
+        audioRef.current.dataset.attemptId = String(attemptId);
+        audioRef.current.src = songCandidates[0];
+      }
       audioRef.current.load();
       audioRef.current.volume = volume;
       audioRef.current.playbackRate = playbackRate;
+      setCurrentTime(0);
       audioRef.current.play().catch((err) => {
         handleAudioFailure(err, attemptId);
       });
@@ -3928,6 +4133,27 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setQueue(currentTrack ? [currentTrack] : []);
   };
 
+  const assignJingleForUpload = (): JingleItem | null => {
+    if (jingleSettings.enabled === false) return null;
+    const activePool = (jingleSettings.jingles || []).filter((j) => j.active && j.url?.trim());
+    if (activePool.length > 0) {
+      if (jingleSettings.rotationMode === 'fixed' && jingleSettings.activeJingleId) {
+        const fixed = activePool.find((j) => j.id === jingleSettings.activeJingleId);
+        if (fixed) return fixed;
+      }
+      return activePool[Math.floor(Math.random() * activePool.length)];
+    }
+    if (jingleSettings.jingleUrl?.trim()) {
+      return {
+        id: jingleSettings.activeJingleId || 'jingle_primary',
+        title: jingleSettings.jingleName || 'Zedvevo Official Jingle',
+        url: jingleSettings.jingleUrl.trim(),
+        active: true,
+      };
+    }
+    return null;
+  };
+
   // Media Uploads & Processing
   const uploadTrackRecord = async (data: {
     title: string;
@@ -3951,6 +4177,10 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     brandedAudioUrl?: string;
     jingleApplied?: boolean;
     jingleStatus?: 'completed' | 'pending_jingle' | 'none';
+    jingleId?: string;
+    jingleUrl?: string;
+    jingleTitle?: string;
+    audioHash?: string;
     downloadPermitted?: boolean;
     lyrics?: string;
     description?: string;
@@ -3960,6 +4190,11 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const id = makeId('track');
     const slug = makeContentSlug(data.title, id);
     const releaseDate = new Date().toISOString().split('T')[0];
+    const autoAssigned = !data.jingleUrl ? assignJingleForUpload() : null;
+    const resolvedJingleId = data.jingleId || autoAssigned?.id;
+    const resolvedJingleUrl = data.jingleUrl || autoAssigned?.url;
+    const resolvedJingleTitle = data.jingleTitle || autoAssigned?.title;
+
     const metaFields = buildSongMetadataFields({
       id,
       slug,
@@ -3989,8 +4224,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       audioUrl: data.audioUrl,
       originalAudioUrl: data.originalAudioUrl || data.audioUrl,
       brandedAudioUrl: data.brandedAudioUrl,
-      jingleApplied: data.jingleApplied ?? false,
-      jingleStatus: data.jingleStatus || 'none',
+      jingleApplied: data.jingleApplied ?? Boolean(resolvedJingleUrl),
+      jingleStatus: data.jingleStatus || (resolvedJingleUrl ? 'completed' : 'none'),
       downloadPermitted: data.downloadPermitted ?? (adminSettings.defaultDownloadsEnabled !== false),
       lyrics: data.lyrics?.trim(),
       description: data.description?.trim() || metaFields.seoDescription,
@@ -4013,6 +4248,10 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       seoTitle: data.seoTitle || metaFields.seoTitle,
       seoDescription: data.seoDescription || metaFields.seoDescription,
       publicUrl: data.publicUrl || metaFields.publicUrl,
+      jingleId: resolvedJingleId,
+      jingleUrl: resolvedJingleUrl,
+      jingleTitle: resolvedJingleTitle,
+      audioHash: data.audioHash,
       mediaType: 'song',
     });
 
@@ -4040,6 +4279,12 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         releaseDate,
         authorName: currentProfile.displayName,
         isPublished: data.isPublished,
+        originalAudioUrl: data.originalAudioUrl || data.audioUrl,
+        brandedAudioUrl: data.brandedAudioUrl,
+        jingleId: resolvedJingleId,
+        jingleUrl: resolvedJingleUrl,
+        jingleTitle: resolvedJingleTitle,
+        audioHash: data.audioHash,
       });
 
       const jobId = makeId('job');
@@ -4053,16 +4298,16 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           artistName: currentProfile.displayName,
           originalAudioUrl: data.originalAudioUrl || data.audioUrl,
           brandedAudioUrl: data.brandedAudioUrl,
-          jingleUrl: jingleSettings.jingleUrl,
-          status: data.jingleStatus === 'completed' ? 'completed' : 'pending_jingle',
+          jingleUrl: resolvedJingleUrl || jingleSettings.jingleUrl,
+          status: data.jingleStatus === 'completed' || resolvedJingleUrl ? 'completed' : 'pending_jingle',
           message:
-            data.jingleStatus === 'completed'
-              ? 'Official Zedvevo audio jingle mixed automatically into track.'
-              : 'Pending official Zedvevo jingle branding.',
+            resolvedJingleTitle
+              ? `Assigned official Zedvevo jingle: ${resolvedJingleTitle}.`
+              : 'Track published cleanly.',
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         })
-      );
+      ).catch(() => {});
 
       if (data.albumId) {
         const albumSnap = await getDoc(doc(db, 'albums', data.albumId));
@@ -4082,7 +4327,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         id: notifId,
         userId: firebaseUser.uid,
         title: data.isPublished ? 'Song Published' : 'Song Saved as Draft',
-        message: `"${data.title.trim()}" uploaded${data.jingleApplied ? ' with Zedvevo audio branding.' : '.'}`,
+        message: `"${data.title.trim()}" uploaded${resolvedJingleUrl ? ' with automatic Zedvevo audio jingle.' : '.'}`,
         type: 'release',
         read: false,
         createdAt: serverTimestamp(),
@@ -4090,6 +4335,24 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return id;
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, `musicTracks/${id}`);
+    }
+  };
+
+  const deleteTrack = async (trackId: string) => {
+    if (!firebaseUser) throw new Error('Sign in required.');
+    const target = [...myTracks, ...allTracksAdmin, ...tracks].find((t) => t.id === trackId);
+    if (target && target.artistId !== firebaseUser.uid && !isAdmin) {
+      throw new Error('You do not have permission to delete this track.');
+    }
+    try {
+      await deleteDoc(doc(db, 'musicTracks', trackId));
+      if (currentTrackRef.current?.id === trackId) {
+        closePlayer();
+        setCurrentTrack(null);
+      }
+      setQueue((prev) => prev.filter((t) => t.id !== trackId));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `musicTracks/${trackId}`);
     }
   };
 
@@ -5184,28 +5447,46 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     });
   };
 
-  // Enforces official Zedvevo jingle branding on every download with progress bar
+  // Combined [Assigned Jingle + Complete Song] download across desktop & Android
   const recordTrackDownload = async (track: MusicTrack) => {
     if (adminSettings.defaultDownloadsEnabled === false || track.downloadPermitted === false) {
       throw new Error('Downloads have been disabled for this release.');
     }
 
-    const brandedUrl = track.brandedAudioUrl || (track.audioUrl.startsWith('/uploads/branded_') ? track.audioUrl : '');
-    if (!brandedUrl || !brandedUrl.startsWith('/uploads/branded_')) {
-      throw new Error(
-        'This track is pending official Zedvevo audio jingle processing. Only Zedvevo-branded audio can be downloaded.'
-      );
+    const sourceUrl = (track.brandedAudioUrl || track.originalAudioUrl || track.audioUrl || '').trim();
+    if (!sourceUrl) {
+      throw new Error('No downloadable audio source is available for this track yet.');
     }
 
-    const downloadEndpoint = getBrandedDownloadUrl(brandedUrl, track.title, track.artistName);
+    const assignedJingleUrl = track.jingleUrl || resolveAssignedJingleForTrack(track)?.url || '';
+    const downloadEndpoint = getBrandedDownloadUrl(sourceUrl, track.title, track.artistName, {
+      trackId: track.id,
+      jingleUrl: assignedJingleUrl,
+      coverUrl: track.coverUrl,
+      album: track.album,
+    });
     setDownloadProgress((prev) => ({ ...prev, [track.id]: 5 }));
+
+    const cleanBaseName = `${track.artistName} - ${track.title}`
+      .replace(/[\\/:*?"<>|]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
 
     try {
       const response = await fetch(downloadEndpoint);
       if (!response.ok) {
         const errData = await response.json().catch(() => ({}));
-        throw new Error(errData.error || 'Failed to download branded MP3.');
+        throw new Error(errData.error || 'Failed to prepare audio download.');
       }
+
+      const contentType = (response.headers.get('content-type') || 'audio/mpeg').toLowerCase();
+      const ext = contentType.includes('wav')
+        ? '.wav'
+        : contentType.includes('mp4') || contentType.includes('m4a')
+          ? '.m4a'
+          : contentType.includes('ogg')
+            ? '.ogg'
+            : '.mp3';
 
       const contentLength = Number(response.headers.get('content-length') || 0);
       let blob: Blob;
@@ -5224,7 +5505,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             setDownloadProgress((prev) => ({ ...prev, [track.id]: pct }));
           }
         }
-        blob = new Blob(chunks, { type: 'audio/mpeg' });
+        blob = new Blob(chunks, { type: contentType });
       } else {
         blob = await response.blob();
       }
@@ -5233,11 +5514,12 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const objectUrl = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = objectUrl;
-      link.download = `${track.title} - ${track.artistName} (Zedvevo).mp3`;
+      link.download = `${cleanBaseName}${ext}`;
+      link.rel = 'noopener';
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
-      setTimeout(() => URL.revokeObjectURL(objectUrl), 4000);
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000);
 
       if (auth.currentUser) {
         updateDoc(doc(db, 'musicTracks', track.id), {
@@ -5252,7 +5534,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           trackId: track.id,
           trackTitle: track.title,
           artistName: track.artistName,
-          audioUrl: brandedUrl,
+          audioUrl: sourceUrl,
           createdAt: serverTimestamp(),
         }).catch(() => {});
       }
@@ -6921,14 +7203,41 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
     try {
       const rawOffset = Number(settings.offsetSec ?? jingleSettings.offsetSec ?? 0);
-      const rawVolume = Number(settings.volume ?? jingleSettings.volume ?? 0.72);
+      const rawVolume = Number(settings.volume ?? jingleSettings.volume ?? 0.9);
       const safeOffset = Number.isFinite(rawOffset) ? Math.min(30, Math.max(0, rawOffset)) : 0;
-      const safeVolume = Number.isFinite(rawVolume) ? Math.min(2, Math.max(0.05, rawVolume)) : 0.72;
-      const merged = cleanObjectDeep(
+      const safeVolume = Number.isFinite(rawVolume) ? Math.min(2, Math.max(0.05, rawVolume)) : 0.9;
+      const nextJingles = settings.jingles !== undefined ? settings.jingles : (jingleSettings.jingles || []);
+      const primaryActive = nextJingles.find((j) => j.active && j.url) || nextJingles[0];
+
+      const resolvedUrl =
+        settings.jingleUrl !== undefined
+          ? settings.jingleUrl
+          : primaryActive?.url || jingleSettings.jingleUrl || '';
+      const resolvedName =
+        settings.jingleName !== undefined
+          ? settings.jingleName
+          : primaryActive?.title || jingleSettings.jingleName || '';
+
+      // 1. Save full multi-jingle config to Express/serverConfig Firestore store
+      const savedServer = await saveJinglesConfigApi({
+        enabled: settings.enabled ?? jingleSettings.enabled,
+        jingleUrl: resolvedUrl,
+        jingleName: resolvedName,
+        position: settings.position ?? jingleSettings.position ?? 'beginning',
+        offsetSec: safeOffset,
+        volume: safeVolume,
+        rotationMode: settings.rotationMode ?? jingleSettings.rotationMode ?? 'random',
+        activeJingleId: settings.activeJingleId ?? primaryActive?.id ?? jingleSettings.activeJingleId,
+        jingles: nextJingles,
+        workerUrl: settings.workerUrl !== undefined ? settings.workerUrl : jingleSettings.workerUrl,
+      }).catch(() => null);
+
+      // 2. Sync to Firestore jingleSettings/global with dual-payload fallback for rules compatibility
+      const coreMerged = cleanObjectDeep(
         {
           enabled: settings.enabled ?? jingleSettings.enabled,
-          jingleUrl: settings.jingleUrl !== undefined ? settings.jingleUrl : (jingleSettings.jingleUrl ?? ''),
-          jingleName: settings.jingleName ?? jingleSettings.jingleName ?? '',
+          jingleUrl: resolvedUrl,
+          jingleName: resolvedName,
           position: settings.position ?? jingleSettings.position ?? 'beginning',
           offsetSec: safeOffset,
           volume: safeVolume,
@@ -6937,22 +7246,68 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         },
         new Set(['jingleUrl'])
       );
-      await setDoc(doc(db, 'jingleSettings', 'global'), merged);
-      const freshSnap = await getDocFromServer(doc(db, 'jingleSettings', 'global')).catch(() => null);
-      if (freshSnap?.exists()) {
-        setJingleSettings({ ...DEFAULT_JINGLE_SETTINGS, ...(freshSnap.data() as JingleSettings) });
-      } else {
-        setJingleSettings((prev) => ({
-          ...prev,
-          ...settings,
-          offsetSec: safeOffset,
-          volume: safeVolume,
-        }));
+      const fullMerged = cleanObjectDeep(
+        {
+          ...coreMerged,
+          rotationMode: settings.rotationMode ?? jingleSettings.rotationMode ?? 'random',
+          activeJingleId: settings.activeJingleId ?? primaryActive?.id ?? jingleSettings.activeJingleId,
+          jingles: nextJingles,
+        },
+        new Set(['jingleUrl'])
+      );
+
+      try {
+        await setDoc(doc(db, 'jingleSettings', 'global'), fullMerged);
+      } catch (fsErr) {
+        if (isPermissionDeniedFirestoreError(fsErr)) {
+          await setDoc(doc(db, 'jingleSettings', 'global'), coreMerged).catch(() => {});
+        }
       }
+
+      const nextState: JingleSettings = {
+        ...DEFAULT_JINGLE_SETTINGS,
+        ...jingleSettings,
+        ...settings,
+        jingleUrl: savedServer?.jingleUrl ?? resolvedUrl,
+        jingleName: savedServer?.jingleName ?? resolvedName,
+        jingles: savedServer?.jingles ?? nextJingles,
+        rotationMode: savedServer?.rotationMode ?? settings.rotationMode ?? jingleSettings.rotationMode ?? 'random',
+        activeJingleId: savedServer?.activeJingleId ?? settings.activeJingleId ?? primaryActive?.id,
+        offsetSec: safeOffset,
+        volume: safeVolume,
+      };
+      setJingleSettings(nextState);
       logAdminAction('Updated Jingle Settings', 'jingleSettings', 'global');
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, 'jingleSettings/global');
     }
+  };
+
+  const adminDeleteJingle = async (jingleId: string) => {
+    if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    const updated = await deleteJingleApi(jingleId);
+    setJingleSettings((prev) => ({
+      ...DEFAULT_JINGLE_SETTINGS,
+      ...prev,
+      ...updated,
+    }));
+    await setDoc(
+      doc(db, 'jingleSettings', 'global'),
+      cleanObjectDeep(
+        {
+          enabled: updated.enabled,
+          jingleUrl: updated.jingleUrl || '',
+          jingleName: updated.jingleName || '',
+          position: updated.position,
+          offsetSec: updated.offsetSec,
+          volume: updated.volume,
+          updatedBy: firebaseUser.uid || 'admin',
+          updatedAt: serverTimestamp(),
+        },
+        new Set(['jingleUrl'])
+      )
+    ).catch(() => {});
+    logAdminAction('Deleted Jingle', 'jingleSettings', jingleId);
   };
 
   const adminReprocessTrackJingle = async (
@@ -6967,7 +7322,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       title: track.title,
       artistName: track.artistName,
       album: track.album,
-      jingleUrl: active.jingleUrl,
+      jingleId: overrideSettings?.activeJingleId,
+      jingleUrl: overrideSettings?.jingleUrl,
       enabled: active.enabled,
       position: active.position,
       offsetSec: active.offsetSec,
@@ -6976,19 +7332,44 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       adminDirect: true,
     });
 
-    await updateDoc(
-      doc(db, 'musicTracks', track.id),
-      cleanObject({
-        originalAudioUrl: result.originalAudioUrl,
-        brandedAudioUrl: result.brandedAudioUrl || '',
-        audioUrl: result.brandedAudioUrl || result.originalAudioUrl,
-        jingleApplied: result.jingleApplied,
-        jingleStatus: result.status,
-        duration: result.duration || track.duration,
-        durationSec: result.durationSec || track.durationSec,
-        updatedAt: serverTimestamp(),
-      })
-    );
+    const corePatch = cleanObject({
+      originalAudioUrl: result.originalAudioUrl,
+      brandedAudioUrl: result.brandedAudioUrl || '',
+      // Keep audioUrl pointed at clean master if available so sequential jingle player + download both work cleanly
+      audioUrl: result.originalAudioUrl || result.brandedAudioUrl,
+      jingleApplied: result.jingleApplied,
+      jingleStatus: result.status,
+      duration: result.duration || track.duration,
+      durationSec: result.durationSec || track.durationSec,
+      updatedAt: serverTimestamp(),
+    });
+    const fullPatch = cleanObject({
+      ...corePatch,
+      jingleId: result.jingleId,
+      jingleUrl: result.jingleUrl,
+      jingleTitle: result.jingleTitle,
+    });
+
+    try {
+      await updateDoc(doc(db, 'musicTracks', track.id), fullPatch);
+    } catch (fsErr) {
+      if (!isPermissionDeniedFirestoreError(fsErr)) throw fsErr;
+      await updateDoc(doc(db, 'musicTracks', track.id), corePatch);
+    }
+
+    void registerShareMetadata({
+      type: 'song',
+      id: track.id,
+      slug: track.slug,
+      title: `${track.title} — ${track.artistName}`,
+      imageUrl: track.coverUrl,
+      authorName: track.artistName,
+      originalAudioUrl: result.originalAudioUrl,
+      brandedAudioUrl: result.brandedAudioUrl,
+      jingleId: result.jingleId,
+      jingleUrl: result.jingleUrl,
+      jingleTitle: result.jingleTitle,
+    });
 
     const jobId = makeId('job');
     await setDoc(
@@ -7001,13 +7382,15 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         artistName: track.artistName,
         originalAudioUrl: result.originalAudioUrl,
         brandedAudioUrl: result.brandedAudioUrl,
-        jingleUrl: active.jingleUrl,
+        jingleId: result.jingleId,
+        jingleUrl: result.jingleUrl || active.jingleUrl,
+        jingleTitle: result.jingleTitle,
         status: result.status === 'completed' ? 'completed' : 'pending_jingle',
         message: result.message,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       })
-    );
+    ).catch(() => {});
 
     logAdminAction('Reprocessed Track Jingle', 'musicTrack', track.id, result.message);
     return result;
@@ -8357,6 +8740,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         unifiedLikes,
         currentTrack,
         isPlaying,
+        playbackPhase,
+        activeJingleTitle,
         currentTime,
         duration,
         volume,
@@ -8378,6 +8763,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         playTrack,
         playPodcastEpisode,
         togglePlay,
+        pauseAudioPlayback,
+        closePlayer,
         nextTrack,
         previousTrack,
         seekTo,
@@ -8390,7 +8777,9 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         addToQueue,
         removeFromQueue,
         clearQueue,
+        assignJingleForUpload,
         uploadTrackRecord,
+        deleteTrack,
         updateTrackDetails,
         createAlbum,
         deleteAlbum,
@@ -8466,6 +8855,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         adminDeleteVideoComment,
         adminBroadcastNotification,
         adminSaveJingleSettings,
+        adminDeleteJingle,
         adminReprocessTrackJingle,
         adminCreateHeroBanner,
         adminUpdateHeroBanner,

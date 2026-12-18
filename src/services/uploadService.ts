@@ -10,6 +10,8 @@ import type {
   AwardsCampaign,
   AwardCategory,
   AwardNominee,
+  JingleItem,
+  JingleSettings,
   LipilaAdminConfig,
   MobileMoneyNetwork,
   ServerStorageStats,
@@ -906,10 +908,14 @@ export async function retryOfficialYouTubeUpload(params: {
 export interface JingleProcessingResult {
   status: 'completed' | 'pending_jingle';
   jingleApplied: boolean;
+  jingleId?: string;
+  jingleUrl?: string;
+  jingleTitle?: string;
   originalAudioUrl: string;
   brandedAudioUrl: string;
   durationSec: number;
   duration: string;
+  processingEngine?: string;
   message: string;
 }
 
@@ -919,6 +925,7 @@ export async function processTrackJingle(params: {
   title: string;
   artistName: string;
   album?: string;
+  jingleId?: string;
   jingleUrl?: string;
   enabled: boolean;
   position: 'beginning' | 'end';
@@ -959,7 +966,72 @@ export async function processTrackJingle(params: {
   return data as unknown as JingleProcessingResult;
 }
 
-export async function generateDefaultJingle(): Promise<{ url: string; filename: string }> {
+export async function checkDuplicateSongApi(params: {
+  audioHash?: string;
+  title?: string;
+}): Promise<{ duplicate: boolean; reason?: 'hash' | 'title'; match?: { id: string; title: string; artistName: string } }> {
+  const user = auth.currentUser;
+  if (!user) return { duplicate: false };
+  try {
+    const token = await user.getIdToken();
+    const res = await fetch('/api/audio/check-duplicate', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(params),
+    });
+    if (!res.ok) return { duplicate: false };
+    return (await res.json().catch(() => ({ duplicate: false }))) as {
+      duplicate: boolean;
+      reason?: 'hash' | 'title';
+      match?: { id: string; title: string; artistName: string };
+    };
+  } catch {
+    return { duplicate: false };
+  }
+}
+
+export async function fetchJinglesConfigApi(): Promise<JingleSettings | null> {
+  try {
+    const headers: Record<string, string> = {};
+    if (auth.currentUser) {
+      headers.Authorization = `Bearer ${await auth.currentUser.getIdToken()}`;
+    }
+    const res = await fetch('/api/jingles', { headers });
+    if (!res.ok) return null;
+    return (await res.json().catch(() => null)) as JingleSettings | null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveJinglesConfigApi(
+  payload: Partial<JingleSettings> & { jingles?: JingleItem[] }
+): Promise<JingleSettings> {
+  const res = await fetchWithAdminTokenRetry('/api/jingles', (token) => ({
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  }));
+  const data = await parseAdminApiResponse<{ ok: boolean; config: JingleSettings }>(res, 'Failed to save jingle config');
+  return data.config;
+}
+
+export async function deleteJingleApi(jingleId: string): Promise<JingleSettings> {
+  const res = await fetchWithAdminTokenRetry(`/api/jingles/${encodeURIComponent(jingleId)}`, (token) => ({
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+  }));
+  const data = await parseAdminApiResponse<{ ok: boolean; config: JingleSettings }>(res, 'Failed to delete jingle');
+  return data.config;
+}
+
+export async function generateDefaultJingle(): Promise<{ url: string; filename: string; durationSec?: number; generator?: string }> {
   const user = await waitForAuthUser('Sign in required.');
   let token = await user.getIdToken();
   let res = await fetch('/api/audio/generate-default-jingle', {
@@ -984,12 +1056,24 @@ export async function generateDefaultJingle(): Promise<{ url: string; filename: 
       (typeof data.error === 'string' && data.error) || `Failed to generate default jingle (HTTP ${res.status}).`
     );
   }
-  return data as { url: string; filename: string };
+  return data as { url: string; filename: string; durationSec?: number; generator?: string };
 }
 
-export function getBrandedDownloadUrl(brandedAudioUrl: string, trackTitle: string, artistName: string): string {
-  const name = `${trackTitle} - ${artistName}`.trim();
-  return `/api/audio/download?file=${encodeURIComponent(brandedAudioUrl)}&name=${encodeURIComponent(name)}`;
+export function getBrandedDownloadUrl(
+  sourceAudioUrl: string,
+  trackTitle: string,
+  artistName: string,
+  opts?: { trackId?: string; jingleUrl?: string; coverUrl?: string; album?: string }
+): string {
+  const qs = new URLSearchParams();
+  if (sourceAudioUrl) qs.set('file', sourceAudioUrl);
+  qs.set('name', trackTitle.trim() || 'Zedvevo-Track');
+  if (artistName.trim()) qs.set('artist', artistName.trim());
+  if (opts?.trackId) qs.set('trackId', opts.trackId);
+  if (opts?.jingleUrl) qs.set('jingle', opts.jingleUrl);
+  if (opts?.coverUrl) qs.set('cover', opts.coverUrl);
+  if (opts?.album) qs.set('album', opts.album);
+  return `/api/audio/download?${qs.toString()}`;
 }
 
 export function getAuthorizedVideoDownloadUrl(
@@ -1335,7 +1419,7 @@ export interface ProcessedMediaThumbnails {
 }
 
 export async function processMediaThumbnailApi(params: {
-  mediaType: 'song' | 'video' | 'album';
+  mediaType: 'song' | 'video' | 'album' | 'icon' | 'logo';
   sourceImageUrl?: string;
   sourceVideoUrl?: string;
   youtubeId?: string;
@@ -1434,6 +1518,12 @@ export async function registerShareMetadata(payload: {
   creatorName?: string;
   youtubeId?: string;
   isPublished?: boolean;
+  originalAudioUrl?: string;
+  brandedAudioUrl?: string;
+  jingleId?: string;
+  jingleUrl?: string;
+  jingleTitle?: string;
+  audioHash?: string;
 }) {
   try {
     const user = auth.currentUser;

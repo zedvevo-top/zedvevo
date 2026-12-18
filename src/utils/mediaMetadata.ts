@@ -336,3 +336,98 @@ export async function generateDefaultSongCoverFile(
     return null;
   }
 }
+
+export type ImageResizePreset =
+  | 'song_cover'
+  | 'video_thumb'
+  | 'website_icon'
+  | 'logo'
+  | 'banner'
+  | 'avatar';
+
+/**
+ * Automatically resizes & crops (without distortion) any uploaded JPG/PNG/WebP/SVG
+ * to exact platform preset dimensions before upload and preview.
+ */
+export async function resizeImageToPreset(
+  file: File,
+  preset: ImageResizePreset
+): Promise<File> {
+  if (typeof document === 'undefined' || !file) return file;
+  const lower = (file.name || '').toLowerCase();
+  const mime = (file.type || '').toLowerCase();
+  if (mime === 'image/x-icon' || mime === 'image/vnd.microsoft.icon' || lower.endsWith('.ico')) {
+    // Let native .ico pass through if browser cannot decode cleanly, otherwise attempt decode below
+  }
+
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Image decode failed'));
+      el.src = objectUrl;
+    });
+
+    const srcW = img.naturalWidth || img.width;
+    const srcH = img.naturalHeight || img.height;
+    if (!srcW || !srcH) return file;
+
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return file;
+
+    let outMime: 'image/jpeg' | 'image/png' = 'image/jpeg';
+    let quality = 0.92;
+    let ext = '.jpg';
+
+    if (preset === 'website_icon') {
+      canvas.width = 512;
+      canvas.height = 512;
+      outMime = 'image/png';
+      ext = '.png';
+      drawCoverImageToCanvas(ctx, img, srcW, srcH, 512, 512);
+    } else if (preset === 'logo') {
+      const maxW = 640;
+      const maxH = 240;
+      const scale = Math.min(maxW / srcW, maxH / srcH, 1);
+      const dw = Math.max(64, Math.round(srcW * scale));
+      const dh = Math.max(32, Math.round(srcH * scale));
+      canvas.width = dw;
+      canvas.height = dh;
+      outMime = 'image/png';
+      ext = '.png';
+      ctx.drawImage(img, 0, 0, dw, dh);
+    } else if (preset === 'song_cover') {
+      canvas.width = 1000;
+      canvas.height = 1000;
+      drawCoverImageToCanvas(ctx, img, srcW, srcH, 1000, 1000);
+    } else if (preset === 'video_thumb') {
+      canvas.width = 1280;
+      canvas.height = 720;
+      drawCoverImageToCanvas(ctx, img, srcW, srcH, 1280, 720);
+    } else if (preset === 'banner') {
+      canvas.width = 1200;
+      canvas.height = 630;
+      drawCoverImageToCanvas(ctx, img, srcW, srcH, 1200, 630);
+    } else {
+      canvas.width = 512;
+      canvas.height = 512;
+      drawCoverImageToCanvas(ctx, img, srcW, srcH, 512, 512);
+    }
+
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, outMime, quality)
+    );
+    if (!blob || blob.size < 64) return file;
+    const baseName = (file.name.replace(/\.[^/.]+$/, '') || preset)
+      .toLowerCase()
+      .replace(/[^a-z0-9-_]+/g, '-')
+      .slice(0, 40);
+    return new File([blob], `${baseName}-${preset}${ext}`, { type: outMime });
+  } catch {
+    return file;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}

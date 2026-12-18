@@ -21,6 +21,7 @@ import {
   Share2,
   TrendingUp,
   Trophy,
+  Download,
 } from 'lucide-react';
 import { useZedvevo, DEFAULT_HOMEPAGE_SECTIONS, toMillis } from '../../context/ZedvevoContext';
 import { YouTubeChannelVideo } from '../../types';
@@ -76,6 +77,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
     likeTrack,
     likedTrackIds,
     shareContent,
+    recordTrackDownload,
     openVideoInPlayer,
     toggleFollowArtist,
     followedArtistIds,
@@ -301,27 +303,40 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 </button>
                 <div className="flex items-center justify-between text-[11px] text-[#5A6B82] mt-1 tabular-nums">
                   <span className="truncate">{formatViewsMetric(track.plays)} · {formatLikesMetric(track.likes)}</span>
-                  <button
-                    type="button"
-                    aria-label={`Share ${track.title}`}
-                    onClick={() =>
-                      void shareContent({
-                        type: 'song',
-                        id: track.id,
-                        slug: track.slug,
-                        title: `${track.title} — ${track.artistName}`,
-                        description: track.seoDescription || `Stream ${track.title} by ${track.artistName} on Zedvevo.`,
-                        imageUrl: track.coverUrl,
-                        ogImageUrl: track.ogImageUrl,
-                        imageAlt: track.imageAlt,
-                        authorName: track.artistName,
-                        targetUserId: track.artistId,
-                      }).catch(() => undefined)
-                    }
-                    className="text-[#5A6B82] hover:text-[#236BCE] p-1"
-                  >
-                    <Share2 className="w-3 h-3" />
-                  </button>
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    {track.downloadPermitted !== false && (
+                      <button
+                        type="button"
+                        aria-label={`Download ${track.title}`}
+                        title="Download MP3 with Zedvevo Jingle"
+                        onClick={() => void recordTrackDownload(track).catch(() => undefined)}
+                        className="text-[#5A6B82] hover:text-[#236BCE] p-1"
+                      >
+                        <Download className="w-3 h-3" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      aria-label={`Share ${track.title}`}
+                      onClick={() =>
+                        void shareContent({
+                          type: 'song',
+                          id: track.id,
+                          slug: track.slug,
+                          title: `${track.title} — ${track.artistName}`,
+                          description: track.seoDescription || `Stream ${track.title} by ${track.artistName} on Zedvevo.`,
+                          imageUrl: track.coverUrl,
+                          ogImageUrl: track.ogImageUrl,
+                          imageAlt: track.imageAlt,
+                          authorName: track.artistName,
+                          targetUserId: track.artistId,
+                        }).catch(() => undefined)
+                      }
+                      className="text-[#5A6B82] hover:text-[#236BCE] p-1"
+                    >
+                      <Share2 className="w-3 h-3" />
+                    </button>
+                  </div>
                 </div>
                 {track.releaseDate && (
                   <p className="text-[10px] text-[#5A6B82]/85 truncate tabular-nums">{track.releaseDate}</p>
@@ -514,16 +529,29 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         <span className="hidden md:inline text-[11px] font-bold text-[#236BCE] tabular-nums">
                           Top #{entry.rank || idx + 1}
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => void likeTrack(entry.trackId)}
-                          aria-label="Like song"
-                          className={`min-h-[36px] min-w-[36px] rounded-xl flex items-center justify-center transition-colors ${
-                            isLiked ? 'text-[#236BCE] bg-[#EDF3FC]' : 'text-[#5A6B82] hover:bg-[#F5F7FA]'
-                          }`}
-                        >
-                          <Heart className={`w-4 h-4 ${isLiked ? 'fill-current' : ''}`} />
-                        </button>
+                        <div className="flex items-center gap-0.5">
+                          {fullTrack && fullTrack.downloadPermitted !== false && (
+                            <button
+                              type="button"
+                              aria-label={`Download ${entry.title}`}
+                              title="Download MP3 with Zedvevo Jingle"
+                              onClick={() => void recordTrackDownload(fullTrack).catch(() => undefined)}
+                              className="min-h-[36px] min-w-[36px] rounded-xl flex items-center justify-center text-[#5A6B82] hover:bg-[#EDF3FC] hover:text-[#071B3A]"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void likeTrack(entry.trackId)}
+                            aria-label="Like song"
+                            className={`min-h-[36px] min-w-[36px] rounded-xl flex items-center justify-center transition-colors ${
+                              isLiked ? 'text-[#236BCE] bg-[#EDF3FC]' : 'text-[#5A6B82] hover:bg-[#F5F7FA]'
+                            }`}
+                          >
+                            <Heart className={`w-4 h-4 ${isLiked ? 'fill-current' : ''}`} />
+                          </button>
+                        </div>
                       </div>
                     </div>
                   );

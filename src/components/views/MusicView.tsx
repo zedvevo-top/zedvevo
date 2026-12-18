@@ -545,13 +545,11 @@ export const MusicView: React.FC<MusicViewProps> = ({
                 const isLiked = likedTrackIds.has(track.id);
                 const isTrackActive = currentTrack?.id === track.id;
                 const dlPct = downloadProgress[track.id];
-                const brandedReady = Boolean(
-                  track.brandedAudioUrl && track.brandedAudioUrl.startsWith('/uploads/branded_')
-                );
+                const canDownload = track.downloadPermitted !== false;
                 return (
                   <div
                     key={track.id}
-                    className={`ios-card p-3.5 card-3d flex items-center gap-3.5 group ${
+                    className={`ios-card p-3.5 card-3d flex items-center gap-3 group ${
                       isTrackActive ? 'ring-2 ring-[#236BCE]/35' : ''
                     }`}
                   >
@@ -610,8 +608,8 @@ export const MusicView: React.FC<MusicViewProps> = ({
                             <span>{track.releaseDate}</span>
                           </>
                         )}
-                        {track.jingleApplied && (
-                          <span title="Zedvevo Branded Audio" className="inline-flex">
+                        {(track.jingleApplied || track.jingleUrl) && (
+                          <span title="Zedvevo Jingle Mix" className="inline-flex">
                             <CheckCircle2 className="w-3 h-3 text-[#236BCE] shrink-0" />
                           </span>
                         )}
@@ -628,7 +626,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                         type="button"
                         onClick={() => void likeTrack(track.id)}
                         aria-label="Like track"
-                        className={`min-h-[36px] min-w-[36px] rounded-xl flex items-center justify-center hover:bg-[#EDF3FC] ${
+                        className={`min-h-[38px] min-w-[34px] sm:min-w-[36px] rounded-xl flex items-center justify-center hover:bg-[#EDF3FC] ${
                           isLiked ? 'text-[#236BCE]' : 'text-[#5A6B82]'
                         }`}
                       >
@@ -639,7 +637,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                         onClick={() => void handleShareTrack(track)}
                         aria-label="Share track"
                         title="Share Song Link"
-                        className="min-h-[36px] min-w-[36px] rounded-xl flex items-center justify-center text-[#5A6B82] hover:bg-[#EDF3FC] hover:text-[#236BCE]"
+                        className="min-h-[38px] min-w-[34px] sm:min-w-[36px] rounded-xl flex items-center justify-center text-[#5A6B82] hover:bg-[#EDF3FC] hover:text-[#236BCE]"
                       >
                         <Share2 className="w-4 h-4" />
                       </button>
@@ -648,7 +646,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                         onClick={() => setPlaylistModalTrack(track)}
                         aria-label="Add to playlist"
                         title="Add to Playlist"
-                        className="min-h-[36px] min-w-[36px] rounded-xl flex items-center justify-center text-[#5A6B82] hover:bg-[#EDF3FC] hover:text-[#071B3A]"
+                        className="hidden sm:flex min-h-[38px] min-w-[36px] rounded-xl items-center justify-center text-[#5A6B82] hover:bg-[#EDF3FC] hover:text-[#071B3A]"
                       >
                         <ListPlus className="w-4 h-4" />
                       </button>
@@ -657,31 +655,33 @@ export const MusicView: React.FC<MusicViewProps> = ({
                         onClick={() => setInspectTrack(track)}
                         aria-label="Lyrics & Info"
                         title="Lyrics & Related"
-                        className="min-h-[36px] min-w-[36px] rounded-xl flex items-center justify-center text-[#5A6B82] hover:bg-[#EDF3FC] hover:text-[#071B3A]"
+                        className="min-h-[38px] min-w-[34px] sm:min-w-[36px] rounded-xl flex items-center justify-center text-[#5A6B82] hover:bg-[#EDF3FC] hover:text-[#071B3A]"
                       >
                         <FileText className="w-4 h-4" />
                       </button>
                       <button
                         type="button"
                         onClick={() => handleDownloadClick(track)}
+                        disabled={!canDownload}
                         aria-label="Download track"
-                        title={
-                          track.downloadPermitted === false
-                            ? 'Downloads disabled'
-                            : brandedReady
-                              ? 'Download Official Zedvevo MP3'
-                              : 'Pending Zedvevo Jingle Processing'
-                        }
-                        className={`min-h-[36px] min-w-[36px] rounded-xl flex items-center justify-center ${
-                          track.downloadPermitted === false || !brandedReady
-                            ? 'text-[#94A3B8] hover:bg-[#F5F7FA]'
+                        title={canDownload ? 'Download MP3 with Zedvevo Jingle' : 'Downloads disabled by artist'}
+                        className={`min-h-[38px] min-w-[34px] sm:min-w-[36px] rounded-xl flex items-center justify-center relative ${
+                          !canDownload
+                            ? 'text-[#94A3B8] hover:bg-[#F5F7FA] cursor-not-allowed'
                             : 'text-[#071B3A] hover:bg-[#EDF3FC]'
                         }`}
                       >
-                        {track.downloadPermitted === false || !brandedReady ? (
+                        {!canDownload ? (
                           <Lock className="w-3.5 h-3.5" />
                         ) : (
-                          <Download className="w-4 h-4" />
+                          <>
+                            <Download className="w-4 h-4" />
+                            {typeof dlPct === 'number' && (
+                              <span className="absolute -bottom-0.5 text-[8px] font-bold text-[#236BCE] tabular-nums">
+                                {dlPct}%
+                              </span>
+                            )}
+                          </>
                         )}
                       </button>
                     </div>

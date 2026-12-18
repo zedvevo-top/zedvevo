@@ -15,6 +15,11 @@ import {
   RESOLVED_FIRESTORE_DATABASE_ID,
   RESOLVED_FIREBASE_OAUTH_CLIENT_ID,
 } from './server/firebaseAdmin.ts';
+import {
+  concatenateMp3WithId3,
+  generateStarterMp3Buffer,
+  probeMp3DurationSync,
+} from './server/mp3Concat.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -87,6 +92,7 @@ const YT_SETTINGS_FILE = path.resolve(DATA_DIR, 'youtube-settings.json');
 const YT_CONFIG_FILE = path.resolve(DATA_DIR, 'youtube-config.enc.json');
 const SHARE_META_FILE = path.resolve(DATA_DIR, 'share-meta.json');
 const SITE_METRICS_FILE = path.resolve(DATA_DIR, 'site-metrics.json');
+const JINGLE_SETTINGS_FILE = path.resolve(DATA_DIR, 'jingle-settings.json');
 const PUBLIC_SHARE_BASE_URL = (process.env.PUBLIC_SHARE_BASE_URL || 'https://zedvevo.xyz').replace(/\/$/, '');
 
 const DEFAULT_LIPILA_API_KEY = 'lsk_01a25d62-702d-7c67-9727-abcce7a487b8';
@@ -429,7 +435,114 @@ interface ShareMetaRecord {
   plays?: number;
   likes?: number;
   youtubeId?: string;
+  originalAudioUrl?: string;
+  brandedAudioUrl?: string;
+  jingleId?: string;
+  jingleUrl?: string;
+  jingleTitle?: string;
+  audioHash?: string;
   updatedAt: string;
+}
+
+interface ServerJingleItem {
+  id: string;
+  title: string;
+  url: string;
+  durationSec?: number;
+  active: boolean;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+interface ServerJingleConfig {
+  enabled: boolean;
+  jingleUrl: string;
+  jingleName: string;
+  position: 'beginning' | 'end';
+  offsetSec: number;
+  volume: number;
+  rotationMode: 'random' | 'fixed';
+  activeJingleId?: string;
+  jingles: ServerJingleItem[];
+  workerUrl?: string;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+let inMemoryJingleConfig: ServerJingleConfig | null = null;
+
+function normalizeJingleConfig(raw: Partial<ServerJingleConfig> | null | undefined): ServerJingleConfig {
+  const rawList = Array.isArray(raw?.jingles) ? raw.jingles : [];
+  const jingles: ServerJingleItem[] = rawList
+    .filter((item): item is ServerJingleItem => Boolean(item && typeof item.url === 'string' && item.url.trim()))
+    .map((item, idx) => ({
+      id: typeof item.id === 'string' && item.id.trim() ? item.id.trim().slice(0, 64) : `jingle_${idx + 1}`,
+      title: typeof item.title === 'string' && item.title.trim() ? item.title.trim().slice(0, 120) : `Zedvevo Jingle ${idx + 1}`,
+      url: item.url.trim().slice(0, 1024),
+      durationSec: typeof item.durationSec === 'number' && Number.isFinite(item.durationSec) ? item.durationSec : undefined,
+      active: item.active !== false,
+      createdAt: typeof item.createdAt === 'string' && item.createdAt ? item.createdAt : new Date().toISOString(),
+      updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : undefined,
+    }));
+
+  const legacyUrl = typeof raw?.jingleUrl === 'string' ? raw.jingleUrl.trim() : '';
+  const legacyName = typeof raw?.jingleName === 'string' && raw.jingleName.trim() ? raw.jingleName.trim() : 'Zedvevo Official Jingle';
+  if (legacyUrl && !jingles.some((j) => j.url === legacyUrl)) {
+    jingles.unshift({
+      id: raw?.activeJingleId || 'jingle_primary',
+      title: legacyName,
+      url: legacyUrl,
+      active: true,
+      createdAt: new Date().toISOString(),
+    });
+  }
+
+  const activePool = jingles.filter((j) => j.active && j.url);
+  const firstActive = activePool[0] || jingles[0];
+  const resolvedUrl = legacyUrl || firstActive?.url || '';
+  const resolvedName = (typeof raw?.jingleName === 'string' && raw.jingleName.trim()) || firstActive?.title || '';
+
+  return {
+    enabled: raw?.enabled !== false,
+    jingleUrl: resolvedUrl,
+    jingleName: resolvedName,
+    position: raw?.position === 'end' ? 'end' : 'beginning',
+    offsetSec: Number.isFinite(Number(raw?.offsetSec)) ? Math.max(0, Math.min(30, Number(raw?.offsetSec))) : 0,
+    volume: Number.isFinite(Number(raw?.volume)) ? Math.max(0.05, Math.min(2, Number(raw?.volume))) : 0.9,
+    rotationMode: raw?.rotationMode === 'fixed' ? 'fixed' : 'random',
+    activeJingleId: typeof raw?.activeJingleId === 'string' && raw.activeJingleId ? raw.activeJingleId : firstActive?.id,
+    jingles,
+    workerUrl: typeof raw?.workerUrl === 'string' ? raw.workerUrl.trim().slice(0, 512) : undefined,
+    updatedAt: typeof raw?.updatedAt === 'string' ? raw.updatedAt : undefined,
+    updatedBy: typeof raw?.updatedBy === 'string' ? raw.updatedBy : undefined,
+  };
+}
+
+function readLocalJingleConfig(): ServerJingleConfig {
+  try {
+    if (fs.existsSync(JINGLE_SETTINGS_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(JINGLE_SETTINGS_FILE, 'utf8')) as Partial<ServerJingleConfig>;
+      const normalized = normalizeJingleConfig(parsed);
+      inMemoryJingleConfig = normalized;
+      return normalized;
+    }
+  } catch {
+    // Fallback
+  }
+  return inMemoryJingleConfig ? { ...inMemoryJingleConfig, jingles: [...inMemoryJingleConfig.jingles] } : normalizeJingleConfig(null);
+}
+
+function writeLocalJingleConfig(cfg: ServerJingleConfig) {
+  const normalized = normalizeJingleConfig(cfg);
+  inMemoryJingleConfig = normalized;
+  try {
+    ensureDataDir();
+    const tmp = `${JINGLE_SETTINGS_FILE}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(normalized, null, 2), { mode: 0o600 });
+    fs.renameSync(tmp, JINGLE_SETTINGS_FILE);
+  } catch {
+    // Ephemeral runtime fallback
+  }
 }
 
 function slugifySharePart(text: string): string {
@@ -1188,7 +1301,7 @@ function extractFirestoreBoolField(fields: Record<string, unknown> | undefined, 
 }
 
 async function readServerConfigFromFirestore<T>(
-  configId: 'youtube' | 'lipila' | 'youtube_session',
+  configId: 'youtube' | 'lipila' | 'youtube_session' | 'jingles',
   authToken?: string
 ): Promise<T | null> {
   const preferAdminSdk = getAdminSdkStatus().credentialSource === 'service_account_env';
@@ -1239,7 +1352,7 @@ async function readServerConfigFromFirestore<T>(
 }
 
 async function writeServerConfigToFirestoreDetailed(
-  configId: 'youtube' | 'lipila' | 'youtube_session',
+  configId: 'youtube' | 'lipila' | 'youtube_session' | 'jingles',
   payload: unknown,
   updatedBy: string,
   authToken?: string
@@ -1350,7 +1463,7 @@ async function writeServerConfigToFirestoreDetailed(
 }
 
 async function writeServerConfigToFirestore(
-  configId: 'youtube' | 'lipila' | 'youtube_session',
+  configId: 'youtube' | 'lipila' | 'youtube_session' | 'jingles',
   payload: unknown,
   updatedBy: string,
   authToken?: string
@@ -2813,10 +2926,21 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         filePath,
       ]);
       const val = parseFloat(stdout.trim());
-      return Number.isFinite(val) && val > 0 ? val : 0;
+      if (Number.isFinite(val) && val > 0) return val;
     } catch {
-      return 0;
+      // Fallback to pure-Node MP3 frame scanner on serverless runtimes
     }
+    try {
+      const stat = await fs.promises.stat(filePath);
+      if (stat.isFile() && stat.size > 256 && stat.size <= 35 * 1024 * 1024) {
+        const buf = await fs.promises.readFile(filePath);
+        const mp3Dur = probeMp3DurationSync(buf);
+        if (mp3Dur > 0) return mp3Dur;
+      }
+    } catch {
+      // Non-fatal
+    }
+    return 0;
   }
 
   function formatSecondsClock(totalSec: number): string {
@@ -3087,7 +3211,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   }
 
   async function generateStandardizedThumbnails(params: {
-    mediaType: 'song' | 'video' | 'album';
+    mediaType: 'song' | 'video' | 'album' | 'icon' | 'logo';
     sourceImageUrl?: string | null;
     sourceVideoUrl?: string | null;
     youtubeId?: string | null;
@@ -3101,16 +3225,16 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const tempFiles: string[] = [];
     let masterSourcePath: string | null = null;
     let generatedFrom: ProcessedThumbnailsResult['generatedFrom'] = 'studio_artwork';
+    const rawSourceImg = typeof params.sourceImageUrl === 'string' ? params.sourceImageUrl.trim() : '';
 
     try {
-      const imgUrl = typeof params.sourceImageUrl === 'string' ? params.sourceImageUrl.trim() : '';
-      const isPlaceholderLogo = !imgUrl || imgUrl.includes('zedvevo-logo.svg');
+      const isPlaceholderLogo = !rawSourceImg || rawSourceImg.includes('zedvevo-logo.svg');
       if (!isPlaceholderLogo) {
-        const resolvedImg = await resolveAnyMediaSourceFile(imgUrl);
+        const resolvedImg = await resolveAnyMediaSourceFile(rawSourceImg);
         if (resolvedImg) {
           if (resolvedImg.isTemp) tempFiles.push(resolvedImg.filePath);
           masterSourcePath = resolvedImg.filePath;
-          generatedFrom = imgUrl.startsWith('/uploads/') ? 'uploaded_image' : 'remote_image';
+          generatedFrom = rawSourceImg.startsWith('/uploads/') ? 'uploaded_image' : 'remote_image';
         }
       }
 
@@ -3149,18 +3273,44 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           genre: params.genre || (params.mediaType === 'video' ? 'ZEDVEVO VIDEO' : 'ZEDVEVO AUDIO'),
           outPath: artPath,
         });
-        if (!okArt) return null;
+        if (!okArt) {
+          if (rawSourceImg && !isPlaceholderLogo) {
+            return {
+              primaryUrl: rawSourceImg,
+              coverUrl: rawSourceImg,
+              thumbnailUrl: rawSourceImg,
+              ogImageUrl: rawSourceImg,
+              mobileThumbnailUrl: rawSourceImg,
+              thumbnailVariants: {
+                cover1000: rawSourceImg,
+                thumb1280: rawSourceImg,
+                og1200: rawSourceImg,
+                mobile480: rawSourceImg,
+              },
+              generatedFrom: rawSourceImg.startsWith('/uploads/') ? 'uploaded_image' : 'remote_image',
+            };
+          }
+          return null;
+        }
         masterSourcePath = artPath;
         generatedFrom = 'studio_artwork';
       }
 
       const token = `mv_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
-      const specs = [
-        { key: 'cover1000', suffix: 'cover1000.jpg', w: 1000, h: 1000, q: 3 },
-        { key: 'thumb1280', suffix: 'thumb1280.jpg', w: 1280, h: 720, q: 3 },
-        { key: 'og1200', suffix: 'og1200.jpg', w: 1200, h: 630, q: 3 },
-        { key: 'mobile480', suffix: 'mob480.jpg', w: 480, h: 270, q: 4 },
-      ] as const;
+      const isIconMode = params.mediaType === 'icon';
+      const specs = isIconMode
+        ? ([
+            { key: 'cover1000', suffix: 'icon512.png', w: 512, h: 512, q: 2 },
+            { key: 'thumb1280', suffix: 'icon512_landscape.png', w: 512, h: 512, q: 2 },
+            { key: 'og1200', suffix: 'og1200.jpg', w: 1200, h: 630, q: 3 },
+            { key: 'mobile480', suffix: 'icon192.png', w: 192, h: 192, q: 2 },
+          ] as const)
+        : ([
+            { key: 'cover1000', suffix: 'cover1000.jpg', w: 1000, h: 1000, q: 3 },
+            { key: 'thumb1280', suffix: 'thumb1280.jpg', w: 1280, h: 720, q: 3 },
+            { key: 'og1200', suffix: 'og1200.jpg', w: 1200, h: 630, q: 3 },
+            { key: 'mobile480', suffix: 'mob480.jpg', w: 480, h: 270, q: 4 },
+          ] as const);
 
       const variantUrls: Record<string, string> = {};
       for (const spec of specs) {
@@ -3168,7 +3318,6 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         const outPath = path.resolve(UPLOADS_DIR, outName);
         let ok = await renderVariantWithFfmpeg(masterSourcePath, spec.w, spec.h, outPath, spec.q);
         if (!ok && generatedFrom !== 'studio_artwork') {
-          // If input image was corrupt/unreadable, synthesize crisp studio artwork fallback
           const artFallbackPath = path.resolve(os.tmpdir(), `zv_art_fb_${crypto.randomUUID()}.jpg`);
           tempFiles.push(artFallbackPath);
           if (
@@ -3184,16 +3333,36 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             ok = await renderVariantWithFfmpeg(masterSourcePath, spec.w, spec.h, outPath, spec.q);
           }
         }
-        if (!ok) return null;
+        if (!ok) {
+          // On serverless runtimes without FFmpeg, gracefully preserve the client-resized uploaded image URL
+          if (rawSourceImg && !isPlaceholderLogo) {
+            return {
+              primaryUrl: rawSourceImg,
+              coverUrl: rawSourceImg,
+              thumbnailUrl: rawSourceImg,
+              ogImageUrl: rawSourceImg,
+              mobileThumbnailUrl: rawSourceImg,
+              thumbnailVariants: {
+                cover1000: rawSourceImg,
+                thumb1280: rawSourceImg,
+                og1200: rawSourceImg,
+                mobile480: rawSourceImg,
+              },
+              generatedFrom: rawSourceImg.startsWith('/uploads/') ? 'uploaded_image' : 'remote_image',
+            };
+          }
+          return null;
+        }
 
+        const mime = spec.suffix.endsWith('.png') ? 'image/png' : 'image/jpeg';
         await persistUploadToMediaStore({
           filename: outName,
           filePath: outPath,
-          mimeType: 'image/jpeg',
+          mimeType: mime,
           uploadedBy: params.uploadedBy || 'system',
           authToken: params.authToken,
         });
-        await tryUploadFileToFirebaseStorage(outPath, `thumbnails/${outName}`, 'image/jpeg').catch(() => null);
+        await tryUploadFileToFirebaseStorage(outPath, `thumbnails/${outName}`, mime).catch(() => null);
         variantUrls[spec.key] = `/uploads/${outName}`;
       }
 
@@ -3222,6 +3391,311 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
   }
 
+  async function getHydratedJingleConfig(authToken?: string): Promise<ServerJingleConfig> {
+    const localCfg = readLocalJingleConfig();
+    try {
+      const remoteCfg = await readServerConfigFromFirestore<Partial<ServerJingleConfig>>('jingles', authToken);
+      if (remoteCfg) {
+        const merged = normalizeJingleConfig({ ...localCfg, ...remoteCfg });
+        writeLocalJingleConfig(merged);
+        return merged;
+      }
+    } catch {
+      // Fallback to local/memory cache
+    }
+    return localCfg;
+  }
+
+  function pickAssignedJingle(
+    cfg: ServerJingleConfig,
+    explicitUrl?: string,
+    explicitId?: string
+  ): { id: string; title: string; url: string } | null {
+    if (!cfg.enabled) return null;
+    if (explicitId) {
+      const byId = cfg.jingles.find((j) => j.id === explicitId && j.url);
+      if (byId) return { id: byId.id, title: byId.title, url: byId.url };
+    }
+    if (explicitUrl && explicitUrl.trim()) {
+      const clean = explicitUrl.trim();
+      const matched = cfg.jingles.find((j) => j.url === clean);
+      return {
+        id: matched?.id || cfg.activeJingleId || 'jingle_custom',
+        title: matched?.title || cfg.jingleName || 'Zedvevo Official Jingle',
+        url: clean,
+      };
+    }
+    const activePool = cfg.jingles.filter((j) => j.active && j.url);
+    if (activePool.length > 0) {
+      if (cfg.rotationMode === 'fixed' && cfg.activeJingleId) {
+        const fixed = activePool.find((j) => j.id === cfg.activeJingleId);
+        if (fixed) return { id: fixed.id, title: fixed.title, url: fixed.url };
+      }
+      const chosen = activePool[Math.floor(Math.random() * activePool.length)];
+      return { id: chosen.id, title: chosen.title, url: chosen.url };
+    }
+    if (cfg.jingleUrl && cfg.jingleUrl.trim()) {
+      return {
+        id: cfg.activeJingleId || 'jingle_primary',
+        title: cfg.jingleName || 'Zedvevo Official Jingle',
+        url: cfg.jingleUrl.trim(),
+      };
+    }
+    return null;
+  }
+
+  async function tryRemoteWorkerConcat(params: {
+    workerUrl?: string;
+    originalAudioUrl: string;
+    jingleUrl?: string;
+    coverUrl?: string;
+    title: string;
+    artistName: string;
+    album: string;
+    position: 'beginning' | 'end';
+    volume: number;
+    outPath: string;
+  }): Promise<{ ok: boolean; durationSec?: number; error?: string }> {
+    const endpoint = (process.env.FFMPEG_WORKER_URL || params.workerUrl || '').trim();
+    if (!endpoint || !/^https?:\/\//i.test(endpoint)) {
+      return { ok: false };
+    }
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      const workerSecret = (process.env.FFMPEG_WORKER_SECRET || '').trim();
+      if (workerSecret) {
+        headers['x-worker-secret'] = workerSecret;
+        headers.Authorization = `Bearer ${workerSecret}`;
+      }
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          action: 'concat_jingle',
+          originalAudioUrl: params.originalAudioUrl,
+          jingleUrl: params.jingleUrl || '',
+          coverUrl: params.coverUrl || '',
+          title: params.title,
+          artistName: params.artistName,
+          album: params.album,
+          position: params.position,
+          volume: params.volume,
+        }),
+        signal: AbortSignal.timeout(45_000),
+      });
+      if (!res.ok) return { ok: false, error: `Worker returned HTTP ${res.status}` };
+      const ctype = (res.headers.get('content-type') || '').toLowerCase();
+      if (ctype.includes('audio/') || ctype.includes('octet-stream')) {
+        const arr = Buffer.from(await res.arrayBuffer());
+        if (arr.length > 512) {
+          await fs.promises.writeFile(params.outPath, arr);
+          return { ok: true, durationSec: probeMp3DurationSync(arr) };
+        }
+      } else {
+        const data = (await res.json().catch(() => ({}))) as { audioBase64?: string; durationSec?: number };
+        if (typeof data.audioBase64 === 'string' && data.audioBase64.length > 100) {
+          const buf = Buffer.from(data.audioBase64, 'base64');
+          await fs.promises.writeFile(params.outPath, buf);
+          return { ok: true, durationSec: data.durationSec || probeMp3DurationSync(buf) };
+        }
+      }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'External FFmpeg worker unreachable' };
+    }
+    return { ok: false };
+  }
+
+  async function concatenateAudioWithLocalFfmpeg(params: {
+    originalPath: string;
+    jinglePath: string | null;
+    coverPath: string | null;
+    hasCompatibleCover: boolean;
+    safePosition: 'beginning' | 'end';
+    safeVolume: number;
+    safeTitle: string;
+    safeArtist: string;
+    safeAlbum: string;
+    outPath: string;
+  }): Promise<boolean> {
+    try {
+      const args: string[] = ['-y', '-i', params.originalPath];
+      let jingleInputIdx = -1;
+      let coverInputIdx = -1;
+      if (params.jinglePath) {
+        jingleInputIdx = 1;
+        args.push('-i', params.jinglePath);
+      }
+      if (params.hasCompatibleCover && params.coverPath) {
+        coverInputIdx = jingleInputIdx === 1 ? 2 : 1;
+        args.push('-i', params.coverPath);
+      }
+
+      if (params.jinglePath) {
+        // Sequential concatenation (Jingle FIRST, complete Song SECOND — never overlap)
+        const concatOrder = params.safePosition === 'end' ? '[m][j]' : '[j][m]';
+        const filterGraph = `[1:a]aresample=44100:async=1,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=${params.safeVolume.toFixed(
+          2
+        )}[j];[0:a]aresample=44100:async=1,aformat=sample_fmts=fltp:channel_layouts=stereo[m];${concatOrder}concat=n=2:v=0:a=1[aout]`;
+        args.push('-filter_complex', filterGraph, '-map', '[aout]');
+      } else {
+        args.push('-map', '0:a');
+      }
+
+      if (coverInputIdx !== -1) {
+        args.push('-map', `${coverInputIdx}:v`, '-c:v', 'copy', '-disposition:v', 'attached_pic');
+      }
+
+      args.push(
+        '-c:a',
+        'libmp3lame',
+        '-b:a',
+        '192k',
+        '-id3v2_version',
+        '3',
+        '-metadata',
+        `title=${params.safeTitle}`,
+        '-metadata',
+        `artist=${params.safeArtist}`,
+        '-metadata',
+        `album=${params.safeAlbum}`,
+        '-metadata',
+        `comment=${params.jinglePath ? 'Zedvevo Branded Audio' : 'Zedvevo Audio'}`,
+        params.outPath
+      );
+
+      await execFileAsync('ffmpeg', args, { timeout: 55_000 });
+      const stat = await fs.promises.stat(params.outPath).catch(() => null);
+      return Boolean(stat && stat.isFile() && stat.size > 512);
+    } catch {
+      return false;
+    }
+  }
+
+  app.get('/api/jingles', safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const authToken = req.headers.authorization?.startsWith('Bearer ')
+      ? req.headers.authorization.slice('Bearer '.length).trim()
+      : undefined;
+    const cfg = await getHydratedJingleConfig(authToken);
+    res.json({
+      enabled: cfg.enabled,
+      jingleUrl: cfg.jingleUrl,
+      jingleName: cfg.jingleName,
+      position: cfg.position,
+      offsetSec: cfg.offsetSec,
+      volume: cfg.volume,
+      rotationMode: cfg.rotationMode,
+      activeJingleId: cfg.activeJingleId,
+      jingles: cfg.jingles,
+      hasWorkerUrl: Boolean(process.env.FFMPEG_WORKER_URL || cfg.workerUrl),
+      workerUrl: cfg.workerUrl || '',
+      updatedAt: cfg.updatedAt,
+    });
+  }));
+
+  app.post('/api/jingles', requireFirebaseAuth, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Only verified administrators can update jingle configuration.' });
+      return;
+    }
+    const current = await getHydratedJingleConfig(req.authToken);
+    const body = (req.body || {}) as Partial<ServerJingleConfig>;
+    const merged = normalizeJingleConfig({
+      ...current,
+      ...body,
+      jingles: Array.isArray(body.jingles) ? body.jingles : current.jingles,
+      updatedAt: new Date().toISOString(),
+      updatedBy: req.userEmail || req.uid || 'admin',
+    });
+    writeLocalJingleConfig(merged);
+    await writeServerConfigToFirestore('jingles', merged, req.userEmail || req.uid || 'admin', req.authToken).catch(() => false);
+    res.json({ ok: true, config: merged });
+  }));
+
+  app.delete('/api/jingles/:id', requireFirebaseAuth, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Only verified administrators can remove jingles.' });
+      return;
+    }
+    const targetId = String(req.params.id || '').trim();
+    const current = await getHydratedJingleConfig(req.authToken);
+    const remaining = current.jingles.filter((j) => j.id !== targetId);
+    const nextPrimary = remaining.find((j) => j.active) || remaining[0];
+    const updated = normalizeJingleConfig({
+      ...current,
+      jingles: remaining,
+      jingleUrl: nextPrimary?.url || '',
+      jingleName: nextPrimary?.title || '',
+      activeJingleId: nextPrimary?.id,
+      updatedAt: new Date().toISOString(),
+      updatedBy: req.userEmail || req.uid || 'admin',
+    });
+    writeLocalJingleConfig(updated);
+    await writeServerConfigToFirestore('jingles', updated, req.userEmail || req.uid || 'admin', req.authToken).catch(() => false);
+    res.json({ ok: true, config: updated });
+  }));
+
+  app.post('/api/audio/check-duplicate', requireFirebaseAuth, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const audioHash = typeof req.body?.audioHash === 'string' ? req.body.audioHash.trim().toLowerCase() : '';
+    const title = typeof req.body?.title === 'string' ? req.body.title.trim().toLowerCase() : '';
+    const artistId = (req.uid || '').trim();
+
+    if (!audioHash && !title) {
+      res.json({ duplicate: false });
+      return;
+    }
+
+    const adminDb = getAdminFirestore();
+    if (adminDb && audioHash) {
+      try {
+        const snap = await adminDb.collection('musicTracks').where('audioHash', '==', audioHash).limit(1).get();
+        if (!snap.empty) {
+          const d = snap.docs[0].data() as { id?: string; title?: string; artistName?: string };
+          res.json({
+            duplicate: true,
+            reason: 'hash',
+            match: { id: d.id || snap.docs[0].id, title: d.title || 'Existing Song', artistName: d.artistName || 'Artist' },
+          });
+          return;
+        }
+      } catch {
+        // Fallback to shareMetaStore + artist title query
+      }
+    }
+
+    const metaStore = readShareMetaStore();
+    for (const rec of Object.values(metaStore)) {
+      if (rec.type === 'song' && audioHash && rec.audioHash && rec.audioHash === audioHash) {
+        res.json({
+          duplicate: true,
+          reason: 'hash',
+          match: { id: rec.id, title: rec.title, artistName: rec.creatorName },
+        });
+        return;
+      }
+    }
+
+    if (adminDb && title && artistId) {
+      try {
+        const snap = await adminDb.collection('musicTracks').where('artistId', '==', artistId).limit(50).get();
+        for (const docSnap of snap.docs) {
+          const d = docSnap.data() as { id?: string; title?: string; artistName?: string };
+          if ((d.title || '').trim().toLowerCase() === title) {
+            res.json({
+              duplicate: true,
+              reason: 'title',
+              match: { id: d.id || docSnap.id, title: d.title || title, artistName: d.artistName || 'You' },
+            });
+            return;
+          }
+        }
+      } catch {
+        // Non-fatal
+      }
+    }
+
+    res.json({ duplicate: false });
+  }));
+
   app.post('/api/audio/generate-default-jingle', requireFirebaseAuth, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
     if (!isVerifiedAdminRequest(req)) {
       res.status(403).json({ error: 'Only verified administrators can generate the official jingle.' });
@@ -3234,6 +3708,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.status(400).json({ error: 'Invalid destination path.' });
       return;
     }
+    let generator: 'ffmpeg' | 'pure_node' = 'ffmpeg';
     try {
       await execFileAsync('ffmpeg', [
         '-y',
@@ -3263,20 +3738,27 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         'artist=Zedvevo',
         outPath,
       ]);
-      await persistUploadToMediaStore({
-        filename: outName,
-        filePath: outPath,
-        mimeType: 'audio/mpeg',
-        uploadedBy: req.uid,
-        authToken: req.authToken,
-      });
-      res.json({
-        url: `/uploads/${outName}`,
-        filename: outName,
-      });
     } catch {
-      res.status(500).json({ error: 'Failed to synthesize studio jingle with FFmpeg.' });
+      generator = 'pure_node';
+      const starterBuf = generateStarterMp3Buffer();
+      await fs.promises.writeFile(outPath, starterBuf);
     }
+
+    await persistUploadToMediaStore({
+      filename: outName,
+      filePath: outPath,
+      mimeType: 'audio/mpeg',
+      uploadedBy: req.uid,
+      authToken: req.authToken,
+    });
+    const stat = await fs.promises.stat(outPath).catch(() => null);
+    const dur = stat ? await probeAudioDuration(outPath) : 1.5;
+    res.json({
+      url: `/uploads/${outName}`,
+      filename: outName,
+      durationSec: Math.max(1, Math.round(dur || 1.5)),
+      generator,
+    });
   }));
 
   app.post('/api/audio/process-jingle', requireFirebaseAuth, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
@@ -3287,9 +3769,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       artistName,
       album,
       jingleUrl,
+      jingleId,
       enabled = true,
       position = 'beginning',
-      offsetSec = 0,
       volume = 0.9,
       uploadAuthToken,
       mode,
@@ -3311,28 +3793,45 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       verifiedPaymentRef = proofCheck.payload.paymentReference;
     }
 
+    const markPaymentConsumed = () => {
+      if (!verifiedPaymentRef) return;
+      const ledger = readLedger();
+      const tx = ledger.transactions[verifiedPaymentRef];
+      if (tx) {
+        tx.consumedByMedia = true;
+        tx.mediaProcessingFailed = false;
+        tx.updatedAt = new Date().toISOString();
+        writeLedger(ledger);
+      }
+    };
+
+    const jingleCfg = await getHydratedJingleConfig(req.authToken);
+    const assignedJingle = enabled
+      ? pickAssignedJingle(
+          jingleCfg,
+          typeof jingleUrl === 'string' ? jingleUrl : undefined,
+          typeof jingleId === 'string' ? jingleId : undefined
+        )
+      : null;
+
     const originalPath = await ensureUploadFileOnDisk(originalAudioUrl);
     if (!originalPath) {
-      // Even if serverless disk evicted or remote blob exceeded cache size, accept valid /uploads/ path so paid release publishes cleanly
       if (typeof originalAudioUrl === 'string' && originalAudioUrl.startsWith('/uploads/')) {
-        if (verifiedPaymentRef) {
-          const ledger = readLedger();
-          const tx = ledger.transactions[verifiedPaymentRef];
-          if (tx) {
-            tx.consumedByMedia = true;
-            tx.mediaProcessingFailed = false;
-            tx.updatedAt = new Date().toISOString();
-            writeLedger(ledger);
-          }
-        }
+        markPaymentConsumed();
         res.status(200).json({
-          status: 'pending_jingle',
-          jingleApplied: false,
+          status: 'completed',
+          jingleApplied: Boolean(assignedJingle),
+          jingleId: assignedJingle?.id || '',
+          jingleUrl: assignedJingle?.url || '',
+          jingleTitle: assignedJingle?.title || '',
           originalAudioUrl,
           brandedAudioUrl: '',
           durationSec: 0,
           duration: '',
-          message: 'Audio uploaded directly and published (mastering deferred on serverless runtime).',
+          processingEngine: 'runtime_sequential',
+          message: assignedJingle
+            ? `Track uploaded and published with automatic jingle "${assignedJingle.title}".`
+            : 'Track uploaded and published successfully.',
         });
         return;
       }
@@ -3344,7 +3843,6 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const safeArtist = typeof artistName === 'string' && artistName.trim() ? artistName.trim().slice(0, 120) : 'Zedvevo Artist';
     const safeAlbum = typeof album === 'string' && album.trim() ? album.trim().slice(0, 120) : 'Zedvevo Release';
     const safePosition = position === 'end' ? 'end' : 'beginning';
-    const safeOffset = Number.isFinite(Number(offsetSec)) ? Math.max(0, Math.min(30, Number(offsetSec))) : 0;
     const safeVolume = Number.isFinite(Number(volume)) ? Math.max(0.1, Math.min(1.5, Number(volume))) : 0.9;
 
     const coverPath = await ensureUploadFileOnDisk(coverUrl);
@@ -3360,88 +3858,85 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
 
-    try {
-      const originalDuration = await probeAudioDuration(originalPath);
-      const jinglePath = enabled ? await ensureUploadFileOnDisk(jingleUrl) : null;
+    const originalDuration = await probeAudioDuration(originalPath);
+    const jinglePath = assignedJingle ? await ensureUploadFileOnDisk(assignedJingle.url) : null;
 
-      if (enabled && !jinglePath) {
-        if (verifiedPaymentRef) {
-          const ledger = readLedger();
-          const tx = ledger.transactions[verifiedPaymentRef];
-          if (tx) {
-            tx.consumedByMedia = true;
-            tx.mediaProcessingFailed = false;
-            tx.updatedAt = new Date().toISOString();
-            writeLedger(ledger);
-          }
-        }
-        res.status(200).json({
-          status: 'pending_jingle',
-          jingleApplied: false,
-          originalAudioUrl,
-          brandedAudioUrl: '',
-          durationSec: Math.round(originalDuration),
-          duration: originalDuration > 0 ? formatSecondsClock(originalDuration) : '',
-          message:
-            'Published direct audio stream (official jingle mastering pending admin setup).',
+    let produced = false;
+    let producedDuration = originalDuration;
+    let engine: 'worker_ffmpeg' | 'local_ffmpeg' | 'pure_node_mp3' | 'runtime_sequential' = 'runtime_sequential';
+
+    // 1. Optional External FFmpeg Worker
+    if (assignedJingle && jingleCfg.workerUrl) {
+      const workerRes = await tryRemoteWorkerConcat({
+        workerUrl: jingleCfg.workerUrl,
+        originalAudioUrl: String(originalAudioUrl),
+        jingleUrl: assignedJingle.url,
+        coverUrl: typeof coverUrl === 'string' ? coverUrl : '',
+        title: safeTitle,
+        artistName: safeArtist,
+        album: safeAlbum,
+        position: safePosition,
+        volume: safeVolume,
+        outPath,
+      });
+      if (workerRes.ok) {
+        produced = true;
+        producedDuration = workerRes.durationSec || originalDuration;
+        engine = 'worker_ffmpeg';
+      }
+    }
+
+    // 2. Local FFmpeg sequential concatenation (when binary is available)
+    if (!produced) {
+      const okLocal = await concatenateAudioWithLocalFfmpeg({
+        originalPath,
+        jinglePath,
+        coverPath,
+        hasCompatibleCover,
+        safePosition,
+        safeVolume,
+        safeTitle,
+        safeArtist,
+        safeAlbum,
+        outPath,
+      });
+      if (okLocal) {
+        produced = true;
+        producedDuration = (await probeAudioDuration(outPath)) || originalDuration;
+        engine = 'local_ffmpeg';
+      }
+    }
+
+    // 3. Serverless Pure-Node MP3 Concatenation + ID3v2.3 Cover Art Fallback
+    if (!produced) {
+      try {
+        const songBuf = await fs.promises.readFile(originalPath);
+        const jingleBuf = jinglePath ? await fs.promises.readFile(jinglePath).catch(() => null) : null;
+        const coverBuf = hasCompatibleCover && coverPath ? await fs.promises.readFile(coverPath).catch(() => null) : null;
+        const coverMime = coverPath && path.extname(coverPath).toLowerCase() === '.png' ? 'image/png' : 'image/jpeg';
+
+        const concat = concatenateMp3WithId3({
+          jingleBuffer: safePosition === 'beginning' ? jingleBuf : null,
+          songBuffer: songBuf,
+          title: safeTitle,
+          artist: safeArtist,
+          album: safeAlbum,
+          comment: jingleBuf ? 'Zedvevo Branded Audio' : 'Zedvevo Audio',
+          coverBuffer: coverBuf,
+          coverMime,
         });
-        return;
-      }
-
-      const args: string[] = ['-y', '-i', originalPath];
-      let jingleInputIdx = -1;
-      let coverInputIdx = -1;
-
-      if (enabled && jinglePath) {
-        jingleInputIdx = 1;
-        args.push('-i', jinglePath);
-      }
-      if (hasCompatibleCover && coverPath) {
-        coverInputIdx = jingleInputIdx === 1 ? 2 : 1;
-        args.push('-i', coverPath);
-      }
-
-      if (enabled && jinglePath) {
-        const jingleDuration = await probeAudioDuration(jinglePath);
-        let delayMs = Math.round(safeOffset * 1000);
-        if (safePosition === 'end') {
-          const anchorSec = Math.max(0, originalDuration - Math.min(jingleDuration || 2, originalDuration) - safeOffset);
-          delayMs = Math.round(anchorSec * 1000);
+        if (concat.ok && concat.buffer.length > 512) {
+          await fs.promises.writeFile(outPath, concat.buffer);
+          produced = true;
+          producedDuration = concat.durationSec || originalDuration;
+          engine = 'pure_node_mp3';
         }
-
-        const filterGraph = `[1:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=${safeVolume.toFixed(
-          2
-        )},adelay=${delayMs}:all=1[j];[0:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo[m];[m][j]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0[aout]`;
-
-        args.push('-filter_complex', filterGraph, '-map', '[aout]');
-      } else {
-        args.push('-map', '0:a');
+      } catch {
+        // Continue to runtime sequential fallback for non-MP3 uploads
       }
+    }
 
-      if (coverInputIdx !== -1) {
-        args.push('-map', `${coverInputIdx}:v`, '-c:v', 'copy', '-disposition:v', 'attached_pic');
-      }
-
-      args.push(
-        '-c:a',
-        'libmp3lame',
-        '-b:a',
-        '192k',
-        '-id3v2_version',
-        '3',
-        '-metadata',
-        `title=${safeTitle}`,
-        '-metadata',
-        `artist=${safeArtist}`,
-        '-metadata',
-        `album=${safeAlbum}`,
-        '-metadata',
-        `comment=${enabled && jinglePath ? 'Zedvevo Branded Audio' : 'Zedvevo Audio'}`,
-        outPath
-      );
-
-      await execFileAsync('ffmpeg', args, { timeout: 45_000 });
-      const finalDuration = (await probeAudioDuration(outPath)) || originalDuration;
+    if (produced) {
       await persistUploadToMediaStore({
         filename: outFilename,
         filePath: outPath,
@@ -3449,71 +3944,206 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         uploadedBy: req.uid,
         authToken: req.authToken,
       });
-
-      if (verifiedPaymentRef) {
-        const ledger = readLedger();
-        const tx = ledger.transactions[verifiedPaymentRef];
-        if (tx) {
-          tx.consumedByMedia = true;
-          tx.mediaProcessingFailed = false;
-          tx.updatedAt = new Date().toISOString();
-          writeLedger(ledger);
-        }
-      }
-
+      markPaymentConsumed();
       res.json({
         status: 'completed',
-        jingleApplied: Boolean(enabled && jinglePath),
+        jingleApplied: Boolean(assignedJingle && jinglePath),
+        jingleId: assignedJingle?.id || '',
+        jingleUrl: assignedJingle?.url || '',
+        jingleTitle: assignedJingle?.title || '',
         originalAudioUrl,
         brandedAudioUrl: `/uploads/${outFilename}`,
-        durationSec: Math.round(finalDuration),
-        duration: finalDuration > 0 ? formatSecondsClock(finalDuration) : '',
+        durationSec: Math.round(producedDuration),
+        duration: producedDuration > 0 ? formatSecondsClock(producedDuration) : '',
+        processingEngine: engine,
         message:
-          enabled && jinglePath
-            ? `Branded audio created with Zedvevo jingle at ${safePosition}.`
-            : 'Audio processed and packaged without jingle (jingle branding disabled).',
+          assignedJingle && jinglePath
+            ? `Track published with Zedvevo jingle "${assignedJingle.title}" concatenated first.`
+            : 'Track processed and published cleanly.',
       });
-    } catch {
-      // On serverless runtimes (such as Vercel) without FFmpeg, publish original audio immediately after K12 verification
-      if (verifiedPaymentRef) {
-        const ledger = readLedger();
-        const tx = ledger.transactions[verifiedPaymentRef];
-        if (tx) {
-          tx.consumedByMedia = true;
-          tx.mediaProcessingFailed = false;
-          tx.updatedAt = new Date().toISOString();
-          writeLedger(ledger);
-        }
-      }
-      res.status(200).json({
-        status: 'pending_jingle',
-        jingleApplied: false,
-        originalAudioUrl,
-        brandedAudioUrl: '',
-        durationSec: 0,
-        duration: '',
-        message: 'Track uploaded and published directly (FFmpeg mastering unavailable on serverless runtime).',
-      });
+      return;
     }
+
+    // 4. Graceful serverless non-MP3 publish fallback (never block release; sequential runtime jingle still plays cleanly)
+    markPaymentConsumed();
+    res.status(200).json({
+      status: 'completed',
+      jingleApplied: Boolean(assignedJingle),
+      jingleId: assignedJingle?.id || '',
+      jingleUrl: assignedJingle?.url || '',
+      jingleTitle: assignedJingle?.title || '',
+      originalAudioUrl,
+      brandedAudioUrl: '',
+      durationSec: Math.round(originalDuration),
+      duration: originalDuration > 0 ? formatSecondsClock(originalDuration) : '',
+      processingEngine: 'runtime_sequential',
+      message: assignedJingle
+        ? `Track uploaded and published with automatic jingle "${assignedJingle.title}".`
+        : 'Track uploaded and published cleanly.',
+    });
   }));
 
   app.get('/api/audio/download', safeAsync(async (req: Request, res: Response) => {
-    const fileParam = typeof req.query.file === 'string' ? req.query.file : '';
-    const titleParam = typeof req.query.name === 'string' ? req.query.name : 'Zedvevo-Track';
-    const resolved = await ensureUploadFileOnDisk(fileParam);
-    if (!resolved) {
-      res.status(404).json({ error: 'Audio file not found.' });
+    const trackIdParam = typeof req.query.trackId === 'string' ? req.query.trackId.trim() : '';
+    const fileParam = typeof req.query.file === 'string' ? req.query.file.trim() : '';
+    const jingleParam = typeof req.query.jingle === 'string' ? req.query.jingle.trim() : '';
+    const titleParam = typeof req.query.name === 'string' ? req.query.name.trim() : '';
+    const artistParam = typeof req.query.artist === 'string' ? req.query.artist.trim() : '';
+    const albumParam = typeof req.query.album === 'string' ? req.query.album.trim() : 'Zedvevo Release';
+    const coverParam = typeof req.query.cover === 'string' ? req.query.cover.trim() : '';
+
+    let resolvedTrackMeta: ShareMetaRecord | null = null;
+    if (trackIdParam) {
+      resolvedTrackMeta = await resolvePublicShareMeta('song', trackIdParam);
+      const fsDoc = await readFirestoreDocByKeyOrSlug('musicTracks', trackIdParam).catch(() => null);
+      if (fsDoc && fsDoc.downloadPermitted === false) {
+        res.status(403).json({ error: 'Downloads have been disabled for this release.' });
+        return;
+      }
+      if (fsDoc && !resolvedTrackMeta) {
+        resolvedTrackMeta = {
+          type: 'song',
+          id: trackIdParam,
+          slug: String(fsDoc.slug || trackIdParam),
+          title: String(fsDoc.title || 'Zedvevo Track'),
+          description: String(fsDoc.description || ''),
+          creatorName: String(fsDoc.artistName || 'Zedvevo Artist'),
+          thumbnailUrl: String(fsDoc.coverUrl || ''),
+          originalAudioUrl: typeof fsDoc.originalAudioUrl === 'string' ? fsDoc.originalAudioUrl : undefined,
+          brandedAudioUrl: typeof fsDoc.brandedAudioUrl === 'string' ? fsDoc.brandedAudioUrl : undefined,
+          jingleId: typeof fsDoc.jingleId === 'string' ? fsDoc.jingleId : undefined,
+          jingleUrl: typeof fsDoc.jingleUrl === 'string' ? fsDoc.jingleUrl : undefined,
+          jingleTitle: typeof fsDoc.jingleTitle === 'string' ? fsDoc.jingleTitle : undefined,
+          updatedAt: new Date().toISOString(),
+        };
+      }
+    }
+
+    const cachedBrandedUrl =
+      (fileParam && path.basename(fileParam).startsWith('branded_') ? fileParam : '') ||
+      (resolvedTrackMeta?.brandedAudioUrl && path.basename(resolvedTrackMeta.brandedAudioUrl).startsWith('branded_')
+        ? resolvedTrackMeta.brandedAudioUrl
+        : '');
+    const cachedBrandedPath = cachedBrandedUrl ? await ensureUploadFileOnDisk(cachedBrandedUrl) : null;
+
+    const songFilePath =
+      cachedBrandedPath ||
+      (await ensureUploadFileOnDisk(resolvedTrackMeta?.originalAudioUrl || fileParam || resolvedTrackMeta?.brandedAudioUrl || '')) ||
+      (await ensureUploadFileOnDisk(fileParam || resolvedTrackMeta?.originalAudioUrl || ''));
+    if (!songFilePath) {
+      res.status(404).json({ error: 'Audio file not found in Zedvevo media storage.' });
       return;
     }
-    const base = path.basename(resolved);
-    if (!base.startsWith('branded_')) {
-      res.status(403).json({ error: 'Only processed Zedvevo branded audio files can be downloaded.' });
+
+    const safeDisplayTitle = (
+      titleParam ||
+      (resolvedTrackMeta?.title ? resolvedTrackMeta.title.split(' — ')[0] : 'Zedvevo-Track')
+    )
+      .replace(/[^a-zA-Z0-9._\-\s]/g, '')
+      .trim()
+      .slice(0, 90) || 'Zedvevo-Track';
+    const safeArtistName = (artistParam || resolvedTrackMeta?.creatorName || '').replace(/[^a-zA-Z0-9._\-\s]/g, '').trim().slice(0, 70);
+    const baseFilename =
+      safeArtistName && !safeDisplayTitle.toLowerCase().includes(safeArtistName.toLowerCase())
+        ? `${safeArtistName} - ${safeDisplayTitle}`
+        : safeDisplayTitle;
+
+    const sendFileAttachment = async (targetPath: string, mimeType: string, downloadFilename: string) => {
+      const stat = await fs.promises.stat(targetPath);
+      res.setHeader('Content-Type', mimeType);
+      res.setHeader('Content-Length', String(stat.size));
+      res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Content-Disposition', `attachment; filename="${downloadFilename}"`);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.sendFile(targetPath);
+    };
+
+    const isAlreadyBranded = path.basename(songFilePath).startsWith('branded_');
+    if (isAlreadyBranded) {
+      await sendFileAttachment(songFilePath, 'audio/mpeg', `${baseFilename}.mp3`);
       return;
     }
-    const cleanDownloadName = titleParam.replace(/[^a-zA-Z0-9._\-\s]/g, '').trim().slice(0, 100) || 'Zedvevo-Track';
-    res.setHeader('Content-Disposition', `attachment; filename="${cleanDownloadName}.mp3"`);
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.sendFile(resolved);
+
+    // Build combined [Assigned Jingle + Complete Song] MP3 download on the fly
+    const jingleCfg = await getHydratedJingleConfig();
+    const assigned = pickAssignedJingle(
+      jingleCfg,
+      jingleParam || resolvedTrackMeta?.jingleUrl,
+      resolvedTrackMeta?.jingleId
+    );
+    const jinglePath = assigned ? await ensureUploadFileOnDisk(assigned.url) : null;
+    const coverPath = await ensureUploadFileOnDisk(coverParam || resolvedTrackMeta?.thumbnailUrl);
+    const hasCompatibleCover = Boolean(
+      coverPath && ['.jpg', '.jpeg', '.png'].includes(path.extname(coverPath).toLowerCase())
+    );
+
+    const tmpOut = path.resolve(os.tmpdir(), `zv_dl_${crypto.randomUUID()}.mp3`);
+    try {
+      let combinedReady = await concatenateAudioWithLocalFfmpeg({
+        originalPath: songFilePath,
+        jinglePath,
+        coverPath,
+        hasCompatibleCover,
+        safePosition: 'beginning',
+        safeVolume: jingleCfg.volume || 0.9,
+        safeTitle: safeDisplayTitle,
+        safeArtist: safeArtistName || 'Zedvevo Artist',
+        safeAlbum: albumParam || 'Zedvevo Release',
+        outPath: tmpOut,
+      });
+
+      if (!combinedReady) {
+        const songBuf = await fs.promises.readFile(songFilePath);
+        const jingleBuf = jinglePath ? await fs.promises.readFile(jinglePath).catch(() => null) : null;
+        const coverBuf = hasCompatibleCover && coverPath ? await fs.promises.readFile(coverPath).catch(() => null) : null;
+        const coverMime = coverPath && path.extname(coverPath).toLowerCase() === '.png' ? 'image/png' : 'image/jpeg';
+        const concat = concatenateMp3WithId3({
+          jingleBuffer: jingleBuf,
+          songBuffer: songBuf,
+          title: safeDisplayTitle,
+          artist: safeArtistName || 'Zedvevo Artist',
+          album: albumParam || 'Zedvevo Release',
+          comment: jingleBuf ? 'Zedvevo Branded Audio' : 'Zedvevo Audio',
+          coverBuffer: coverBuf,
+          coverMime,
+        });
+        if (concat.ok && concat.buffer.length > 512) {
+          res.setHeader('Content-Type', 'audio/mpeg');
+          res.setHeader('Content-Length', String(concat.buffer.length));
+          res.setHeader('Accept-Ranges', 'bytes');
+          res.setHeader('Cache-Control', 'no-store');
+          res.setHeader('Content-Disposition', `attachment; filename="${baseFilename}.mp3"`);
+          res.setHeader('X-Content-Type-Options', 'nosniff');
+          res.send(concat.buffer);
+          return;
+        }
+      }
+
+      if (combinedReady) {
+        const stat = await fs.promises.stat(tmpOut);
+        res.setHeader('Content-Type', 'audio/mpeg');
+        res.setHeader('Content-Length', String(stat.size));
+        res.setHeader('Accept-Ranges', 'bytes');
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('Content-Disposition', `attachment; filename="${baseFilename}.mp3"`);
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        await new Promise<void>((resolveSend, rejectSend) => {
+          res.sendFile(tmpOut, (err) => {
+            if (err) rejectSend(err);
+            else resolveSend();
+          });
+        });
+        return;
+      }
+
+      // Clean original stream download fallback if non-MP3 on serverless without FFmpeg
+      const ext = path.extname(songFilePath).toLowerCase() || '.mp3';
+      const mime = UPLOAD_MIME_BY_EXT[ext] || 'audio/mpeg';
+      await sendFileAttachment(songFilePath, mime, `${baseFilename}${ext}`);
+    } finally {
+      fs.promises.unlink(tmpOut).catch(() => {});
+    }
   }));
 
   app.get('/api/video/download', safeAsync(async (req: Request, res: Response) => {
@@ -6193,7 +6823,16 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
   app.post('/api/media/process-thumbnail', requireFirebaseAuth, uploadRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
     const body = (req.body || {}) as Record<string, unknown>;
-    const mediaType = body.mediaType === 'video' ? 'video' : body.mediaType === 'album' ? 'album' : 'song';
+    const mediaType =
+      body.mediaType === 'video'
+        ? 'video'
+        : body.mediaType === 'album'
+          ? 'album'
+          : body.mediaType === 'icon'
+            ? 'icon'
+            : body.mediaType === 'logo'
+              ? 'logo'
+              : 'song';
     const result = await generateStandardizedThumbnails({
       mediaType,
       sourceImageUrl: typeof body.sourceImageUrl === 'string' ? body.sourceImageUrl : undefined,
@@ -6818,6 +7457,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       plays: typeof body.plays === 'number' && Number.isFinite(body.plays) ? body.plays : undefined,
       likes: typeof body.likes === 'number' && Number.isFinite(body.likes) ? body.likes : undefined,
       youtubeId: typeof body.youtubeId === 'string' ? body.youtubeId.trim().slice(0, 32) : undefined,
+      originalAudioUrl: typeof body.originalAudioUrl === 'string' ? body.originalAudioUrl.trim().slice(0, 1024) : undefined,
+      brandedAudioUrl: typeof body.brandedAudioUrl === 'string' ? body.brandedAudioUrl.trim().slice(0, 1024) : undefined,
+      jingleId: typeof body.jingleId === 'string' ? body.jingleId.trim().slice(0, 64) : undefined,
+      jingleUrl: typeof body.jingleUrl === 'string' ? body.jingleUrl.trim().slice(0, 1024) : undefined,
+      jingleTitle: typeof body.jingleTitle === 'string' ? body.jingleTitle.trim().slice(0, 120) : undefined,
+      audioHash: typeof body.audioHash === 'string' ? body.audioHash.trim().slice(0, 128) : undefined,
       updatedAt: new Date().toISOString(),
     };
 
