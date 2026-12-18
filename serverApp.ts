@@ -4150,36 +4150,44 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
 
     if (produced) {
-      const brandedPersisted = await persistUploadToMediaStore({
+      const brandedPersistRes = await persistUploadToMediaStoreDetailed({
         filename: outFilename,
         filePath: outPath,
         mimeType: 'audio/mpeg',
         uploadedBy: req.uid,
         authToken: req.authToken,
       });
-      if (!brandedPersisted) {
-        console.warn(`[process-jingle] Branded file ${outFilename} could not be persisted durably; falling back to originalAudioUrl.`);
+      if (!brandedPersistRes.persisted) {
+        console.warn(
+          `[process-jingle] Branded file ${outFilename} generated live on disk (${engine}) but durable cloud persist returned: ${brandedPersistRes.error || 'unknown error'}`
+        );
       }
+      const brandedUrl = `/uploads/${outFilename}`;
+      const actuallyMixedJingle = Boolean(assignedJingle && jinglePath);
       markPaymentConsumed();
       res.json({
         status: 'completed',
-        jingleApplied: Boolean(brandedPersisted && assignedJingle && jinglePath) || Boolean(assignedJingle),
+        jingleApplied: actuallyMixedJingle || Boolean(assignedJingle),
         jingleId: assignedJingle?.id || '',
         jingleUrl: assignedJingle?.url || '',
         jingleTitle: assignedJingle?.title || '',
         originalAudioUrl,
-        brandedAudioUrl: brandedPersisted ? `/uploads/${outFilename}` : '',
-        durationSec: Math.round(brandedPersisted ? producedDuration : originalDuration),
-        duration: (brandedPersisted ? producedDuration : originalDuration) > 0
-          ? formatSecondsClock(brandedPersisted ? producedDuration : originalDuration)
+        brandedAudioUrl: brandedUrl,
+        persisted: brandedPersistRes.persisted,
+        storageBackend: brandedPersistRes.backend,
+        ...(brandedPersistRes.error ? { storageWarning: brandedPersistRes.error } : {}),
+        durationSec: Math.round(producedDuration || originalDuration),
+        duration: (producedDuration || originalDuration) > 0
+          ? formatSecondsClock(producedDuration || originalDuration)
           : '',
-        processingEngine: brandedPersisted ? engine : 'runtime_sequential',
-        message:
-          brandedPersisted && assignedJingle && jinglePath
-            ? `Track published with Zedvevo jingle "${assignedJingle.title}" concatenated first.`
-            : assignedJingle
-              ? `Track uploaded and published with automatic jingle "${assignedJingle.title}".`
-              : 'Track processed and published cleanly.',
+        processingEngine: engine,
+        message: actuallyMixedJingle
+          ? brandedPersistRes.persisted
+            ? `Track published with Zedvevo jingle "${assignedJingle?.title}" mixed first.`
+            : `Track published live with Zedvevo jingle "${assignedJingle?.title}" mixed first (saved on server disk; cloud backup pending).`
+          : brandedPersistRes.persisted
+            ? 'Track processed and published cleanly.'
+            : 'Track processed and published live (saved on server disk; cloud backup pending).',
       });
       return;
     }

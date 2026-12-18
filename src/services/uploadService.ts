@@ -34,6 +34,7 @@ export interface UploadedMediaResult {
   persisted?: boolean;
   storageBackend?: string;
   persistError?: string;
+  storageWarning?: string;
 }
 
 function toMediaBlobDocId(filename: string): string {
@@ -186,7 +187,7 @@ async function persistMediaBlobFromClient(file: File, filename: string, uid: str
     chunks.push(b64.slice(i, i + CHUNK_LEN));
   }
   const chunkCount = chunks.length;
-  if (chunkCount < 1 || chunkCount > 100) return false;
+  if (chunkCount < 1 || chunkCount > 80) return false;
   const mimeType = inferUploadMimeType(file);
 
   // Write chunk documents FIRST so the parent metadata doc never references missing chunks.
@@ -615,11 +616,23 @@ export async function uploadDeviceFile(
       serverResult.storageBackend = serverResult.storageBackend || 'firestore_media_blobs';
     } else if (isAudioUpload) {
       const detail = serverResult.persistError || clientErrMsg;
-      throw new Error(
-        detail
-          ? `Audio file could not be saved permanently to Zedvevo storage (${detail}). Please try uploading again.`
-          : 'Audio file could not be saved permanently to Zedvevo storage. Please check your connection and try uploading again.'
-      );
+      if (serverResult.url && serverResult.url.startsWith('/uploads/') && serverResult.filename) {
+        // Real audio file IS live on server disk AND cached in browser IndexedDB Audio Vault.
+        // Do not block real-time upload, FFmpeg jingle mixing, playback, or downloads while cloud rules/storage are pending.
+        serverResult.persisted = false;
+        serverResult.storageBackend = 'ephemeral_disk_and_vault';
+        serverResult.persistError = detail || 'Cloud backup unavailable.';
+        serverResult.storageWarning = detail
+          ? `Live on server disk & browser Audio Vault; cloud backup pending (${detail}).`
+          : 'Live on server disk & browser Audio Vault; cloud backup pending.';
+        console.warn('[uploadService] Proceeding with live server + vault audio:', serverResult.storageWarning);
+      } else {
+        throw new Error(
+          detail
+            ? `Audio file could not be saved permanently to Zedvevo storage (${detail}). Please try uploading again.`
+            : 'Audio file could not be saved permanently to Zedvevo storage. Please check your connection and try uploading again.'
+        );
+      }
     }
   }
 
@@ -1016,6 +1029,9 @@ export interface JingleProcessingResult {
   jingleTitle?: string;
   originalAudioUrl: string;
   brandedAudioUrl: string;
+  persisted?: boolean;
+  storageBackend?: string;
+  storageWarning?: string;
   durationSec: number;
   duration: string;
   processingEngine?: string;

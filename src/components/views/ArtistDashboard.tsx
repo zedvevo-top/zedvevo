@@ -569,17 +569,22 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
         contentId: createdTrackId,
       }).catch(() => {});
 
+      const hasStorageWarning = uploadedAudio.persisted === false || jingleRes.persisted === false;
+      const storageSuffix = hasStorageWarning
+        ? ' Live now for playback, jingle mixing & downloads (cached on server + this browser vault — deploy firestore.rules or enable Firebase Storage/S3 so files survive server restarts).'
+        : '';
+
       setMusicProgress(100);
       setMusicStepLabel('');
       setMusicStatusMsg({
         type: 'success',
-        text: adminFree
+        text: (adminFree
           ? jingleRes.jingleApplied
             ? `"${titleSnap}" (Free Admin Upload) published and mixed with the official Zedvevo jingle!`
             : `"${titleSnap}" (Free Admin Upload) uploaded and published immediately!`
           : jingleRes.jingleApplied
             ? `"${titleSnap}" (K12 Ref: ${proof?.paymentReference}) uploaded and mixed with the official Zedvevo jingle!`
-            : `"${titleSnap}" (K12 Ref: ${proof?.paymentReference}) uploaded and published immediately!`,
+            : `"${titleSnap}" (K12 Ref: ${proof?.paymentReference}) uploaded and published immediately!`) + storageSuffix,
       });
 
       // Reset for next release
