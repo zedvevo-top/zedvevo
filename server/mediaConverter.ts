@@ -4,8 +4,18 @@ import os from 'os';
 import path from 'path';
 import { execFile, spawn } from 'child_process';
 import { promisify } from 'util';
+import {
+  buildId3v23Tag,
+  concatenateMp3WithId3,
+  extractCleanMp3Frames,
+  probeMp3DurationSync,
+} from './mp3Concat.ts';
 
 const execFileAsync = promisify(execFile);
+
+const FFMPEG_CANDIDATE_PATHS = ['ffmpeg', '/usr/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/bin/ffmpeg'];
+const FFPROBE_CANDIDATE_PATHS = ['ffprobe', '/usr/bin/ffprobe', '/usr/local/bin/ffprobe', '/bin/ffprobe'];
+const FFMPEG_RETRY_TTL_MS = 30_000;
 
 export type DownloadFormatOption = 'mp3' | 'mp4' | 'original';
 
@@ -205,19 +215,56 @@ export function createDownloadManager(options: {
   }
 
   let cachedFfmpeg: boolean | null = null;
+  let cachedFfmpegCheckedAt = 0;
+  let resolvedFfmpegBin: string | null = null;
+  let resolvedFfprobeBin: string | null = null;
   const jobsMap = new Map<string, ConversionJobRecord>();
   let statsCache: DownloadStatsRecord | null = null;
   let settingsCache: DownloadSettingsConfig | null = null;
 
-  async function isFfmpegAvailable(): Promise<boolean> {
-    if (cachedFfmpeg !== null) return cachedFfmpeg;
-    try {
-      await execFileAsync('ffmpeg', ['-version'], { timeout: 4_000 });
-      cachedFfmpeg = true;
-    } catch {
-      cachedFfmpeg = false;
+  async function resolveBinary(candidates: string[], checkArg = '-version'): Promise<string | null> {
+    for (const candidate of candidates) {
+      try {
+        if (candidate.startsWith('/') && !fs.existsSync(candidate)) continue;
+        await execFileAsync(candidate, [checkArg], { timeout: 4_000 });
+        return candidate;
+      } catch {
+        // Try next candidate path
+      }
     }
-    return cachedFfmpeg;
+    return null;
+  }
+
+  async function isFfmpegAvailable(): Promise<boolean> {
+    if (cachedFfmpeg === true && resolvedFfmpegBin) return true;
+    if (cachedFfmpeg === false && Date.now() - cachedFfmpegCheckedAt < FFMPEG_RETRY_TTL_MS) {
+      return false;
+    }
+    const found = await resolveBinary(FFMPEG_CANDIDATE_PATHS, '-version');
+    cachedFfmpegCheckedAt = Date.now();
+    if (found) {
+      resolvedFfmpegBin = found;
+      cachedFfmpeg = true;
+      if (!resolvedFfprobeBin) {
+        resolvedFfprobeBin = await resolveBinary(FFPROBE_CANDIDATE_PATHS, '-version');
+      }
+      return true;
+    }
+    cachedFfmpeg = false;
+    resolvedFfmpegBin = null;
+    return false;
+  }
+
+  function isFfmpegUnavailableError(err: unknown): boolean {
+    if (!err || typeof err !== 'object') return false;
+    const code = (err as { code?: string }).code;
+    const msg = err instanceof Error ? err.message : String(err);
+    return (
+      code === 'ENOENT' ||
+      code === 'EACCES' ||
+      /\bENOENT\b/i.test(msg) ||
+      /ffmpeg.*(not found|unavailable|cannot find)/i.test(msg)
+    );
   }
 
   function loadJobsFromDisk(): void {
@@ -423,8 +470,9 @@ export function createDownloadManager(options: {
     let detectedVideo = isVideo;
 
     try {
+      const ffprobeCmd = resolvedFfprobeBin || 'ffprobe';
       const { stdout } = await execFileAsync(
-        'ffprobe',
+        ffprobeCmd,
         [
           '-v',
           'error',
@@ -468,7 +516,20 @@ export function createDownloadManager(options: {
         }
       }
     } catch {
-      // Fallback to extension-based probe if ffprobe is unavailable
+      // Fallback to pure-Node MP3 frame inspection when ffprobe is unavailable
+      if (!detectedVideo && ext === '.mp3' && stat.size <= 40 * 1024 * 1024) {
+        try {
+          const buf = await fs.promises.readFile(filePath);
+          const extracted = extractCleanMp3Frames(buf);
+          if (extracted.isValidMp3) {
+            durationSec = extracted.durationSec;
+            audioCodec = 'mp3';
+            audioBitrateKbps = Math.min(320, Math.max(64, extracted.bitrateKbps || 128));
+          }
+        } catch {
+          // Non-fatal fallback
+        }
+      }
     }
 
     const qualities: MediaQualityOption[] = [];
@@ -596,7 +657,8 @@ export function createDownloadManager(options: {
   function runFfmpegWithProgress(args: string[], durationSec: number, onProgress: (pct: number, stage: string) => void): Promise<void> {
     return new Promise((resolve, reject) => {
       const fullArgs = ['-y', '-progress', 'pipe:1', '-nostats', ...args];
-      const proc = spawn('ffmpeg', fullArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
+      const bin = resolvedFfmpegBin || 'ffmpeg';
+      const proc = spawn(bin, fullArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
       let stderrTail = '';
       let stdoutBuf = '';
       const timeoutHandle = setTimeout(() => {
@@ -705,10 +767,6 @@ export function createDownloadManager(options: {
         }
         const bitrate = `${job.targetBitrateKbps || cfg.defaultAudioBitrateKbps || 192}k`;
 
-        if (!ffmpegOk) {
-          throw new Error('FFmpeg media processor is unavailable on this runtime for MP3 conversion.');
-        }
-
         const hasJingle = Boolean(
           !job.alreadyHasJingle &&
             job.jinglePath &&
@@ -729,6 +787,132 @@ export function createDownloadManager(options: {
             fs.existsSync(job.coverPath) &&
             ['.jpg', '.jpeg', '.png'].includes(path.extname(job.coverPath).toLowerCase())
         );
+
+        const completePureNodeSongMp3 = async (): Promise<void> => {
+          job.stage = hasJingle ? 'Mixing Zedvevo jingle...' : 'Preparing final MP3...';
+          job.progress = 25;
+          job.updatedAt = new Date().toISOString();
+          persistJobsToDisk();
+
+          const songBuf = await fs.promises.readFile(job.sourceFilePath);
+          const jingleBuf = hasJingle && job.jinglePath
+            ? await fs.promises.readFile(job.jinglePath).catch(() => null)
+            : null;
+          const coverBuf = hasCover && job.coverPath
+            ? await fs.promises.readFile(job.coverPath).catch(() => null)
+            : null;
+          const coverMime =
+            job.coverPath && path.extname(job.coverPath).toLowerCase() === '.png'
+              ? 'image/png'
+              : 'image/jpeg';
+
+          let outBuffer: Buffer | null = null;
+          let outDuration = durationSec;
+          let jingleApplied = Boolean(job.alreadyHasJingle);
+
+          const songFrames = extractCleanMp3Frames(songBuf);
+          if (songFrames.isValidMp3 && songFrames.framesBuffer.length > 0) {
+            job.progress = 65;
+            job.stage = 'Preparing final MP3...';
+            job.updatedAt = new Date().toISOString();
+
+            if (jinglePos === 'beginning' || !jingleBuf) {
+              const concat = concatenateMp3WithId3({
+                jingleBuffer: jingleBuf,
+                songBuffer: songBuf,
+                title: job.title,
+                artist: job.artistName || 'Zedvevo',
+                album: job.album || 'Zedvevo Release',
+                comment: jingleBuf || job.alreadyHasJingle ? 'Zedvevo Branded Audio' : 'Zedvevo Audio',
+                coverBuffer: coverBuf,
+                coverMime,
+              });
+              if (concat.ok && concat.buffer.length >= 512) {
+                outBuffer = concat.buffer;
+                outDuration = concat.durationSec || songFrames.durationSec || durationSec;
+                jingleApplied = concat.jingleApplied || Boolean(job.alreadyHasJingle);
+              }
+            } else {
+              const jingleFrames = extractCleanMp3Frames(jingleBuf);
+              const id3 = buildId3v23Tag({
+                title: job.title,
+                artist: job.artistName || 'Zedvevo',
+                album: job.album || 'Zedvevo Release',
+                comment: jingleFrames.isValidMp3 || job.alreadyHasJingle ? 'Zedvevo Branded Audio' : 'Zedvevo Audio',
+                coverBuffer: coverBuf,
+                coverMime,
+              });
+              const parts: Buffer[] = [];
+              if (id3.length > 0) parts.push(id3);
+              if (jingleFrames.isValidMp3 && jingleFrames.framesBuffer.length > 0) {
+                if (jinglePos === 'both') {
+                  parts.push(jingleFrames.framesBuffer, songFrames.framesBuffer, jingleFrames.framesBuffer);
+                  outDuration = songFrames.durationSec + jingleFrames.durationSec * 2;
+                } else {
+                  parts.push(songFrames.framesBuffer, jingleFrames.framesBuffer);
+                  outDuration = songFrames.durationSec + jingleFrames.durationSec;
+                }
+                jingleApplied = true;
+              } else {
+                parts.push(songFrames.framesBuffer);
+                outDuration = songFrames.durationSec;
+              }
+              outBuffer = Buffer.concat(parts);
+            }
+          }
+
+          if (outBuffer && outBuffer.length >= 512) {
+            await fs.promises.writeFile(outPath, outBuffer);
+            const verifiedDur = probeMp3DurationSync(outBuffer) || outDuration;
+            const expiresAtMs = Date.now() + ttlMs;
+            job.outputPath = outPath;
+            job.outputFilename = `${baseName} (${job.targetBitrateKbps || cfg.defaultAudioBitrateKbps}kbps).mp3`;
+            job.outputMimeType = 'audio/mpeg';
+            job.outputSizeBytes = outBuffer.length;
+            job.outputDurationSec = verifiedDur;
+            job.jingleMixed = jingleApplied;
+            job.signedToken = signDownloadToken(job.id, expiresAtMs);
+            job.expiresAt = new Date(expiresAtMs).toISOString();
+            job.progress = 100;
+            job.stage = 'Ready to download';
+            job.status = 'completed';
+            job.updatedAt = new Date().toISOString();
+            const stats = readStats();
+            stats.completedConversions += 1;
+            writeStats(stats);
+            persistJobsToDisk();
+            return;
+          }
+
+          // Non-MP3 audio source when FFmpeg is absent: serve original audio cleanly instead of failing
+          const srcExt = path.extname(job.sourceFilePath).toLowerCase() || '.mp3';
+          const mime = MIME_BY_EXT[srcExt] || 'audio/mpeg';
+          const expiresAtMs = Date.now() + ttlMs;
+          job.outputPath = job.sourceFilePath;
+          job.outputFilename = `${baseName}${srcExt}`;
+          job.outputMimeType = mime;
+          job.outputSizeBytes = srcStat.size;
+          job.outputDurationSec = durationSec;
+          job.jingleMixed = Boolean(job.alreadyHasJingle);
+          job.signedToken = signDownloadToken(job.id, expiresAtMs);
+          job.expiresAt = new Date(expiresAtMs).toISOString();
+          job.progress = 100;
+          job.stage = 'Ready to download (Original format)';
+          job.status = 'completed';
+          job.updatedAt = new Date().toISOString();
+          const stats = readStats();
+          stats.completedConversions += 1;
+          writeStats(stats);
+          persistJobsToDisk();
+        };
+
+        if (!ffmpegOk) {
+          if (job.mediaType === 'video') {
+            throw new Error('Video-to-MP3 extraction requires FFmpeg, which is unavailable on this server. Please download the MP4 video instead.');
+          }
+          await completePureNodeSongMp3();
+          return;
+        }
 
         const args: string[] = [];
         let expectedDurationSec = durationSec;
@@ -822,24 +1006,43 @@ export function createDownloadManager(options: {
           );
         }
 
-        await runFfmpegWithProgress(args, expectedDurationSec, (pct) => {
-          job.progress = pct;
-          job.stage =
-            pct >= 88
-              ? 'Preparing final MP3...'
-              : hasJingle
-                ? 'Mixing Zedvevo jingle...'
-                : 'Preparing final MP3...';
-          job.updatedAt = new Date().toISOString();
-        });
+        try {
+          await runFfmpegWithProgress(args, expectedDurationSec, (pct) => {
+            job.progress = pct;
+            job.stage =
+              pct >= 88
+                ? 'Preparing final MP3...'
+                : hasJingle
+                  ? 'Mixing Zedvevo jingle...'
+                  : 'Preparing final MP3...';
+            job.updatedAt = new Date().toISOString();
+          });
+        } catch (ffmpegErr) {
+          if (job.mediaType === 'song' && isFfmpegUnavailableError(ffmpegErr)) {
+            cachedFfmpeg = false;
+            cachedFfmpegCheckedAt = Date.now();
+            resolvedFfmpegBin = null;
+            await completePureNodeSongMp3();
+            return;
+          }
+          throw ffmpegErr;
+        }
 
         const outStat = await fs.promises.stat(outPath);
         if (!outStat.isFile() || outStat.size < 1024) {
           throw new Error('Converted MP3 file is empty or invalid.');
         }
-        // Verify resulting output is genuinely playable via ffprobe
+        // Verify resulting output is genuinely playable (ffprobe or pure-Node MP3 parser)
         const outProbe = await probeMediaFile(outPath, cfg);
-        if (!outProbe.ok || (outProbe.durationSec <= 0 && durationSec > 2)) {
+        let verifiedDurationSec = outProbe.durationSec;
+        if (verifiedDurationSec <= 0 && outStat.size <= 40 * 1024 * 1024) {
+          try {
+            verifiedDurationSec = probeMp3DurationSync(await fs.promises.readFile(outPath));
+          } catch {
+            // ignore
+          }
+        }
+        if (!outProbe.ok || (verifiedDurationSec <= 0 && durationSec > 2)) {
           throw new Error('Output audio verification failed. Please retry.');
         }
 
@@ -848,7 +1051,7 @@ export function createDownloadManager(options: {
         job.outputFilename = `${baseName} (${job.targetBitrateKbps || cfg.defaultAudioBitrateKbps}kbps).mp3`;
         job.outputMimeType = 'audio/mpeg';
         job.outputSizeBytes = outStat.size;
-        job.outputDurationSec = outProbe.durationSec || expectedDurationSec;
+        job.outputDurationSec = verifiedDurationSec || expectedDurationSec;
         job.jingleMixed = hasJingle || Boolean(job.alreadyHasJingle);
         job.signedToken = signDownloadToken(job.id, expiresAtMs);
         job.expiresAt = new Date(expiresAtMs).toISOString();
