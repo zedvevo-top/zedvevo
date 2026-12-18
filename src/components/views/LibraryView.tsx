@@ -19,6 +19,7 @@ import { useZedvevo } from '../../context/ZedvevoContext';
 import { AdSlot } from '../AdSlot';
 import { SmartImage } from '../SmartImage';
 import { formatFollowersMetric } from '../../utils/formatMetrics';
+import { formatBytes } from '../../services/downloadMetaService';
 
 interface LibraryViewProps {
   setActiveTab: (tab: string) => void;
@@ -38,6 +39,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     openAuthModal,
     profiles,
     tracks,
+    videos,
     albums,
     podcasts,
     podcastEpisodes,
@@ -61,7 +63,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     createPlaylist,
     removeTrackFromPlaylist,
     deletePlaylist,
-    recordTrackDownload,
+    openDownloadCenter,
   } = useZedvevo();
 
   const [tab, setTab] = useState<
@@ -457,12 +459,22 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 <button
                   type="button"
                   onClick={() =>
-                    recordTrackDownload(track).catch((err) =>
-                      setStatusMsg(err instanceof Error ? err.message : 'Download unavailable.')
-                    )
+                    openDownloadCenter({
+                      mediaId: track.id,
+                      mediaType: 'song',
+                      title: track.title,
+                      artistName: track.artistName,
+                      thumbnailUrl: track.coverUrl,
+                      coverUrl: track.coverUrl,
+                      fileUrl: track.brandedAudioUrl || track.originalAudioUrl || track.audioUrl,
+                      jingleUrl: track.jingleUrl,
+                      album: track.album,
+                      duration: track.duration,
+                      downloadPermitted: track.downloadPermitted,
+                    })
                   }
-                  className="p-2 rounded-xl bg-[#F5F7FA] text-[#071B3A] hover:bg-[#EDF3FC]"
-                  title="Download Branded MP3"
+                  className="min-h-[40px] min-w-[40px] p-2 rounded-xl bg-[#F5F7FA] text-[#071B3A] hover:bg-[#EDF3FC] flex items-center justify-center"
+                  title="Open Download Center"
                 >
                   <Download className="w-4 h-4" />
                 </button>
@@ -472,34 +484,122 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         </div>
       )}
 
-      {/* Branded Downloads History */}
+      {/* Downloads History */}
       {tab === 'downloads' && (
         <div className="space-y-2.5">
           {downloadRecords.length === 0 ? (
             <div className="ios-card p-8 text-center text-xs text-[#5A6B82]">
-              Official Zedvevo-branded MP3 downloads you save appear here.
+              Your completed MP3, MP4, and original quality downloads appear here.
             </div>
           ) : (
             downloadRecords.map((dl) => {
-              const foundTrack = tracks.find((t) => t.id === dl.trackId);
+              const isVideoItem = dl.itemType === 'video';
+              const foundTrack = !isVideoItem ? tracks.find((t) => t.id === dl.trackId) : undefined;
+              const foundVideo = isVideoItem ? videos.find((v) => v.id === dl.trackId) : undefined;
+              const expiresMs = dl.expiresAt ? new Date(dl.expiresAt).getTime() : NaN;
+              const isExpired =
+                dl.status === 'expired' || (Number.isFinite(expiresMs) && expiresMs < Date.now());
+              const statusLabel = dl.status === 'failed' ? 'Failed' : isExpired ? 'Expired' : 'Completed';
+              const statusClass =
+                dl.status === 'failed'
+                  ? 'bg-rose-50 text-rose-700 border-rose-200'
+                  : isExpired
+                    ? 'bg-amber-50 text-amber-800 border-amber-200'
+                    : 'bg-emerald-50 text-emerald-700 border-emerald-200';
+              const createdRaw = dl.createdAt as { toDate?: () => Date; seconds?: number } | string | number | undefined;
+              const createdDate =
+                createdRaw && typeof createdRaw === 'object' && typeof createdRaw.toDate === 'function'
+                  ? createdRaw.toDate()
+                  : createdRaw && typeof createdRaw === 'object' && typeof createdRaw.seconds === 'number'
+                    ? new Date(createdRaw.seconds * 1000)
+                    : createdRaw
+                      ? new Date(createdRaw as string | number)
+                      : null;
+              const formattedDate =
+                createdDate && !Number.isNaN(createdDate.getTime())
+                  ? createdDate.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+                  : '';
+              const sourceAvailable = Boolean(
+                foundTrack
+                  ? (foundTrack.brandedAudioUrl || foundTrack.originalAudioUrl || foundTrack.audioUrl) &&
+                      foundTrack.downloadPermitted !== false
+                  : foundVideo
+                    ? (foundVideo.allowedDownloadUrl || foundVideo.videoUrl || '').startsWith('/uploads/') &&
+                      foundVideo.downloadPermitted !== false
+                    : false
+              );
+              const fmtLabel = (dl.format || 'mp3').toUpperCase();
+
               return (
                 <div
                   key={dl.id}
-                  className="ios-card p-3.5 flex items-center justify-between gap-3"
+                  className="ios-card p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                 >
-                  <div className="min-w-0">
-                    <h4 className="font-bold text-sm text-[#071B3A] truncate">{dl.trackTitle}</h4>
-                    <p className="text-xs text-[#5A6B82] truncate">{dl.artistName} · Official Zedvevo Branded MP3</p>
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <h4 className="font-bold text-sm text-[#071B3A] truncate max-w-full">{dl.trackTitle}</h4>
+                      <span className="px-2 py-0.5 rounded-md bg-[#EDF3FC] text-[#236BCE] text-[10px] font-extrabold uppercase">
+                        {fmtLabel}
+                      </span>
+                      <span className={`px-2 py-0.5 rounded-md border text-[10px] font-bold ${statusClass}`}>
+                        {statusLabel}
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#5A6B82] truncate">
+                      {dl.artistName}
+                      {dl.quality ? ` · ${dl.quality}` : ''}
+                      {dl.fileSize ? ` · ${formatBytes(dl.fileSize)}` : ''}
+                      {formattedDate ? ` · ${formattedDate}` : ''}
+                    </p>
                   </div>
-                  {foundTrack && (
-                    <button
-                      type="button"
-                      onClick={() => playTrack(foundTrack, tracks)}
-                      className="px-3.5 py-2 rounded-xl bg-[#071B3A] text-white text-xs font-bold inline-flex items-center gap-1.5"
-                    >
-                      <Play className="w-3.5 h-3.5 fill-current" /> Play
-                    </button>
-                  )}
+                  <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                    {foundTrack && (
+                      <button
+                        type="button"
+                        onClick={() => playTrack(foundTrack, tracks)}
+                        className="min-h-[38px] px-3.5 py-2 rounded-xl bg-[#071B3A] text-white text-xs font-bold inline-flex items-center gap-1.5"
+                      >
+                        <Play className="w-3.5 h-3.5 fill-current" /> Play
+                      </button>
+                    )}
+                    {sourceAvailable && !isExpired && dl.status !== 'failed' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (foundTrack) {
+                            openDownloadCenter({
+                              mediaId: foundTrack.id,
+                              mediaType: 'song',
+                              title: foundTrack.title,
+                              artistName: foundTrack.artistName,
+                              thumbnailUrl: foundTrack.coverUrl,
+                              coverUrl: foundTrack.coverUrl,
+                              fileUrl: foundTrack.brandedAudioUrl || foundTrack.originalAudioUrl || foundTrack.audioUrl,
+                              jingleUrl: foundTrack.jingleUrl,
+                              album: foundTrack.album,
+                              duration: foundTrack.duration,
+                              downloadPermitted: foundTrack.downloadPermitted,
+                            });
+                          } else if (foundVideo) {
+                            openDownloadCenter({
+                              mediaId: foundVideo.id,
+                              mediaType: 'video',
+                              title: foundVideo.title,
+                              artistName: foundVideo.artistName,
+                              thumbnailUrl: foundVideo.thumbnailUrl,
+                              fileUrl: foundVideo.allowedDownloadUrl || foundVideo.videoUrl,
+                              duration: foundVideo.duration,
+                              downloadPermitted: foundVideo.downloadPermitted,
+                              isYouTube: false,
+                            });
+                          }
+                        }}
+                        className="min-h-[38px] px-3.5 py-2 rounded-xl bg-[#EDF3FC] hover:bg-[#DCE8FA] text-[#071B3A] text-xs font-bold inline-flex items-center gap-1.5"
+                      >
+                        <Download className="w-3.5 h-3.5 text-[#236BCE]" /> Download Again
+                      </button>
+                    )}
+                  </div>
                 </div>
               );
             })

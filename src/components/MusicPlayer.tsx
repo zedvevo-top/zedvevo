@@ -57,7 +57,9 @@ export const MusicPlayer: React.FC = () => {
     toggleLikeItem,
     likedTrackIds,
     likedEpisodeIds,
-    recordTrackDownload,
+    openDownloadCenter,
+    openFacebookShare,
+    buildPublicShareLink,
     downloadProgress,
     queue,
     tracks,
@@ -70,7 +72,6 @@ export const MusicPlayer: React.FC = () => {
     repeat,
     toggleShuffle,
     toggleRepeat,
-    shareContent,
     playbackError,
     clearPlaybackError,
   } = useZedvevo();
@@ -136,37 +137,39 @@ export const MusicPlayer: React.FC = () => {
     setPlaybackRateLevel(nextRate);
   };
 
-  const handleShare = async () => {
-    try {
-      await shareContent({
-        type: 'song',
-        id: currentTrack.id,
-        slug: currentTrack.slug,
-        title: `${currentTrack.title} — ${currentTrack.artistName}`,
-        description:
-          currentTrack.seoDescription || `Listen to ${currentTrack.title} by ${currentTrack.artistName} on Zedvevo`,
-        imageUrl: currentTrack.coverUrl,
-        ogImageUrl: currentTrack.ogImageUrl,
-        imageAlt: currentTrack.imageAlt,
-        authorName: currentTrack.artistName,
-        targetUserId: currentTrack.artistId,
-      });
-      setShareCopied(true);
-      setTimeout(() => setShareCopied(false), 2200);
-    } catch {
-      // Ignore user cancel
-    }
+  const handleShare = () => {
+    openFacebookShare({
+      mediaId: currentTrack.id,
+      mediaType: 'song',
+      slug: currentTrack.slug,
+      title: currentTrack.title,
+      artistName: currentTrack.artistName,
+      description:
+        currentTrack.seoDescription || `Listen to ${currentTrack.title} by ${currentTrack.artistName} on Zedvevo`,
+      thumbnailUrl: currentTrack.coverUrl,
+      ogImageUrl: currentTrack.ogImageUrl || currentTrack.coverUrl,
+      shareUrl: buildPublicShareLink('song', currentTrack.slug || currentTrack.id),
+    });
+    setShareCopied(true);
+    setTimeout(() => setShareCopied(false), 1800);
   };
 
-  const handleDownload = async () => {
+  const handleDownload = () => {
     if (isPodcast) return;
     setDownloadMsg('');
-    try {
-      await recordTrackDownload(currentTrack);
-    } catch (err) {
-      setDownloadMsg(err instanceof Error ? err.message : 'Download unavailable.');
-      setTimeout(() => setDownloadMsg(''), 4000);
-    }
+    openDownloadCenter({
+      mediaId: currentTrack.id,
+      mediaType: 'song',
+      title: currentTrack.title,
+      artistName: currentTrack.artistName,
+      thumbnailUrl: currentTrack.coverUrl,
+      coverUrl: currentTrack.coverUrl,
+      fileUrl: currentTrack.brandedAudioUrl || currentTrack.originalAudioUrl || currentTrack.audioUrl,
+      jingleUrl: currentTrack.jingleUrl,
+      album: currentTrack.album,
+      duration: currentTrack.duration,
+      downloadPermitted: currentTrack.downloadPermitted,
+    });
   };
 
   const lyricsText =

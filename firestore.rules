@@ -627,15 +627,20 @@ service cloud.firestore {
 
     function isValidDownloadRecord(data) {
       return data.keys().hasAll(['id', 'userId', 'trackId', 'trackTitle', 'artistName', 'audioUrl', 'createdAt'])
-        && data.keys().hasOnly(['id', 'userId', 'trackId', 'trackTitle', 'artistName', 'audioUrl', 'format', 'itemType', 'createdAt'])
+        && data.keys().hasOnly(['id', 'userId', 'trackId', 'trackTitle', 'artistName', 'audioUrl', 'format', 'itemType', 'fileSize', 'quality', 'status', 'jobId', 'expiresAt', 'createdAt'])
         && isValidId(data.id)
         && isValidId(data.userId)
         && isValidId(data.trackId)
         && data.trackTitle is string && data.trackTitle.size() >= 1 && data.trackTitle.size() <= 200
         && data.artistName is string && data.artistName.size() >= 1 && data.artistName.size() <= 120
         && isValidNonEmptyUrl(data.audioUrl)
-        && (!('format' in data) || data.format in ['mp4', 'mp3'])
+        && (!('format' in data) || data.format in ['mp4', 'mp3', 'original'])
         && (!('itemType' in data) || data.itemType in ['audio', 'video'])
+        && (!('fileSize' in data) || (data.fileSize is int && data.fileSize >= 0))
+        && (!('quality' in data) || (data.quality is string && data.quality.size() <= 80))
+        && (!('status' in data) || data.status in ['completed', 'failed', 'expired'])
+        && (!('jobId' in data) || (data.jobId is string && data.jobId.size() <= 128))
+        && (!('expiresAt' in data) || (data.expiresAt is string && data.expiresAt.size() <= 60))
         && data.createdAt is timestamp;
     }
 
@@ -968,7 +973,7 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'encryptedPayload', 'updatedAt'])
         && data.keys().hasOnly(['id', 'encryptedPayload', 'updatedBy', 'updatedAt'])
         && isValidId(data.id)
-        && data.id in ['youtube', 'lipila', 'youtube_session']
+        && data.id in ['youtube', 'lipila', 'youtube_session', 'jingles', 'meta', 'downloads']
         && data.encryptedPayload is string && data.encryptedPayload.size() >= 1 && data.encryptedPayload.size() <= 16384
         && (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 128))
         && data.updatedAt is timestamp;
@@ -1954,12 +1959,12 @@ service cloud.firestore {
     match /serverConfig/{configId} {
       allow get, list: if isAdmin();
       allow create, update: if isValidId(configId)
-        && configId in ['youtube', 'lipila', 'youtube_session']
+        && configId in ['youtube', 'lipila', 'youtube_session', 'jingles', 'meta', 'downloads']
         && isAdmin()
         && isValidServerConfig(incoming())
         && incoming().id == configId
         && incoming().updatedAt == request.time;
-      allow delete: if isValidId(configId) && configId in ['youtube', 'lipila', 'youtube_session'] && isAdmin();
+      allow delete: if isValidId(configId) && configId in ['youtube', 'lipila', 'youtube_session', 'jingles', 'meta', 'downloads'] && isAdmin();
     }
 
     // Artist Profiles (Canonical artist registration directory)

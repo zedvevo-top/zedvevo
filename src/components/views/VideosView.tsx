@@ -98,6 +98,8 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab, onSelectAr
     updateUserVideoPreferences,
     toggleVideoChannelNotification,
     downloadVideoMedia,
+    openDownloadCenter,
+    openFacebookShare,
     recordVideoWatch,
     recordVideoView,
     fetchVideoComments,
@@ -898,19 +900,30 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab, onSelectAr
                     <button
                       type="button"
                       onClick={() => {
-                        setDownloadMenuOpen((prev) => !prev);
+                        setDownloadMenuOpen(false);
                         setDownloadErrorMsg('');
                         setMoreMenuOpen(false);
+                        openDownloadCenter({
+                          mediaId: activeVideo?.id || currentVidBookmarkId,
+                          mediaType: 'video',
+                          title: currentTitle,
+                          artistName: currentArtistName,
+                          thumbnailUrl: currentThumbnail,
+                          fileUrl: activeVideo ? (activeVideo.allowedDownloadUrl || activeVideo.videoUrl) : undefined,
+                          duration: activeVideo?.duration,
+                          downloadPermitted: canDownloadCurrent,
+                          isYouTube: !activeVideo || activeVideo.sourceType !== 'device',
+                          youtubeId: currentYoutubeId,
+                        });
                       }}
                       style={{
                         background: `linear-gradient(135deg, ${accentPlayerColor}, #3B82F6)`,
                         boxShadow: `0 0 22px ${accentPlayerColor}80`,
                       }}
-                      className="min-h-[40px] px-4 rounded-full border border-[#6BA8FF]/60 text-xs font-bold text-white inline-flex items-center gap-1.5 transition-transform active:scale-95"
+                      className="min-h-[44px] px-4 rounded-full border border-[#6BA8FF]/60 text-xs font-bold text-white inline-flex items-center gap-1.5 transition-transform active:scale-95"
                     >
                       <Download className="w-4 h-4" />
                       <span>Download</span>
-                      <ChevronDown className={`w-3.5 h-3.5 transition-transform ${downloadMenuOpen ? 'rotate-180' : ''}`} />
                     </button>
 
                     {downloadMenuOpen && (
@@ -1935,6 +1948,30 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab, onSelectAr
                   {shareCopied ? 'Copied!' : 'Copy / Share'}
                 </button>
               </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = shareModalVideo;
+                  setShareModalVideo(null);
+                  openFacebookShare({
+                    mediaId: target.id,
+                    mediaType: 'video',
+                    slug: target.slug,
+                    title: target.title,
+                    artistName: target.artist,
+                    description: `Watch ${target.title} by ${target.artist} on Zedvevo.`,
+                    thumbnailUrl: target.thumbnailUrl,
+                    ogImageUrl: target.ogImageUrl || target.thumbnailUrl,
+                    videoUrl: activeVideo?.id === target.id && activeVideo.sourceType === 'device' ? activeVideo.videoUrl : undefined,
+                    youtubeId: target.youtubeId,
+                    shareUrl: target.shareUrl,
+                  });
+                }}
+                className="w-full min-h-[44px] bg-[#1877F2] hover:bg-[#166FE5] text-white font-bold px-4 py-2.5 rounded-2xl text-xs flex items-center justify-center gap-2 transition-colors"
+              >
+                <Share2 className="w-4 h-4" />
+                Share to Facebook & Promo Kit
+              </button>
             </div>
           </div>
         </div>

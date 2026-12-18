@@ -20,6 +20,16 @@ import {
   generateStarterMp3Buffer,
   probeMp3DurationSync,
 } from './server/mp3Concat.ts';
+import {
+  createDownloadManager,
+  DEFAULT_DOWNLOAD_SETTINGS,
+  type DownloadFormatOption,
+  type DownloadSettingsConfig,
+} from './server/mediaConverter.ts';
+import {
+  createMetaManager,
+  type StoredMetaConfig,
+} from './server/metaIntegration.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -1301,7 +1311,7 @@ function extractFirestoreBoolField(fields: Record<string, unknown> | undefined, 
 }
 
 async function readServerConfigFromFirestore<T>(
-  configId: 'youtube' | 'lipila' | 'youtube_session' | 'jingles',
+  configId: 'youtube' | 'lipila' | 'youtube_session' | 'jingles' | 'meta' | 'downloads',
   authToken?: string
 ): Promise<T | null> {
   const preferAdminSdk = getAdminSdkStatus().credentialSource === 'service_account_env';
@@ -1352,7 +1362,7 @@ async function readServerConfigFromFirestore<T>(
 }
 
 async function writeServerConfigToFirestoreDetailed(
-  configId: 'youtube' | 'lipila' | 'youtube_session' | 'jingles',
+  configId: 'youtube' | 'lipila' | 'youtube_session' | 'jingles' | 'meta' | 'downloads',
   payload: unknown,
   updatedBy: string,
   authToken?: string
@@ -1463,7 +1473,7 @@ async function writeServerConfigToFirestoreDetailed(
 }
 
 async function writeServerConfigToFirestore(
-  configId: 'youtube' | 'lipila' | 'youtube_session' | 'jingles',
+  configId: 'youtube' | 'lipila' | 'youtube_session' | 'jingles' | 'meta' | 'downloads',
   payload: unknown,
   updatedBy: string,
   authToken?: string
@@ -4215,6 +4225,582 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       fs.promises.unlink(tmpOut).catch(() => {});
     }
   }));
+
+  // === REAL-TIME DOWNLOAD CENTER & OFFICIAL META FACEBOOK API ===
+  const downloadManager = createDownloadManager({
+    dataDir: DATA_DIR,
+    signingSecret: UPLOAD_SIGNING_SECRET,
+  });
+
+  const metaManager = createMetaManager({
+    dataDir: DATA_DIR,
+    encryptJson: encryptConfigJson,
+    decryptJson: decryptConfigJson,
+  });
+
+  const downloadJobRateLimiter = createRateLimiter({ windowMs: 60_000, max: 25, label: 'download job' });
+
+  async function hydrateDownloadSettings(authToken?: string): Promise<DownloadSettingsConfig> {
+    const local = downloadManager.readSettings();
+    const remote = await readServerConfigFromFirestore<DownloadSettingsConfig>('downloads', authToken).catch(() => null);
+    if (remote && typeof remote === 'object') {
+      const merged: DownloadSettingsConfig = {
+        ...DEFAULT_DOWNLOAD_SETTINGS,
+        ...local,
+        ...remote,
+      };
+      downloadManager.writeSettings(merged);
+      return merged;
+    }
+    return local;
+  }
+
+  async function hydrateMetaConfig(authToken?: string): Promise<ReturnType<typeof metaManager.getEffectiveConfig>> {
+    const remote = await readServerConfigFromFirestore<StoredMetaConfig>('meta', authToken).catch(() => null);
+    if (remote && typeof remote === 'object') {
+      const local = metaManager.readStoredConfig();
+      metaManager.writeStoredConfig({ ...local, ...remote });
+    }
+    return metaManager.getEffectiveConfig();
+  }
+
+  app.get('/api/downloads/settings', safeAsync(async (_req: Request, res: Response) => {
+    const cfg = await hydrateDownloadSettings();
+    const ffmpegAvailable = await downloadManager.isFfmpegAvailable();
+    res.json({
+      mp3Enabled: cfg.mp3Enabled,
+      mp4Enabled: cfg.mp4Enabled,
+      originalEnabled: cfg.originalEnabled,
+      requireAuth: cfg.requireAuth,
+      defaultAudioBitrateKbps: cfg.defaultAudioBitrateKbps,
+      maxFileSizeMb: cfg.maxFileSizeMb,
+      dailyUserLimit: cfg.dailyUserLimit,
+      ffmpegAvailable,
+    });
+  }));
+
+  app.get('/api/admin/downloads/config', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Only verified administrators can view download configuration.' });
+      return;
+    }
+    const cfg = await hydrateDownloadSettings(req.authToken);
+    const ffmpegAvailable = await downloadManager.isFfmpegAvailable();
+    res.json({ ...cfg, ffmpegAvailable });
+  }));
+
+  app.post('/api/admin/downloads/config', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Only verified administrators can update download configuration.' });
+      return;
+    }
+    const current = await hydrateDownloadSettings(req.authToken);
+    const body = (req.body || {}) as Partial<DownloadSettingsConfig>;
+    const updated: DownloadSettingsConfig = {
+      mp3Enabled: typeof body.mp3Enabled === 'boolean' ? body.mp3Enabled : current.mp3Enabled,
+      mp4Enabled: typeof body.mp4Enabled === 'boolean' ? body.mp4Enabled : current.mp4Enabled,
+      originalEnabled: typeof body.originalEnabled === 'boolean' ? body.originalEnabled : current.originalEnabled,
+      requireAuth: typeof body.requireAuth === 'boolean' ? body.requireAuth : current.requireAuth,
+      defaultAudioBitrateKbps:
+        body.defaultAudioBitrateKbps === 128 || body.defaultAudioBitrateKbps === 192 || body.defaultAudioBitrateKbps === 320
+          ? body.defaultAudioBitrateKbps
+          : current.defaultAudioBitrateKbps,
+      defaultVideoPreset:
+        body.defaultVideoPreset === 'veryfast' || body.defaultVideoPreset === 'fast' || body.defaultVideoPreset === 'medium'
+          ? body.defaultVideoPreset
+          : current.defaultVideoPreset,
+      maxFileSizeMb: Number.isFinite(Number(body.maxFileSizeMb))
+        ? Math.max(10, Math.min(1024, Math.round(Number(body.maxFileSizeMb))))
+        : current.maxFileSizeMb,
+      dailyUserLimit: Number.isFinite(Number(body.dailyUserLimit))
+        ? Math.max(1, Math.min(500, Math.round(Number(body.dailyUserLimit))))
+        : current.dailyUserLimit,
+      artifactTtlMinutes: Number.isFinite(Number(body.artifactTtlMinutes))
+        ? Math.max(5, Math.min(720, Math.round(Number(body.artifactTtlMinutes))))
+        : current.artifactTtlMinutes,
+      updatedAt: new Date().toISOString(),
+      updatedBy: req.userEmail || req.uid || 'admin',
+    };
+    downloadManager.writeSettings(updated);
+    const persistResult = await writeServerConfigToFirestoreDetailed(
+      'downloads',
+      updated,
+      req.userEmail || req.uid || 'admin',
+      req.authToken
+    );
+    const ffmpegAvailable = await downloadManager.isFfmpegAvailable();
+    res.json({
+      ok: true,
+      config: { ...updated, ffmpegAvailable },
+      persistedDurably: persistResult.ok,
+      persistenceWarning: persistResult.ok ? undefined : 'Saved locally; deploy updated firestore.rules to sync across cold starts.',
+    });
+  }));
+
+  app.get('/api/admin/downloads/stats', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Only verified administrators can view download statistics.' });
+      return;
+    }
+    const stats = downloadManager.readStats();
+    const tempStorage = await downloadManager.getTempStorageUsage();
+    const jobs = downloadManager.listJobs(50).map((j) => downloadManager.serializePublicJob(j));
+    const ffmpegAvailable = await downloadManager.isFfmpegAvailable();
+    res.json({
+      ffmpegAvailable,
+      stats: {
+        totalDownloads: stats.totalDownloads,
+        mp3Downloads: stats.mp3Downloads,
+        mp4Downloads: stats.mp4Downloads,
+        originalDownloads: stats.originalDownloads,
+        totalBytesServed: stats.totalBytesServed,
+        failedConversions: stats.failedConversions,
+        completedConversions: stats.completedConversions,
+        updatedAt: stats.updatedAt,
+      },
+      tempStorage,
+      jobs,
+    });
+  }));
+
+  app.post('/api/admin/downloads/cleanup', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Only verified administrators can clean temporary files.' });
+      return;
+    }
+    const forceAll = Boolean((req.body as { forceAll?: boolean } | undefined)?.forceAll);
+    const result = await downloadManager.cleanupExpiredArtifacts(forceAll);
+    const tempStorage = await downloadManager.getTempStorageUsage();
+    res.json({ ok: true, ...result, tempStorage });
+  }));
+
+  app.get('/api/downloads/probe', safeAsync(async (req: Request, res: Response) => {
+    const fileUrl = typeof req.query.file === 'string' ? req.query.file.trim() : '';
+    const mediaType = req.query.type === 'video' ? 'video' : 'song';
+    const mediaId = typeof req.query.mediaId === 'string' ? req.query.mediaId.trim() : '';
+
+    if (!fileUrl || !fileUrl.startsWith('/uploads/')) {
+      res.json({
+        ok: false,
+        authorized: false,
+        error: 'Streaming available — Download is only authorized for files uploaded directly to Zedvevo or explicitly cleared by the rights holder.',
+        qualities: [],
+      });
+      return;
+    }
+
+    if (mediaId) {
+      const col = mediaType === 'video' ? 'videos' : 'musicTracks';
+      const fsDoc = await readFirestoreDocByKeyOrSlug(col, mediaId).catch(() => null);
+      if (fsDoc && fsDoc.downloadPermitted === false) {
+        res.json({
+          ok: false,
+          authorized: false,
+          error: 'Downloads have been disabled by the rights holder for this release.',
+          qualities: [],
+        });
+        return;
+      }
+    }
+
+    const diskPath = await ensureUploadFileOnDisk(fileUrl);
+    if (!diskPath) {
+      res.status(404).json({
+        ok: false,
+        authorized: false,
+        error: 'Source media file is no longer available in Zedvevo storage.',
+        qualities: [],
+      });
+      return;
+    }
+
+    const cfg = await hydrateDownloadSettings();
+    const probe = await downloadManager.probeMediaFile(diskPath, cfg);
+    res.json({ ...probe, authorized: true, settings: { mp3Enabled: cfg.mp3Enabled, mp4Enabled: cfg.mp4Enabled, originalEnabled: cfg.originalEnabled, requireAuth: cfg.requireAuth } });
+  }));
+
+  app.post('/api/downloads/jobs', downloadJobRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const body = (req.body || {}) as {
+      mediaId?: string;
+      mediaType?: 'song' | 'video';
+      title?: string;
+      artistName?: string;
+      fileUrl?: string;
+      coverUrl?: string;
+      jingleUrl?: string;
+      album?: string;
+      format?: DownloadFormatOption;
+      qualityId?: string;
+      bitrateKbps?: number;
+      height?: number;
+    };
+
+    const cfg = await hydrateDownloadSettings();
+    const authHeader = req.headers.authorization || '';
+    const bearerMatch = authHeader.match(/^Bearer\s+(.+)$/i);
+    if (bearerMatch) {
+      try {
+        const decoded = await verifyFirebaseIdToken(bearerMatch[1]);
+        if (decoded?.uid) {
+          req.uid = decoded.uid;
+          req.userEmail = decoded.email;
+        }
+      } catch {
+        // Anonymous download allowed if requireAuth is false
+      }
+    }
+    if (cfg.requireAuth && !req.uid) {
+      res.status(401).json({ error: 'Please sign in to download media files.' });
+      return;
+    }
+
+    const requestedFormat: DownloadFormatOption =
+      body.format === 'mp4' || body.format === 'original' ? body.format : 'mp3';
+    if (requestedFormat === 'mp3' && !cfg.mp3Enabled) {
+      res.status(403).json({ error: 'MP3 downloads are currently disabled by the administrator.' });
+      return;
+    }
+    if (requestedFormat === 'mp4' && !cfg.mp4Enabled) {
+      res.status(403).json({ error: 'MP4 downloads are currently disabled by the administrator.' });
+      return;
+    }
+    if (requestedFormat === 'original' && !cfg.originalEnabled) {
+      res.status(403).json({ error: 'Original-quality downloads are currently disabled by the administrator.' });
+      return;
+    }
+
+    const fileUrl = typeof body.fileUrl === 'string' ? body.fileUrl.trim() : '';
+    if (!fileUrl.startsWith('/uploads/')) {
+      res.status(403).json({ error: 'Only authorized Zedvevo uploads can be converted and downloaded.' });
+      return;
+    }
+
+    const mediaType: 'song' | 'video' = body.mediaType === 'video' ? 'video' : 'song';
+    const mediaId = typeof body.mediaId === 'string' ? body.mediaId.trim().slice(0, 128) : '';
+    if (mediaId) {
+      const col = mediaType === 'video' ? 'videos' : 'musicTracks';
+      const fsDoc = await readFirestoreDocByKeyOrSlug(col, mediaId).catch(() => null);
+      if (fsDoc && fsDoc.downloadPermitted === false) {
+        res.status(403).json({ error: 'Downloads are disabled for this release by the rights holder.' });
+        return;
+      }
+    }
+
+    const userKey = req.uid || `ip:${req.ip || 'anon'}`;
+    const limitCheck = downloadManager.checkAndRecordDailyLimit(userKey, cfg.dailyUserLimit);
+    if (!limitCheck.allowed) {
+      res.status(429).json({
+        error: `Daily download limit reached (${cfg.dailyUserLimit} per day). Please try again tomorrow.`,
+      });
+      return;
+    }
+
+    const sourceFilePath = await ensureUploadFileOnDisk(fileUrl);
+    if (!sourceFilePath) {
+      res.status(404).json({ error: 'Source file not found on Zedvevo media storage.' });
+      return;
+    }
+
+    let jinglePath: string | null = null;
+    if (mediaType === 'song' && requestedFormat === 'mp3') {
+      const jingleCfg = await getHydratedJingleConfig();
+      const assigned = pickAssignedJingle(jingleCfg, body.jingleUrl);
+      if (assigned?.url) {
+        jinglePath = await ensureUploadFileOnDisk(assigned.url);
+      }
+    }
+    const coverPath = body.coverUrl ? await ensureUploadFileOnDisk(body.coverUrl) : null;
+
+    const targetBitrateKbps =
+      body.bitrateKbps === 128 || body.bitrateKbps === 192 || body.bitrateKbps === 320
+        ? body.bitrateKbps
+        : cfg.defaultAudioBitrateKbps;
+    const targetHeight =
+      typeof body.height === 'number' && Number.isFinite(body.height) && body.height >= 240 && body.height <= 1080
+        ? Math.round(body.height)
+        : undefined;
+
+    const qualityLabel =
+      requestedFormat === 'original'
+        ? 'Original Quality'
+        : requestedFormat === 'mp3'
+          ? `MP3 ${targetBitrateKbps} kbps`
+          : targetHeight
+            ? `MP4 ${targetHeight}p`
+            : 'MP4 HD';
+
+    const job = downloadManager.createJob({
+      mediaId: mediaId || path.basename(sourceFilePath),
+      mediaType,
+      title: String(body.title || 'Zedvevo Media').slice(0, 160),
+      artistName: String(body.artistName || 'Zedvevo Artist').slice(0, 120),
+      sourceFilePath,
+      sourceUrl: fileUrl,
+      coverPath,
+      jinglePath,
+      album: typeof body.album === 'string' ? body.album.slice(0, 120) : 'Zedvevo Release',
+      format: requestedFormat,
+      qualityId: String(body.qualityId || `${requestedFormat}_${targetBitrateKbps || targetHeight || 'src'}`).slice(0, 48),
+      qualityLabel,
+      targetBitrateKbps,
+      targetHeight,
+      requestedByUid: req.uid,
+      requestedByIp: req.ip,
+    });
+
+    res.status(202).json({ ok: true, job: downloadManager.serializePublicJob(job) });
+  }));
+
+  app.get('/api/downloads/jobs/:jobId', safeAsync(async (req: Request, res: Response) => {
+    const job = downloadManager.getJob(String(req.params.jobId || ''));
+    if (!job) {
+      res.status(404).json({ error: 'Download job not found.' });
+      return;
+    }
+    res.json({ ok: true, job: downloadManager.serializePublicJob(job) });
+  }));
+
+  app.post('/api/downloads/jobs/:jobId/retry', downloadJobRateLimiter, safeAsync(async (req: Request, res: Response) => {
+    const job = downloadManager.retryJob(String(req.params.jobId || ''));
+    if (!job) {
+      res.status(404).json({ error: 'Download job not found.' });
+      return;
+    }
+    res.status(202).json({ ok: true, job: downloadManager.serializePublicJob(job) });
+  }));
+
+  app.get('/api/downloads/stream/:jobId', safeAsync(async (req: Request, res: Response) => {
+    const jobId = String(req.params.jobId || '');
+    const token = typeof req.query.token === 'string' ? req.query.token : '';
+    const check = downloadManager.verifyDownloadToken(jobId, token);
+    if (!check.ok) {
+      res.status(403).json({ error: check.error || 'Download link expired or unauthorized.' });
+      return;
+    }
+    const job = downloadManager.getJob(jobId);
+    if (!job || !job.outputPath || !fs.existsSync(job.outputPath)) {
+      res.status(404).json({ error: 'Converted file is no longer available. Please start a new download.' });
+      return;
+    }
+    const stat = await fs.promises.stat(job.outputPath);
+    const filename = job.outputFilename || `zedvevo-download.${job.format === 'mp4' ? 'mp4' : 'mp3'}`;
+    const safeAsciiName = filename.replace(/["\r\n]/g, '');
+    const mime = job.outputMimeType || (job.format === 'mp4' ? 'video/mp4' : 'audio/mpeg');
+
+    job.downloadCount += 1;
+    job.updatedAt = new Date().toISOString();
+    downloadManager.incrementDownloadStat({
+      userKey: job.requestedByUid || `ip:${job.requestedByIp || req.ip || 'anon'}`,
+      format: job.format,
+      bytesServed: stat.size,
+    });
+    downloadManager.persistJobsToDisk();
+
+    res.setHeader('Content-Type', mime);
+    res.setHeader('Content-Length', String(stat.size));
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('Content-Disposition', `attachment; filename="${safeAsciiName}"; filename*=UTF-8''${encodeURIComponent(safeAsciiName)}`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.sendFile(job.outputPath);
+  }));
+
+  // --- Official Meta Facebook Graph API v21.0 ---
+  app.get('/api/meta/public-config', safeAsync(async (_req: Request, res: Response) => {
+    await hydrateMetaConfig();
+    res.json(metaManager.toPublicResponse());
+  }));
+
+  app.get('/api/admin/meta/config', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Only verified administrators can view Meta integration settings.' });
+      return;
+    }
+    const cfg = await hydrateMetaConfig(req.authToken);
+    res.json(metaManager.toAdminResponse(cfg));
+  }));
+
+  app.post('/api/admin/meta/config', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Only verified administrators can configure Meta integration.' });
+      return;
+    }
+    await hydrateMetaConfig(req.authToken);
+    const existing = metaManager.readStoredConfig();
+    const body = (req.body || {}) as Partial<StoredMetaConfig> & {
+      clearAppSecret?: boolean;
+      clearPageAccessToken?: boolean;
+      clearWebhookVerifyToken?: boolean;
+    };
+
+    const next: StoredMetaConfig = {
+      ...existing,
+      enabled: typeof body.enabled === 'boolean' ? body.enabled : existing.enabled !== false,
+      appId: typeof body.appId === 'string' ? sanitizeCredentialInput(body.appId).slice(0, 64) : existing.appId,
+      appSecret: body.clearAppSecret
+        ? ''
+        : typeof body.appSecret === 'string' && body.appSecret.trim()
+          ? sanitizeCredentialInput(body.appSecret).slice(0, 256)
+          : existing.appSecret,
+      pageId: typeof body.pageId === 'string' ? sanitizeCredentialInput(body.pageId).slice(0, 64) : existing.pageId,
+      pageName: typeof body.pageName === 'string' ? body.pageName.trim().slice(0, 120) : existing.pageName,
+      pageUrl: typeof body.pageUrl === 'string' ? body.pageUrl.trim().slice(0, 256) : existing.pageUrl,
+      pageAccessToken: body.clearPageAccessToken
+        ? ''
+        : typeof body.pageAccessToken === 'string' && body.pageAccessToken.trim()
+          ? sanitizeCredentialInput(body.pageAccessToken).slice(0, 1024)
+          : existing.pageAccessToken,
+      webhookVerifyToken: body.clearWebhookVerifyToken
+        ? ''
+        : typeof body.webhookVerifyToken === 'string' && body.webhookVerifyToken.trim()
+          ? sanitizeCredentialInput(body.webhookVerifyToken).slice(0, 256)
+          : existing.webhookVerifyToken,
+      sharingEnabled: typeof body.sharingEnabled === 'boolean' ? body.sharingEnabled : existing.sharingEnabled !== false,
+      reelsEnabled: typeof body.reelsEnabled === 'boolean' ? body.reelsEnabled : Boolean(existing.reelsEnabled),
+      storiesEnabled: typeof body.storiesEnabled === 'boolean' ? body.storiesEnabled : existing.storiesEnabled !== false,
+      autoPromptPublish: typeof body.autoPromptPublish === 'boolean' ? body.autoPromptPublish : existing.autoPromptPublish !== false,
+      permissions: Array.isArray(body.permissions)
+        ? body.permissions.filter((p): p is string => typeof p === 'string' && p.trim().length > 0).slice(0, 20)
+        : existing.permissions,
+      updatedAt: new Date().toISOString(),
+      updatedBy: req.userEmail || req.uid || 'admin',
+    };
+
+    metaManager.writeStoredConfig(next);
+    const persistResult = await writeServerConfigToFirestoreDetailed(
+      'meta',
+      next,
+      req.userEmail || req.uid || 'admin',
+      req.authToken
+    );
+    const effective = metaManager.getEffectiveConfig();
+    res.json({
+      ok: true,
+      config: metaManager.toAdminResponse(effective),
+      persistedDurably: persistResult.ok,
+      persistenceWarning: persistResult.ok ? undefined : 'Saved locally; deploy updated firestore.rules for encrypted Firestore persistence across cold starts.',
+    });
+  }));
+
+  app.post('/api/admin/meta/test', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Only verified administrators can test Meta connection.' });
+      return;
+    }
+    const cfg = await hydrateMetaConfig(req.authToken);
+    const result = await metaManager.testConnection(cfg);
+    const stored = metaManager.readStoredConfig();
+    const updated: StoredMetaConfig = {
+      ...stored,
+      pageName: result.pageName || stored.pageName,
+      pageUrl: result.pageUrl || stored.pageUrl,
+      tokenExpiresAt: result.tokenExpiresAt || stored.tokenExpiresAt,
+      permissions: result.scopes && result.scopes.length > 0 ? result.scopes : stored.permissions,
+      lastTestedAt: new Date().toISOString(),
+      lastTestStatus: result.ok ? 'connected' : 'error',
+      lastTestMessage: result.message.slice(0, 320),
+    };
+    metaManager.writeStoredConfig(updated);
+    await writeServerConfigToFirestore('meta', updated, req.userEmail || req.uid || 'admin', req.authToken).catch(() => false);
+    res.status(result.ok ? 200 : 400).json({
+      ...result,
+      config: metaManager.toAdminResponse(metaManager.getEffectiveConfig()),
+    });
+  }));
+
+  app.post('/api/admin/meta/publish', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Only verified administrators can publish to the Facebook Page.' });
+      return;
+    }
+    await hydrateMetaConfig(req.authToken);
+    const body = (req.body || {}) as {
+      mediaId?: string;
+      mediaType?: 'song' | 'video';
+      postType?: 'feed' | 'photo' | 'video';
+      title?: string;
+      artistName?: string;
+      caption?: string;
+      linkUrl?: string;
+      imageUrl?: string;
+      videoUrl?: string;
+    };
+    if (!body.title || !body.caption || !body.linkUrl) {
+      res.status(400).json({ error: 'Title, caption, and Zedvevo link URL are required.' });
+      return;
+    }
+    const result = await metaManager.publishToPage({
+      mediaId: String(body.mediaId || 'manual').slice(0, 128),
+      mediaType: body.mediaType === 'video' ? 'video' : 'song',
+      postType: body.postType === 'photo' || body.postType === 'video' ? body.postType : 'feed',
+      title: String(body.title),
+      artistName: String(body.artistName || 'Zedvevo Artist'),
+      caption: String(body.caption),
+      linkUrl: String(body.linkUrl),
+      imageUrl: typeof body.imageUrl === 'string' ? body.imageUrl : undefined,
+      videoUrl: typeof body.videoUrl === 'string' ? body.videoUrl : undefined,
+      publishedBy: req.userEmail || req.uid || 'admin',
+    });
+    res.status(result.ok ? 200 : 400).json(result);
+  }));
+
+  app.get('/api/admin/meta/history', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Only verified administrators can view Meta publishing history.' });
+      return;
+    }
+    res.json({ ok: true, history: metaManager.readHistory() });
+  }));
+
+  app.post('/api/admin/meta/history/:id/retry', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Only verified administrators can retry Meta publishing.' });
+      return;
+    }
+    await hydrateMetaConfig(req.authToken);
+    const id = String(req.params.id || '');
+    const existing = metaManager.readHistory().find((item) => item.id === id);
+    if (!existing) {
+      res.status(404).json({ error: 'Publishing history entry not found.' });
+      return;
+    }
+    const result = await metaManager.publishToPage({
+      mediaId: existing.mediaId,
+      mediaType: existing.mediaType,
+      postType: existing.postType,
+      title: existing.title,
+      artistName: existing.artistName,
+      caption: existing.caption,
+      linkUrl: existing.linkUrl,
+      imageUrl: existing.imageUrl,
+      videoUrl: existing.videoUrl,
+      publishedBy: req.userEmail || req.uid || 'admin',
+      retryId: existing.id,
+    });
+    res.status(result.ok ? 200 : 400).json(result);
+  }));
+
+  app.get('/api/meta/webhook', (req: Request, res: Response) => {
+    const mode = req.query['hub.mode'];
+    const token = req.query['hub.verify_token'];
+    const challenge = req.query['hub.challenge'];
+    const cfg = metaManager.getEffectiveConfig();
+    if (mode === 'subscribe' && cfg.webhookVerifyToken && token === cfg.webhookVerifyToken && typeof challenge === 'string') {
+      res.status(200).send(challenge);
+      return;
+    }
+    res.status(403).json({ error: 'Meta webhook verification failed.' });
+  });
+
+  app.post('/api/meta/webhook', (req: Request & { rawBody?: Buffer }, res: Response) => {
+    const sig = req.get('x-hub-signature-256');
+    const raw = req.rawBody || Buffer.from(JSON.stringify(req.body || {}), 'utf8');
+    if (!metaManager.verifyWebhookSignature(raw, sig)) {
+      res.status(401).json({ error: 'Invalid Meta webhook signature.' });
+      return;
+    }
+    res.status(200).json({ received: true });
+  });
 
   async function queryLipilaGatewayTransaction(
     referenceId: string,

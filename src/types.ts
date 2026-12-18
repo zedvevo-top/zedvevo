@@ -435,9 +435,179 @@ export interface DownloadRecord {
   trackTitle: string;
   artistName: string;
   audioUrl: string;
-  format?: 'mp3' | 'mp4';
-  itemType?: 'track' | 'video';
+  format?: 'mp3' | 'mp4' | 'original';
+  itemType?: 'track' | 'video' | 'audio';
+  fileSize?: number;
+  quality?: string;
+  status?: 'completed' | 'failed' | 'expired';
+  jobId?: string;
+  expiresAt?: string;
   createdAt?: unknown;
+}
+
+export type DownloadFormatOption = 'mp3' | 'mp4' | 'original';
+
+export interface MediaQualityOption {
+  id: string;
+  label: string;
+  format: DownloadFormatOption;
+  bitrateKbps?: number;
+  width?: number;
+  height?: number;
+  estimatedBytes?: number;
+  recommended?: boolean;
+}
+
+export interface MediaProbeResponse {
+  ok: boolean;
+  authorized: boolean;
+  filename?: string;
+  mediaKind?: 'audio' | 'video';
+  ext?: string;
+  mimeType?: string;
+  sizeBytes?: number;
+  durationSec?: number;
+  durationFormatted?: string;
+  width?: number;
+  height?: number;
+  videoCodec?: string;
+  audioCodec?: string;
+  audioBitrateKbps?: number;
+  ffmpegAvailable?: boolean;
+  qualities: MediaQualityOption[];
+  error?: string;
+  settings?: {
+    mp3Enabled: boolean;
+    mp4Enabled: boolean;
+    originalEnabled: boolean;
+    requireAuth: boolean;
+  };
+}
+
+export interface DownloadJobInfo {
+  id: string;
+  mediaId: string;
+  mediaType: 'song' | 'video';
+  title: string;
+  artistName: string;
+  format: DownloadFormatOption;
+  qualityId: string;
+  qualityLabel: string;
+  status: 'queued' | 'processing' | 'completed' | 'failed';
+  progress: number;
+  stage: string;
+  outputFilename?: string;
+  outputMimeType?: string;
+  outputSizeBytes?: number;
+  downloadUrl?: string;
+  expiresAt?: string;
+  errorMessage?: string;
+  downloadCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DownloadSettingsConfig {
+  mp3Enabled: boolean;
+  mp4Enabled: boolean;
+  originalEnabled: boolean;
+  requireAuth: boolean;
+  defaultAudioBitrateKbps: 128 | 192 | 320;
+  defaultVideoPreset: 'veryfast' | 'fast' | 'medium';
+  maxFileSizeMb: number;
+  dailyUserLimit: number;
+  artifactTtlMinutes: number;
+  ffmpegAvailable?: boolean;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export interface DownloadCenterTarget {
+  mediaId: string;
+  mediaType: 'song' | 'video';
+  title: string;
+  artistName: string;
+  thumbnailUrl?: string;
+  fileUrl?: string;
+  coverUrl?: string;
+  jingleUrl?: string;
+  album?: string;
+  duration?: string;
+  downloadPermitted?: boolean;
+  isYouTube?: boolean;
+  youtubeId?: string;
+}
+
+export interface FacebookShareTarget {
+  mediaId: string;
+  mediaType: 'song' | 'video';
+  slug?: string;
+  title: string;
+  artistName: string;
+  description?: string;
+  thumbnailUrl?: string;
+  ogImageUrl?: string;
+  videoUrl?: string;
+  youtubeId?: string;
+  shareUrl: string;
+}
+
+export interface MetaPublicConfig {
+  enabled: boolean;
+  appId: string;
+  pageName: string;
+  pageUrl: string;
+  connected: boolean;
+  sharingEnabled: boolean;
+  reelsEnabled: boolean;
+  storiesEnabled: boolean;
+  autoPromptPublish: boolean;
+}
+
+export interface MetaAdminConfig {
+  enabled: boolean;
+  appId: string;
+  pageId: string;
+  pageName: string;
+  pageUrl: string;
+  hasAppSecret: boolean;
+  appSecretMasked: string;
+  hasPageAccessToken: boolean;
+  pageAccessTokenMasked: string;
+  hasWebhookVerifyToken: boolean;
+  webhookVerifyTokenMasked: string;
+  sharingEnabled: boolean;
+  reelsEnabled: boolean;
+  storiesEnabled: boolean;
+  autoPromptPublish: boolean;
+  permissions: string[];
+  tokenExpiresAt: string;
+  lastTestedAt: string;
+  lastTestStatus: 'connected' | 'error' | 'untested';
+  lastTestMessage: string;
+  graphApiVersion: string;
+  updatedAt: string;
+  updatedBy: string;
+}
+
+export interface MetaPublishHistoryItem {
+  id: string;
+  mediaId: string;
+  mediaType: 'song' | 'video';
+  postType: 'feed' | 'photo' | 'video';
+  title: string;
+  artistName: string;
+  caption: string;
+  linkUrl: string;
+  imageUrl?: string;
+  videoUrl?: string;
+  status: 'published' | 'failed';
+  facebookPostId?: string;
+  facebookPermalink?: string;
+  errorMessage?: string;
+  publishedBy?: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface StreamingHistoryEntry {

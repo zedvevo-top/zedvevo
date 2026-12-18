@@ -1,0 +1,405 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Download,
+  RefreshCw,
+  HardDrive,
+  AlertCircle,
+  CheckCircle2,
+  Trash2,
+  RotateCcw,
+  Save,
+  Film,
+  Music2,
+  FileAudio,
+  Loader2,
+} from 'lucide-react';
+import {
+  cleanupAdminDownloadTemp,
+  fetchAdminDownloadConfig,
+  fetchAdminDownloadStats,
+  formatBytes,
+  retryDownloadJob,
+  saveAdminDownloadConfig,
+  type AdminDownloadStatsResponse,
+} from '../../services/downloadMetaService';
+import type { DownloadSettingsConfig } from '../../types';
+
+export const AdminDownloadsSection: React.FC = () => {
+  const [config, setConfig] = useState<DownloadSettingsConfig | null>(null);
+  const [statsData, setStatsData] = useState<AdminDownloadStatsResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [cleaning, setCleaning] = useState(false);
+  const [retryingId, setRetryingId] = useState<string | null>(null);
+  const [msg, setMsg] = useState('');
+  const [err, setErr] = useState('');
+
+  const loadAll = async () => {
+    setLoading(true);
+    setErr('');
+    try {
+      const [cfg, st] = await Promise.all([
+        fetchAdminDownloadConfig(),
+        fetchAdminDownloadStats(),
+      ]);
+      setConfig(cfg);
+      setStatsData(st);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Unable to load Download Center settings.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadAll();
+  }, []);
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!config) return;
+    setSaving(true);
+    setMsg('');
+    setErr('');
+    try {
+      const res = await saveAdminDownloadConfig(config);
+      setConfig(res.config);
+      setMsg(res.persistenceWarning || 'Download settings saved permanently.');
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Failed to save download settings.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleCleanup = async (forceAll: boolean) => {
+    setCleaning(true);
+    setMsg('');
+    setErr('');
+    try {
+      const res = await cleanupAdminDownloadTemp(forceAll);
+      setMsg(`Cleaned ${res.removedFiles} temp file(s), reclaimed ${formatBytes(res.reclaimedBytes)}.`);
+      const st = await fetchAdminDownloadStats();
+      setStatsData(st);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Cleanup failed.');
+    } finally {
+      setCleaning(false);
+    }
+  };
+
+  const handleRetryJob = async (jobId: string) => {
+    setRetryingId(jobId);
+    try {
+      await retryDownloadJob(jobId);
+      const st = await fetchAdminDownloadStats();
+      setStatsData(st);
+      setMsg('Conversion job queued for retry.');
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Retry failed.');
+    } finally {
+      setRetryingId(null);
+    }
+  };
+
+  if (loading && !config) {
+    return (
+      <div className="ios-card p-8 flex items-center justify-center gap-2 text-xs text-[#5A6B82]">
+        <Loader2 className="w-4 h-4 animate-spin text-[#236BCE]" /> Loading Download Management...
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Header & Refresh */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
+            <Download className="w-5 h-5 text-[#236BCE]" /> Download Center &amp; FFmpeg Management
+          </h3>
+          <p className="text-xs text-[#5A6B82] mt-0.5">
+            Control MP3, MP4, and original-quality downloads, daily user limits, conversion presets, and storage cleanup.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void loadAll()}
+          className="min-h-[40px] px-4 rounded-xl bg-white border border-[#DCE6F2] text-[#071B3A] text-xs font-bold inline-flex items-center justify-center gap-1.5 w-full sm:w-auto"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh Stats
+        </button>
+      </div>
+
+      {msg && (
+        <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0" /> {msg}
+        </div>
+      )}
+      {err && (
+        <div className="p-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-900 text-xs font-semibold flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" /> {err}
+        </div>
+      )}
+
+      {/* Real Stats Cards */}
+      {statsData && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+          <div className="ios-card p-4 space-y-1">
+            <p className="text-[11px] font-bold text-[#5A6B82] flex items-center gap-1.5">
+              <Download className="w-3.5 h-3.5 text-[#236BCE]" /> Total Downloads
+            </p>
+            <p className="font-display text-2xl font-extrabold text-[#071B3A] tabular-nums">
+              {statsData.stats.totalDownloads.toLocaleString()}
+            </p>
+            <p className="text-[11px] text-[#5A6B82] tabular-nums">
+              {formatBytes(statsData.stats.totalBytesServed)} served
+            </p>
+          </div>
+
+          <div className="ios-card p-4 space-y-1">
+            <p className="text-[11px] font-bold text-[#5A6B82] flex items-center gap-1.5">
+              <Music2 className="w-3.5 h-3.5 text-[#236BCE]" /> MP3 / MP4 / Orig
+            </p>
+            <p className="font-display text-lg font-extrabold text-[#071B3A] tabular-nums">
+              {statsData.stats.mp3Downloads} / {statsData.stats.mp4Downloads} / {statsData.stats.originalDownloads}
+            </p>
+            <p className="text-[11px] text-[#5A6B82]">
+              FFmpeg: {statsData.ffmpegAvailable ? 'Online' : 'Unavailable'}
+            </p>
+          </div>
+
+          <div className="ios-card p-4 space-y-1">
+            <p className="text-[11px] font-bold text-[#5A6B82] flex items-center gap-1.5">
+              <AlertCircle className="w-3.5 h-3.5 text-rose-500" /> Conversion Failures
+            </p>
+            <p className="font-display text-2xl font-extrabold text-[#071B3A] tabular-nums">
+              {statsData.stats.failedConversions}
+            </p>
+            <p className="text-[11px] text-[#5A6B82] tabular-nums">
+              {statsData.stats.completedConversions} succeeded
+            </p>
+          </div>
+
+          <div className="ios-card p-4 space-y-1">
+            <p className="text-[11px] font-bold text-[#5A6B82] flex items-center gap-1.5">
+              <HardDrive className="w-3.5 h-3.5 text-[#236BCE]" /> Temp Cache
+            </p>
+            <p className="font-display text-2xl font-extrabold text-[#071B3A] tabular-nums">
+              {formatBytes(statsData.tempStorage.bytes)}
+            </p>
+            <p className="text-[11px] text-[#5A6B82] tabular-nums">
+              {statsData.tempStorage.files} file(s)
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Settings Form */}
+      {config && (
+        <form onSubmit={handleSave} className="ios-card p-5 space-y-5">
+          <h4 className="font-bold text-sm text-[#071B3A]">Download Permissions &amp; Encoding Defaults</h4>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {(
+              [
+                { key: 'mp3Enabled', label: 'Enable MP3 Downloads', icon: Music2 },
+                { key: 'mp4Enabled', label: 'Enable MP4 Downloads', icon: Film },
+                { key: 'originalEnabled', label: 'Enable Original Quality', icon: FileAudio },
+                { key: 'requireAuth', label: 'Require Sign-In', icon: CheckCircle2 },
+              ] as const
+            ).map((item) => {
+              const Icon = item.icon;
+              const checked = Boolean(config[item.key]);
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => setConfig({ ...config, [item.key]: !checked })}
+                  className={`min-h-[48px] px-3.5 py-2.5 rounded-2xl border text-left flex items-center justify-between gap-2 transition-colors ${
+                    checked
+                      ? 'bg-[#EDF3FC] border-[#236BCE]/45 text-[#071B3A]'
+                      : 'bg-[#F5F7FA] border-[#DCE6F2] text-[#5A6B82]'
+                  }`}
+                >
+                  <span className="text-xs font-bold flex items-center gap-2 min-w-0">
+                    <Icon className="w-4 h-4 shrink-0 text-[#236BCE]" />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  <span className={`text-[10px] font-extrabold shrink-0 ${checked ? 'text-[#236BCE]' : 'text-[#5A6B82]'}`}>
+                    {checked ? 'ON' : 'OFF'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <label className="space-y-1 text-xs">
+              <span className="font-bold text-[#071B3A] block">Default Audio Bitrate</span>
+              <select
+                value={config.defaultAudioBitrateKbps}
+                onChange={(e) =>
+                  setConfig({
+                    ...config,
+                    defaultAudioBitrateKbps: Number(e.target.value) as 128 | 192 | 320,
+                  })
+                }
+                className="w-full min-h-[42px] rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] px-3 text-xs text-[#071B3A]"
+              >
+                <option value={128}>128 kbps (Compact)</option>
+                <option value={192}>192 kbps (High)</option>
+                <option value={320}>320 kbps (Studio)</option>
+              </select>
+            </label>
+
+            <label className="space-y-1 text-xs">
+              <span className="font-bold text-[#071B3A] block">FFmpeg Video Preset</span>
+              <select
+                value={config.defaultVideoPreset}
+                onChange={(e) =>
+                  setConfig({
+                    ...config,
+                    defaultVideoPreset: e.target.value as 'veryfast' | 'fast' | 'medium',
+                  })
+                }
+                className="w-full min-h-[42px] rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] px-3 text-xs text-[#071B3A]"
+              >
+                <option value="veryfast">Very Fast (Low CPU)</option>
+                <option value="fast">Fast (Balanced)</option>
+                <option value="medium">Medium (Best Size)</option>
+              </select>
+            </label>
+
+            <label className="space-y-1 text-xs">
+              <span className="font-bold text-[#071B3A] block">Max Source Size (MB)</span>
+              <input
+                type="number"
+                min={10}
+                max={1024}
+                value={config.maxFileSizeMb}
+                onChange={(e) => setConfig({ ...config, maxFileSizeMb: Number(e.target.value) || 250 })}
+                className="w-full min-h-[42px] rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] px-3 text-xs text-[#071B3A] tabular-nums"
+              />
+            </label>
+
+            <label className="space-y-1 text-xs">
+              <span className="font-bold text-[#071B3A] block">Daily User Limit</span>
+              <input
+                type="number"
+                min={1}
+                max={500}
+                value={config.dailyUserLimit}
+                onChange={(e) => setConfig({ ...config, dailyUserLimit: Number(e.target.value) || 30 })}
+                className="w-full min-h-[42px] rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] px-3 text-xs text-[#071B3A] tabular-nums"
+              />
+            </label>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#E2E9F3]">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={cleaning}
+                onClick={() => void handleCleanup(false)}
+                className="min-h-[40px] px-3.5 rounded-xl bg-[#F5F7FA] hover:bg-[#EDF3FC] border border-[#DCE6F2] text-xs font-bold text-[#071B3A] inline-flex items-center gap-1.5"
+              >
+                <Trash2 className="w-3.5 h-3.5" /> Clean Expired Temp Files
+              </button>
+              <button
+                type="button"
+                disabled={cleaning}
+                onClick={() => void handleCleanup(true)}
+                className="min-h-[40px] px-3.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-xs font-bold text-rose-800 inline-flex items-center gap-1.5"
+              >
+                <HardDrive className="w-3.5 h-3.5" /> Purge All Temp Cache
+              </button>
+            </div>
+            <button
+              type="submit"
+              disabled={saving}
+              className="min-h-[42px] px-5 rounded-xl bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-2"
+            >
+              {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+              Save Download Settings
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Conversion Jobs Table */}
+      {statsData && (
+        <div className="ios-card p-5 space-y-3">
+          <h4 className="font-bold text-sm text-[#071B3A]">Recent Conversion Jobs ({statsData.jobs.length})</h4>
+          {statsData.jobs.length === 0 ? (
+            <p className="text-xs text-[#5A6B82]">No conversion jobs recorded yet.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[640px] text-left text-xs">
+                <thead>
+                  <tr className="border-b border-[#E2E9F3] text-[#5A6B82]">
+                    <th className="py-2 pr-3 font-bold">Title</th>
+                    <th className="py-2 pr-3 font-bold">Format</th>
+                    <th className="py-2 pr-3 font-bold">Size</th>
+                    <th className="py-2 pr-3 font-bold">Status</th>
+                    <th className="py-2 pr-3 font-bold">Created</th>
+                    <th className="py-2 font-bold">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#F0F4FA]">
+                  {statsData.jobs.map((job) => (
+                    <tr key={job.id}>
+                      <td className="py-2.5 pr-3 font-semibold text-[#071B3A] max-w-[220px] truncate">
+                        {job.title}
+                        <span className="block text-[10px] text-[#5A6B82] truncate">{job.artistName}</span>
+                      </td>
+                      <td className="py-2.5 pr-3 uppercase font-bold text-[#236BCE]">
+                        {job.qualityLabel || job.format}
+                      </td>
+                      <td className="py-2.5 pr-3 tabular-nums text-[#5A6B82]">
+                        {formatBytes(job.outputSizeBytes)}
+                      </td>
+                      <td className="py-2.5 pr-3">
+                        <span
+                          className={`text-[11px] font-bold capitalize ${
+                            job.status === 'completed'
+                              ? 'text-emerald-700'
+                              : job.status === 'failed'
+                                ? 'text-rose-700'
+                                : 'text-[#236BCE]'
+                          }`}
+                        >
+                          {job.status} {job.status === 'processing' ? `(${job.progress}%)` : ''}
+                        </span>
+                        {job.errorMessage && (
+                          <span className="block text-[10px] text-rose-600 max-w-[200px] truncate">
+                            {job.errorMessage}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-2.5 pr-3 text-[#5A6B82] tabular-nums whitespace-nowrap">
+                        {new Date(job.createdAt).toLocaleString()}
+                      </td>
+                      <td className="py-2.5">
+                        {job.status === 'failed' && (
+                          <button
+                            type="button"
+                            disabled={retryingId === job.id}
+                            onClick={() => void handleRetryJob(job.id)}
+                            className="px-2.5 py-1.5 rounded-lg bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] font-bold text-[11px] inline-flex items-center gap-1"
+                          >
+                            <RotateCcw className="w-3 h-3" /> Retry
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};

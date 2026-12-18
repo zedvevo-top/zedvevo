@@ -19,6 +19,8 @@ import { ProfileView } from './components/views/ProfileView';
 import { LocalAwardsView } from './components/views/LocalAwardsView';
 import { SearchView } from './components/SearchView';
 import { AdsterraGlobalScripts } from './components/AdsterraGlobalScripts';
+import { DownloadCenterModal } from './components/DownloadCenterModal';
+import { FacebookShareModal } from './components/FacebookShareModal';
 
 function scrollWindowToTop() {
   if (typeof window === 'undefined') return;
@@ -213,6 +215,8 @@ function ZedvevoAppContent() {
       )}
 
       <AuthModal />
+      <DownloadCenterModal />
+      <FacebookShareModal />
       <AdsterraGlobalScripts activeTab={activeTab} />
     </div>
   );

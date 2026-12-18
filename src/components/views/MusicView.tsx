@@ -54,12 +54,13 @@ export const MusicView: React.FC<MusicViewProps> = ({
     toggleLikeItem,
     likedTrackIds,
     likedAlbumIds,
-    recordTrackDownload,
+    openDownloadCenter,
+    openFacebookShare,
+    buildPublicShareLink,
     downloadProgress,
     addToQueue,
     createPlaylist,
     addTrackToPlaylist,
-    shareContent,
     submitContentReport,
     firebaseUser,
     isAdmin,
@@ -109,13 +110,21 @@ export const MusicView: React.FC<MusicViewProps> = ({
     ? tracks.filter((t) => selectedAlbum.trackIds.includes(t.id) || t.albumId === selectedAlbum.id)
     : [];
 
-  const handleDownloadClick = async (track: MusicTrack) => {
+  const handleDownloadClick = (track: MusicTrack) => {
     setActionMsg('');
-    try {
-      await recordTrackDownload(track);
-    } catch (err) {
-      setActionMsg(err instanceof Error ? err.message : 'Unable to download track.');
-    }
+    openDownloadCenter({
+      mediaId: track.id,
+      mediaType: 'song',
+      title: track.title,
+      artistName: track.artistName,
+      thumbnailUrl: track.coverUrl,
+      coverUrl: track.coverUrl,
+      fileUrl: track.brandedAudioUrl || track.originalAudioUrl || track.audioUrl,
+      jingleUrl: track.jingleUrl,
+      album: track.album,
+      duration: track.duration,
+      downloadPermitted: track.downloadPermitted,
+    });
   };
 
   const handleCreatePlaylistAndAdd = async (e: React.FormEvent) => {
@@ -139,24 +148,19 @@ export const MusicView: React.FC<MusicViewProps> = ({
     }
   };
 
-  const handleShareTrack = async (track: MusicTrack) => {
-    try {
-      const res = await shareContent({
-        type: 'song',
-        id: track.id,
-        slug: track.slug,
-        title: `${track.title} — ${track.artistName}`,
-        description: track.seoDescription || `Stream ${track.title} by ${track.artistName} (${track.genre}) on Zedvevo`,
-        imageUrl: track.coverUrl,
-        ogImageUrl: track.ogImageUrl,
-        imageAlt: track.imageAlt,
-        authorName: track.artistName,
-        targetUserId: track.artistId,
-      });
-      setActionMsg(res.method === 'clipboard' ? `Song link copied: ${res.url}` : `Shared "${track.title}".`);
-    } catch {
-      // user dismissed share sheet
-    }
+  const handleShareTrack = (track: MusicTrack) => {
+    const shareUrl = buildPublicShareLink('song', track.slug || track.id);
+    openFacebookShare({
+      mediaId: track.id,
+      mediaType: 'song',
+      slug: track.slug,
+      title: track.title,
+      artistName: track.artistName,
+      description: track.seoDescription || `Stream ${track.title} by ${track.artistName} (${track.genre}) on Zedvevo`,
+      thumbnailUrl: track.coverUrl,
+      ogImageUrl: track.ogImageUrl || track.coverUrl,
+      shareUrl,
+    });
   };
 
   const handleReportTrack = async (track: MusicTrack) => {

@@ -76,8 +76,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
     playPodcastEpisode,
     likeTrack,
     likedTrackIds,
-    shareContent,
-    recordTrackDownload,
+    openDownloadCenter,
+    openFacebookShare,
+    buildPublicShareLink,
     openVideoInPlayer,
     toggleFollowArtist,
     followedArtistIds,
@@ -308,8 +309,22 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       <button
                         type="button"
                         aria-label={`Download ${track.title}`}
-                        title="Download MP3 with Zedvevo Jingle"
-                        onClick={() => void recordTrackDownload(track).catch(() => undefined)}
+                        title="Open Download Center"
+                        onClick={() =>
+                          openDownloadCenter({
+                            mediaId: track.id,
+                            mediaType: 'song',
+                            title: track.title,
+                            artistName: track.artistName,
+                            thumbnailUrl: track.coverUrl,
+                            coverUrl: track.coverUrl,
+                            fileUrl: track.brandedAudioUrl || track.originalAudioUrl || track.audioUrl,
+                            jingleUrl: track.jingleUrl,
+                            album: track.album,
+                            duration: track.duration,
+                            downloadPermitted: track.downloadPermitted,
+                          })
+                        }
                         className="text-[#5A6B82] hover:text-[#236BCE] p-1"
                       >
                         <Download className="w-3 h-3" />
@@ -319,18 +334,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       type="button"
                       aria-label={`Share ${track.title}`}
                       onClick={() =>
-                        void shareContent({
-                          type: 'song',
-                          id: track.id,
+                        openFacebookShare({
+                          mediaId: track.id,
+                          mediaType: 'song',
                           slug: track.slug,
-                          title: `${track.title} — ${track.artistName}`,
+                          title: track.title,
+                          artistName: track.artistName,
                           description: track.seoDescription || `Stream ${track.title} by ${track.artistName} on Zedvevo.`,
-                          imageUrl: track.coverUrl,
-                          ogImageUrl: track.ogImageUrl,
-                          imageAlt: track.imageAlt,
-                          authorName: track.artistName,
-                          targetUserId: track.artistId,
-                        }).catch(() => undefined)
+                          thumbnailUrl: track.coverUrl,
+                          ogImageUrl: track.ogImageUrl || track.coverUrl,
+                          shareUrl: buildPublicShareLink('song', track.slug || track.id),
+                        })
                       }
                       className="text-[#5A6B82] hover:text-[#236BCE] p-1"
                     >
@@ -534,8 +548,22 @@ export const HomeView: React.FC<HomeViewProps> = ({
                             <button
                               type="button"
                               aria-label={`Download ${entry.title}`}
-                              title="Download MP3 with Zedvevo Jingle"
-                              onClick={() => void recordTrackDownload(fullTrack).catch(() => undefined)}
+                              title="Open Download Center"
+                              onClick={() =>
+                                openDownloadCenter({
+                                  mediaId: fullTrack.id,
+                                  mediaType: 'song',
+                                  title: fullTrack.title,
+                                  artistName: fullTrack.artistName,
+                                  thumbnailUrl: fullTrack.coverUrl,
+                                  coverUrl: fullTrack.coverUrl,
+                                  fileUrl: fullTrack.brandedAudioUrl || fullTrack.originalAudioUrl || fullTrack.audioUrl,
+                                  jingleUrl: fullTrack.jingleUrl,
+                                  album: fullTrack.album,
+                                  duration: fullTrack.duration,
+                                  downloadPermitted: fullTrack.downloadPermitted,
+                                })
+                              }
                               className="min-h-[36px] min-w-[36px] rounded-xl flex items-center justify-center text-[#5A6B82] hover:bg-[#EDF3FC] hover:text-[#071B3A]"
                             >
                               <Download className="w-3.5 h-3.5" />

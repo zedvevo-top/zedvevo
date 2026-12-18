@@ -101,6 +101,10 @@ import {
   AwardSettings,
   UserVideoPreferences,
   ThumbnailVariants,
+  DownloadCenterTarget,
+  DownloadFormatOption,
+  FacebookShareTarget,
+  MetaPublicConfig,
 } from '../types';
 import {
   computeFileSha256,
@@ -133,6 +137,7 @@ import {
   resolveTrackArtwork,
   resolveVideoArtwork,
 } from '../utils/mediaMetadata';
+import { fetchMetaPublicConfig } from '../services/downloadMetaService';
 
 function isPermissionDeniedFirestoreError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
@@ -1080,6 +1085,26 @@ interface ZedvevoContextType {
     isYouTube?: boolean;
     authorizedUrl?: string;
   }) => Promise<void>;
+  downloadCenterTarget: DownloadCenterTarget | null;
+  openDownloadCenter: (target: DownloadCenterTarget) => void;
+  closeDownloadCenter: () => void;
+  recordCompletedDownloadMetadata: (payload: {
+    mediaId: string;
+    mediaType: 'song' | 'video';
+    title: string;
+    artistName: string;
+    audioUrl: string;
+    format: DownloadFormatOption;
+    fileSize?: number;
+    quality?: string;
+    jobId?: string;
+    expiresAt?: string;
+  }) => Promise<void>;
+  facebookShareTarget: FacebookShareTarget | null;
+  openFacebookShare: (target: FacebookShareTarget) => void;
+  closeFacebookShare: () => void;
+  buildPublicShareLink: (type: 'song' | 'video' | 'post', slugOrId: string) => string;
+  metaPublicConfig: MetaPublicConfig | null;
   recordVideoWatch: (
     target: { kind: 'zedvevo'; id: string; progressSec?: number } | { kind: 'youtube'; video: YouTubeChannelVideo; progressSec?: number }
   ) => void;
@@ -1367,6 +1392,23 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [loadingOfficialVideos, setLoadingOfficialVideos] = useState(false);
   const [youtubeUploadJobs, setYoutubeUploadJobs] = useState<YouTubeUploadJob[]>([]);
   const [youtubeUploadHistory, setYoutubeUploadHistory] = useState<YouTubeUploadHistoryEntry[]>([]);
+  const [downloadCenterTarget, setDownloadCenterTarget] = useState<DownloadCenterTarget | null>(null);
+  const [facebookShareTarget, setFacebookShareTarget] = useState<FacebookShareTarget | null>(null);
+  const [metaPublicConfig, setMetaPublicConfig] = useState<MetaPublicConfig | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetchMetaPublicConfig()
+      .then((cfg) => {
+        if (active && cfg) setMetaPublicConfig(cfg);
+      })
+      .catch(() => {
+        // Non-blocking: Meta integration may be unconfigured
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const [advertisements, setAdvertisements] = useState<AdvertisementItem[]>(
     () => cachedInit.advertisements || []
@@ -5549,6 +5591,73 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   };
 
+  const openDownloadCenter = (target: DownloadCenterTarget) => {
+    setDownloadCenterTarget(target);
+  };
+
+  const closeDownloadCenter = () => {
+    setDownloadCenterTarget(null);
+  };
+
+  const openFacebookShare = (target: FacebookShareTarget) => {
+    setFacebookShareTarget(target);
+  };
+
+  const closeFacebookShare = () => {
+    setFacebookShareTarget(null);
+  };
+
+  const buildPublicShareLink = (type: 'song' | 'video' | 'post', slugOrId: string) => {
+    return buildPublicShareUrl(type, slugOrId);
+  };
+
+  const recordCompletedDownloadMetadata = async (payload: {
+    mediaId: string;
+    mediaType: 'song' | 'video';
+    title: string;
+    artistName: string;
+    audioUrl: string;
+    format: DownloadFormatOption;
+    fileSize?: number;
+    quality?: string;
+    jobId?: string;
+    expiresAt?: string;
+  }) => {
+    if (!auth.currentUser) return;
+    if (payload.mediaType === 'song' && payload.mediaId) {
+      updateDoc(doc(db, 'musicTracks', payload.mediaId), {
+        downloads: increment(1),
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+    }
+    const dlId = makeId('dl');
+    const recordData: Record<string, unknown> = {
+      id: dlId,
+      userId: auth.currentUser.uid,
+      trackId: payload.mediaId,
+      trackTitle: (payload.title || 'Untitled').slice(0, 200),
+      artistName: (payload.artistName || 'Zedvevo Artist').slice(0, 120),
+      audioUrl: (payload.audioUrl || 'https://zedvevo.xyz').slice(0, 2048),
+      format: payload.format,
+      itemType: payload.mediaType === 'video' ? 'video' : 'audio',
+      status: 'completed',
+      createdAt: serverTimestamp(),
+    };
+    if (typeof payload.fileSize === 'number' && payload.fileSize > 0) {
+      recordData.fileSize = Math.round(payload.fileSize);
+    }
+    if (payload.quality) {
+      recordData.quality = payload.quality.slice(0, 80);
+    }
+    if (payload.jobId) {
+      recordData.jobId = payload.jobId.slice(0, 128);
+    }
+    if (payload.expiresAt) {
+      recordData.expiresAt = payload.expiresAt.slice(0, 60);
+    }
+    await setDoc(doc(db, 'downloadRecords', dlId), recordData).catch(() => {});
+  };
+
   const likeVideo = async (videoId: string) => {
     const v = videos.find((item) => item.id === videoId);
     await toggleLikeItem('video', videoId, {
@@ -8812,6 +8921,15 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         updateUserVideoPreferences,
         toggleVideoChannelNotification,
         downloadVideoMedia,
+        downloadCenterTarget,
+        openDownloadCenter,
+        closeDownloadCenter,
+        recordCompletedDownloadMetadata,
+        facebookShareTarget,
+        openFacebookShare,
+        closeFacebookShare,
+        buildPublicShareLink,
+        metaPublicConfig,
         recordVideoWatch,
         recordVideoView,
         likePost,

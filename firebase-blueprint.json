@@ -498,8 +498,13 @@
         "trackTitle": { "type": "string", "minLength": 1, "maxLength": 200 },
         "artistName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "audioUrl": { "type": "string", "maxLength": 2048 },
-        "format": { "type": "string", "enum": ["mp4", "mp3"] },
+        "format": { "type": "string", "enum": ["mp4", "mp3", "original"] },
         "itemType": { "type": "string", "enum": ["audio", "video"] },
+        "fileSize": { "type": "integer", "minimum": 0 },
+        "quality": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["completed", "failed", "expired"] },
+        "jobId": { "type": "string", "maxLength": 128 },
+        "expiresAt": { "type": "string", "maxLength": 60 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "userId", "trackId", "trackTitle", "artistName", "audioUrl", "createdAt"]
@@ -901,7 +906,7 @@
       "description": "Encrypted server-side integration configuration (YouTube OAuth/API, Lipila Mobile Money, Official YouTube Session).",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "enum": ["youtube", "lipila", "youtube_session"] },
+        "id": { "type": "string", "enum": ["youtube", "lipila", "youtube_session", "jingles", "meta", "downloads"] },
         "encryptedPayload": { "type": "string", "maxLength": 16384 },
         "updatedBy": { "type": "string", "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time" }
