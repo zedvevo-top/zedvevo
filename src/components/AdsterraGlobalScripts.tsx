@@ -138,24 +138,13 @@ export const AdsterraGlobalScripts: React.FC<AdsterraGlobalScriptsProps> = ({ ac
           }
         }
       }
-      if (cfg.popunderEnabled) {
-        const popSource = cfg.popunderCode?.trim() || cfg.popunderUrl?.trim() || cfg.popunderZoneId?.trim() || '';
-        if (popSource) {
-          for (const s of extractScriptsFromSnippet(popSource)) {
-            desiredScripts.set(s.key, s);
-          }
-        }
-      }
-    } else if (adminSettings.adsterraPopunderUrl?.trim() && cfg === undefined) {
-      // Legacy fallback only when new structured adsterraConfig hasn't been configured yet
-      for (const s of extractScriptsFromSnippet(adminSettings.adsterraPopunderUrl)) {
-        desiredScripts.set(s.key, s);
-      }
+      // NOTE: Pop-under ads are intentionally NOT injected globally here.
+      // They are triggered strictly from the genuine user click on the final Download button.
     }
 
-    // Also load any explicitly active global Social Bar / Popunder campaigns from Create Ad
+    // Load only explicitly active global Social Bar campaigns (pop-under is Download-button only)
     for (const ad of advertisements) {
-      if (ad.adFormat !== 'social_bar' && ad.adFormat !== 'popunder') continue;
+      if (ad.adFormat !== 'social_bar') continue;
       if (!isCampaignActiveNow(ad, isMobile)) continue;
       const source = ad.adCode?.trim() || ad.targetUrl?.trim() || ad.zoneId?.trim() || '';
       if (!source) continue;

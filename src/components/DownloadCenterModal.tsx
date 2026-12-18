@@ -21,10 +21,12 @@ import {
   formatBytes,
   isAndroidDevice,
   isIosDevice,
+  logDownloadEvent,
   probeDownloadMedia,
   retryDownloadJob,
   startDownloadConversionJob,
 } from '../services/downloadMetaService';
+import { triggerAdsterraPopunderOnDownload } from '../utils/adsterraPopunder';
 import type {
   DownloadFormatOption,
   DownloadJobInfo,
@@ -39,6 +41,7 @@ export const DownloadCenterModal: React.FC = () => {
     recordCompletedDownloadMetadata,
     openFacebookShare,
     buildPublicShareLink,
+    adminSettings,
   } = useZedvevo();
 
   const [probing, setProbing] = useState(false);
@@ -229,15 +232,31 @@ export const DownloadCenterModal: React.FC = () => {
         expiresAt: finishedJob.expiresAt,
       });
 
+      void logDownloadEvent({
+        eventType: 'download_completed',
+        mediaId: downloadCenterTarget.mediaId,
+        mediaTitle: downloadCenterTarget.title,
+        format: finishedJob.format,
+        detail: `${finishedJob.qualityLabel} · ${formatBytes(blob.size)}${finishedJob.jingleMixed ? ' · Jingle mixed' : ''}`,
+      });
+
       setDoneMessage(
         ios
-          ? 'File prepared! Tap "Save to Files / Share" below if Safari did not open the download dialog automatically.'
+          ? 'Download Complete! Tap "Save to Files / Share" below if Safari did not open the download dialog automatically.'
           : android
-            ? `Saved "${filename}" (${formatBytes(blob.size)}) to your device Downloads folder.`
-            : `Download complete: "${filename}" (${formatBytes(blob.size)}).`
+            ? `Download Complete — "${filename}" (${formatBytes(blob.size)}) saved to your device Downloads folder.`
+            : `Download Complete — "${filename}" (${formatBytes(blob.size)}).`
       );
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : 'Unable to save file to device.');
+      const msg = err instanceof Error ? err.message : 'Unable to save file to device.';
+      void logDownloadEvent({
+        eventType: 'download_failed',
+        mediaId: downloadCenterTarget.mediaId,
+        mediaTitle: downloadCenterTarget.title,
+        format: finishedJob.format,
+        detail: msg,
+      });
+      setErrorMessage(msg);
     } finally {
       setSavingToDevice(false);
     }
@@ -273,11 +292,25 @@ export const DownloadCenterModal: React.FC = () => {
   };
 
   const handleStartDownload = async () => {
-    if (!downloadCenterTarget.fileUrl || !activeQuality) return;
+    if (!downloadCenterTarget.fileUrl || !activeQuality || isBusy) return;
     setErrorMessage('');
     setDoneMessage('');
     setSavedBlob(null);
     setDownloadPct(0);
+
+    // Trigger Adsterra pop-under strictly from this genuine user click on the final Download button.
+    // Executed independently so a blocked popup NEVER delays, stops, or replaces the Zedvevo download.
+    triggerAdsterraPopunderOnDownload({
+      adsterraConfig: adminSettings.adsterraConfig,
+      legacyPopunderUrl: adminSettings.adsterraPopunderUrl,
+      mediaId: downloadCenterTarget.mediaId,
+      mediaTitle: downloadCenterTarget.title,
+      format: activeQuality.format,
+      logFn: (evt) => {
+        void logDownloadEvent(evt);
+      },
+    });
+
     try {
       const created = await startDownloadConversionJob({
         mediaId: downloadCenterTarget.mediaId,
@@ -295,7 +328,15 @@ export const DownloadCenterModal: React.FC = () => {
       });
       watchJobUntilDone(created);
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : 'Unable to start conversion.');
+      const msg = err instanceof Error ? err.message : 'Unable to start conversion.';
+      void logDownloadEvent({
+        eventType: 'download_failed',
+        mediaId: downloadCenterTarget.mediaId,
+        mediaTitle: downloadCenterTarget.title,
+        format: activeQuality.format,
+        detail: msg,
+      });
+      setErrorMessage(msg);
     }
   };
 
@@ -593,12 +634,21 @@ export const DownloadCenterModal: React.FC = () => {
                 {isBusy ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>{savingToDevice ? `Saving ${downloadPct}%` : `Converting ${job?.progress || 0}%`}</span>
+                    <span>
+                      {savingToDevice
+                        ? `Downloading ${downloadPct}%`
+                        : `${job?.stage || 'Preparing audio...'} ${job?.progress || 0}%`}
+                    </span>
+                  </>
+                ) : doneMessage ? (
+                  <>
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>Download Complete</span>
                   </>
                 ) : (
                   <>
                     <Download className="w-4 h-4" />
-                    <span>Download Now ({activeQuality?.format.toUpperCase()})</span>
+                    <span>Download {activeQuality?.format.toUpperCase()} ({activeQuality?.label.replace(/\s*\(MP4\)/i, '')})</span>
                   </>
                 )}
               </button>

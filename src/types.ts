@@ -341,6 +341,8 @@ export interface AdsterraConfig {
   popunderZoneId?: string;
   popunderCode?: string;
   popunderUrl?: string;
+  popunderDownloadOnly?: boolean;
+  popunderFrequencySeconds?: number;
   placements?: Partial<Record<AdsterraPlacementKey, AdsterraPlacementConfig>>;
   updatedAtMs?: number;
 }
@@ -390,6 +392,7 @@ export interface JingleItem {
   title: string;
   url: string;
   durationSec?: number;
+  priority?: number;
   active: boolean;
   createdAt?: string;
   updatedAt?: string;
@@ -399,7 +402,7 @@ export interface JingleSettings {
   enabled: boolean;
   jingleUrl: string;
   jingleName?: string;
-  position: 'beginning' | 'end';
+  position: 'beginning' | 'end' | 'both';
   offsetSec: number;
   volume: number;
   rotationMode?: 'random' | 'fixed';
@@ -499,12 +502,32 @@ export interface DownloadJobInfo {
   outputFilename?: string;
   outputMimeType?: string;
   outputSizeBytes?: number;
+  outputDurationSec?: number;
+  jingleMixed?: boolean;
   downloadUrl?: string;
   expiresAt?: string;
   errorMessage?: string;
   downloadCount: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface DownloadEventLogItem {
+  id: string;
+  eventType:
+    | 'download_started'
+    | 'download_completed'
+    | 'download_failed'
+    | 'popunder_triggered'
+    | 'popunder_blocked'
+    | 'popunder_skipped_cap'
+    | 'popunder_disabled';
+  mediaId?: string;
+  mediaTitle?: string;
+  format?: string;
+  detail?: string;
+  userUid?: string;
+  createdAt: string;
 }
 
 export interface DownloadSettingsConfig {
@@ -562,6 +585,8 @@ export interface MetaPublicConfig {
   reelsEnabled: boolean;
   storiesEnabled: boolean;
   autoPromptPublish: boolean;
+  autoPublishSongs?: boolean;
+  autoPublishVideos?: boolean;
 }
 
 export interface MetaAdminConfig {
@@ -580,6 +605,9 @@ export interface MetaAdminConfig {
   reelsEnabled: boolean;
   storiesEnabled: boolean;
   autoPromptPublish: boolean;
+  autoPublishSongs: boolean;
+  autoPublishVideos: boolean;
+  defaultCaptionTemplate: string;
   permissions: string[];
   tokenExpiresAt: string;
   lastTestedAt: string;
@@ -601,7 +629,9 @@ export interface MetaPublishHistoryItem {
   linkUrl: string;
   imageUrl?: string;
   videoUrl?: string;
-  status: 'published' | 'failed';
+  status: 'published' | 'failed' | 'scheduled';
+  scheduledFor?: string;
+  source?: 'auto' | 'manual' | 'scheduled';
   facebookPostId?: string;
   facebookPermalink?: string;
   errorMessage?: string;

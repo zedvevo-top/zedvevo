@@ -86,6 +86,8 @@ function buildInitialConfig(
     popunderZoneId: cfg?.popunderZoneId || '',
     popunderCode: cfg?.popunderCode || '',
     popunderUrl: cfg?.popunderUrl ?? legacyPopunderUrl ?? '',
+    popunderDownloadOnly: true,
+    popunderFrequencySeconds: Number(cfg?.popunderFrequencySeconds ?? 60) || 60,
     placements: {
       homepage_hero: {
         enabled: Boolean(placements.homepage_hero?.enabled),
@@ -196,6 +198,8 @@ export const AdminAdsterraSection: React.FC<AdminAdsterraSectionProps> = ({ onSu
         popunderZoneId: (config.popunderZoneId || '').trim(),
         popunderCode: (config.popunderCode || '').trim(),
         popunderUrl: (config.popunderUrl || '').trim(),
+        popunderDownloadOnly: true,
+        popunderFrequencySeconds: Math.max(15, Math.min(3600, Number(config.popunderFrequencySeconds ?? 60) || 60)),
         placements: cleanedPlacements,
       };
 
@@ -339,10 +343,10 @@ export const AdminAdsterraSection: React.FC<AdminAdsterraSectionProps> = ({ onSu
           <div className="flex items-center justify-between gap-2">
             <div>
               <h4 className="text-xs font-extrabold text-[#071B3A] flex items-center gap-1.5">
-                <ShieldCheck className="w-3.5 h-3.5 text-[#236BCE]" /> Popunder Script (Global)
+                <ShieldCheck className="w-3.5 h-3.5 text-[#236BCE]" /> Pop-under (Final Download Button Only)
               </h4>
               <p className="text-[11px] text-[#5A6B82]">
-                Deduplicated script loader; paste full tag or script URL.
+                Triggered ONLY when a listener clicks the final Download button — never on Play, navigation, or format selection. Blocked pop-ups never stop downloading.
               </p>
             </div>
             <label className="inline-flex items-center gap-1.5 text-xs font-bold text-[#071B3A] cursor-pointer">
@@ -361,7 +365,7 @@ export const AdminAdsterraSection: React.FC<AdminAdsterraSectionProps> = ({ onSu
               {config.popunderEnabled ? 'Enabled' : 'Disabled'}
             </label>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <input
               type="text"
               maxLength={128}
@@ -374,7 +378,22 @@ export const AdminAdsterraSection: React.FC<AdminAdsterraSectionProps> = ({ onSu
               type="url"
               value={config.popunderUrl || ''}
               onChange={(e) => setConfig((prev) => ({ ...prev, popunderUrl: e.target.value }))}
-              placeholder="Popunder Script URL (https://...)"
+              placeholder="Direct Link / Popunder URL (https://...)"
+              className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+            />
+            <input
+              type="number"
+              min={15}
+              max={3600}
+              value={config.popunderFrequencySeconds ?? 60}
+              onChange={(e) =>
+                setConfig((prev) => ({
+                  ...prev,
+                  popunderFrequencySeconds: Math.max(15, Math.min(3600, Number(e.target.value) || 60)),
+                }))
+              }
+              placeholder="Cooldown (sec)"
+              title="Minimum seconds between pop-under triggers per session"
               className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
             />
           </div>
@@ -382,7 +401,7 @@ export const AdminAdsterraSection: React.FC<AdminAdsterraSectionProps> = ({ onSu
             rows={2}
             value={config.popunderCode || ''}
             onChange={(e) => setConfig((prev) => ({ ...prev, popunderCode: e.target.value }))}
-            placeholder={`Paste complete Adsterra Popunder <script> code (optional if Script URL is entered above)`}
+            placeholder="Optional Adsterra Popunder <script> URL or snippet (invoked strictly on final Download click)"
             className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-mono text-[#142238]"
           />
         </div>

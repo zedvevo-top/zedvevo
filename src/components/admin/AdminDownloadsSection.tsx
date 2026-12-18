@@ -355,6 +355,11 @@ export const AdminDownloadsSection: React.FC = () => {
                       </td>
                       <td className="py-2.5 pr-3 uppercase font-bold text-[#236BCE]">
                         {job.qualityLabel || job.format}
+                        {job.jingleMixed && (
+                          <span className="block text-[10px] font-semibold text-emerald-700 normal-case">
+                            Jingle mixed
+                          </span>
+                        )}
                       </td>
                       <td className="py-2.5 pr-3 tabular-nums text-[#5A6B82]">
                         {formatBytes(job.outputSizeBytes)}
@@ -394,6 +399,67 @@ export const AdminDownloadsSection: React.FC = () => {
                       </td>
                     </tr>
                   ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Download & Adsterra Pop-under Event Logs */}
+      {statsData && (
+        <div className="ios-card p-5 space-y-3">
+          <h4 className="font-bold text-sm text-[#071B3A]">
+            Download &amp; Adsterra Pop-under Logs ({statsData.events?.length || 0})
+          </h4>
+          {!statsData.events || statsData.events.length === 0 ? (
+            <p className="text-xs text-[#5A6B82]">
+              No download or pop-under events logged yet. Pop-under attempts fire strictly on the final Download button click.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[600px] text-left text-xs">
+                <thead>
+                  <tr className="border-b border-[#E2E9F3] text-[#5A6B82]">
+                    <th className="py-2 pr-3 font-bold">Event</th>
+                    <th className="py-2 pr-3 font-bold">Media</th>
+                    <th className="py-2 pr-3 font-bold">Detail</th>
+                    <th className="py-2 font-bold">Time</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#F0F4FA]">
+                  {statsData.events.slice(0, 40).map((evt) => {
+                    const isAd = evt.eventType.startsWith('popunder_');
+                    const isBad = evt.eventType === 'download_failed' || evt.eventType === 'popunder_blocked';
+                    return (
+                      <tr key={evt.id}>
+                        <td className="py-2 pr-3 font-bold whitespace-nowrap">
+                          <span
+                            className={`px-2 py-0.5 rounded-md text-[10px] ${
+                              isBad
+                                ? 'bg-amber-50 text-amber-800'
+                                : isAd
+                                  ? 'bg-[#EDF3FC] text-[#236BCE]'
+                                  : evt.eventType === 'download_completed'
+                                    ? 'bg-emerald-50 text-emerald-700'
+                                    : 'bg-[#F5F7FA] text-[#071B3A]'
+                            }`}
+                          >
+                            {evt.eventType.replace(/_/g, ' ')}
+                          </span>
+                        </td>
+                        <td className="py-2 pr-3 text-[#071B3A] font-medium max-w-[180px] truncate">
+                          {evt.mediaTitle || evt.mediaId || '—'}
+                        </td>
+                        <td className="py-2 pr-3 text-[#5A6B82] max-w-[260px] truncate">
+                          {evt.detail || evt.format || '—'}
+                        </td>
+                        <td className="py-2 text-[#5A6B82] tabular-nums whitespace-nowrap">
+                          {new Date(evt.createdAt).toLocaleString()}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

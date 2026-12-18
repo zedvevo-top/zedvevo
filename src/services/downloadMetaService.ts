@@ -3,6 +3,7 @@ import type {
   DownloadFormatOption,
   DownloadJobInfo,
   DownloadSettingsConfig,
+  DownloadEventLogItem,
   MediaProbeResponse,
   MetaAdminConfig,
   MetaPublicConfig,
@@ -143,6 +144,26 @@ export interface AdminDownloadStatsResponse {
   };
   tempStorage: { files: number; bytes: number; tempDir: string };
   jobs: DownloadJobInfo[];
+  events?: DownloadEventLogItem[];
+}
+
+export async function logDownloadEvent(payload: {
+  eventType: DownloadEventLogItem['eventType'];
+  mediaId?: string;
+  mediaTitle?: string;
+  format?: string;
+  detail?: string;
+}): Promise<void> {
+  try {
+    const headers = await getAuthHeaders();
+    await fetch('/api/downloads/log-event', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...headers },
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    // Non-blocking telemetry
+  }
 }
 
 export async function fetchAdminDownloadStats(): Promise<AdminDownloadStatsResponse> {
@@ -255,6 +276,56 @@ export async function publishToMetaFacebookPage(payload: {
     throw new Error(data.error || data.message || 'Facebook publishing failed.');
   }
   return data;
+}
+
+export async function scheduleMetaFacebookPost(payload: {
+  mediaId: string;
+  mediaType: 'song' | 'video';
+  postType: 'feed' | 'photo' | 'video';
+  title: string;
+  artistName: string;
+  caption: string;
+  linkUrl: string;
+  imageUrl?: string;
+  videoUrl?: string;
+  scheduledFor: string;
+}): Promise<{ ok: boolean; record: MetaPublishHistoryItem; message: string }> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/admin/meta/schedule', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Failed to schedule Facebook Page post.');
+  return data;
+}
+
+export async function triggerMetaAutoPublish(payload: {
+  mediaId: string;
+  mediaType: 'song' | 'video';
+  title: string;
+  artistName: string;
+  linkUrl: string;
+  imageUrl?: string;
+  videoUrl?: string;
+}): Promise<{ ok: boolean; skipped?: boolean; record?: MetaPublishHistoryItem; message?: string }> {
+  try {
+    const headers = await getAuthHeaders();
+    const res = await fetch('/api/meta/auto-publish', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...headers },
+      body: JSON.stringify(payload),
+    });
+    return (await res.json().catch(() => ({ ok: false }))) as {
+      ok: boolean;
+      skipped?: boolean;
+      record?: MetaPublishHistoryItem;
+      message?: string;
+    };
+  } catch {
+    return { ok: false, skipped: true };
+  }
 }
 
 export async function fetchAdminMetaHistory(): Promise<MetaPublishHistoryItem[]> {

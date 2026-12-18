@@ -137,7 +137,7 @@ import {
   resolveTrackArtwork,
   resolveVideoArtwork,
 } from '../utils/mediaMetadata';
-import { fetchMetaPublicConfig } from '../services/downloadMetaService';
+import { fetchMetaPublicConfig, triggerMetaAutoPublish } from '../services/downloadMetaService';
 
 function isPermissionDeniedFirestoreError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
@@ -4328,6 +4328,22 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         jingleTitle: resolvedJingleTitle,
         audioHash: data.audioHash,
       });
+      if (data.isPublished) {
+        const rawImg = data.ogImageUrl || metaFields.ogImageUrl || data.coverUrl || '';
+        const absImg = rawImg
+          ? rawImg.startsWith('http')
+            ? rawImg
+            : `${window.location.origin}${rawImg.startsWith('/') ? '' : '/'}${rawImg}`
+          : undefined;
+        void triggerMetaAutoPublish({
+          mediaId: id,
+          mediaType: 'song',
+          title: data.title.trim(),
+          artistName: currentProfile.displayName,
+          linkUrl: buildPublicShareUrl('song', slug),
+          imageUrl: absImg,
+        });
+      }
 
       const jobId = makeId('job');
       await setDoc(
@@ -4724,6 +4740,27 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         authorName: artistLabel,
         youtubeId: data.youtubeId,
         isPublished: true,
+      });
+      const rawVidImg = data.ogImageUrl || metaFields.ogImageUrl || data.thumbnailUrl || '';
+      const absVidImg = rawVidImg
+        ? rawVidImg.startsWith('http')
+          ? rawVidImg
+          : `${window.location.origin}${rawVidImg.startsWith('/') ? '' : '/'}${rawVidImg}`
+        : undefined;
+      const absVidUrl =
+        data.sourceType === 'device' && data.videoUrl
+          ? data.videoUrl.startsWith('http')
+            ? data.videoUrl
+            : `${window.location.origin}${data.videoUrl.startsWith('/') ? '' : '/'}${data.videoUrl}`
+          : undefined;
+      void triggerMetaAutoPublish({
+        mediaId: id,
+        mediaType: 'video',
+        title: data.title.trim(),
+        artistName: artistLabel,
+        linkUrl: buildPublicShareUrl('video', slug),
+        imageUrl: absVidImg,
+        videoUrl: absVidUrl,
       });
       return id;
     } catch (error) {

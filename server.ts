@@ -25,7 +25,34 @@ export async function createServerApp() {
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
     viteServer = await createViteServer({
-      server: { middlewareMode: true },
+      plugins: [
+        {
+          name: 'zedvevo-disable-hmr-ws-client',
+          enforce: 'post',
+          transform(code, id) {
+            if (id.includes('vite/dist/client/client.mjs') || id.includes('@vite/client')) {
+              return {
+                code: code
+                  .replace(
+                    'transport.connect(createHMRHandler(handleMessage));',
+                    '/* HMR WebSocket disabled in middleware mode */'
+                  )
+                  .replace(
+                    'setupForwardConsoleHandler(transport, forwardConsole);',
+                    '/* console forwarding disabled with HMR */'
+                  ),
+                map: null,
+              };
+            }
+            return null;
+          },
+        },
+      ],
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        ws: false,
+      },
       appType: 'spa',
     });
   }
@@ -38,8 +65,25 @@ export async function createServerApp() {
   if (viteServer) {
     app.use(viteServer.middlewares);
   } else {
-    app.use(express.static(distDir));
+    app.use(
+      express.static(distDir, {
+        index: false,
+        setHeaders: (res, filePath) => {
+          const base = path.basename(filePath).toLowerCase();
+          if (base === 'index.html' || base === 'sw.js' || base === 'manifest.webmanifest') {
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+            res.setHeader('Pragma', 'no-cache');
+          } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else {
+            res.setHeader('Cache-Control', 'public, max-age=3600, stale-while-revalidate=86400');
+          }
+        },
+      })
+    );
     app.get(/.*/, (_req: Request, res: Response) => {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+      res.setHeader('Pragma', 'no-cache');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

@@ -505,7 +505,7 @@ export const AdminDashboard: React.FC = () => {
   const [jingleEnabled, setJingleEnabled] = useState(jingleSettings.enabled);
   const [jingleUrl, setJingleUrl] = useState(jingleSettings.jingleUrl || '');
   const [jingleName, setJingleName] = useState(jingleSettings.jingleName || '');
-  const [jinglePosition, setJinglePosition] = useState<'beginning' | 'end'>(jingleSettings.position || 'beginning');
+  const [jinglePosition, setJinglePosition] = useState<'beginning' | 'end' | 'both'>(jingleSettings.position || 'beginning');
   const [jingleOffsetSec, setJingleOffsetSec] = useState(String(jingleSettings.offsetSec ?? 0));
   const [jingleVolume, setJingleVolume] = useState(String(jingleSettings.volume ?? 0.72));
   const [jingleBusy, setJingleBusy] = useState(false);
@@ -4168,11 +4168,12 @@ export const AdminDashboard: React.FC = () => {
                   <label className="block text-xs font-bold text-[#071B3A] mb-1">Placement</label>
                   <select
                     value={jinglePosition}
-                    onChange={(e) => setJinglePosition(e.target.value as 'beginning' | 'end')}
+                    onChange={(e) => setJinglePosition(e.target.value as 'beginning' | 'end' | 'both')}
                     className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold"
                   >
                     <option value="beginning">Beginning (Intro)</option>
                     <option value="end">End (Outro)</option>
+                    <option value="both">Both (Intro + Outro)</option>
                   </select>
                 </div>
                 <div>

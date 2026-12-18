@@ -77,6 +77,9 @@ export interface ConversionJobRecord {
   sourceUrl: string;
   coverPath?: string | null;
   jinglePath?: string | null;
+  jingleVolume?: number;
+  jinglePosition?: 'beginning' | 'end' | 'both';
+  alreadyHasJingle?: boolean;
   album?: string;
   format: DownloadFormatOption;
   qualityId: string;
@@ -90,6 +93,8 @@ export interface ConversionJobRecord {
   outputFilename?: string;
   outputMimeType?: string;
   outputSizeBytes?: number;
+  outputDurationSec?: number;
+  jingleMixed?: boolean;
   signedToken?: string;
   expiresAt?: string;
   errorMessage?: string;
@@ -98,6 +103,24 @@ export interface ConversionJobRecord {
   downloadCount: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface DownloadEventLogRecord {
+  id: string;
+  eventType:
+    | 'download_started'
+    | 'download_completed'
+    | 'download_failed'
+    | 'popunder_triggered'
+    | 'popunder_blocked'
+    | 'popunder_skipped_cap'
+    | 'popunder_disabled';
+  mediaId?: string;
+  mediaTitle?: string;
+  format?: string;
+  detail?: string;
+  userUid?: string;
+  createdAt: string;
 }
 
 export interface DownloadStatsRecord {
@@ -631,7 +654,7 @@ export function createDownloadManager(options: {
 
     job.status = 'processing';
     job.progress = 5;
-    job.stage = 'Inspecting source file...';
+    job.stage = 'Preparing audio...';
     job.errorMessage = undefined;
     job.updatedAt = new Date().toISOString();
     persistJobsToDisk();
@@ -686,7 +709,21 @@ export function createDownloadManager(options: {
           throw new Error('FFmpeg media processor is unavailable on this runtime for MP3 conversion.');
         }
 
-        const hasJingle = Boolean(job.jinglePath && fs.existsSync(job.jinglePath) && job.mediaType === 'song');
+        const hasJingle = Boolean(
+          !job.alreadyHasJingle &&
+            job.jinglePath &&
+            fs.existsSync(job.jinglePath) &&
+            job.mediaType === 'song'
+        );
+        const jingleVol =
+          typeof job.jingleVolume === 'number' && Number.isFinite(job.jingleVolume)
+            ? Math.min(1.5, Math.max(0.1, job.jingleVolume))
+            : 0.92;
+        const jinglePos: 'beginning' | 'end' | 'both' =
+          job.jinglePosition === 'end' || job.jinglePosition === 'both'
+            ? job.jinglePosition
+            : 'beginning';
+
         const hasCover = Boolean(
           job.coverPath &&
             fs.existsSync(job.coverPath) &&
@@ -694,7 +731,10 @@ export function createDownloadManager(options: {
         );
 
         const args: string[] = [];
+        let expectedDurationSec = durationSec;
         if (job.mediaType === 'video') {
+          job.stage = 'Preparing final MP3...';
+          job.updatedAt = new Date().toISOString();
           args.push(
             '-i',
             job.sourceFilePath,
@@ -720,24 +760,39 @@ export function createDownloadManager(options: {
             outPath
           );
         } else {
+          job.stage = hasJingle ? 'Mixing Zedvevo jingle...' : 'Preparing final MP3...';
+          job.progress = 12;
+          job.updatedAt = new Date().toISOString();
+          persistJobsToDisk();
+
           args.push('-i', job.sourceFilePath);
           let jingleIdx = -1;
           let coverIdx = -1;
           if (hasJingle && job.jinglePath) {
             jingleIdx = 1;
             args.push('-i', job.jinglePath);
+            try {
+              const jProbe = await probeMediaFile(job.jinglePath, cfg);
+              if (jProbe.durationSec > 0) {
+                expectedDurationSec += jinglePos === 'both' ? jProbe.durationSec * 2 : jProbe.durationSec;
+              }
+            } catch {
+              // ignore probe error; FFmpeg handles stream duration
+            }
           }
           if (hasCover && job.coverPath) {
             coverIdx = jingleIdx === 1 ? 2 : 1;
             args.push('-i', job.coverPath);
           }
           if (hasJingle && jingleIdx === 1) {
-            args.push(
-              '-filter_complex',
-              `[1:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=0.92[j];[0:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo[s];[j][s]concat=n=2:v=0:a=1[aout]`,
-              '-map',
-              '[aout]'
-            );
+            const volStr = jingleVol.toFixed(2);
+            const filterExpr =
+              jinglePos === 'end'
+                ? `[0:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo[s];[1:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=${volStr}[j];[s][j]concat=n=2:v=0:a=1[aout]`
+                : jinglePos === 'both'
+                  ? `[1:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=${volStr},asplit=2[j1][j2];[0:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo[s];[j1][s][j2]concat=n=3:v=0:a=1[aout]`
+                  : `[1:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=${volStr}[j];[0:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo[s];[j][s]concat=n=2:v=0:a=1[aout]`;
+            args.push('-filter_complex', filterExpr, '-map', '[aout]');
           } else {
             args.push('-map', '0:a:0');
           }
@@ -762,20 +817,30 @@ export function createDownloadManager(options: {
             '-metadata',
             `album=${job.album || 'Zedvevo Release'}`,
             '-metadata',
-            `comment=${hasJingle ? 'Zedvevo Branded Audio' : 'Zedvevo Audio'}`,
+            `comment=${hasJingle || job.alreadyHasJingle ? 'Zedvevo Branded Audio' : 'Zedvevo Audio'}`,
             outPath
           );
         }
 
-        await runFfmpegWithProgress(args, durationSec, (pct, stage) => {
+        await runFfmpegWithProgress(args, expectedDurationSec, (pct) => {
           job.progress = pct;
-          job.stage = stage;
+          job.stage =
+            pct >= 88
+              ? 'Preparing final MP3...'
+              : hasJingle
+                ? 'Mixing Zedvevo jingle...'
+                : 'Preparing final MP3...';
           job.updatedAt = new Date().toISOString();
         });
 
         const outStat = await fs.promises.stat(outPath);
-        if (!outStat.isFile() || outStat.size < 256) {
+        if (!outStat.isFile() || outStat.size < 1024) {
           throw new Error('Converted MP3 file is empty or invalid.');
+        }
+        // Verify resulting output is genuinely playable via ffprobe
+        const outProbe = await probeMediaFile(outPath, cfg);
+        if (!outProbe.ok || (outProbe.durationSec <= 0 && durationSec > 2)) {
+          throw new Error('Output audio verification failed. Please retry.');
         }
 
         const expiresAtMs = Date.now() + ttlMs;
@@ -783,6 +848,8 @@ export function createDownloadManager(options: {
         job.outputFilename = `${baseName} (${job.targetBitrateKbps || cfg.defaultAudioBitrateKbps}kbps).mp3`;
         job.outputMimeType = 'audio/mpeg';
         job.outputSizeBytes = outStat.size;
+        job.outputDurationSec = outProbe.durationSec || expectedDurationSec;
+        job.jingleMixed = hasJingle || Boolean(job.alreadyHasJingle);
         job.signedToken = signDownloadToken(job.id, expiresAtMs);
         job.expiresAt = new Date(expiresAtMs).toISOString();
         job.progress = 100;
@@ -965,6 +1032,8 @@ export function createDownloadManager(options: {
       outputFilename: job.outputFilename,
       outputMimeType: job.outputMimeType,
       outputSizeBytes: job.outputSizeBytes,
+      outputDurationSec: job.outputDurationSec,
+      jingleMixed: Boolean(job.jingleMixed),
       downloadUrl,
       expiresAt: job.expiresAt,
       errorMessage: isExpired ? 'This temporary file has expired. Click Retry to regenerate it.' : job.errorMessage,
@@ -972,6 +1041,43 @@ export function createDownloadManager(options: {
       createdAt: job.createdAt,
       updatedAt: job.updatedAt,
     };
+  }
+
+  const eventsFile = path.resolve(options.dataDir, 'download-events.json');
+  let memoryEvents: DownloadEventLogRecord[] | null = null;
+
+  function readEvents(limit = 100): DownloadEventLogRecord[] {
+    try {
+      if (fs.existsSync(eventsFile)) {
+        const parsed = JSON.parse(fs.readFileSync(eventsFile, 'utf8')) as DownloadEventLogRecord[];
+        if (Array.isArray(parsed)) {
+          memoryEvents = parsed;
+          return parsed.slice(0, limit);
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return (memoryEvents || []).slice(0, limit);
+  }
+
+  function logEvent(input: Omit<DownloadEventLogRecord, 'id' | 'createdAt'>): DownloadEventLogRecord {
+    const rec: DownloadEventLogRecord = {
+      ...input,
+      id: `evt_${crypto.randomBytes(6).toString('hex')}`,
+      createdAt: new Date().toISOString(),
+    };
+    const next = [rec, ...readEvents(200)].slice(0, 200);
+    memoryEvents = next;
+    try {
+      fs.mkdirSync(options.dataDir, { recursive: true });
+      const tmp = `${eventsFile}.${process.pid}.${Date.now()}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(next, null, 2), { mode: 0o600 });
+      fs.renameSync(tmp, eventsFile);
+    } catch {
+      // non-fatal
+    }
+    return rec;
   }
 
   async function cleanupExpiredArtifacts(forceAllTemp = false): Promise<{ removedFiles: number; reclaimedBytes: number }> {
@@ -1061,5 +1167,7 @@ export function createDownloadManager(options: {
     cleanupExpiredArtifacts,
     getTempStorageUsage,
     persistJobsToDisk,
+    readEvents,
+    logEvent,
   };
 }

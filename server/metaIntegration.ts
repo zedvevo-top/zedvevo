@@ -15,6 +15,9 @@ export interface StoredMetaConfig {
   reelsEnabled?: boolean;
   storiesEnabled?: boolean;
   autoPromptPublish?: boolean;
+  autoPublishSongs?: boolean;
+  autoPublishVideos?: boolean;
+  defaultCaptionTemplate?: string;
   permissions?: string[];
   tokenExpiresAt?: string;
   lastTestedAt?: string;
@@ -35,7 +38,9 @@ export interface MetaPublishHistoryItem {
   linkUrl: string;
   imageUrl?: string;
   videoUrl?: string;
-  status: 'published' | 'failed';
+  status: 'published' | 'failed' | 'scheduled';
+  scheduledFor?: string;
+  source?: 'auto' | 'manual' | 'scheduled';
   facebookPostId?: string;
   facebookPermalink?: string;
   errorMessage?: string;
@@ -121,6 +126,11 @@ export function createMetaManager(options: {
       reelsEnabled: Boolean(stored.reelsEnabled),
       storiesEnabled: stored.storiesEnabled !== false,
       autoPromptPublish: stored.autoPromptPublish !== false,
+      autoPublishSongs: Boolean(stored.autoPublishSongs),
+      autoPublishVideos: Boolean(stored.autoPublishVideos),
+      defaultCaptionTemplate:
+        (stored.defaultCaptionTemplate || '').trim() ||
+        'New release on Zedvevo! {title} by {artist}. Stream now:',
       permissions:
         Array.isArray(stored.permissions) && stored.permissions.length > 0
           ? stored.permissions
@@ -189,6 +199,9 @@ export function createMetaManager(options: {
       reelsEnabled: cfg.reelsEnabled,
       storiesEnabled: cfg.storiesEnabled,
       autoPromptPublish: cfg.autoPromptPublish,
+      autoPublishSongs: Boolean(cfg.autoPublishSongs),
+      autoPublishVideos: Boolean(cfg.autoPublishVideos),
+      defaultCaptionTemplate: cfg.defaultCaptionTemplate || '',
       permissions: cfg.permissions || RECOMMENDED_META_PERMISSIONS,
       tokenExpiresAt: cfg.tokenExpiresAt || '',
       lastTestedAt: cfg.lastTestedAt || '',
@@ -212,6 +225,8 @@ export function createMetaManager(options: {
       reelsEnabled: cfg.reelsEnabled,
       storiesEnabled: cfg.storiesEnabled,
       autoPromptPublish: cfg.autoPromptPublish,
+      autoPublishSongs: Boolean(cfg.autoPublishSongs),
+      autoPublishVideos: Boolean(cfg.autoPublishVideos),
     };
   }
 
@@ -310,6 +325,7 @@ export function createMetaManager(options: {
     videoUrl?: string;
     publishedBy?: string;
     retryId?: string;
+    source?: 'auto' | 'manual' | 'scheduled';
   }): Promise<{ ok: boolean; record: MetaPublishHistoryItem; message: string }> {
     const cfg = getEffectiveConfig();
     const recordId = params.retryId || `fb_${crypto.randomBytes(8).toString('hex')}`;
@@ -327,6 +343,7 @@ export function createMetaManager(options: {
       imageUrl: normalizeSafeHttpsUrl(params.imageUrl),
       videoUrl: normalizeSafeHttpsUrl(params.videoUrl),
       status: 'failed',
+      source: params.source || 'manual',
       publishedBy: params.publishedBy,
       createdAt: now,
       updatedAt: now,
@@ -419,6 +436,80 @@ export function createMetaManager(options: {
     return crypto.timingSafeEqual(a, b);
   }
 
+  function schedulePost(params: {
+    mediaId: string;
+    mediaType: 'song' | 'video';
+    postType: 'feed' | 'photo' | 'video';
+    title: string;
+    artistName: string;
+    caption: string;
+    linkUrl: string;
+    imageUrl?: string;
+    videoUrl?: string;
+    scheduledFor: string;
+    publishedBy?: string;
+  }): MetaPublishHistoryItem {
+    const now = new Date().toISOString();
+    const record: MetaPublishHistoryItem = {
+      id: `fb_${crypto.randomBytes(8).toString('hex')}`,
+      mediaId: params.mediaId,
+      mediaType: params.mediaType,
+      postType: params.postType,
+      title: params.title.slice(0, 180),
+      artistName: params.artistName.slice(0, 120),
+      caption: params.caption.slice(0, 2000),
+      linkUrl: normalizeSafeHttpsUrl(params.linkUrl) || params.linkUrl,
+      imageUrl: normalizeSafeHttpsUrl(params.imageUrl),
+      videoUrl: normalizeSafeHttpsUrl(params.videoUrl),
+      status: 'scheduled',
+      scheduledFor: params.scheduledFor,
+      source: 'scheduled',
+      publishedBy: params.publishedBy,
+      createdAt: now,
+      updatedAt: now,
+    };
+    appendHistory(record);
+    return record;
+  }
+
+  let dispatchingScheduled = false;
+  async function dispatchDueScheduledPosts(): Promise<void> {
+    if (dispatchingScheduled) return;
+    const due = readHistory().filter(
+      (item) =>
+        item.status === 'scheduled' &&
+        item.scheduledFor &&
+        Date.parse(item.scheduledFor) <= Date.now()
+    );
+    if (due.length === 0) return;
+    dispatchingScheduled = true;
+    try {
+      for (const item of due) {
+        await publishToPage({
+          mediaId: item.mediaId,
+          mediaType: item.mediaType,
+          postType: item.postType,
+          title: item.title,
+          artistName: item.artistName,
+          caption: item.caption,
+          linkUrl: item.linkUrl,
+          imageUrl: item.imageUrl,
+          videoUrl: item.videoUrl,
+          publishedBy: item.publishedBy || 'scheduler',
+          retryId: item.id,
+          source: 'scheduled',
+        });
+      }
+    } finally {
+      dispatchingScheduled = false;
+    }
+  }
+
+  const schedulerTimer = setInterval(() => {
+    void dispatchDueScheduledPosts();
+  }, 30_000);
+  if (typeof schedulerTimer.unref === 'function') schedulerTimer.unref();
+
   return {
     readStoredConfig,
     writeStoredConfig,
@@ -429,6 +520,8 @@ export function createMetaManager(options: {
     appendHistory,
     testConnection,
     publishToPage,
+    schedulePost,
+    dispatchDueScheduledPosts,
     verifyWebhookSignature,
   };
 }

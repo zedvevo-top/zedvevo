@@ -928,7 +928,7 @@ export async function processTrackJingle(params: {
   jingleId?: string;
   jingleUrl?: string;
   enabled: boolean;
-  position: 'beginning' | 'end';
+  position: 'beginning' | 'end' | 'both';
   offsetSec: number;
   volume: number;
   uploadAuthToken?: string;

@@ -22,6 +22,7 @@ import {
   publishToMetaFacebookPage,
   retryAdminMetaPublish,
   saveAdminMetaConfig,
+  scheduleMetaFacebookPost,
   testAdminMetaConnection,
 } from '../../services/downloadMetaService';
 import type { MetaAdminConfig, MetaPublishHistoryItem } from '../../types';
@@ -47,10 +48,16 @@ export const AdminMetaSection: React.FC = () => {
   const [storiesEnabled, setStoriesEnabled] = useState(true);
   const [reelsEnabled, setReelsEnabled] = useState(false);
   const [autoPromptPublish, setAutoPromptPublish] = useState(true);
+  const [autoPublishSongs, setAutoPublishSongs] = useState(false);
+  const [autoPublishVideos, setAutoPublishVideos] = useState(false);
+  const [defaultCaptionTemplate, setDefaultCaptionTemplate] = useState(
+    'New release on Zedvevo! {title} by {artist}. Stream now:'
+  );
 
   const [selectedMediaKey, setSelectedMediaKey] = useState('');
   const [postType, setPostType] = useState<'feed' | 'photo' | 'video'>('photo');
   const [caption, setCaption] = useState('');
+  const [scheduledFor, setScheduledFor] = useState('');
 
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
@@ -75,6 +82,9 @@ export const AdminMetaSection: React.FC = () => {
       setStoriesEnabled(cfg.storiesEnabled !== false);
       setReelsEnabled(Boolean(cfg.reelsEnabled));
       setAutoPromptPublish(cfg.autoPromptPublish !== false);
+      setAutoPublishSongs(Boolean(cfg.autoPublishSongs));
+      setAutoPublishVideos(Boolean(cfg.autoPublishVideos));
+      if (cfg.defaultCaptionTemplate) setDefaultCaptionTemplate(cfg.defaultCaptionTemplate);
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Unable to load Meta Facebook settings.');
     } finally {
@@ -103,6 +113,9 @@ export const AdminMetaSection: React.FC = () => {
         storiesEnabled,
         reelsEnabled,
         autoPromptPublish,
+        autoPublishSongs,
+        autoPublishVideos,
+        defaultCaptionTemplate,
       });
       setConfig(res.config);
       setAppSecret('');
@@ -194,7 +207,7 @@ export const AdminMetaSection: React.FC = () => {
           : `${window.location.origin}${item.videoUrl.startsWith('/') ? '' : '/'}${item.videoUrl}`
         : undefined;
 
-      const res = await publishToMetaFacebookPage({
+      const payload = {
         mediaId: item.id,
         mediaType: item.mediaType,
         postType: postType === 'video' && !absVid ? 'photo' : postType,
@@ -204,12 +217,22 @@ export const AdminMetaSection: React.FC = () => {
         linkUrl: shareUrl,
         imageUrl: absImg,
         videoUrl: absVid,
-      });
+      };
+      const res = scheduledFor.trim()
+        ? await scheduleMetaFacebookPost({
+            ...payload,
+            scheduledFor: new Date(scheduledFor).toISOString(),
+          })
+        : await publishToMetaFacebookPage(payload);
 
       const hist = await fetchAdminMetaHistory();
       setHistory(hist);
-      if (res.ok) setMsg(res.message);
-      else setErr(res.message);
+      if (res.ok) {
+        setMsg(res.message);
+        if (scheduledFor.trim()) setScheduledFor('');
+      } else {
+        setErr(res.message);
+      }
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Publishing failed.');
     } finally {
@@ -417,9 +440,11 @@ export const AdminMetaSection: React.FC = () => {
           </div>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2">
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 pt-2">
           {[
             { label: 'Meta API Enabled', value: enabled, set: setEnabled },
+            { label: 'Auto-Publish Songs', value: autoPublishSongs, set: setAutoPublishSongs },
+            { label: 'Auto-Publish Videos', value: autoPublishVideos, set: setAutoPublishVideos },
             { label: 'User Share Buttons', value: sharingEnabled, set: setSharingEnabled },
             { label: 'Stories Share Kit', value: storiesEnabled, set: setStoriesEnabled },
             { label: 'Reels API Enabled', value: reelsEnabled, set: setReelsEnabled },
@@ -441,6 +466,19 @@ export const AdminMetaSection: React.FC = () => {
             </button>
           ))}
         </div>
+
+        <label className="space-y-1 text-xs block pt-1">
+          <span className="font-bold text-[#071B3A] block">
+            Default Auto-Publish Caption Template <span className="font-normal text-[#5A6B82]">(supports {'{title}'} and {'{artist}'})</span>
+          </span>
+          <input
+            type="text"
+            value={defaultCaptionTemplate}
+            onChange={(e) => setDefaultCaptionTemplate(e.target.value)}
+            maxLength={500}
+            className="w-full min-h-[42px] rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] px-3 text-xs text-[#071B3A]"
+          />
+        </label>
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#E2E9F3]">
           <p className="text-[11px] text-[#5A6B82] flex items-center gap-1.5">
@@ -506,14 +544,27 @@ export const AdminMetaSection: React.FC = () => {
           />
         </label>
 
-        <button
-          type="submit"
-          disabled={publishing || !selectedMediaKey}
-          className="min-h-[44px] px-5 rounded-xl bg-[#1877F2] hover:bg-[#1465D0] disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-2"
-        >
-          {publishing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-          Publish Now via Meta Graph API
-        </button>
+        <div className="flex flex-col sm:flex-row sm:items-end gap-3">
+          <label className="space-y-1 text-xs flex-1">
+            <span className="font-bold text-[#071B3A] block">
+              Schedule for Later <span className="font-normal text-[#5A6B82]">(optional — leave blank to publish now)</span>
+            </span>
+            <input
+              type="datetime-local"
+              value={scheduledFor}
+              onChange={(e) => setScheduledFor(e.target.value)}
+              className="w-full min-h-[42px] rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] px-3 text-xs text-[#071B3A]"
+            />
+          </label>
+          <button
+            type="submit"
+            disabled={publishing || !selectedMediaKey}
+            className="min-h-[44px] px-5 rounded-xl bg-[#1877F2] hover:bg-[#1465D0] disabled:opacity-50 text-white text-xs font-bold inline-flex items-center justify-center gap-2 shrink-0"
+          >
+            {publishing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+            {scheduledFor.trim() ? 'Schedule Post' : 'Publish Now via Meta Graph API'}
+          </button>
+        </div>
       </form>
 
       {/* Publishing History */}
@@ -544,11 +595,21 @@ export const AdminMetaSection: React.FC = () => {
                     <td className="py-2.5 pr-3">
                       <span
                         className={`font-bold capitalize ${
-                          item.status === 'published' ? 'text-emerald-700' : 'text-rose-700'
+                          item.status === 'published'
+                            ? 'text-emerald-700'
+                            : item.status === 'scheduled'
+                              ? 'text-[#236BCE]'
+                              : 'text-rose-700'
                         }`}
                       >
                         {item.status}
+                        {item.source ? ` (${item.source})` : ''}
                       </span>
+                      {item.status === 'scheduled' && item.scheduledFor && (
+                        <span className="block text-[10px] text-[#236BCE] tabular-nums">
+                          Due: {new Date(item.scheduledFor).toLocaleString()}
+                        </span>
+                      )}
                       {item.errorMessage && (
                         <span className="block text-[10px] text-rose-600 max-w-[240px] truncate">
                           {item.errorMessage}

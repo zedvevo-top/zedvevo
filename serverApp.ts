@@ -459,6 +459,7 @@ interface ServerJingleItem {
   title: string;
   url: string;
   durationSec?: number;
+  priority?: number;
   active: boolean;
   createdAt: string;
   updatedAt?: string;
@@ -468,7 +469,7 @@ interface ServerJingleConfig {
   enabled: boolean;
   jingleUrl: string;
   jingleName: string;
-  position: 'beginning' | 'end';
+  position: 'beginning' | 'end' | 'both';
   offsetSec: number;
   volume: number;
   rotationMode: 'random' | 'fixed';
@@ -516,7 +517,7 @@ function normalizeJingleConfig(raw: Partial<ServerJingleConfig> | null | undefin
     enabled: raw?.enabled !== false,
     jingleUrl: resolvedUrl,
     jingleName: resolvedName,
-    position: raw?.position === 'end' ? 'end' : 'beginning',
+    position: raw?.position === 'end' || raw?.position === 'both' ? raw.position : 'beginning',
     offsetSec: Number.isFinite(Number(raw?.offsetSec)) ? Math.max(0, Math.min(30, Number(raw?.offsetSec))) : 0,
     volume: Number.isFinite(Number(raw?.volume)) ? Math.max(0.05, Math.min(2, Number(raw?.volume))) : 0.9,
     rotationMode: raw?.rotationMode === 'fixed' ? 'fixed' : 'random',
@@ -3435,13 +3436,17 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         url: clean,
       };
     }
-    const activePool = cfg.jingles.filter((j) => j.active && j.url);
+    const activePool = cfg.jingles
+      .filter((j) => j.active && j.url)
+      .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
     if (activePool.length > 0) {
       if (cfg.rotationMode === 'fixed' && cfg.activeJingleId) {
         const fixed = activePool.find((j) => j.id === cfg.activeJingleId);
         if (fixed) return { id: fixed.id, title: fixed.title, url: fixed.url };
       }
-      const chosen = activePool[Math.floor(Math.random() * activePool.length)];
+      const maxPrio = activePool[0].priority ?? 0;
+      const topTier = activePool.filter((j) => (j.priority ?? 0) === maxPrio);
+      const chosen = topTier[Math.floor(Math.random() * topTier.length)];
       return { id: chosen.id, title: chosen.title, url: chosen.url };
     }
     if (cfg.jingleUrl && cfg.jingleUrl.trim()) {
@@ -3462,7 +3467,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     title: string;
     artistName: string;
     album: string;
-    position: 'beginning' | 'end';
+    position: 'beginning' | 'end' | 'both';
     volume: number;
     outPath: string;
   }): Promise<{ ok: boolean; durationSec?: number; error?: string }> {
@@ -3520,7 +3525,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     jinglePath: string | null;
     coverPath: string | null;
     hasCompatibleCover: boolean;
-    safePosition: 'beginning' | 'end';
+    safePosition: 'beginning' | 'end' | 'both';
     safeVolume: number;
     safeTitle: string;
     safeArtist: string;
@@ -3542,10 +3547,13 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
       if (params.jinglePath) {
         // Sequential concatenation (Jingle FIRST, complete Song SECOND — never overlap)
-        const concatOrder = params.safePosition === 'end' ? '[m][j]' : '[j][m]';
-        const filterGraph = `[1:a]aresample=44100:async=1,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=${params.safeVolume.toFixed(
-          2
-        )}[j];[0:a]aresample=44100:async=1,aformat=sample_fmts=fltp:channel_layouts=stereo[m];${concatOrder}concat=n=2:v=0:a=1[aout]`;
+        const volStr = params.safeVolume.toFixed(2);
+        const filterGraph =
+          params.safePosition === 'end'
+            ? `[0:a]aresample=44100:async=1,aformat=sample_fmts=fltp:channel_layouts=stereo[m];[1:a]aresample=44100:async=1,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=${volStr}[j];[m][j]concat=n=2:v=0:a=1[aout]`
+            : params.safePosition === 'both'
+              ? `[1:a]aresample=44100:async=1,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=${volStr},asplit=2[j1][j2];[0:a]aresample=44100:async=1,aformat=sample_fmts=fltp:channel_layouts=stereo[m];[j1][m][j2]concat=n=3:v=0:a=1[aout]`
+              : `[1:a]aresample=44100:async=1,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=${volStr}[j];[0:a]aresample=44100:async=1,aformat=sample_fmts=fltp:channel_layouts=stereo[m];[j][m]concat=n=2:v=0:a=1[aout]`;
         args.push('-filter_complex', filterGraph, '-map', '[aout]');
       } else {
         args.push('-map', '0:a');
@@ -4360,7 +4368,40 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       },
       tempStorage,
       jobs,
+      events: downloadManager.readEvents(100),
     });
+  }));
+
+  app.post('/api/downloads/log-event', downloadJobRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const body = (req.body || {}) as {
+      eventType?: string;
+      mediaId?: string;
+      mediaTitle?: string;
+      format?: string;
+      detail?: string;
+    };
+    const allowed = new Set([
+      'download_started',
+      'download_completed',
+      'download_failed',
+      'popunder_triggered',
+      'popunder_blocked',
+      'popunder_skipped_cap',
+      'popunder_disabled',
+    ]);
+    if (!body.eventType || !allowed.has(body.eventType)) {
+      res.status(400).json({ error: 'Invalid event type.' });
+      return;
+    }
+    const rec = downloadManager.logEvent({
+      eventType: body.eventType as Parameters<typeof downloadManager.logEvent>[0]['eventType'],
+      mediaId: typeof body.mediaId === 'string' ? body.mediaId.slice(0, 128) : undefined,
+      mediaTitle: typeof body.mediaTitle === 'string' ? body.mediaTitle.slice(0, 160) : undefined,
+      format: typeof body.format === 'string' ? body.format.slice(0, 24) : undefined,
+      detail: typeof body.detail === 'string' ? body.detail.slice(0, 240) : undefined,
+      userUid: req.uid,
+    });
+    res.json({ ok: true, event: rec });
   }));
 
   app.post('/api/admin/downloads/cleanup', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
@@ -4502,8 +4543,15 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
 
     let jinglePath: string | null = null;
-    if (mediaType === 'song' && requestedFormat === 'mp3') {
+    let jingleVolume = 0.92;
+    let jinglePosition: 'beginning' | 'end' | 'both' = 'beginning';
+    const alreadyHasJingle =
+      Boolean((body as { alreadyHasJingle?: boolean }).alreadyHasJingle) ||
+      /[-_]branded\b/i.test(path.basename(fileUrl));
+    if (mediaType === 'song' && requestedFormat === 'mp3' && !alreadyHasJingle) {
       const jingleCfg = await getHydratedJingleConfig();
+      jingleVolume = Number.isFinite(jingleCfg.volume) ? jingleCfg.volume : 0.92;
+      jinglePosition = jingleCfg.position === 'end' || jingleCfg.position === 'both' ? jingleCfg.position : 'beginning';
       const assigned = pickAssignedJingle(jingleCfg, body.jingleUrl);
       if (assigned?.url) {
         jinglePath = await ensureUploadFileOnDisk(assigned.url);
@@ -4538,6 +4586,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       sourceUrl: fileUrl,
       coverPath,
       jinglePath,
+      jingleVolume,
+      jinglePosition,
+      alreadyHasJingle,
       album: typeof body.album === 'string' ? body.album.slice(0, 120) : 'Zedvevo Release',
       format: requestedFormat,
       qualityId: String(body.qualityId || `${requestedFormat}_${targetBitrateKbps || targetHeight || 'src'}`).slice(0, 48),
@@ -4546,6 +4597,15 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       targetHeight,
       requestedByUid: req.uid,
       requestedByIp: req.ip,
+    });
+
+    downloadManager.logEvent({
+      eventType: 'download_started',
+      mediaId: job.mediaId,
+      mediaTitle: job.title,
+      format: requestedFormat,
+      detail: `${qualityLabel}${alreadyHasJingle ? ' (pre-mixed)' : jinglePath ? ' (mixing jingle)' : ''}`,
+      userUid: req.uid,
     });
 
     res.status(202).json({ ok: true, job: downloadManager.serializePublicJob(job) });
@@ -4659,6 +4719,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       reelsEnabled: typeof body.reelsEnabled === 'boolean' ? body.reelsEnabled : Boolean(existing.reelsEnabled),
       storiesEnabled: typeof body.storiesEnabled === 'boolean' ? body.storiesEnabled : existing.storiesEnabled !== false,
       autoPromptPublish: typeof body.autoPromptPublish === 'boolean' ? body.autoPromptPublish : existing.autoPromptPublish !== false,
+      autoPublishSongs: typeof body.autoPublishSongs === 'boolean' ? body.autoPublishSongs : Boolean(existing.autoPublishSongs),
+      autoPublishVideos: typeof body.autoPublishVideos === 'boolean' ? body.autoPublishVideos : Boolean(existing.autoPublishVideos),
+      defaultCaptionTemplate:
+        typeof body.defaultCaptionTemplate === 'string'
+          ? body.defaultCaptionTemplate.trim().slice(0, 500)
+          : existing.defaultCaptionTemplate,
       permissions: Array.isArray(body.permissions)
         ? body.permissions.filter((p): p is string => typeof p === 'string' && p.trim().length > 0).slice(0, 20)
         : existing.permissions,
@@ -4742,6 +4808,93 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       publishedBy: req.userEmail || req.uid || 'admin',
     });
     res.status(result.ok ? 200 : 400).json(result);
+  }));
+
+  app.post('/api/admin/meta/schedule', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Only verified administrators can schedule Facebook Page posts.' });
+      return;
+    }
+    const body = (req.body || {}) as {
+      mediaId?: string;
+      mediaType?: 'song' | 'video';
+      postType?: 'feed' | 'photo' | 'video';
+      title?: string;
+      artistName?: string;
+      caption?: string;
+      linkUrl?: string;
+      imageUrl?: string;
+      videoUrl?: string;
+      scheduledFor?: string;
+    };
+    const schedMs = body.scheduledFor ? Date.parse(body.scheduledFor) : NaN;
+    if (!body.title || !body.caption || !body.linkUrl || !Number.isFinite(schedMs)) {
+      res.status(400).json({ error: 'Title, caption, Zedvevo link, and a valid future schedule time are required.' });
+      return;
+    }
+    const record = metaManager.schedulePost({
+      mediaId: String(body.mediaId || 'scheduled').slice(0, 128),
+      mediaType: body.mediaType === 'video' ? 'video' : 'song',
+      postType: body.postType === 'photo' || body.postType === 'video' ? body.postType : 'feed',
+      title: String(body.title),
+      artistName: String(body.artistName || 'Zedvevo Artist'),
+      caption: String(body.caption),
+      linkUrl: String(body.linkUrl),
+      imageUrl: typeof body.imageUrl === 'string' ? body.imageUrl : undefined,
+      videoUrl: typeof body.videoUrl === 'string' ? body.videoUrl : undefined,
+      scheduledFor: new Date(schedMs).toISOString(),
+      publishedBy: req.userEmail || req.uid || 'admin',
+    });
+    res.status(201).json({ ok: true, record, message: 'Facebook Page post scheduled.' });
+  }));
+
+  app.post('/api/meta/auto-publish', requireFirebaseAuth, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const cfg = await hydrateMetaConfig();
+    const body = (req.body || {}) as {
+      mediaId?: string;
+      mediaType?: 'song' | 'video';
+      title?: string;
+      artistName?: string;
+      linkUrl?: string;
+      imageUrl?: string;
+      videoUrl?: string;
+    };
+    const mediaType: 'song' | 'video' = body.mediaType === 'video' ? 'video' : 'song';
+    const enabledForType = mediaType === 'video' ? Boolean(cfg.autoPublishVideos) : Boolean(cfg.autoPublishSongs);
+    if (!cfg.enabled || !enabledForType || !cfg.pageId || !cfg.pageAccessToken) {
+      res.json({ ok: false, skipped: true, message: 'Automatic Facebook publishing is disabled or not connected.' });
+      return;
+    }
+    if (!body.title || !body.linkUrl) {
+      res.status(400).json({ error: 'Title and public Zedvevo link are required.' });
+      return;
+    }
+    const artistName = String(body.artistName || 'Zedvevo Artist').slice(0, 120);
+    const title = String(body.title).slice(0, 180);
+    const template =
+      cfg.defaultCaptionTemplate || 'New release on Zedvevo! {title} by {artist}. Stream now:';
+    const caption = template.replace(/\{title\}/gi, title).replace(/\{artist\}/gi, artistName);
+    const postType: 'feed' | 'photo' | 'video' =
+      mediaType === 'video' && body.videoUrl && /^https?:\/\//i.test(body.videoUrl)
+        ? 'video'
+        : body.imageUrl && /^https?:\/\//i.test(body.imageUrl)
+          ? 'photo'
+          : 'feed';
+
+    const result = await metaManager.publishToPage({
+      mediaId: String(body.mediaId || 'auto').slice(0, 128),
+      mediaType,
+      postType,
+      title,
+      artistName,
+      caption,
+      linkUrl: String(body.linkUrl),
+      imageUrl: typeof body.imageUrl === 'string' ? body.imageUrl : undefined,
+      videoUrl: typeof body.videoUrl === 'string' ? body.videoUrl : undefined,
+      publishedBy: req.userEmail || req.uid || 'auto-publish',
+      source: 'auto',
+    });
+    res.status(result.ok ? 200 : 202).json(result);
   }));
 
   app.get('/api/admin/meta/history', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
