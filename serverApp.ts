@@ -2912,11 +2912,16 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           return;
         }
         await fs.promises.writeFile(chunkPath, req.file.buffer);
+        const writtenStat = await fs.promises.stat(chunkPath).catch(() => null);
+        if (!writtenStat || writtenStat.size !== req.file.buffer.length) {
+          res.status(500).json({ error: `Failed to verify upload chunk ${chunkIndex + 1} of ${totalChunks} on server.` });
+          return;
+        }
         res.json({
           ok: true,
           chunkIndex,
           totalChunks,
-          bytes: req.file.buffer.length,
+          bytes: writtenStat.size,
         });
       } catch (chunkErr) {
         console.error('[api-upload-chunk-error]', chunkErr);
@@ -2951,6 +2956,22 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
 
+    const missingChunkIndices: number[] = [];
+    for (let i = 0; i < totalChunks; i++) {
+      const partPath = path.resolve(sessionDir, `part_${i}`);
+      if (!partPath.startsWith(sessionDir + path.sep) || !fs.existsSync(partPath)) {
+        missingChunkIndices.push(i);
+      }
+    }
+    if (missingChunkIndices.length > 0) {
+      const firstMissing = missingChunkIndices[0];
+      res.status(409).json({
+        error: `Upload chunk ${firstMissing + 1} of ${totalChunks} was missing on server.`,
+        missingChunkIndices,
+      });
+      return;
+    }
+
     await fs.promises.mkdir(UPLOADS_DIR, { recursive: true });
     const finalFilename = `${crypto.randomUUID()}${info.ext}`;
     const finalPath = path.resolve(UPLOADS_DIR, finalFilename);
@@ -2966,7 +2987,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       for (let i = 0; i < totalChunks; i++) {
         const partPath = path.resolve(sessionDir, `part_${i}`);
         if (!partPath.startsWith(sessionDir + path.sep) || !fs.existsSync(partPath)) {
-          throw Object.assign(new Error(`Upload chunk ${i + 1} of ${totalChunks} was missing on server.`), { status: 409 });
+          throw Object.assign(new Error(`Upload chunk ${i + 1} of ${totalChunks} was missing on server.`), {
+            status: 409,
+          });
         }
         const buf = await fs.promises.readFile(partPath);
         totalSize += buf.length;

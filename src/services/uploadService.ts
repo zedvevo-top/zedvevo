@@ -465,22 +465,49 @@ async function uploadDeviceFileChunked(
 
   if (onProgress) onProgress(92);
 
-  let completeRes = await fetch('/api/upload/complete', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify({
-      uploadSessionId,
-      totalChunks,
-      originalName,
-      mimeType,
-    }),
-  });
-  if (completeRes.status === 401) {
-    token = await user.getIdToken(true);
-    completeRes = await fetch('/api/upload/complete', {
+  const uploadSingleChunk = async (chunkIndex: number): Promise<void> => {
+    const start = chunkIndex * effectiveChunkSize;
+    const end = Math.min(file.size, start + effectiveChunkSize);
+    const slice = file.slice(start, end, mimeType);
+    await new Promise<void>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      const formData = new FormData();
+      formData.append('uploadSessionId', uploadSessionId);
+      formData.append('chunkIndex', String(chunkIndex));
+      formData.append('totalChunks', String(totalChunks));
+      formData.append('originalName', originalName);
+      formData.append('mimeType', mimeType);
+      formData.append('chunk', slice, `${originalName}.part${chunkIndex}`);
+      xhr.timeout = 120_000;
+      xhr.addEventListener('load', () => {
+        try {
+          const data = parseServerJsonResponse(xhr.status, xhr.responseText, 'Chunk upload');
+          if (xhr.status >= 200 && xhr.status < 300) {
+            resolve();
+          } else {
+            const msg =
+              (typeof data.error === 'string' && data.error.trim()) ||
+              `Chunk upload failed (HTTP ${xhr.status}).`;
+            reject(new UploadHttpError(msg, xhr.status, false));
+          }
+        } catch (err) {
+          reject(err);
+        }
+      });
+      xhr.addEventListener('error', () => {
+        reject(new UploadHttpError('Network error while uploading file chunk.', 0, false));
+      });
+      xhr.addEventListener('timeout', () => {
+        reject(new UploadHttpError('Chunk upload request timed out.', 408, false));
+      });
+      xhr.open('POST', '/api/upload/chunk');
+      xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+      xhr.send(formData);
+    });
+  };
+
+  const callComplete = async (): Promise<{ status: number; data: Record<string, unknown> }> => {
+    let res = await fetch('/api/upload/complete', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -493,17 +520,56 @@ async function uploadDeviceFileChunked(
         mimeType,
       }),
     });
+    if (res.status === 401) {
+      token = await user.getIdToken(true);
+      res = await fetch('/api/upload/complete', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          uploadSessionId,
+          totalChunks,
+          originalName,
+          mimeType,
+        }),
+      });
+    }
+    const raw = await res.text().catch(() => '');
+    const data = parseServerJsonResponse(res.status, raw, 'Upload assembly');
+    return { status: res.status, data };
+  };
+
+  let complete = await callComplete();
+
+  // If the server reported missing chunks (e.g., transient write or multi-instance routing),
+  // resend the exact missing chunks once and re-attempt assembly.
+  if (complete.status === 409) {
+    const missingRaw = complete.data.missingChunkIndices;
+    const missingIndices = Array.isArray(missingRaw)
+      ? missingRaw
+          .map((n) => Number(n))
+          .filter((n) => Number.isInteger(n) && n >= 0 && n < totalChunks)
+      : Array.from({ length: totalChunks }, (_v, idx) => idx);
+    for (const idx of missingIndices) {
+      await uploadSingleChunk(idx).catch(() => undefined);
+    }
+    complete = await callComplete();
   }
 
-  const rawComplete = await completeRes.text().catch(() => '');
-  const completeData = parseServerJsonResponse(completeRes.status, rawComplete, 'Upload assembly');
-  if (!completeRes.ok) {
-    const msg =
-      (typeof completeData.error === 'string' && completeData.error.trim()) ||
-      `Upload assembly failed (HTTP ${completeRes.status}).`;
-    throw new UploadHttpError(msg, completeRes.status, false);
+  if (complete.status === 409 && file.size <= 32 * 1024 * 1024) {
+    // Final safety fallback: send the entire file atomically in one request so multi-instance routing cannot split chunks
+    return await sendSingleXhrUpload(file, token, onProgress);
   }
-  return completeData as unknown as UploadedMediaResult;
+
+  if (complete.status < 200 || complete.status >= 300) {
+    const msg =
+      (typeof complete.data.error === 'string' && complete.data.error.trim()) ||
+      `Upload assembly failed (HTTP ${complete.status}).`;
+    throw new UploadHttpError(msg, complete.status, false);
+  }
+  return complete.data as unknown as UploadedMediaResult;
 }
 
 export async function uploadDeviceFile(
@@ -516,7 +582,9 @@ export async function uploadDeviceFile(
     optimizeImageFileForUpload(file),
   ]);
   const inferredImg = inferImageExtensionAndMime(preparedFile);
-  const SINGLE_UPLOAD_THRESHOLD = 3.5 * 1024 * 1024;
+  // Upload files up to 28 MB in one atomic HTTP request to prevent multi-instance missing-chunk 409 errors;
+  // proxies enforcing smaller limits (HTTP 413 / non-JSON) automatically fall back to chunked upload below.
+  const SINGLE_UPLOAD_THRESHOLD = 28 * 1024 * 1024;
 
   const attemptUpload = async (): Promise<UploadedMediaResult> => {
     if (preparedFile.size > SINGLE_UPLOAD_THRESHOLD) {
