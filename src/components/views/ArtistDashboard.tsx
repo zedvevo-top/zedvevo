@@ -39,8 +39,10 @@ import {
   readMediaDuration,
   processTrackJingle,
   consumeVideoPaymentProof,
+  processMediaThumbnailApi,
 } from '../../services/uploadService';
-import { AccountRole, MusicTrack, PublicProfile, YouTubeChannelVideo } from '../../types';
+import { AccountRole, MusicTrack, PublicProfile, VideoItem, YouTubeChannelVideo } from '../../types';
+import { extractVideoThumbnailFile, generateDefaultSongCoverFile } from '../../utils/mediaMetadata';
 import { PaymentModal, VerifiedUploadPaymentProof } from '../PaymentModal';
 import { SmartImage } from '../SmartImage';
 import heroStudioImg from '../../assets/images/hero_zedvevo_studio_1797167435758.jpg';
@@ -108,6 +110,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
     createPlaylist,
     deletePlaylist,
     uploadVideoRecord,
+    updateVideoDetails,
     uploadToCentralZedvevo,
     createUploadRecord,
     saveUploadProcessingJob,
@@ -173,6 +176,16 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
   const [editIsPublished, setEditIsPublished] = useState(true);
   const [editCoverFile, setEditCoverFile] = useState<File | null>(null);
   const [editSaving, setEditSaving] = useState(false);
+
+  // Edit Video Modal state
+  const [editingVideo, setEditingVideo] = useState<VideoItem | null>(null);
+  const [editVideoTitle, setEditVideoTitle] = useState('');
+  const [editVideoCategory, setEditVideoCategory] = useState<VideoItem['category']>('music');
+  const [editVideoDescription, setEditVideoDescription] = useState('');
+  const [editVideoIsPublished, setEditVideoIsPublished] = useState(true);
+  const [editVideoThumbFile, setEditVideoThumbFile] = useState<File | null>(null);
+  const [editVideoThumbPreview, setEditVideoThumbPreview] = useState('');
+  const [editVideoSaving, setEditVideoSaving] = useState(false);
 
   // Album & Playlist Creation state
   const [albumTitle, setAlbumTitle] = useState('');
@@ -428,8 +441,8 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
     const adminFree = Boolean(opts?.adminDirect && isAdmin);
     const draft = songDraftRef.current;
     const titleSnap = draft.songTitle.trim();
-    if (!draft.audioFile || !draft.coverFile) {
-      setMusicStatusMsg({ type: 'warning', text: 'Select both your audio file and cover art before finalizing.' });
+    if (!draft.audioFile) {
+      setMusicStatusMsg({ type: 'warning', text: 'Select your audio file before finalizing.' });
       return;
     }
     const uploadIdToUse = proof?.uploadId || draft.songUploadId;
@@ -443,7 +456,9 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
     setMusicStatusMsg(null);
     setMusicProgress(8);
     setMusicStepLabel(
-      adminFree ? 'Admin free upload verified! Uploading cover art & audio...' : 'Payment verified! Uploading cover art & audio...'
+      adminFree
+        ? 'Admin free upload verified! Generating artwork variants & uploading audio...'
+        : 'Payment verified! Generating artwork variants & uploading audio...'
     );
 
     try {
@@ -456,7 +471,30 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       }).catch(() => {});
 
       const durationInfo = await readMediaDuration(draft.audioFile, 'audio');
-      const uploadedCover = await uploadDeviceFile(draft.coverFile, (p) => setMusicProgress(8 + Math.round(p * 0.17)));
+      let coverToUpload: File | null = draft.coverFile;
+      if (!coverToUpload) {
+        coverToUpload = await generateDefaultSongCoverFile(titleSnap, currentProfile.displayName, draft.songGenre);
+      }
+
+      let rawCoverUrl: string | undefined;
+      if (coverToUpload) {
+        const uploadedCover = await uploadDeviceFile(coverToUpload, (p) => setMusicProgress(8 + Math.round(p * 0.12)));
+        rawCoverUrl = uploadedCover.url;
+      }
+
+      setMusicStepLabel('Optimizing 1000×1000 cover & social sharing thumbnails...');
+      const processedArtwork = await processMediaThumbnailApi({
+        mediaType: 'song',
+        sourceImageUrl: rawCoverUrl,
+        title: titleSnap,
+        artistName: currentProfile.displayName,
+        genre: draft.songGenre,
+      }).catch(() => null);
+
+      const finalCoverUrl = processedArtwork?.coverUrl || rawCoverUrl || '/assets/zedvevo-og.png';
+      const finalOgImageUrl = processedArtwork?.ogImageUrl || finalCoverUrl;
+      const finalMobileThumbUrl = processedArtwork?.mobileThumbnailUrl || finalCoverUrl;
+      const finalVariants = processedArtwork?.thumbnailVariants;
 
       setMusicStepLabel('Uploading original audio from device...');
       const uploadedAudio = await uploadDeviceFile(draft.audioFile, (p) => setMusicProgress(25 + Math.round(p * 0.45)));
@@ -469,7 +507,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
 
       const jingleRes = await processTrackJingle({
         originalAudioUrl: uploadedAudio.url,
-        coverUrl: uploadedCover.url,
+        coverUrl: finalCoverUrl,
         title: titleSnap,
         artistName: currentProfile.displayName,
         album: resolvedAlbumName || undefined,
@@ -495,7 +533,10 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
         albumId: draft.songAlbumId || undefined,
         duration: jingleRes.duration || durationInfo.formatted || '0:00',
         durationSec: jingleRes.durationSec || durationInfo.seconds || 0,
-        coverUrl: uploadedCover.url,
+        coverUrl: finalCoverUrl,
+        ogImageUrl: finalOgImageUrl,
+        mobileThumbnailUrl: finalMobileThumbUrl,
+        thumbnailVariants: finalVariants,
         audioUrl: jingleRes.brandedAudioUrl || uploadedAudio.url,
         originalAudioUrl: uploadedAudio.url,
         brandedAudioUrl: jingleRes.brandedAudioUrl || undefined,
@@ -604,10 +645,6 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       setMusicStatusMsg({ type: 'warning', text: 'Please select an audio file (MP3, WAV, FLAC, M4A) from your device.' });
       return;
     }
-    if (!coverFile) {
-      setMusicStatusMsg({ type: 'warning', text: 'Please select cover artwork (JPG, PNG, WEBP) from your device.' });
-      return;
-    }
     if (!copyrightOk) {
       setMusicStatusMsg({
         type: 'warning',
@@ -647,10 +684,6 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       setVideoStatusMsg({ type: 'warning', text: 'Please select your video file before finalizing.' });
       return;
     }
-    if (draft.videoSource === 'device' && !draft.thumbFile) {
-      setVideoStatusMsg({ type: 'warning', text: 'Please select a thumbnail image before finalizing.' });
-      return;
-    }
     const uploadIdToUse = proof?.uploadId || draft.videoUploadId;
     const lockKey = proof?.paymentReference || `admin_free_video_${uploadIdToUse}`;
     if (inFlightProofRef.current.has(lockKey)) {
@@ -673,16 +706,21 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
         paymentReference: proof?.paymentReference || (adminFree ? 'ADMIN_FREE' : undefined),
       }).catch(() => {});
 
+      let thumbFileToUse: File | null = draft.thumbFile;
+      if (!thumbFileToUse) {
+        thumbFileToUse = await extractVideoThumbnailFile(draft.videoFile, titleSnap);
+      }
+
       if (draft.videoSource === 'central_publish') {
         let customThumbUrl: string | undefined;
-        if (draft.thumbFile) {
-          const uploadedThumb = await uploadDeviceFile(draft.thumbFile, (p) => setVideoProgress(8 + Math.round(p * 0.14)));
+        if (thumbFileToUse) {
+          const uploadedThumb = await uploadDeviceFile(thumbFileToUse, (p) => setVideoProgress(8 + Math.round(p * 0.14)));
           customThumbUrl = uploadedThumb.url;
         }
         const dur = await readMediaDuration(draft.videoFile, 'video');
         const res = await uploadToCentralZedvevo({
           file: draft.videoFile,
-          thumbnailFile: draft.thumbFile,
+          thumbnailFile: thumbFileToUse,
           title: titleSnap,
           description: draft.videoDescription,
           privacyStatus: draft.privacyStatus,
@@ -743,13 +781,29 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
               : `"${res.title}" (K12 Ref: ${proof?.paymentReference}) published to Official Zedvevo Videos!`,
           });
         }
-      } else if (draft.thumbFile) {
-        const uploadedThumb = await uploadDeviceFile(draft.thumbFile, (p) => setVideoProgress(8 + Math.round(p * 0.2)));
+      } else {
+        let rawThumbUrl: string | undefined;
+        if (thumbFileToUse) {
+          const uploadedThumb = await uploadDeviceFile(thumbFileToUse, (p) => setVideoProgress(8 + Math.round(p * 0.16)));
+          rawThumbUrl = uploadedThumb.url;
+        }
         const dur = await readMediaDuration(draft.videoFile, 'video');
-        const uploadedVid = await uploadDeviceFile(draft.videoFile, (p) => setVideoProgress(28 + Math.round(p * 0.65)));
+        const uploadedVid = await uploadDeviceFile(draft.videoFile, (p) => setVideoProgress(24 + Math.round(p * 0.62)));
+        const processedThumb = await processMediaThumbnailApi({
+          mediaType: 'video',
+          sourceImageUrl: rawThumbUrl,
+          sourceVideoUrl: uploadedVid.url,
+          title: titleSnap,
+          artistName: currentProfile.displayName,
+          genre: draft.videoCategory,
+        }).catch(() => null);
+        const finalThumbUrl = processedThumb?.thumbnailUrl || rawThumbUrl || '/assets/zedvevo-og.png';
         const createdVidId = await uploadVideoRecord({
           title: titleSnap,
-          thumbnailUrl: uploadedThumb.url,
+          thumbnailUrl: finalThumbUrl,
+          ogImageUrl: processedThumb?.ogImageUrl,
+          mobileThumbnailUrl: processedThumb?.mobileThumbnailUrl,
+          thumbnailVariants: processedThumb?.thumbnailVariants,
           videoUrl: uploadedVid.url,
           sourceType: 'device',
           category: draft.videoCategory,
@@ -848,10 +902,6 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       setVideoStatusMsg({ type: 'warning', text: 'Please select an MP4, MOV, or WEBM video file from your device.' });
       return;
     }
-    if (videoSource === 'device' && !thumbFile) {
-      setVideoStatusMsg({ type: 'warning', text: 'Please select a thumbnail image from your device.' });
-      return;
-    }
 
     if (isAdmin) {
       await executeVideoUploadAndPublish(null, { adminDirect: true });
@@ -908,20 +958,37 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
     if (!editingTrack) return;
     setEditSaving(true);
     try {
+      const nextTitleVal = editTitle.trim() || editingTrack.title;
       let nextCover = editingTrack.coverUrl;
+      let nextOg = editingTrack.ogImageUrl;
+      let nextMob = editingTrack.mobileThumbnailUrl;
+      let nextVariants = editingTrack.thumbnailVariants;
       if (editCoverFile) {
         const uploaded = await uploadDeviceFile(editCoverFile);
-        nextCover = uploaded.url;
+        const processed = await processMediaThumbnailApi({
+          mediaType: 'song',
+          sourceImageUrl: uploaded.url,
+          title: nextTitleVal,
+          artistName: editingTrack.artistName,
+          genre: editGenre,
+        }).catch(() => null);
+        nextCover = processed?.coverUrl || uploaded.url;
+        nextOg = processed?.ogImageUrl || nextCover;
+        nextMob = processed?.mobileThumbnailUrl || nextCover;
+        nextVariants = processed?.thumbnailVariants;
       }
       const chosenAlbum = myAlbums.find((a) => a.id === editAlbumId);
       await updateTrackDetails(editingTrack.id, {
-        title: editTitle.trim() || editingTrack.title,
+        title: nextTitleVal,
         genre: editGenre,
         featuring: editFeaturing.trim(),
         producer: editProducer.trim(),
         albumId: editAlbumId || undefined,
         album: chosenAlbum?.title || editAlbumName.trim(),
         coverUrl: nextCover,
+        ogImageUrl: nextOg,
+        mobileThumbnailUrl: nextMob,
+        thumbnailVariants: nextVariants,
         lyrics: editLyrics,
         description: editDescription,
         downloadPermitted: editDownloadPermitted,
@@ -933,19 +1000,92 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
     }
   };
 
+  const openEditVideoModal = (vid: VideoItem) => {
+    setEditingVideo(vid);
+    setEditVideoTitle(vid.title);
+    setEditVideoCategory(vid.category || 'music');
+    setEditVideoDescription(vid.description || '');
+    setEditVideoIsPublished(vid.isPublished !== false);
+    setEditVideoThumbFile(null);
+    if (editVideoThumbPreview) URL.revokeObjectURL(editVideoThumbPreview);
+    setEditVideoThumbPreview('');
+  };
+
+  const handleSaveVideoEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingVideo) return;
+    setEditVideoSaving(true);
+    try {
+      const nextTitleVal = editVideoTitle.trim() || editingVideo.title;
+      let nextThumb = editingVideo.thumbnailUrl;
+      let nextOg = editingVideo.ogImageUrl;
+      let nextMob = editingVideo.mobileThumbnailUrl;
+      let nextVariants = editingVideo.thumbnailVariants;
+      if (editVideoThumbFile) {
+        const uploaded = await uploadDeviceFile(editVideoThumbFile);
+        const processed = await processMediaThumbnailApi({
+          mediaType: 'video',
+          sourceImageUrl: uploaded.url,
+          title: nextTitleVal,
+          artistName: editingVideo.artistName || editingVideo.channelName,
+          genre: editVideoCategory,
+        }).catch(() => null);
+        nextThumb = processed?.thumbnailUrl || uploaded.url;
+        nextOg = processed?.ogImageUrl || nextThumb;
+        nextMob = processed?.mobileThumbnailUrl || nextThumb;
+        nextVariants = processed?.thumbnailVariants;
+      }
+      await updateVideoDetails(editingVideo.id, {
+        title: nextTitleVal,
+        category: editVideoCategory,
+        description: editVideoDescription.trim(),
+        isPublished: editVideoIsPublished,
+        thumbnailUrl: nextThumb,
+        ogImageUrl: nextOg,
+        mobileThumbnailUrl: nextMob,
+        thumbnailVariants: nextVariants,
+      });
+      setEditingVideo(null);
+      if (editVideoThumbPreview) URL.revokeObjectURL(editVideoThumbPreview);
+      setEditVideoThumbPreview('');
+      setEditVideoThumbFile(null);
+    } finally {
+      setEditVideoSaving(false);
+    }
+  };
+
   const handleCreateAlbum = async (e: React.FormEvent) => {
     e.preventDefault();
     setAlbumMsg('');
-    if (!albumTitle.trim() || !albumCoverFile) {
-      setAlbumMsg('Please provide an album title and select cover artwork from your device.');
+    if (!albumTitle.trim()) {
+      setAlbumMsg('Please provide an album title.');
       return;
     }
     setAlbumSubmitting(true);
     try {
-      const uploadedCover = await uploadDeviceFile(albumCoverFile);
+      let rawCoverUrl: string | undefined;
+      let coverToUpload: File | null = albumCoverFile;
+      if (!coverToUpload) {
+        coverToUpload = await generateDefaultSongCoverFile(albumTitle.trim(), currentProfile.displayName, albumGenre);
+      }
+      if (coverToUpload) {
+        const uploadedCover = await uploadDeviceFile(coverToUpload);
+        rawCoverUrl = uploadedCover.url;
+      }
+      const processed = await processMediaThumbnailApi({
+        mediaType: 'album',
+        sourceImageUrl: rawCoverUrl,
+        title: albumTitle.trim(),
+        artistName: currentProfile.displayName,
+        genre: albumGenre,
+      }).catch(() => null);
+      const finalCoverUrl = processed?.coverUrl || rawCoverUrl || '/assets/zedvevo-og.png';
       await createAlbum({
         title: albumTitle.trim(),
-        coverUrl: uploadedCover.url,
+        coverUrl: finalCoverUrl,
+        ogImageUrl: processed?.ogImageUrl,
+        mobileThumbnailUrl: processed?.mobileThumbnailUrl,
+        thumbnailVariants: processed?.thumbnailVariants,
         genre: albumGenre,
         releaseDate: albumReleaseDate,
         description: albumDescription.trim(),
@@ -1528,9 +1668,9 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                   <Upload className="w-6 h-6 text-[#236BCE] mx-auto mb-1.5" />
                 )}
                 <span className="text-xs font-bold text-[#071B3A] block truncate">
-                  {coverFile ? coverFile.name : 'Select Cover Art (JPG/PNG/WEBP)'}
+                  {coverFile ? coverFile.name : 'Cover Art (Optional · Auto-Generated)'}
                 </span>
-                <span className="text-[11px] text-[#5A6B82]">Square artwork embedded into MP3</span>
+                <span className="text-[11px] text-[#5A6B82]">Auto 1000×1000 artwork &amp; MP3 embed</span>
                 <input
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
@@ -1790,7 +1930,21 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                   <input
                     type="file"
                     accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm"
-                    onChange={(e) => setVideoFile(e.target.files?.[0] || null)}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0] || null;
+                      setVideoFile(f);
+                      if (f && !thumbFile) {
+                        void extractVideoThumbnailFile(f, videoTitle).then((extracted) => {
+                          if (extracted && !videoDraftRef.current.thumbFile) {
+                            setThumbFile(extracted);
+                            setThumbPreview((prev) => {
+                              if (prev) URL.revokeObjectURL(prev);
+                              return URL.createObjectURL(extracted);
+                            });
+                          }
+                        });
+                      }
+                    }}
                     className="hidden"
                   />
                 </label>
@@ -1808,11 +1962,9 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                   <span className="text-xs font-bold text-[#071B3A] block truncate">
                     {thumbFile
                       ? thumbFile.name
-                      : videoSource === 'device'
-                        ? 'Select Thumbnail Image (Device)'
-                        : 'Custom Thumbnail (Optional)'}
+                      : 'Custom Thumbnail (Optional · Auto-Captured)'}
                   </span>
-                  <span className="text-[11px] text-[#5A6B82]">16:9 JPG/PNG/WEBP</span>
+                  <span className="text-[11px] text-[#5A6B82]">1280×720 16:9 JPG/PNG/WEBP</span>
                   <input
                     type="file"
                     accept="image/jpeg,image/png,image/webp"
@@ -2288,7 +2440,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                 className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2 text-sm h-20 resize-none text-[#142238]"
               />
               <label className="block bg-[#F5F7FA] border border-dashed border-[#DCE6F2] rounded-xl p-3 text-center text-xs font-bold text-[#071B3A] cursor-pointer">
-                {albumCoverFile ? albumCoverFile.name : 'Upload Album Cover Art (Device)'}
+                {albumCoverFile ? albumCoverFile.name : 'Upload Album Cover Art (Optional · Auto-Generated if Empty)'}
                 <input
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
@@ -2489,13 +2641,22 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                         </p>
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => openVideoInsideZedvevo({ kind: 'zedvevo', id: v.id })}
-                      className="px-3.5 py-1.5 rounded-xl bg-[#071B3A] text-white text-xs font-bold inline-flex items-center gap-1.5"
-                    >
-                      <Play className="w-3.5 h-3.5 fill-current" /> Watch in Zedvevo
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => openVideoInsideZedvevo({ kind: 'zedvevo', id: v.id })}
+                        className="px-3.5 py-1.5 rounded-xl bg-[#071B3A] text-white text-xs font-bold inline-flex items-center gap-1.5"
+                      >
+                        <Play className="w-3.5 h-3.5 fill-current" /> Watch in Zedvevo
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openEditVideoModal(v)}
+                        className="px-3 py-1.5 rounded-xl bg-[#EDF3FC] hover:bg-[#DCEAFE] text-xs font-bold text-[#102D52] inline-flex items-center gap-1"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" /> Edit
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -3259,6 +3420,115 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
               className="w-full bg-[#071B3A] hover:bg-[#102D52] text-white font-bold py-3 rounded-xl text-xs"
             >
               {editSaving ? 'Saving Changes...' : 'Save Release Updates'}
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* Edit Video Modal */}
+      {editingVideo && (
+        <div className="fixed inset-0 z-50 bg-[#071B3A]/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveVideoEdit}
+            className="ios-sheet max-w-lg w-full p-6 space-y-4 shadow-2xl max-h-[85vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
+                <Video className="w-4 h-4 text-[#236BCE]" /> Edit Video Details &amp; Thumbnail
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingVideo(null)}
+                className="text-xs font-bold text-[#5A6B82] hover:text-[#071B3A]"
+              >
+                Cancel
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-[#071B3A] mb-1">Video Title</label>
+              <input
+                type="text"
+                required
+                value={editVideoTitle}
+                onChange={(e) => setEditVideoTitle(e.target.value)}
+                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-[#071B3A] mb-1">Category</label>
+              <select
+                value={editVideoCategory}
+                onChange={(e) => setEditVideoCategory(e.target.value as VideoItem['category'])}
+                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
+              >
+                <option value="music">Music Video</option>
+                <option value="live">Live Performance</option>
+                <option value="interview">Interview</option>
+                <option value="documentary">Documentary</option>
+                <option value="short">Short Video</option>
+              </select>
+            </div>
+
+            <label className="block bg-[#F5F7FA] border border-dashed border-[#DCE6F2] rounded-xl p-3 text-center text-xs font-bold text-[#071B3A] cursor-pointer space-y-2">
+              {editVideoThumbPreview ? (
+                <img
+                  src={editVideoThumbPreview}
+                  alt="Updated thumbnail preview"
+                  className="w-32 h-18 rounded-lg object-cover mx-auto aspect-video"
+                />
+              ) : (
+                <SmartImage
+                  src={editingVideo.thumbnailUrl}
+                  alt={editingVideo.title}
+                  youtubeId={editingVideo.youtubeId}
+                  fallbackType="video"
+                  variant="landscape"
+                  className="w-32 h-18 rounded-lg object-cover mx-auto aspect-video"
+                />
+              )}
+              <span className="block truncate">
+                {editVideoThumbFile ? editVideoThumbFile.name : 'Replace Video Thumbnail (Optional · Auto 1280×720 & 1200×630)'}
+              </span>
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                onChange={(e) => {
+                  const f = e.target.files?.[0] || null;
+                  setEditVideoThumbFile(f);
+                  if (editVideoThumbPreview) URL.revokeObjectURL(editVideoThumbPreview);
+                  setEditVideoThumbPreview(f ? URL.createObjectURL(f) : '');
+                }}
+                className="hidden"
+              />
+            </label>
+
+            <div>
+              <label className="block text-xs font-bold text-[#071B3A] mb-1">Description</label>
+              <textarea
+                value={editVideoDescription}
+                onChange={(e) => setEditVideoDescription(e.target.value)}
+                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm h-24 resize-none text-[#142238]"
+              />
+            </div>
+
+            <label className="flex items-center gap-2 text-xs text-[#071B3A] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={editVideoIsPublished}
+                onChange={(e) => setEditVideoIsPublished(e.target.checked)}
+                className="accent-[#236BCE]"
+              />
+              Published in Zedvevo Videos catalog
+            </label>
+
+            <button
+              type="submit"
+              disabled={editVideoSaving}
+              className="w-full bg-[#071B3A] hover:bg-[#102D52] text-white font-bold py-3 rounded-xl text-xs"
+            >
+              {editVideoSaving ? 'Optimizing Thumbnail & Saving...' : 'Save Video Updates'}
             </button>
           </form>
         </div>

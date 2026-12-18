@@ -1,12 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Disc3, Film, Music2, User } from 'lucide-react';
+import { deriveVariantsFromManagedUrl } from '../utils/mediaMetadata';
 
 interface SmartImageProps extends React.ImgHTMLAttributes<HTMLImageElement> {
   src?: string;
+  mobileSrc?: string;
   fallbackSrc?: string;
   alt: string;
   priority?: boolean;
   youtubeId?: string;
+  variant?: 'square' | 'landscape' | 'thumb' | 'hero';
   fallbackLabel?: string;
   fallbackType?: 'music' | 'video' | 'avatar' | 'banner';
   fallbackClassName?: string;
@@ -60,10 +63,12 @@ function buildCandidateUrls(src?: string, youtubeId?: string, fallbackSrc?: stri
 
 export const SmartImage: React.FC<SmartImageProps> = ({
   src,
+  mobileSrc,
   fallbackSrc,
   alt,
   priority = false,
   youtubeId,
+  variant,
   fallbackLabel,
   fallbackType = 'music',
   className = '',
@@ -71,6 +76,8 @@ export const SmartImage: React.FC<SmartImageProps> = ({
   loading,
   decoding,
   referrerPolicy,
+  sizes,
+  srcSet,
   onLoad,
   onError,
   ...rest
@@ -82,9 +89,39 @@ export const SmartImage: React.FC<SmartImageProps> = ({
   useEffect(() => {
     setCandidateIdx(0);
     setLoaded(false);
-  }, [src, fallbackSrc, youtubeId]);
+  }, [src, mobileSrc, fallbackSrc, youtubeId]);
 
   const activeSrc = candidates[candidateIdx] || '';
+
+  const computedResponsiveProps = useMemo(() => {
+    if (srcSet) {
+      return { srcSet, sizes };
+    }
+    if (!activeSrc || candidateIdx > 0 || activeSrc.startsWith('blob:') || activeSrc.startsWith('data:')) {
+      return { srcSet: undefined, sizes: undefined };
+    }
+    const derived = deriveVariantsFromManagedUrl(activeSrc);
+    const mob = (mobileSrc || derived?.mobile480 || '').trim();
+    if (!mob || mob === activeSrc || isFailedUrlCached(mob)) {
+      return { srcSet: undefined, sizes: undefined };
+    }
+    const isLandscape = variant === 'landscape' || variant === 'hero' || fallbackType === 'video' || fallbackType === 'banner';
+    const desktopWidth = variant === 'thumb' ? 480 : isLandscape ? 1280 : 1000;
+    const primaryUrl = derived ? (isLandscape ? derived.thumb1280 : derived.cover1000) : activeSrc;
+    const defaultSizes =
+      sizes ||
+      (variant === 'hero'
+        ? '(max-width: 640px) 480px, 1280px'
+        : variant === 'thumb'
+          ? '160px'
+          : isLandscape
+            ? '(max-width: 640px) 480px, 640px'
+            : '(max-width: 640px) 480px, 500px');
+    return {
+      srcSet: `${mob} 480w, ${primaryUrl} ${desktopWidth}w`,
+      sizes: defaultSizes,
+    };
+  }, [activeSrc, candidateIdx, mobileSrc, variant, fallbackType, sizes, srcSet]);
 
   const initials = useMemo(() => {
     const source = (fallbackLabel || alt || 'Z').trim();
@@ -121,6 +158,8 @@ export const SmartImage: React.FC<SmartImageProps> = ({
     <img
       {...rest}
       src={activeSrc}
+      srcSet={computedResponsiveProps.srcSet}
+      sizes={computedResponsiveProps.sizes}
       alt={alt}
       loading={priority ? 'eager' : loading || 'lazy'}
       fetchPriority={priority ? 'high' : undefined}
@@ -144,3 +183,4 @@ export const SmartImage: React.FC<SmartImageProps> = ({
     />
   );
 };
+

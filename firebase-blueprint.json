@@ -107,6 +107,22 @@
         "duration": { "type": "string", "minLength": 1, "maxLength": 16 },
         "durationSec": { "type": "integer" },
         "coverUrl": { "type": "string", "minLength": 1, "maxLength": 2048 },
+        "ogImageUrl": { "type": "string", "maxLength": 2048 },
+        "mobileThumbnailUrl": { "type": "string", "maxLength": 2048 },
+        "thumbnailVariants": {
+          "type": "object",
+          "properties": {
+            "cover1000": { "type": "string", "maxLength": 2048 },
+            "thumb1280": { "type": "string", "maxLength": 2048 },
+            "og1200": { "type": "string", "maxLength": 2048 },
+            "mobile480": { "type": "string", "maxLength": 2048 }
+          }
+        },
+        "imageAlt": { "type": "string", "maxLength": 240 },
+        "seoTitle": { "type": "string", "maxLength": 200 },
+        "seoDescription": { "type": "string", "maxLength": 320 },
+        "publicUrl": { "type": "string", "maxLength": 2048 },
+        "mediaType": { "type": "string", "enum": ["song", "podcast_episode"] },
         "audioUrl": { "type": "string", "minLength": 1, "maxLength": 2048 },
         "originalAudioUrl": { "type": "string", "maxLength": 2048 },
         "brandedAudioUrl": { "type": "string", "maxLength": 2048 },
@@ -139,6 +155,18 @@
         "artistId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "artistName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "coverUrl": { "type": "string", "minLength": 1, "maxLength": 2048 },
+        "ogImageUrl": { "type": "string", "maxLength": 2048 },
+        "mobileThumbnailUrl": { "type": "string", "maxLength": 2048 },
+        "thumbnailVariants": {
+          "type": "object",
+          "properties": {
+            "cover1000": { "type": "string", "maxLength": 2048 },
+            "thumb1280": { "type": "string", "maxLength": 2048 },
+            "og1200": { "type": "string", "maxLength": 2048 },
+            "mobile480": { "type": "string", "maxLength": 2048 }
+          }
+        },
+        "imageAlt": { "type": "string", "maxLength": 240 },
         "genre": { "type": "string", "minLength": 1, "maxLength": 60 },
         "releaseDate": { "type": "string", "maxLength": 40 },
         "description": { "type": "string", "maxLength": 2000 },
@@ -567,6 +595,22 @@
         "authorAvatarUrl": { "type": "string", "maxLength": 2048 },
         "verified": { "type": "boolean" },
         "thumbnailUrl": { "type": "string", "minLength": 1, "maxLength": 2048 },
+        "ogImageUrl": { "type": "string", "maxLength": 2048 },
+        "mobileThumbnailUrl": { "type": "string", "maxLength": 2048 },
+        "thumbnailVariants": {
+          "type": "object",
+          "properties": {
+            "cover1000": { "type": "string", "maxLength": 2048 },
+            "thumb1280": { "type": "string", "maxLength": 2048 },
+            "og1200": { "type": "string", "maxLength": 2048 },
+            "mobile480": { "type": "string", "maxLength": 2048 }
+          }
+        },
+        "imageAlt": { "type": "string", "maxLength": 240 },
+        "seoTitle": { "type": "string", "maxLength": 200 },
+        "seoDescription": { "type": "string", "maxLength": 320 },
+        "publicUrl": { "type": "string", "maxLength": 2048 },
+        "mediaType": { "type": "string", "enum": ["video"] },
         "videoUrl": { "type": "string", "maxLength": 2048 },
         "allowedDownloadUrl": { "type": "string", "maxLength": 2048 },
         "youtubeId": { "type": "string", "maxLength": 64 },

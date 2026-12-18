@@ -47,6 +47,15 @@ service cloud.firestore {
       return val is string && val.size() >= 1 && val.size() <= 2048;
     }
 
+    function isValidThumbnailVariants(v) {
+      return v is map
+        && v.keys().hasOnly(['cover1000', 'thumb1280', 'og1200', 'mobile480'])
+        && (!('cover1000' in v) || isValidUrlOrEmpty(v.cover1000))
+        && (!('thumb1280' in v) || isValidUrlOrEmpty(v.thumb1280))
+        && (!('og1200' in v) || isValidUrlOrEmpty(v.og1200))
+        && (!('mobile480' in v) || isValidUrlOrEmpty(v.mobile480));
+    }
+
     // --- Validation Blueprints ---
     function isValidPublicProfile(data) {
       return data.keys().hasAll(['uid', 'displayName', 'role', 'verified', 'followersCount', 'followingCount', 'createdAt', 'updatedAt'])
@@ -126,7 +135,7 @@ service cloud.firestore {
 
     function isValidMusicTrack(data) {
       return data.keys().hasAll(['id', 'title', 'artistId', 'artistName', 'genre', 'duration', 'durationSec', 'coverUrl', 'audioUrl', 'releaseDate', 'plays', 'likes', 'downloads', 'isPublished', 'isPaidPublish', 'copyrightConfirmed', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'slug', 'title', 'artistId', 'artistName', 'featuring', 'producer', 'album', 'albumId', 'genre', 'duration', 'durationSec', 'coverUrl', 'audioUrl', 'originalAudioUrl', 'brandedAudioUrl', 'jingleApplied', 'jingleStatus', 'downloadPermitted', 'featured', 'editorsPick', 'exclusive', 'lyrics', 'description', 'releaseDate', 'plays', 'likes', 'downloads', 'isPublished', 'isPaidPublish', 'copyrightConfirmed', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'slug', 'title', 'artistId', 'artistName', 'featuring', 'producer', 'album', 'albumId', 'genre', 'duration', 'durationSec', 'coverUrl', 'ogImageUrl', 'mobileThumbnailUrl', 'thumbnailVariants', 'imageAlt', 'seoTitle', 'seoDescription', 'publicUrl', 'mediaType', 'audioUrl', 'originalAudioUrl', 'brandedAudioUrl', 'jingleApplied', 'jingleStatus', 'downloadPermitted', 'featured', 'editorsPick', 'exclusive', 'lyrics', 'description', 'releaseDate', 'plays', 'likes', 'downloads', 'isPublished', 'isPaidPublish', 'copyrightConfirmed', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && (!('slug' in data) || (data.slug is string && data.slug.size() <= 200))
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
@@ -140,6 +149,14 @@ service cloud.firestore {
         && data.duration is string && data.duration.size() >= 1 && data.duration.size() <= 16
         && data.durationSec is int && data.durationSec >= 0 && data.durationSec <= 86400
         && isValidNonEmptyUrl(data.coverUrl)
+        && (!('ogImageUrl' in data) || isValidUrlOrEmpty(data.ogImageUrl))
+        && (!('mobileThumbnailUrl' in data) || isValidUrlOrEmpty(data.mobileThumbnailUrl))
+        && (!('thumbnailVariants' in data) || isValidThumbnailVariants(data.thumbnailVariants))
+        && (!('imageAlt' in data) || (data.imageAlt is string && data.imageAlt.size() <= 240))
+        && (!('seoTitle' in data) || (data.seoTitle is string && data.seoTitle.size() <= 200))
+        && (!('seoDescription' in data) || (data.seoDescription is string && data.seoDescription.size() <= 320))
+        && (!('publicUrl' in data) || isValidUrlOrEmpty(data.publicUrl))
+        && (!('mediaType' in data) || data.mediaType in ['song', 'podcast_episode'])
         && isValidNonEmptyUrl(data.audioUrl)
         && (!('originalAudioUrl' in data) || isValidUrlOrEmpty(data.originalAudioUrl))
         && (!('brandedAudioUrl' in data) || isValidUrlOrEmpty(data.brandedAudioUrl))
@@ -164,12 +181,16 @@ service cloud.firestore {
 
     function isValidAlbumItem(data) {
       return data.keys().hasAll(['id', 'title', 'artistId', 'artistName', 'coverUrl', 'genre', 'releaseDate', 'trackIds', 'isPublished', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'title', 'artistId', 'artistName', 'coverUrl', 'genre', 'releaseDate', 'description', 'trackIds', 'likes', 'featured', 'isPublished', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'artistId', 'artistName', 'coverUrl', 'ogImageUrl', 'mobileThumbnailUrl', 'thumbnailVariants', 'imageAlt', 'genre', 'releaseDate', 'description', 'trackIds', 'likes', 'featured', 'isPublished', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
         && isValidId(data.artistId)
         && data.artistName is string && data.artistName.size() >= 1 && data.artistName.size() <= 120
         && isValidNonEmptyUrl(data.coverUrl)
+        && (!('ogImageUrl' in data) || isValidUrlOrEmpty(data.ogImageUrl))
+        && (!('mobileThumbnailUrl' in data) || isValidUrlOrEmpty(data.mobileThumbnailUrl))
+        && (!('thumbnailVariants' in data) || isValidThumbnailVariants(data.thumbnailVariants))
+        && (!('imageAlt' in data) || (data.imageAlt is string && data.imageAlt.size() <= 240))
         && data.genre is string && data.genre.size() >= 1 && data.genre.size() <= 60
         && data.releaseDate is string && data.releaseDate.size() >= 1 && data.releaseDate.size() <= 40
         && (!('description' in data) || (data.description is string && data.description.size() <= 2000))
@@ -684,7 +705,7 @@ service cloud.firestore {
 
     function isValidVideoItem(data) {
       return data.keys().hasAll(['id', 'title', 'artistId', 'artistName', 'thumbnailUrl', 'sourceType', 'category', 'releaseDate', 'views', 'likes', 'commentsCount', 'isPublished', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'slug', 'title', 'artistId', 'artistName', 'channelName', 'authorAvatarUrl', 'verified', 'thumbnailUrl', 'videoUrl', 'allowedDownloadUrl', 'youtubeId', 'sourceType', 'category', 'duration', 'description', 'releaseDate', 'views', 'likes', 'dislikes', 'commentsCount', 'featured', 'recommended', 'downloadPermitted', 'isPublished', 'fileHash', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'slug', 'title', 'artistId', 'artistName', 'channelName', 'authorAvatarUrl', 'verified', 'thumbnailUrl', 'ogImageUrl', 'mobileThumbnailUrl', 'thumbnailVariants', 'imageAlt', 'seoTitle', 'seoDescription', 'publicUrl', 'mediaType', 'videoUrl', 'allowedDownloadUrl', 'youtubeId', 'sourceType', 'category', 'duration', 'description', 'releaseDate', 'views', 'likes', 'dislikes', 'commentsCount', 'featured', 'recommended', 'downloadPermitted', 'isPublished', 'fileHash', 'createdAt', 'updatedAt'])
         && isValidId(data.id)
         && (!('slug' in data) || (data.slug is string && data.slug.size() <= 200))
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
@@ -694,6 +715,14 @@ service cloud.firestore {
         && (!('authorAvatarUrl' in data) || isValidUrlOrEmpty(data.authorAvatarUrl))
         && (!('verified' in data) || data.verified is bool)
         && isValidNonEmptyUrl(data.thumbnailUrl)
+        && (!('ogImageUrl' in data) || isValidUrlOrEmpty(data.ogImageUrl))
+        && (!('mobileThumbnailUrl' in data) || isValidUrlOrEmpty(data.mobileThumbnailUrl))
+        && (!('thumbnailVariants' in data) || isValidThumbnailVariants(data.thumbnailVariants))
+        && (!('imageAlt' in data) || (data.imageAlt is string && data.imageAlt.size() <= 240))
+        && (!('seoTitle' in data) || (data.seoTitle is string && data.seoTitle.size() <= 200))
+        && (!('seoDescription' in data) || (data.seoDescription is string && data.seoDescription.size() <= 320))
+        && (!('publicUrl' in data) || isValidUrlOrEmpty(data.publicUrl))
+        && (!('mediaType' in data) || data.mediaType in ['video'])
         && (!('videoUrl' in data) || isValidUrlOrEmpty(data.videoUrl))
         && (!('allowedDownloadUrl' in data) || isValidUrlOrEmpty(data.allowedDownloadUrl))
         && (!('youtubeId' in data) || (data.youtubeId is string && data.youtubeId.size() <= 64))
@@ -1241,6 +1270,7 @@ service cloud.firestore {
             && incoming().downloads == existing().downloads
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'slug', 'title', 'featuring', 'producer', 'album', 'albumId', 'genre', 'coverUrl',
+              'ogImageUrl', 'mobileThumbnailUrl', 'thumbnailVariants', 'imageAlt', 'seoTitle', 'seoDescription', 'publicUrl', 'mediaType',
               'audioUrl', 'originalAudioUrl', 'brandedAudioUrl', 'jingleApplied', 'jingleStatus',
               'downloadPermitted', 'lyrics', 'description', 'isPublished', 'updatedAt'
             ])
@@ -1693,7 +1723,11 @@ service cloud.firestore {
             && incoming().views == existing().views
             && incoming().likes == existing().likes
             && (!('dislikes' in incoming()) || incoming().dislikes == ('dislikes' in existing() ? existing().dislikes : 0))
-            && incoming().diff(existing()).affectedKeys().hasOnly(['slug', 'title', 'thumbnailUrl', 'category', 'description', 'channelName', 'downloadPermitted', 'isPublished', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'slug', 'title', 'thumbnailUrl', 'ogImageUrl', 'mobileThumbnailUrl', 'thumbnailVariants',
+              'imageAlt', 'seoTitle', 'seoDescription', 'publicUrl', 'mediaType',
+              'category', 'description', 'channelName', 'downloadPermitted', 'isPublished', 'updatedAt'
+            ])
           ) ||
           (
             incoming().diff(existing()).affectedKeys().hasOnly(['views', 'updatedAt'])

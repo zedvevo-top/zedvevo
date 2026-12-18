@@ -415,6 +415,16 @@ interface ShareMetaRecord {
   description: string;
   creatorName: string;
   thumbnailUrl: string;
+  ogImageUrl?: string;
+  mobileThumbnailUrl?: string;
+  imageAlt?: string;
+  seoTitle?: string;
+  seoDescription?: string;
+  duration?: string;
+  genre?: string;
+  category?: string;
+  releaseDate?: string;
+  mediaType?: string;
   views?: number;
   plays?: number;
   likes?: number;
@@ -2214,7 +2224,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         }
         res.setHeader('Accept-Ranges', 'bytes');
         res.setHeader('X-Content-Type-Options', 'nosniff');
-        res.setHeader('Cache-Control', 'public, max-age=86400');
+        const baseName = path.basename(filePath);
+        if (baseName.startsWith('mv_')) {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        } else {
+          res.setHeader('Cache-Control', 'public, max-age=86400');
+        }
       },
     })
   );
@@ -2809,6 +2824,402 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const mins = Math.floor(clean / 60);
     const secs = clean % 60;
     return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
+  }
+
+  function sanitizeFfmpegText(input: string, maxLen = 40): string {
+    return (input || '')
+      .replace(/[\r\n\t]+/g, ' ')
+      .replace(/[^a-zA-Z0-9 .,\-_&()!+]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, maxLen)
+      .replace(/:/g, ' ')
+      .replace(/'/g, '')
+      .replace(/\\/g, '');
+  }
+
+  function deriveServerManagedVariants(url?: string | null): {
+    cover1000: string;
+    thumb1280: string;
+    og1200: string;
+    mobile480: string;
+  } | null {
+    const raw = (url || '').trim();
+    const match = raw.match(/^(.*?\/uploads\/mv_[a-zA-Z0-9_-]+)_(cover1000|thumb1280|og1200|mob480)\.(jpg|jpeg|png|webp)(\?.*)?$/i);
+    if (!match) return null;
+    const prefix = match[1];
+    const ext = match[3] || 'jpg';
+    const qs = match[4] || '';
+    return {
+      cover1000: `${prefix}_cover1000.${ext}${qs}`,
+      thumb1280: `${prefix}_thumb1280.${ext}${qs}`,
+      og1200: `${prefix}_og1200.${ext}${qs}`,
+      mobile480: `${prefix}_mob480.${ext}${qs}`,
+    };
+  }
+
+  async function downloadRemoteMediaToTemp(rawUrl: string): Promise<string | null> {
+    if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) return null;
+    const tempFile = path.resolve(os.tmpdir(), `zv_src_${crypto.randomUUID()}.bin`);
+    try {
+      const response = await fetch(rawUrl, {
+        signal: AbortSignal.timeout(9_000),
+        headers: { 'User-Agent': 'ZedvevoMediaProcessor/1.0' },
+      });
+      if (!response.ok) return null;
+      const contentType = (response.headers.get('content-type') || '').toLowerCase();
+      if (contentType && !contentType.startsWith('image/') && !contentType.startsWith('video/') && !contentType.includes('octet-stream')) {
+        return null;
+      }
+      const arr = await response.arrayBuffer();
+      if (arr.byteLength < 128 || arr.byteLength > 25 * 1024 * 1024) {
+        return null;
+      }
+      const buf = Buffer.from(arr);
+      let ext = '.jpg';
+      if (contentType.includes('png')) ext = '.png';
+      else if (contentType.includes('webp')) ext = '.webp';
+      else if (contentType.includes('mp4')) ext = '.mp4';
+      else if (rawUrl.toLowerCase().includes('.png')) ext = '.png';
+      else if (rawUrl.toLowerCase().includes('.webp')) ext = '.webp';
+      const typedPath = `${tempFile}${ext}`;
+      await fs.promises.writeFile(typedPath, buf);
+      return typedPath;
+    } catch {
+      return null;
+    } finally {
+      fs.promises.unlink(tempFile).catch(() => {});
+    }
+  }
+
+  async function resolveAnyMediaSourceFile(sourceUrl: unknown): Promise<{ filePath: string; isTemp: boolean } | null> {
+    if (typeof sourceUrl !== 'string' || !sourceUrl.trim()) return null;
+    const raw = sourceUrl.trim();
+    if (raw.startsWith('/uploads/')) {
+      const disk = await ensureUploadFileOnDisk(raw);
+      if (disk) return { filePath: disk, isTemp: false };
+      return null;
+    }
+    if (raw.startsWith('/assets/')) {
+      const rel = raw.replace(/^\/+/, '');
+      const candidates = [
+        path.resolve(process.cwd(), 'public', rel),
+        path.resolve(process.cwd(), 'dist', rel),
+      ];
+      for (const candidate of candidates) {
+        if (fs.existsSync(candidate)) {
+          return { filePath: candidate, isTemp: false };
+        }
+      }
+      return null;
+    }
+    if (/^https?:\/\//i.test(raw)) {
+      // Avoid fetching placeholder SVG logo
+      if (raw.endsWith('/assets/zedvevo-logo.svg')) return null;
+      const tmp = await downloadRemoteMediaToTemp(raw);
+      if (tmp) return { filePath: tmp, isTemp: true };
+    }
+    return null;
+  }
+
+  async function renderVariantWithFfmpeg(
+    srcPath: string,
+    width: number,
+    height: number,
+    outPath: string,
+    quality = 3
+  ): Promise<boolean> {
+    try {
+      await execFileAsync(
+        'ffmpeg',
+        [
+          '-y',
+          '-v',
+          'error',
+          '-i',
+          srcPath,
+          '-vf',
+          `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1`,
+          '-frames:v',
+          '1',
+          '-q:v',
+          String(quality),
+          outPath,
+        ],
+        { timeout: 25_000 }
+      );
+      const stat = await fs.promises.stat(outPath).catch(() => null);
+      return Boolean(stat && stat.isFile() && stat.size > 200);
+    } catch {
+      return false;
+    }
+  }
+
+  async function extractSharpVideoFrameWithFfmpeg(videoPath: string, outFramePath: string): Promise<boolean> {
+    const duration = await probeAudioDuration(videoPath);
+    const seekSec = duration > 2.5 ? Math.min(duration * 0.22, 6).toFixed(2) : '0.5';
+    const attempts: string[][] = [
+      [
+        '-y',
+        '-v',
+        'error',
+        '-ss',
+        seekSec,
+        '-i',
+        videoPath,
+        '-vf',
+        'thumbnail=n=24,scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,setsar=1',
+        '-frames:v',
+        '1',
+        '-q:v',
+        '2',
+        outFramePath,
+      ],
+      [
+        '-y',
+        '-v',
+        'error',
+        '-ss',
+        '0.2',
+        '-i',
+        videoPath,
+        '-vf',
+        'scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,setsar=1',
+        '-frames:v',
+        '1',
+        '-q:v',
+        '2',
+        outFramePath,
+      ],
+    ];
+    for (const args of attempts) {
+      try {
+        await execFileAsync('ffmpeg', args, { timeout: 25_000 });
+        const stat = await fs.promises.stat(outFramePath).catch(() => null);
+        if (stat && stat.isFile() && stat.size > 500) {
+          return true;
+        }
+      } catch {
+        // try fallback args
+      }
+    }
+    return false;
+  }
+
+  async function generateStudioArtworkWithFfmpeg(params: {
+    title: string;
+    artistName: string;
+    genre?: string;
+    outPath: string;
+  }): Promise<boolean> {
+    const safeTitle = sanitizeFfmpegText(params.title || 'Zedvevo Release', 28) || 'Zedvevo Release';
+    const safeArtist = sanitizeFfmpegText(params.artistName || 'Zedvevo Artist', 30) || 'Zedvevo Artist';
+    const safeGenre = sanitizeFfmpegText((params.genre || 'OFFICIAL RELEASE').toUpperCase(), 24) || 'OFFICIAL RELEASE';
+    try {
+      const filter = [
+        "color=c=0x071B3A:s=1000x1000:d=1",
+        "geq=r='clip(7+X*0.02+Y*0.03,0,255)':g='clip(24+X*0.04+Y*0.06,0,255)':b='clip(58+X*0.09+Y*0.13,0,255)'",
+        "drawbox=x=80:y=80:w=840:h=840:color=white@0.08:t=3",
+        "drawbox=x=320:y=210:w=360:h=360:color=0x236BCE@0.35:t=fill",
+        "drawbox=x=340:y=230:w=320:h=320:color=white@0.12:t=3",
+        `drawtext=text='${safeGenre}':fontcolor=0x93C5FD:fontsize=26:x=(w-text_w)/2:y=130`,
+        `drawtext=text='${safeTitle}':fontcolor=white:fontsize=52:x=(w-text_w)/2:y=660`,
+        `drawtext=text='${safeArtist}':fontcolor=0xCBD5E1:fontsize=34:x=(w-text_w)/2:y=735`,
+        "drawtext=text='ZEDVEVO':fontcolor=white@0.75:fontsize=24:x=(w-text_w)/2:y=870",
+      ].join(',');
+      await execFileAsync(
+        'ffmpeg',
+        ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'nullsrc=s=1000x1000:d=0.1', '-vf', filter, '-frames:v', '1', '-q:v', '2', params.outPath],
+        { timeout: 20_000 }
+      );
+      const stat = await fs.promises.stat(params.outPath).catch(() => null);
+      return Boolean(stat && stat.isFile() && stat.size > 500);
+    } catch {
+      try {
+        await execFileAsync(
+          'ffmpeg',
+          ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=0x0B254D:s=1000x1000:d=0.1', '-frames:v', '1', '-q:v', '2', params.outPath],
+          { timeout: 10_000 }
+        );
+        return fs.existsSync(params.outPath);
+      } catch {
+        return false;
+      }
+    }
+  }
+
+  async function tryUploadFileToFirebaseStorage(localPath: string, objectName: string, mimeType: string): Promise<string | null> {
+    try {
+      const { getAdminApp } = await import('./server/firebaseAdmin.ts');
+      const app = getAdminApp();
+      if (!app || !firebaseProjectId) return null;
+      const { getStorage } = await import('firebase-admin/storage');
+      const bucket = getStorage(app).bucket(`${firebaseProjectId}.firebasestorage.app`);
+      const [exists] = await bucket.exists();
+      if (!exists) return null;
+      const file = bucket.file(objectName);
+      await file.save(await fs.promises.readFile(localPath), {
+        metadata: {
+          contentType: mimeType,
+          cacheControl: 'public, max-age=31536000, immutable',
+        },
+        public: true,
+      });
+      return `https://storage.googleapis.com/${bucket.name}/${objectName}`;
+    } catch {
+      return null;
+    }
+  }
+
+  interface ProcessedThumbnailsResult {
+    primaryUrl: string;
+    coverUrl: string;
+    thumbnailUrl: string;
+    ogImageUrl: string;
+    mobileThumbnailUrl: string;
+    thumbnailVariants: {
+      cover1000: string;
+      thumb1280: string;
+      og1200: string;
+      mobile480: string;
+    };
+    generatedFrom: 'uploaded_image' | 'video_frame' | 'remote_image' | 'studio_artwork';
+  }
+
+  async function generateStandardizedThumbnails(params: {
+    mediaType: 'song' | 'video' | 'album';
+    sourceImageUrl?: string | null;
+    sourceVideoUrl?: string | null;
+    youtubeId?: string | null;
+    title?: string;
+    artistName?: string;
+    genre?: string;
+    uploadedBy?: string;
+    authToken?: string;
+  }): Promise<ProcessedThumbnailsResult | null> {
+    await fs.promises.mkdir(UPLOADS_DIR, { recursive: true });
+    const tempFiles: string[] = [];
+    let masterSourcePath: string | null = null;
+    let generatedFrom: ProcessedThumbnailsResult['generatedFrom'] = 'studio_artwork';
+
+    try {
+      const imgUrl = typeof params.sourceImageUrl === 'string' ? params.sourceImageUrl.trim() : '';
+      const isPlaceholderLogo = !imgUrl || imgUrl.includes('zedvevo-logo.svg');
+      if (!isPlaceholderLogo) {
+        const resolvedImg = await resolveAnyMediaSourceFile(imgUrl);
+        if (resolvedImg) {
+          if (resolvedImg.isTemp) tempFiles.push(resolvedImg.filePath);
+          masterSourcePath = resolvedImg.filePath;
+          generatedFrom = imgUrl.startsWith('/uploads/') ? 'uploaded_image' : 'remote_image';
+        }
+      }
+
+      if (!masterSourcePath && params.sourceVideoUrl) {
+        const resolvedVid = await resolveAnyMediaSourceFile(params.sourceVideoUrl);
+        if (resolvedVid) {
+          if (resolvedVid.isTemp) tempFiles.push(resolvedVid.filePath);
+          const framePath = path.resolve(os.tmpdir(), `zv_frame_${crypto.randomUUID()}.jpg`);
+          tempFiles.push(framePath);
+          if (await extractSharpVideoFrameWithFfmpeg(resolvedVid.filePath, framePath)) {
+            masterSourcePath = framePath;
+            generatedFrom = 'video_frame';
+          }
+        }
+      }
+
+      if (!masterSourcePath && params.youtubeId) {
+        for (const q of ['maxresdefault.jpg', 'sddefault.jpg', 'hqdefault.jpg']) {
+          const ytUrl = `https://i.ytimg.com/vi/${params.youtubeId.trim()}/${q}`;
+          const resolvedYt = await resolveAnyMediaSourceFile(ytUrl);
+          if (resolvedYt) {
+            if (resolvedYt.isTemp) tempFiles.push(resolvedYt.filePath);
+            masterSourcePath = resolvedYt.filePath;
+            generatedFrom = 'remote_image';
+            break;
+          }
+        }
+      }
+
+      if (!masterSourcePath) {
+        const artPath = path.resolve(os.tmpdir(), `zv_art_${crypto.randomUUID()}.jpg`);
+        tempFiles.push(artPath);
+        const okArt = await generateStudioArtworkWithFfmpeg({
+          title: params.title || (params.mediaType === 'video' ? 'Zedvevo Video' : 'Zedvevo Release'),
+          artistName: params.artistName || 'Zedvevo Artist',
+          genre: params.genre || (params.mediaType === 'video' ? 'ZEDVEVO VIDEO' : 'ZEDVEVO AUDIO'),
+          outPath: artPath,
+        });
+        if (!okArt) return null;
+        masterSourcePath = artPath;
+        generatedFrom = 'studio_artwork';
+      }
+
+      const token = `mv_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+      const specs = [
+        { key: 'cover1000', suffix: 'cover1000.jpg', w: 1000, h: 1000, q: 3 },
+        { key: 'thumb1280', suffix: 'thumb1280.jpg', w: 1280, h: 720, q: 3 },
+        { key: 'og1200', suffix: 'og1200.jpg', w: 1200, h: 630, q: 3 },
+        { key: 'mobile480', suffix: 'mob480.jpg', w: 480, h: 270, q: 4 },
+      ] as const;
+
+      const variantUrls: Record<string, string> = {};
+      for (const spec of specs) {
+        const outName = `${token}_${spec.suffix}`;
+        const outPath = path.resolve(UPLOADS_DIR, outName);
+        let ok = await renderVariantWithFfmpeg(masterSourcePath, spec.w, spec.h, outPath, spec.q);
+        if (!ok && generatedFrom !== 'studio_artwork') {
+          // If input image was corrupt/unreadable, synthesize crisp studio artwork fallback
+          const artFallbackPath = path.resolve(os.tmpdir(), `zv_art_fb_${crypto.randomUUID()}.jpg`);
+          tempFiles.push(artFallbackPath);
+          if (
+            await generateStudioArtworkWithFfmpeg({
+              title: params.title || 'Zedvevo Release',
+              artistName: params.artistName || 'Zedvevo Artist',
+              genre: params.genre,
+              outPath: artFallbackPath,
+            })
+          ) {
+            masterSourcePath = artFallbackPath;
+            generatedFrom = 'studio_artwork';
+            ok = await renderVariantWithFfmpeg(masterSourcePath, spec.w, spec.h, outPath, spec.q);
+          }
+        }
+        if (!ok) return null;
+
+        await persistUploadToMediaStore({
+          filename: outName,
+          filePath: outPath,
+          mimeType: 'image/jpeg',
+          uploadedBy: params.uploadedBy || 'system',
+          authToken: params.authToken,
+        });
+        await tryUploadFileToFirebaseStorage(outPath, `thumbnails/${outName}`, 'image/jpeg').catch(() => null);
+        variantUrls[spec.key] = `/uploads/${outName}`;
+      }
+
+      const coverUrl = variantUrls.cover1000;
+      const thumbnailUrl = variantUrls.thumb1280;
+      const primaryUrl = params.mediaType === 'video' ? thumbnailUrl : coverUrl;
+
+      return {
+        primaryUrl,
+        coverUrl,
+        thumbnailUrl,
+        ogImageUrl: variantUrls.og1200,
+        mobileThumbnailUrl: variantUrls.mobile480,
+        thumbnailVariants: {
+          cover1000: coverUrl,
+          thumb1280: thumbnailUrl,
+          og1200: variantUrls.og1200,
+          mobile480: variantUrls.mobile480,
+        },
+        generatedFrom,
+      };
+    } finally {
+      for (const tmp of tempFiles) {
+        fs.promises.unlink(tmp).catch(() => {});
+      }
+    }
   }
 
   app.post('/api/audio/generate-default-jingle', requireFirebaseAuth, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
@@ -5560,6 +5971,16 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           return;
         }
 
+        let effectiveThumbPath = uploadedThumbPath;
+        let tempAutoThumb: string | null = null;
+        if (!effectiveThumbPath) {
+          const generatedThumbPath = path.resolve(UPLOADS_DIR, `yt_thumb_${crypto.randomUUID()}.jpg`);
+          if (await extractSharpVideoFrameWithFfmpeg(resolvedPath, generatedThumbPath)) {
+            effectiveThumbPath = generatedThumbPath;
+            tempAutoThumb = generatedThumbPath;
+          }
+        }
+
         const result = await executeResumableUploadToOfficialChannel({
           filePath: resolvedPath,
           mimeType,
@@ -5567,10 +5988,13 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           title,
           description,
           privacyStatus,
-          thumbnailPath: uploadedThumbPath,
-          thumbnailMimeType: thumbFile?.mimetype,
+          thumbnailPath: effectiveThumbPath,
+          thumbnailMimeType: thumbFile?.mimetype || (tempAutoThumb ? 'image/jpeg' : undefined),
           ytToken,
         });
+        if (tempAutoThumb) {
+          fs.promises.unlink(tempAutoThumb).catch(() => {});
+        }
 
         if (!result.ok || !result.video) {
           const retryName = await ensureRetryName();
@@ -5767,6 +6191,557 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
   }));
 
+  app.post('/api/media/process-thumbnail', requireFirebaseAuth, uploadRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const mediaType = body.mediaType === 'video' ? 'video' : body.mediaType === 'album' ? 'album' : 'song';
+    const result = await generateStandardizedThumbnails({
+      mediaType,
+      sourceImageUrl: typeof body.sourceImageUrl === 'string' ? body.sourceImageUrl : undefined,
+      sourceVideoUrl: typeof body.sourceVideoUrl === 'string' ? body.sourceVideoUrl : undefined,
+      youtubeId: typeof body.youtubeId === 'string' ? body.youtubeId : undefined,
+      title: typeof body.title === 'string' ? body.title : undefined,
+      artistName: typeof body.artistName === 'string' ? body.artistName : undefined,
+      genre: typeof body.genre === 'string' ? body.genre : undefined,
+      uploadedBy: req.uid,
+      authToken: req.authToken,
+    });
+    if (!result) {
+      res.status(500).json({ error: 'Unable to generate standardized thumbnail variants.' });
+      return;
+    }
+    res.json({ ok: true, ...result });
+  }));
+
+  function decodeFirestoreValue(val: unknown): unknown {
+    if (!val || typeof val !== 'object') return undefined;
+    const v = val as Record<string, unknown>;
+    if (typeof v.stringValue === 'string') return v.stringValue;
+    if (typeof v.booleanValue === 'boolean') return v.booleanValue;
+    if (v.integerValue !== undefined) return Number(v.integerValue);
+    if (v.doubleValue !== undefined) return Number(v.doubleValue);
+    if (v.nullValue !== undefined) return null;
+    if (typeof v.timestampValue === 'string') return v.timestampValue;
+    if (v.mapValue && typeof v.mapValue === 'object') {
+      const fields = (v.mapValue as { fields?: Record<string, unknown> }).fields || {};
+      const out: Record<string, unknown> = {};
+      for (const [k, fv] of Object.entries(fields)) {
+        out[k] = decodeFirestoreValue(fv);
+      }
+      return out;
+    }
+    if (v.arrayValue && typeof v.arrayValue === 'object') {
+      const vals = (v.arrayValue as { values?: unknown[] }).values || [];
+      return vals.map(decodeFirestoreValue);
+    }
+    return undefined;
+  }
+
+  function decodeFirestoreDocument(doc: { name?: string; fields?: Record<string, unknown> }): Record<string, unknown> {
+    const out: Record<string, unknown> = {};
+    if (doc.name) {
+      out.id = doc.name.split('/').pop();
+    }
+    for (const [k, fv] of Object.entries(doc.fields || {})) {
+      const decoded = decodeFirestoreValue(fv);
+      if (decoded !== undefined) out[k] = decoded;
+    }
+    return out;
+  }
+
+  function encodeFirestoreValue(val: unknown): Record<string, unknown> {
+    if (val === null || val === undefined) return { nullValue: null };
+    if (typeof val === 'string') return { stringValue: val };
+    if (typeof val === 'boolean') return { booleanValue: val };
+    if (typeof val === 'number') {
+      return Number.isInteger(val) ? { integerValue: String(val) } : { doubleValue: val };
+    }
+    if (Array.isArray(val)) {
+      return { arrayValue: { values: val.map(encodeFirestoreValue) } };
+    }
+    if (typeof val === 'object') {
+      const fields: Record<string, unknown> = {};
+      for (const [k, sub] of Object.entries(val as Record<string, unknown>)) {
+        if (sub !== undefined) fields[k] = encodeFirestoreValue(sub);
+      }
+      return { mapValue: { fields } };
+    }
+    return { stringValue: String(val) };
+  }
+
+  async function listFirestoreCollectionDocs(collectionName: string, authToken?: string): Promise<Array<Record<string, unknown>>> {
+    const adminDb = getAdminFirestore();
+    if (adminDb) {
+      try {
+        const snap = await adminDb.collection(collectionName).get();
+        return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) }));
+      } catch {
+        // Fallback to REST
+      }
+    }
+    if (!firebaseProjectId || !firestoreDatabaseId) return [];
+    const results: Array<Record<string, unknown>> = [];
+    let pageToken = '';
+    for (let page = 0; page < 10; page++) {
+      const qs = new URLSearchParams({ pageSize: '200' });
+      if (pageToken) qs.set('pageToken', pageToken);
+      const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/${encodeURIComponent(collectionName)}?${qs.toString()}`;
+      const res = await fetch(url, {
+        headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined,
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!res.ok) break;
+      const data = (await res.json()) as {
+        documents?: Array<{ name?: string; fields?: Record<string, unknown> }>;
+        nextPageToken?: string;
+      };
+      for (const doc of data.documents || []) {
+        results.push(decodeFirestoreDocument(doc));
+      }
+      if (!data.nextPageToken) break;
+      pageToken = data.nextPageToken;
+    }
+    return results;
+  }
+
+  async function readFirestoreDocByKeyOrSlug(
+    collectionName: string,
+    key: string,
+    authToken?: string
+  ): Promise<Record<string, unknown> | null> {
+    const clean = key.trim();
+    if (!clean || !firebaseProjectId || !firestoreDatabaseId) return null;
+    const adminDb = getAdminFirestore();
+    if (adminDb) {
+      try {
+        const directSnap = await adminDb.collection(collectionName).doc(clean).get();
+        if (directSnap.exists) {
+          return { id: directSnap.id, ...(directSnap.data() as Record<string, unknown>) };
+        }
+        const slugSnap = await adminDb.collection(collectionName).where('slug', '==', clean).limit(1).get();
+        if (!slugSnap.empty) {
+          const doc = slugSnap.docs[0];
+          return { id: doc.id, ...(doc.data() as Record<string, unknown>) };
+        }
+      } catch {
+        // Fallback to REST
+      }
+    }
+
+    try {
+      const docUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/${encodeURIComponent(collectionName)}/${encodeURIComponent(clean)}`;
+      const directRes = await fetch(docUrl, {
+        headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined,
+        signal: AbortSignal.timeout(4_500),
+      });
+      if (directRes.ok) {
+        const doc = (await directRes.json()) as { name?: string; fields?: Record<string, unknown> };
+        return decodeFirestoreDocument(doc);
+      }
+
+      const queryUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents:runQuery`;
+      const qRes = await fetch(queryUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+        },
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId: collectionName }],
+            where: {
+              fieldFilter: {
+                field: { fieldPath: 'slug' },
+                op: 'EQUAL',
+                value: { stringValue: clean },
+              },
+            },
+            limit: 1,
+          },
+        }),
+        signal: AbortSignal.timeout(5_000),
+      });
+      if (qRes.ok) {
+        const rows = (await qRes.json()) as Array<{ document?: { name?: string; fields?: Record<string, unknown> } }>;
+        const matchDoc = rows.find((r) => r.document)?.document;
+        if (matchDoc) return decodeFirestoreDocument(matchDoc);
+      }
+    } catch {
+      // Ignore transient REST read errors
+    }
+    return null;
+  }
+
+  async function patchFirestoreMediaDoc(
+    collectionName: string,
+    docId: string,
+    fullUpdates: Record<string, unknown>,
+    coreUpdates: Record<string, unknown>,
+    authToken?: string
+  ): Promise<{ ok: boolean; usedFallbackCore: boolean }> {
+    const adminDb = getAdminFirestore();
+    if (adminDb) {
+      try {
+        await adminDb.collection(collectionName).doc(docId).update({
+          ...fullUpdates,
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+        return { ok: true, usedFallbackCore: false };
+      } catch {
+        try {
+          await adminDb.collection(collectionName).doc(docId).update({
+            ...coreUpdates,
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+          return { ok: true, usedFallbackCore: true };
+        } catch {
+          // Fallback to REST
+        }
+      }
+    }
+    if (!firebaseProjectId || !firestoreDatabaseId || !authToken) {
+      return { ok: false, usedFallbackCore: false };
+    }
+
+    const commitUpdate = async (fieldsMap: Record<string, unknown>): Promise<boolean> => {
+      const commitUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents:commit`;
+      const docName = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents/${collectionName}/${docId}`;
+      const encodedFields: Record<string, unknown> = {};
+      const fieldPaths: string[] = [];
+      for (const [k, v] of Object.entries(fieldsMap)) {
+        if (v !== undefined) {
+          encodedFields[k] = encodeFirestoreValue(v);
+          fieldPaths.push(k);
+        }
+      }
+      if (fieldPaths.length === 0) return true;
+      const res = await fetch(commitUrl, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${authToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          writes: [
+            {
+              update: { name: docName, fields: encodedFields },
+              updateMask: { fieldPaths },
+              updateTransforms: [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }],
+            },
+          ],
+        }),
+        signal: AbortSignal.timeout(8_000),
+      });
+      return res.ok;
+    };
+
+    if (await commitUpdate(fullUpdates)) {
+      return { ok: true, usedFallbackCore: false };
+    }
+    if (await commitUpdate(coreUpdates)) {
+      return { ok: true, usedFallbackCore: true };
+    }
+    return { ok: false, usedFallbackCore: false };
+  }
+
+  function auditMediaItemNeeds(doc: Record<string, unknown>, mediaType: 'song' | 'video'): {
+    needsThumbnail: boolean;
+    needsVariants: boolean;
+    needsMetadata: boolean;
+  } {
+    const rawImg = String(mediaType === 'song' ? doc.coverUrl || '' : doc.thumbnailUrl || '').trim();
+    const isManaged = Boolean(deriveServerManagedVariants(rawImg));
+    const missingOrLogo = !rawImg || rawImg.includes('zedvevo-logo.svg') || rawImg.startsWith('data:');
+    const needsVariants = !isManaged || !doc.ogImageUrl || !doc.mobileThumbnailUrl;
+    const needsMetadata = !doc.slug || !doc.imageAlt || !doc.seoTitle || !doc.seoDescription || !doc.publicUrl || !doc.mediaType;
+    return {
+      needsThumbnail: missingOrLogo,
+      needsVariants,
+      needsMetadata,
+    };
+  }
+
+  app.get('/api/media/migration-audit', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Only verified administrators can audit catalog thumbnails.' });
+      return;
+    }
+    const [songs, videos] = await Promise.all([
+      listFirestoreCollectionDocs('musicTracks', req.authToken),
+      listFirestoreCollectionDocs('videos', req.authToken),
+    ]);
+    let songsMissingThumb = 0;
+    let songsNeedOptimize = 0;
+    let songsNeedMeta = 0;
+    for (const s of songs) {
+      const a = auditMediaItemNeeds(s, 'song');
+      if (a.needsThumbnail) songsMissingThumb++;
+      if (a.needsVariants) songsNeedOptimize++;
+      if (a.needsMetadata) songsNeedMeta++;
+    }
+    let videosMissingThumb = 0;
+    let videosNeedOptimize = 0;
+    let videosNeedMeta = 0;
+    for (const v of videos) {
+      const a = auditMediaItemNeeds(v, 'video');
+      if (a.needsThumbnail) videosMissingThumb++;
+      if (a.needsVariants) videosNeedOptimize++;
+      if (a.needsMetadata) videosNeedMeta++;
+    }
+    res.json({
+      ok: true,
+      totalSongs: songs.length,
+      songsMissingThumb,
+      songsNeedOptimize,
+      songsNeedMeta,
+      totalVideos: videos.length,
+      videosMissingThumb,
+      videosNeedOptimize,
+      videosNeedMeta,
+    });
+  }));
+
+  app.post('/api/media/migrate-catalog', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Only verified administrators can run catalog thumbnail migration.' });
+      return;
+    }
+    const body = (req.body || {}) as Record<string, unknown>;
+    const targetType = body.mediaType === 'song' || body.mediaType === 'video' ? body.mediaType : 'all';
+    const maxItems = Math.min(100, Math.max(1, Number(body.limit) || 50));
+
+    const [songs, videos] = await Promise.all([
+      targetType === 'video' ? Promise.resolve([]) : listFirestoreCollectionDocs('musicTracks', req.authToken),
+      targetType === 'song' ? Promise.resolve([]) : listFirestoreCollectionDocs('videos', req.authToken),
+    ]);
+
+    let updatedSongs = 0;
+    let updatedVideos = 0;
+    let skipped = 0;
+    let errors = 0;
+    let processedCount = 0;
+    const shareStore = readShareMetaStore();
+
+    for (const song of songs) {
+      if (processedCount >= maxItems) break;
+      const id = String(song.id || '');
+      if (!id) continue;
+      const needs = auditMediaItemNeeds(song, 'song');
+      if (!needs.needsThumbnail && !needs.needsVariants && !needs.needsMetadata) {
+        skipped++;
+        continue;
+      }
+      processedCount++;
+      try {
+        const title = String(song.title || 'Zedvevo Track');
+        const artistName = String(song.artistName || 'Zedvevo Artist');
+        const genre = String(song.genre || 'Music');
+        const rawCover = String(song.coverUrl || '').trim();
+        const existingManaged = deriveServerManagedVariants(rawCover);
+
+        const variants = existingManaged
+          ? {
+              primaryUrl: existingManaged.cover1000,
+              coverUrl: existingManaged.cover1000,
+              thumbnailUrl: existingManaged.thumb1280,
+              ogImageUrl: existingManaged.og1200,
+              mobileThumbnailUrl: existingManaged.mobile480,
+              thumbnailVariants: existingManaged,
+            }
+          : await generateStandardizedThumbnails({
+              mediaType: 'song',
+              sourceImageUrl: rawCover,
+              title,
+              artistName,
+              genre,
+              uploadedBy: req.uid,
+              authToken: req.authToken,
+            });
+
+        if (!variants) {
+          errors++;
+          continue;
+        }
+
+        const slug = String(song.slug || `${slugifySharePart(title)}-${id.slice(-8)}`);
+        const description = String(song.description || '').trim() || `${genre} track by ${artistName} on Zedvevo.`;
+        const imageAlt = `${title} by ${artistName} (${genre}) — Cover Artwork`;
+        const seoTitle = `${title} – ${artistName} | Listen on Zedvevo`;
+        const seoDescription = description.slice(0, 280);
+        const publicUrl = `${PUBLIC_SHARE_BASE_URL}/song/${slug}`;
+
+        const fullUpdates = {
+          slug,
+          coverUrl: variants.coverUrl,
+          ogImageUrl: variants.ogImageUrl,
+          mobileThumbnailUrl: variants.mobileThumbnailUrl,
+          thumbnailVariants: variants.thumbnailVariants,
+          imageAlt,
+          seoTitle,
+          seoDescription,
+          publicUrl,
+          mediaType: 'song',
+          description,
+        };
+        const coreUpdates = {
+          slug,
+          coverUrl: variants.coverUrl,
+          description,
+        };
+
+        const patchRes = await patchFirestoreMediaDoc('musicTracks', id, fullUpdates, coreUpdates, req.authToken);
+        if (patchRes.ok) {
+          updatedSongs++;
+          const rec: ShareMetaRecord = {
+            type: 'song',
+            id,
+            slug,
+            title: `${title} — ${artistName}`,
+            description: seoDescription,
+            creatorName: artistName,
+            thumbnailUrl: variants.ogImageUrl,
+            ogImageUrl: variants.ogImageUrl,
+            mobileThumbnailUrl: variants.mobileThumbnailUrl,
+            imageAlt,
+            seoTitle,
+            seoDescription,
+            genre,
+            duration: String(song.duration || ''),
+            releaseDate: String(song.releaseDate || ''),
+            plays: typeof song.plays === 'number' ? song.plays : undefined,
+            likes: typeof song.likes === 'number' ? song.likes : undefined,
+            updatedAt: new Date().toISOString(),
+          };
+          shareStore[`song:${slug}`] = rec;
+          shareStore[`id:song:${id}`] = rec;
+        } else {
+          errors++;
+        }
+      } catch {
+        errors++;
+      }
+    }
+
+    for (const vid of videos) {
+      if (processedCount >= maxItems) break;
+      const id = String(vid.id || '');
+      if (!id) continue;
+      const needs = auditMediaItemNeeds(vid, 'video');
+      if (!needs.needsThumbnail && !needs.needsVariants && !needs.needsMetadata) {
+        skipped++;
+        continue;
+      }
+      processedCount++;
+      try {
+        const title = String(vid.title || 'Zedvevo Video');
+        const artistName = String(vid.artistName || vid.channelName || 'Zedvevo Videos');
+        const category = String(vid.category || 'music');
+        const rawThumb = String(vid.thumbnailUrl || '').trim();
+        const existingManaged = deriveServerManagedVariants(rawThumb);
+
+        const variants = existingManaged
+          ? {
+              primaryUrl: existingManaged.thumb1280,
+              coverUrl: existingManaged.cover1000,
+              thumbnailUrl: existingManaged.thumb1280,
+              ogImageUrl: existingManaged.og1200,
+              mobileThumbnailUrl: existingManaged.mobile480,
+              thumbnailVariants: existingManaged,
+            }
+          : await generateStandardizedThumbnails({
+              mediaType: 'video',
+              sourceImageUrl: rawThumb,
+              sourceVideoUrl: typeof vid.videoUrl === 'string' ? vid.videoUrl : undefined,
+              youtubeId: typeof vid.youtubeId === 'string' ? vid.youtubeId : undefined,
+              title,
+              artistName,
+              genre: category,
+              uploadedBy: req.uid,
+              authToken: req.authToken,
+            });
+
+        if (!variants) {
+          errors++;
+          continue;
+        }
+
+        const slug = String(vid.slug || `${slugifySharePart(title)}-${id.slice(-8)}`);
+        const description = String(vid.description || '').trim() || `Watch ${title} by ${artistName} on Zedvevo Videos.`;
+        const imageAlt = `${title} by ${artistName} (${category} video) — Thumbnail`;
+        const seoTitle = `${title} – ${artistName} | Watch on Zedvevo Videos`;
+        const seoDescription = description.slice(0, 280);
+        const publicUrl = `${PUBLIC_SHARE_BASE_URL}/video/${slug}`;
+
+        const fullUpdates = {
+          slug,
+          thumbnailUrl: variants.thumbnailUrl,
+          ogImageUrl: variants.ogImageUrl,
+          mobileThumbnailUrl: variants.mobileThumbnailUrl,
+          thumbnailVariants: variants.thumbnailVariants,
+          imageAlt,
+          seoTitle,
+          seoDescription,
+          publicUrl,
+          mediaType: 'video',
+          description,
+        };
+        const coreUpdates = {
+          slug,
+          thumbnailUrl: variants.thumbnailUrl,
+          description,
+        };
+
+        const patchRes = await patchFirestoreMediaDoc('videos', id, fullUpdates, coreUpdates, req.authToken);
+        if (patchRes.ok) {
+          updatedVideos++;
+          const rec: ShareMetaRecord = {
+            type: 'video',
+            id,
+            slug,
+            title,
+            description: seoDescription,
+            creatorName: artistName,
+            thumbnailUrl: variants.ogImageUrl,
+            ogImageUrl: variants.ogImageUrl,
+            mobileThumbnailUrl: variants.mobileThumbnailUrl,
+            imageAlt,
+            seoTitle,
+            seoDescription,
+            category,
+            duration: String(vid.duration || ''),
+            releaseDate: String(vid.releaseDate || ''),
+            views: typeof vid.views === 'number' ? vid.views : undefined,
+            likes: typeof vid.likes === 'number' ? vid.likes : undefined,
+            youtubeId: typeof vid.youtubeId === 'string' ? vid.youtubeId : undefined,
+            updatedAt: new Date().toISOString(),
+          };
+          shareStore[`video:${slug}`] = rec;
+          shareStore[`id:video:${id}`] = rec;
+        } else {
+          errors++;
+        }
+      } catch {
+        errors++;
+      }
+    }
+
+    writeShareMetaStore(shareStore);
+    await writeAdminAuditLog({
+      adminId: req.uid || 'admin',
+      adminEmail: req.userEmail || 'admin',
+      action: 'Migrated catalog thumbnails & SEO metadata',
+      targetType: 'media_catalog',
+      details: `updatedSongs=${updatedSongs}, updatedVideos=${updatedVideos}, skipped=${skipped}, errors=${errors}`,
+    });
+
+    res.json({
+      ok: true,
+      updatedSongs,
+      updatedVideos,
+      skipped,
+      errors,
+    });
+  }));
+
   app.post('/api/share/register', requireFirebaseAuth, shareRateLimiter, (req: AuthenticatedRequest, res: Response) => {
     const body = (req.body || {}) as Record<string, unknown>;
     const type = body.type === 'video' || body.type === 'post' || body.type === 'song' ? body.type : null;
@@ -5795,13 +6770,31 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       typeof body.description === 'string' && body.description.trim()
         ? body.description.trim().slice(0, 280)
         : `Stream & share ${title} on Zedvevo.`;
-    const creatorName =
-      typeof body.creatorName === 'string' && body.creatorName.trim() ? body.creatorName.trim().slice(0, 120) : 'Zedvevo Creator';
-    const rawThumb = typeof body.thumbnailUrl === 'string' ? body.thumbnailUrl.trim().slice(0, 2048) : '';
-    const thumbnailUrl =
-      rawThumb.startsWith('https://') || rawThumb.startsWith('http://') || rawThumb.startsWith('/uploads/') || rawThumb.startsWith('/assets/')
-        ? rawThumb
+    const rawCreator =
+      typeof body.creatorName === 'string' && body.creatorName.trim()
+        ? body.creatorName.trim()
+        : typeof body.authorName === 'string' && body.authorName.trim()
+        ? body.authorName.trim()
+        : 'Zedvevo Creator';
+    const creatorName = rawCreator.slice(0, 120);
+
+    const isSafeUrl = (u: string) =>
+      u.startsWith('https://') || u.startsWith('http://') || u.startsWith('/uploads/') || u.startsWith('/assets/');
+    const rawThumb =
+      typeof body.thumbnailUrl === 'string' && body.thumbnailUrl.trim()
+        ? body.thumbnailUrl.trim()
+        : typeof body.imageUrl === 'string' && body.imageUrl.trim()
+        ? body.imageUrl.trim()
         : '';
+    const thumbnailUrl = isSafeUrl(rawThumb.slice(0, 2048)) ? rawThumb.slice(0, 2048) : '';
+    const derived = deriveServerManagedVariants(thumbnailUrl);
+    const rawOg = typeof body.ogImageUrl === 'string' && isSafeUrl(body.ogImageUrl.trim()) ? body.ogImageUrl.trim().slice(0, 2048) : '';
+    const ogImageUrl = rawOg || derived?.og1200 || thumbnailUrl;
+    const rawMob =
+      typeof body.mobileThumbnailUrl === 'string' && isSafeUrl(body.mobileThumbnailUrl.trim())
+        ? body.mobileThumbnailUrl.trim().slice(0, 2048)
+        : '';
+    const mobileThumbnailUrl = rawMob || derived?.mobile480 || thumbnailUrl;
 
     const record: ShareMetaRecord = {
       type,
@@ -5810,7 +6803,17 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       title,
       description,
       creatorName,
-      thumbnailUrl,
+      thumbnailUrl: ogImageUrl || thumbnailUrl,
+      ogImageUrl: ogImageUrl || undefined,
+      mobileThumbnailUrl: mobileThumbnailUrl || undefined,
+      imageAlt: typeof body.imageAlt === 'string' ? body.imageAlt.trim().slice(0, 240) : `${title} — ${creatorName}`,
+      seoTitle: typeof body.seoTitle === 'string' ? body.seoTitle.trim().slice(0, 200) : undefined,
+      seoDescription: typeof body.seoDescription === 'string' ? body.seoDescription.trim().slice(0, 280) : undefined,
+      duration: typeof body.duration === 'string' ? body.duration.trim().slice(0, 20) : undefined,
+      genre: typeof body.genre === 'string' ? body.genre.trim().slice(0, 60) : undefined,
+      category: typeof body.category === 'string' ? body.category.trim().slice(0, 60) : undefined,
+      releaseDate: typeof body.releaseDate === 'string' ? body.releaseDate.trim().slice(0, 40) : undefined,
+      mediaType: type,
       views: typeof body.views === 'number' && Number.isFinite(body.views) ? body.views : undefined,
       plays: typeof body.plays === 'number' && Number.isFinite(body.plays) ? body.plays : undefined,
       likes: typeof body.likes === 'number' && Number.isFinite(body.likes) ? body.likes : undefined,
@@ -5826,6 +6829,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       ok: true,
       slug,
       canonicalUrl: `${PUBLIC_SHARE_BASE_URL}/${type}/${slug}`,
+      ogImageUrl: record.ogImageUrl || record.thumbnailUrl,
     });
   });
 
@@ -5833,10 +6837,70 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const clean = key.trim();
     if (!clean) return null;
     const store = readShareMetaStore();
-    const bySlug = store[`${type}:${slugifySharePart(clean)}`] || store[`${type}:${clean}`];
-    if (bySlug) return bySlug;
-    const byId = store[`id:${type}:${clean}`];
-    if (byId) return byId;
+    const cached = store[`${type}:${slugifySharePart(clean)}`] || store[`${type}:${clean}`] || store[`id:${type}:${clean}`];
+    if (cached && cached.thumbnailUrl && !cached.thumbnailUrl.includes('zedvevo-logo.svg')) {
+      return cached;
+    }
+
+    const collectionName = type === 'song' ? 'musicTracks' : type === 'video' ? 'videos' : 'feedPosts';
+    const fsDoc = await readFirestoreDocByKeyOrSlug(collectionName, clean);
+    if (fsDoc) {
+      const docId = String(fsDoc.id || clean);
+      const docSlug = String(fsDoc.slug || slugifySharePart(clean));
+      const title =
+        type === 'post'
+          ? `${String(fsDoc.userName || 'Zedvevo Creator')} on Zedvevo`
+          : String(fsDoc.title || 'Zedvevo Release');
+      const creatorName =
+        type === 'post'
+          ? String(fsDoc.userName || 'Zedvevo Creator')
+          : String(fsDoc.artistName || fsDoc.channelName || 'Zedvevo');
+      const rawImage =
+        type === 'song'
+          ? String(fsDoc.ogImageUrl || fsDoc.coverUrl || '')
+          : type === 'video'
+          ? String(fsDoc.ogImageUrl || fsDoc.thumbnailUrl || (fsDoc.youtubeId ? `https://i.ytimg.com/vi/${fsDoc.youtubeId}/hqdefault.jpg` : ''))
+          : String(fsDoc.mediaType === 'image' ? fsDoc.mediaUrl || '' : fsDoc.userAvatar || '');
+      const derived = deriveServerManagedVariants(rawImage);
+      const resolvedThumb = String(fsDoc.ogImageUrl || derived?.og1200 || rawImage || '');
+      const description =
+        type === 'post'
+          ? String(fsDoc.content || 'Post on Zedvevo').slice(0, 280)
+          : String(fsDoc.seoDescription || fsDoc.description || `Stream ${title} by ${creatorName} on Zedvevo.`).slice(0, 280);
+
+      const rec: ShareMetaRecord = {
+        type,
+        id: docId,
+        slug: docSlug,
+        title: type === 'song' ? `${title} — ${creatorName}` : title,
+        description,
+        creatorName,
+        thumbnailUrl: resolvedThumb,
+        ogImageUrl: resolvedThumb || undefined,
+        mobileThumbnailUrl: String(fsDoc.mobileThumbnailUrl || derived?.mobile480 || resolvedThumb || ''),
+        imageAlt: String(fsDoc.imageAlt || `${title} — ${creatorName}`),
+        seoTitle: typeof fsDoc.seoTitle === 'string' ? fsDoc.seoTitle : undefined,
+        seoDescription: typeof fsDoc.seoDescription === 'string' ? fsDoc.seoDescription : undefined,
+        duration: typeof fsDoc.duration === 'string' ? fsDoc.duration : undefined,
+        genre: typeof fsDoc.genre === 'string' ? fsDoc.genre : undefined,
+        category: typeof fsDoc.category === 'string' ? fsDoc.category : undefined,
+        releaseDate: typeof fsDoc.releaseDate === 'string' ? fsDoc.releaseDate : undefined,
+        mediaType: type,
+        views: typeof fsDoc.views === 'number' ? fsDoc.views : undefined,
+        plays: typeof fsDoc.plays === 'number' ? fsDoc.plays : undefined,
+        likes: typeof fsDoc.likes === 'number' ? fsDoc.likes : undefined,
+        youtubeId: typeof fsDoc.youtubeId === 'string' ? fsDoc.youtubeId : undefined,
+        updatedAt: new Date().toISOString(),
+      };
+      if (rec.thumbnailUrl) {
+        store[`${type}:${docSlug}`] = rec;
+        store[`id:${type}:${docId}`] = rec;
+        writeShareMetaStore(store);
+      }
+      return rec;
+    }
+
+    if (cached) return cached;
 
     if (type === 'video') {
       const ytMatch = clean.match(/([a-zA-Z0-9_-]{11})$/);
@@ -5852,6 +6916,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             description: cachedOfficial.description || `Watch ${cachedOfficial.title} on Zedvevo Videos.`,
             creatorName: cachedOfficial.channelTitle || 'Zedvevo Videos',
             thumbnailUrl: cachedOfficial.thumbnailUrl,
+            ogImageUrl: cachedOfficial.thumbnailUrl,
             views: cachedOfficial.viewCount,
             likes: cachedOfficial.likeCount,
             youtubeId: ytId,
@@ -5873,6 +6938,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
               description: `Watch ${oembed.title || 'this release'} by ${oembed.author_name || 'Zedvevo'} on Zedvevo.`,
               creatorName: oembed.author_name || 'Zedvevo Videos',
               thumbnailUrl: oembed.thumbnail_url || `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`,
+              ogImageUrl: oembed.thumbnail_url || `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`,
               youtubeId: ytId,
               updatedAt: new Date().toISOString(),
             };
@@ -7620,6 +8686,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     res.send(lines.join('\n'));
   }));
 
+  function resolvePublicRequestOrigin(req: Request): string {
+    const host = (req.get('x-forwarded-host') || req.get('host') || 'zedvevo.xyz').split(',')[0].trim();
+    const isLocal = /^localhost(?::\d+)?$/i.test(host) || /^127\.0\.0\.1(?::\d+)?$/.test(host);
+    const xfProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+    const proto = isLocal ? (xfProto || req.protocol || 'http') : 'https';
+    return `${proto}://${host}`;
+  }
+
   function buildShareHtmlTags(meta: ShareMetaRecord, origin: string, canonicalPath: string): string {
     const statText =
       typeof meta.views === 'number'
@@ -7627,16 +8701,58 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         : typeof meta.plays === 'number'
         ? `${meta.plays.toLocaleString()} plays`
         : 'Official Zedvevo release';
-    const fullTitle = `${meta.title} · ${meta.creatorName} | Zedvevo`;
-    const fullDesc = `${meta.description} (${statText})`.slice(0, 280);
-    const absImage = meta.thumbnailUrl
-      ? meta.thumbnailUrl.startsWith('http')
-        ? meta.thumbnailUrl
-        : `${origin}${meta.thumbnailUrl.startsWith('/') ? '' : '/'}${meta.thumbnailUrl}`
-      : `${origin}/assets/zedvevo-logo.svg`;
-    const canonicalUrl = `${PUBLIC_SHARE_BASE_URL}${canonicalPath}`;
+    const fullTitle = meta.seoTitle || `${meta.title} · ${meta.creatorName} | Zedvevo`;
+    const fullDesc = (meta.seoDescription || `${meta.description} (${statText})`).slice(0, 280);
+    const derived = deriveServerManagedVariants(meta.ogImageUrl || meta.thumbnailUrl);
+    const preferredThumb = meta.ogImageUrl || derived?.og1200 || meta.thumbnailUrl;
+    const rawAbsImage = preferredThumb
+      ? preferredThumb.startsWith('http://')
+        ? preferredThumb.replace(/^http:\/\//i, 'https://')
+        : preferredThumb.startsWith('https://')
+        ? preferredThumb
+        : `${origin}${preferredThumb.startsWith('/') ? '' : '/'}${preferredThumb}`
+      : `${origin}/assets/zedvevo-og.png`;
+    const absImage = rawAbsImage;
+    const canonicalBase = process.env.PUBLIC_SHARE_BASE_URL ? PUBLIC_SHARE_BASE_URL : origin;
+    const canonicalUrl = `${canonicalBase}${canonicalPath}`;
+    const imgAlt = meta.imageAlt || `${meta.title} by ${meta.creatorName}`;
+    const structuredData =
+      meta.type === 'video'
+        ? {
+            '@context': 'https://schema.org',
+            '@type': 'VideoObject',
+            name: meta.title,
+            description: fullDesc,
+            thumbnailUrl: absImage,
+            uploadDate: meta.releaseDate || meta.updatedAt,
+            author: { '@type': 'Person', name: meta.creatorName },
+            url: canonicalUrl,
+          }
+        : meta.type === 'song'
+        ? {
+            '@context': 'https://schema.org',
+            '@type': 'MusicRecording',
+            name: meta.title,
+            description: fullDesc,
+            image: absImage,
+            byArtist: { '@type': 'MusicGroup', name: meta.creatorName },
+            genre: meta.genre || 'Music',
+            datePublished: meta.releaseDate || meta.updatedAt,
+            url: canonicalUrl,
+          }
+        : {
+            '@context': 'https://schema.org',
+            '@type': 'SocialMediaPosting',
+            headline: meta.title,
+            description: fullDesc,
+            image: absImage,
+            author: { '@type': 'Person', name: meta.creatorName },
+            url: canonicalUrl,
+          };
+    const jsonLd = JSON.stringify(structuredData).replace(/</g, '\\u003c');
     return [
       `<title>${escapeHtmlAttr(fullTitle)}</title>`,
+      `<link rel="canonical" href="${escapeHtmlAttr(canonicalUrl)}" />`,
       `<meta name="description" content="${escapeHtmlAttr(fullDesc)}" />`,
       `<meta property="og:title" content="${escapeHtmlAttr(fullTitle)}" />`,
       `<meta property="og:description" content="${escapeHtmlAttr(fullDesc)}" />`,
@@ -7644,16 +8760,23 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       `<meta property="og:url" content="${escapeHtmlAttr(canonicalUrl)}" />`,
       `<meta property="og:site_name" content="Zedvevo" />`,
       `<meta property="og:image" content="${escapeHtmlAttr(absImage)}" />`,
+      `<meta property="og:image:secure_url" content="${escapeHtmlAttr(absImage)}" />`,
+      `<meta property="og:image:width" content="1200" />`,
+      `<meta property="og:image:height" content="630" />`,
+      `<meta property="og:image:alt" content="${escapeHtmlAttr(imgAlt)}" />`,
       `<meta name="twitter:card" content="summary_large_image" />`,
       `<meta name="twitter:title" content="${escapeHtmlAttr(fullTitle)}" />`,
       `<meta name="twitter:description" content="${escapeHtmlAttr(fullDesc)}" />`,
       `<meta name="twitter:image" content="${escapeHtmlAttr(absImage)}" />`,
+      `<meta name="twitter:image:alt" content="${escapeHtmlAttr(imgAlt)}" />`,
+      `<script type="application/ld+json">${jsonLd}</script>`,
     ].join('\n    ');
   }
 
   function injectOgMetaIntoHtml(html: string, tags: string): string {
     const stripped = html
       .replace(/<title>[\s\S]*?<\/title>/i, '')
+      .replace(/<link\s+rel=["']canonical["'][^>]*>\s*/gi, '')
       .replace(/<meta\s+(?:name|property)=["'](?:description|og:[^"']+|twitter:[^"']+)["'][^>]*>\s*/gi, '');
     return stripped.replace('</head>', `    ${tags}\n  </head>`);
   }
@@ -7709,7 +8832,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       if (options.transformHtml) {
         template = await options.transformHtml(req.originalUrl, template);
       }
-      const origin = `${req.protocol}://${req.get('host') || 'zedvevo.xyz'}`;
+      const origin = resolvePublicRequestOrigin(req);
       const tags = buildShareHtmlTags(meta, origin, canonicalPath);
       const output = injectOgMetaIntoHtml(template, tags);
       res.status(200).set({ 'Content-Type': 'text/html' }).end(output);

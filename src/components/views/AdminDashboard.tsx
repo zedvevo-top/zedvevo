@@ -62,6 +62,10 @@ import {
   saveAdminYouTubeConfig,
   testAdminYouTubeConnection,
   fetchAdminStorageStats,
+  processMediaThumbnailApi,
+  fetchMediaMigrationAuditApi,
+  runMediaMigrationApi,
+  MediaMigrationAudit,
   DEFAULT_YOUTUBE_OAUTH_CLIENT_ID,
   DEFAULT_YOUTUBE_OFFICIAL_HANDLE,
 } from '../../services/uploadService';
@@ -90,6 +94,7 @@ import {
   PodcastShow,
   ServerStorageStats,
   VideoComment,
+  VideoItem,
   WeeklyTopSongEntry,
   YouTubeAdminConfig,
 } from '../../types';
@@ -137,6 +142,8 @@ export const AdminDashboard: React.FC = () => {
     fetchVideoComments,
     adminSetTrackFlags,
     adminSetVideoFlags,
+    updateTrackDetails,
+    updateVideoDetails,
     adminSetAlbumFeatured,
     adminSetPlaylistEditorial,
     adminDeleteContent,
@@ -272,6 +279,21 @@ export const AdminDashboard: React.FC = () => {
   const [videoCommentsMap, setVideoCommentsMap] = useState<Record<string, VideoComment[]>>({});
   const [userSearch, setUserSearch] = useState('');
   const [userRoleFilter, setUserRoleFilter] = useState<'all' | 'artist' | 'creator' | 'label' | 'influencer' | 'listener'>('all');
+
+  // Media Thumbnails & Metadata Migration state
+  const [mediaAudit, setMediaAudit] = useState<MediaMigrationAudit | null>(null);
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [migratingMedia, setMigratingMedia] = useState(false);
+  const [migrationSummaryMsg, setMigrationSummaryMsg] = useState('');
+  const [adminEditingMedia, setAdminEditingMedia] = useState<{
+    kind: 'song' | 'video';
+    track?: MusicTrack;
+    video?: VideoItem;
+  } | null>(null);
+  const [adminMediaTitle, setAdminMediaTitle] = useState('');
+  const [adminMediaDesc, setAdminMediaDesc] = useState('');
+  const [adminMediaThumbFile, setAdminMediaThumbFile] = useState<File | null>(null);
+  const [adminMediaSaving, setAdminMediaSaving] = useState(false);
 
   // System Operations Control state
   const [sysMaintenanceMode, setSysMaintenanceMode] = useState(Boolean(adminSettings.maintenanceMode));
@@ -645,8 +667,104 @@ export const AdminDashboard: React.FC = () => {
       void loadLipilaGatewayConfig();
     } else if (tab === 'system_ops') {
       setFirebaseDiagLogs(getAdminFirebaseLogs());
+    } else if (tab === 'content') {
+      void loadMediaMigrationAudit();
     }
   }, [tab, isAdmin]);
+
+  const loadMediaMigrationAudit = async () => {
+    if (!isAdmin) return;
+    setAuditLoading(true);
+    try {
+      const audit = await fetchMediaMigrationAuditApi();
+      setMediaAudit(audit);
+    } catch {
+      // ignore initial audit error
+    } finally {
+      setAuditLoading(false);
+    }
+  };
+
+  const handleRunMediaMigration = async (mediaType: 'all' | 'song' | 'video' = 'all') => {
+    setMigratingMedia(true);
+    setMigrationSummaryMsg('');
+    try {
+      const res = await runMediaMigrationApi({ mediaType, limit: 100 });
+      setMigrationSummaryMsg(
+        `Migration complete: ${res.updatedSongs} songs & ${res.updatedVideos} videos updated (${res.skipped} already compliant${res.errors > 0 ? `, ${res.errors} skipped with errors` : ''}).`
+      );
+      await loadMediaMigrationAudit();
+      showSuccess(`Catalog thumbnails & metadata migrated (${res.updatedSongs} songs, ${res.updatedVideos} videos).`);
+    } catch (err) {
+      showError(err, 'Failed to migrate catalog thumbnails.');
+    } finally {
+      setMigratingMedia(false);
+    }
+  };
+
+  const handleSaveAdminMediaThumb = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adminEditingMedia) return;
+    setAdminMediaSaving(true);
+    try {
+      if (adminEditingMedia.kind === 'song' && adminEditingMedia.track) {
+        const t = adminEditingMedia.track;
+        let rawUrl = t.coverUrl;
+        if (adminMediaThumbFile) {
+          const uploaded = await uploadDeviceFile(adminMediaThumbFile);
+          rawUrl = uploaded.url;
+        }
+        const processed = await processMediaThumbnailApi({
+          mediaType: 'song',
+          sourceImageUrl: rawUrl || undefined,
+          title: adminMediaTitle.trim() || t.title,
+          artistName: t.artistName,
+          genre: t.genre,
+        }).catch(() => null);
+        await updateTrackDetails(t.id, {
+          title: adminMediaTitle.trim() || t.title,
+          description: adminMediaDesc.trim(),
+          coverUrl: processed?.coverUrl || rawUrl,
+          ogImageUrl: processed?.ogImageUrl,
+          mobileThumbnailUrl: processed?.mobileThumbnailUrl,
+          thumbnailVariants: processed?.thumbnailVariants,
+        });
+        showSuccess(`Updated artwork & metadata for "${adminMediaTitle.trim() || t.title}".`);
+      } else if (adminEditingMedia.kind === 'video' && adminEditingMedia.video) {
+        const v = adminEditingMedia.video;
+        let rawUrl = v.thumbnailUrl;
+        if (adminMediaThumbFile) {
+          const uploaded = await uploadDeviceFile(adminMediaThumbFile);
+          rawUrl = uploaded.url;
+        }
+        const processed = await processMediaThumbnailApi({
+          mediaType: 'video',
+          sourceImageUrl: rawUrl || undefined,
+          sourceVideoUrl: v.videoUrl,
+          youtubeId: v.youtubeId,
+          title: adminMediaTitle.trim() || v.title,
+          artistName: v.artistName || v.channelName,
+          genre: v.category,
+        }).catch(() => null);
+        await updateVideoDetails(v.id, {
+          title: adminMediaTitle.trim() || v.title,
+          description: adminMediaDesc.trim(),
+          thumbnailUrl: processed?.thumbnailUrl || rawUrl,
+          ogImageUrl: processed?.ogImageUrl,
+          mobileThumbnailUrl: processed?.mobileThumbnailUrl,
+          thumbnailVariants: processed?.thumbnailVariants,
+        });
+        showSuccess(`Updated thumbnail & metadata for "${adminMediaTitle.trim() || v.title}".`);
+      }
+      setAdminEditingMedia(null);
+      setAdminMediaThumbFile(null);
+      void loadMediaMigrationAudit();
+    } catch (err) {
+      showError(err, 'Failed to update media thumbnail.');
+    } finally {
+      setAdminMediaSaving(false);
+    }
+  };
 
   if (!isAdmin) {
     return (
@@ -4180,6 +4298,71 @@ export const AdminDashboard: React.FC = () => {
       {/* MUSIC, ALBUMS, PLAYLISTS, VIDEOS & FEED MODERATION */}
       {tab === 'content' && (
         <div className="space-y-4">
+          {/* Automatic Thumbnails & Catalog Metadata Migration Panel */}
+          <div className="ios-card p-5 space-y-3 border border-[#236BCE]/25 bg-gradient-to-r from-[#F8FAFD] to-white">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="font-display text-sm font-extrabold text-[#071B3A] flex items-center gap-2">
+                  <ImageIcon className="w-4 h-4 text-[#236BCE]" /> Automatic Thumbnails &amp; SEO Metadata Migration
+                </h3>
+                <p className="text-xs text-[#5A6B82] mt-0.5">
+                  Detects missing, broken, or non-standardized covers/thumbnails across all songs &amp; videos, generates 1000×1000, 1280×720, 1200×630 (OG), and 480×270 mobile variants without deleting records.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={auditLoading}
+                  onClick={() => void loadMediaMigrationAudit()}
+                  className="px-3.5 py-2 rounded-xl bg-white border border-[#DCE6F2] text-xs font-bold text-[#071B3A] inline-flex items-center gap-1.5"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${auditLoading ? 'animate-spin' : ''}`} />
+                  {auditLoading ? 'Auditing...' : 'Audit Catalog'}
+                </button>
+                <button
+                  type="button"
+                  disabled={migratingMedia}
+                  onClick={() => void handleRunMediaMigration('all')}
+                  className="px-4 py-2 rounded-xl bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  {migratingMedia ? 'Migrating Thumbnails...' : 'Migrate Existing Catalog'}
+                </button>
+              </div>
+            </div>
+
+            {mediaAudit && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                <div className="rounded-xl bg-white border border-[#DCE6F2] px-3 py-2">
+                  <p className="text-[11px] text-[#5A6B82]">Songs Audited</p>
+                  <p className="font-extrabold text-[#071B3A] tabular-nums">{mediaAudit.totalSongs}</p>
+                </div>
+                <div className="rounded-xl bg-white border border-[#DCE6F2] px-3 py-2">
+                  <p className="text-[11px] text-[#5A6B82]">Songs Needing Fix/Variants</p>
+                  <p className="font-extrabold text-[#236BCE] tabular-nums">
+                    {mediaAudit.songsMissingThumb + mediaAudit.songsNeedOptimize} ({mediaAudit.songsMissingThumb} missing)
+                  </p>
+                </div>
+                <div className="rounded-xl bg-white border border-[#DCE6F2] px-3 py-2">
+                  <p className="text-[11px] text-[#5A6B82]">Videos Audited</p>
+                  <p className="font-extrabold text-[#071B3A] tabular-nums">{mediaAudit.totalVideos}</p>
+                </div>
+                <div className="rounded-xl bg-white border border-[#DCE6F2] px-3 py-2">
+                  <p className="text-[11px] text-[#5A6B82]">Videos Needing Fix/Variants</p>
+                  <p className="font-extrabold text-[#236BCE] tabular-nums">
+                    {mediaAudit.videosMissingThumb + mediaAudit.videosNeedOptimize} ({mediaAudit.videosMissingThumb} missing)
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {migrationSummaryMsg && (
+              <p className="text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-2">
+                {migrationSummaryMsg}
+              </p>
+            )}
+          </div>
+
           <div className="flex flex-wrap gap-2">
             {(
               [
@@ -4207,13 +4390,34 @@ export const AdminDashboard: React.FC = () => {
             <div className="ios-card p-6 space-y-2">
               {masterTracks.map((t) => (
                 <div key={t.id} className="py-3 flex flex-wrap items-center justify-between gap-3 border-b border-[#DCE6F2] last:border-0">
-                  <div className="min-w-0">
-                    <p className="text-sm font-bold text-[#071B3A] truncate">{t.title}</p>
-                    <p className="text-xs text-[#5A6B82]">
-                      {t.artistName} · {t.genre} · {formatViewsMetric(t.plays)}
-                    </p>
+                  <div className="flex items-center gap-3 min-w-0">
+                    <SmartImage
+                      src={t.coverUrl}
+                      alt={t.imageAlt || t.title}
+                      fallbackType="music"
+                      variant="thumb"
+                      className="w-11 h-11 rounded-xl object-cover shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-[#071B3A] truncate">{t.title}</p>
+                      <p className="text-xs text-[#5A6B82]">
+                        {t.artistName} · {t.genre} · {formatViewsMetric(t.plays)}
+                      </p>
+                    </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAdminEditingMedia({ kind: 'song', track: t });
+                        setAdminMediaTitle(t.title);
+                        setAdminMediaDesc(t.description || '');
+                        setAdminMediaThumbFile(null);
+                      }}
+                      className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-[#EDF3FC] text-[#071B3A] inline-flex items-center gap-1"
+                    >
+                      <Edit3 className="w-3 h-3" /> Artwork
+                    </button>
                     <button
                       type="button"
                       onClick={async () => {
@@ -4396,6 +4600,18 @@ export const AdminDashboard: React.FC = () => {
                         </div>
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAdminEditingMedia({ kind: 'video', video: v });
+                            setAdminMediaTitle(v.title);
+                            setAdminMediaDesc(v.description || '');
+                            setAdminMediaThumbFile(null);
+                          }}
+                          className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-[#EDF3FC] text-[#071B3A] inline-flex items-center gap-1"
+                        >
+                          <Edit3 className="w-3 h-3" /> Thumbnail
+                        </button>
                         <button
                           type="button"
                           onClick={async () => {
@@ -5772,6 +5988,62 @@ export const AdminDashboard: React.FC = () => {
               ))}
             </div>
           )}
+        </div>
+      )}
+
+      {/* Admin Edit / Re-Optimize Media Thumbnail Modal */}
+      {adminEditingMedia && (
+        <div className="fixed inset-0 z-50 bg-[#071B3A]/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <form onSubmit={handleSaveAdminMediaThumb} className="ios-sheet max-w-md w-full p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-base font-extrabold text-[#071B3A]">
+                {adminEditingMedia.kind === 'song' ? 'Update Song Artwork & SEO' : 'Update Video Thumbnail & SEO'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setAdminEditingMedia(null)}
+                className="text-xs font-bold text-[#5A6B82]"
+              >
+                Cancel
+              </button>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-[#071B3A] mb-1">Title</label>
+              <input
+                type="text"
+                required
+                value={adminMediaTitle}
+                onChange={(e) => setAdminMediaTitle(e.target.value)}
+                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-[#071B3A] mb-1">SEO / Public Description</label>
+              <textarea
+                value={adminMediaDesc}
+                onChange={(e) => setAdminMediaDesc(e.target.value)}
+                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs h-20 resize-none text-[#142238]"
+              />
+            </div>
+            <label className="block bg-[#F5F7FA] border border-dashed border-[#DCE6F2] rounded-xl p-3 text-center text-xs font-bold text-[#071B3A] cursor-pointer">
+              {adminMediaThumbFile
+                ? adminMediaThumbFile.name
+                : 'Upload New Image (Leave blank to auto-optimize/capture)'}
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                onChange={(e) => setAdminMediaThumbFile(e.target.files?.[0] || null)}
+                className="hidden"
+              />
+            </label>
+            <button
+              type="submit"
+              disabled={adminMediaSaving}
+              className="w-full bg-[#071B3A] hover:bg-[#102D52] text-white font-bold py-2.5 rounded-xl text-xs"
+            >
+              {adminMediaSaving ? 'Processing & Syncing...' : 'Generate Variants & Save'}
+            </button>
+          </form>
         </div>
       )}
     </div>

@@ -66,8 +66,10 @@ interface UnifiedCarouselItem {
   key: string;
   kind: 'zedvevo' | 'youtube';
   title: string;
+  imageAlt?: string;
   artistName: string;
   thumbnailUrl: string;
+  mobileThumbnailUrl?: string;
   youtubeId?: string;
   views: number;
   duration?: string;
@@ -146,6 +148,8 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab, onSelectAr
     artist: string;
     youtubeId?: string;
     thumbnailUrl: string;
+    ogImageUrl?: string;
+    imageAlt?: string;
     shareUrl: string;
   } | null>(null);
   const [shareCopied, setShareCopied] = useState(false);
@@ -310,8 +314,10 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab, onSelectAr
         key: `zed_${v.id}`,
         kind: 'zedvevo',
         title: v.title,
+        imageAlt: v.imageAlt,
         artistName: v.channelName || v.artistName,
         thumbnailUrl: v.thumbnailUrl,
+        mobileThumbnailUrl: v.mobileThumbnailUrl,
         youtubeId: v.youtubeId,
         views: v.views || 0,
         duration: v.duration,
@@ -507,6 +513,8 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab, onSelectAr
     artist: string;
     youtubeId?: string;
     thumbnailUrl: string;
+    ogImageUrl?: string;
+    imageAlt?: string;
     description?: string;
   }) => {
     const slug = params.slug || (params.youtubeId ? params.youtubeId : makeContentSlug(params.title, params.id));
@@ -519,6 +527,8 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab, onSelectAr
       artist: params.artist,
       youtubeId: params.youtubeId,
       thumbnailUrl: params.thumbnailUrl,
+      ogImageUrl: params.ogImageUrl,
+      imageAlt: params.imageAlt,
       shareUrl,
     });
     void registerShareMetadata({
@@ -528,6 +538,8 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab, onSelectAr
       title: params.title,
       description: params.description || `Watch ${params.title} by ${params.artist} on Zedvevo.`,
       imageUrl: params.thumbnailUrl,
+      ogImageUrl: params.ogImageUrl,
+      imageAlt: params.imageAlt,
       authorName: params.artist,
       youtubeId: params.youtubeId,
     }).catch(() => undefined);
@@ -869,6 +881,8 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab, onSelectAr
                       artist: currentArtistName,
                       youtubeId: currentYoutubeId,
                       thumbnailUrl: currentThumbnail,
+                      ogImageUrl: activeVideo?.ogImageUrl,
+                      imageAlt: activeVideo?.imageAlt,
                       description: currentDescription,
                     })
                   }
@@ -1217,7 +1231,9 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab, onSelectAr
                   <div className="relative aspect-video bg-[#020A17] overflow-hidden">
                     <SmartImage
                       src={item.thumbnailUrl}
-                      alt={item.title}
+                      mobileSrc={item.mobileThumbnailUrl}
+                      variant="landscape"
+                      alt={item.imageAlt || item.title}
                       youtubeId={item.youtubeId}
                       fallbackType="video"
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
@@ -1601,7 +1617,7 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab, onSelectAr
             <Sparkles className="w-5 h-5 text-[#236BCE]" /> Published on Zedvevo ({catalogVideos.length})
           </h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-            {catalogVideos.map((video) => (
+            {catalogVideos.map((video, idx) => (
               <div
                 key={video.id}
                 className={`ios-card overflow-hidden card-3d group flex flex-col justify-between ${
@@ -1621,7 +1637,10 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab, onSelectAr
                   <div className="relative aspect-video bg-[#071B3A] overflow-hidden">
                     <SmartImage
                       src={video.thumbnailUrl}
-                      alt={video.title}
+                      mobileSrc={video.mobileThumbnailUrl}
+                      variant="landscape"
+                      priority={idx < 3}
+                      alt={video.imageAlt || video.title}
                       youtubeId={video.youtubeId}
                       fallbackType="video"
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
@@ -1657,6 +1676,8 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab, onSelectAr
                         artist: video.artistName,
                         youtubeId: video.youtubeId,
                         thumbnailUrl: video.thumbnailUrl,
+                        ogImageUrl: video.ogImageUrl,
+                        imageAlt: video.imageAlt,
                         description: video.description,
                       })
                     }
@@ -1890,6 +1911,8 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab, onSelectAr
                         title: shareModalVideo.title,
                         description: `Watch ${shareModalVideo.title} by ${shareModalVideo.artist} on Zedvevo.`,
                         imageUrl: shareModalVideo.thumbnailUrl,
+                        ogImageUrl: shareModalVideo.ogImageUrl,
+                        imageAlt: shareModalVideo.imageAlt,
                         authorName: shareModalVideo.artist,
                         youtubeId: shareModalVideo.youtubeId,
                         targetUserId: followTargetUid || undefined,

@@ -99,6 +99,7 @@ import {
   AwardTransaction,
   AwardSettings,
   UserVideoPreferences,
+  ThumbnailVariants,
 } from '../types';
 import {
   computeFileSha256,
@@ -112,6 +113,7 @@ import {
   retryOfficialYouTubeUpload,
   CentralUploadError,
   processTrackJingle,
+  processMediaThumbnailApi,
   getBrandedDownloadUrl,
   getAuthorizedVideoDownloadUrl,
   uploadDeviceFile,
@@ -120,6 +122,18 @@ import {
   JingleProcessingResult,
   fetchAdminAwardsLedger,
 } from '../services/uploadService';
+import {
+  buildSongMetadataFields,
+  buildVideoMetadataFields,
+  deriveVariantsFromManagedUrl,
+  resolveTrackArtwork,
+  resolveVideoArtwork,
+} from '../utils/mediaMetadata';
+
+function isPermissionDeniedFirestoreError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+  return msg.includes('permission-denied') || msg.includes('insufficient permissions');
+}
 
 function cleanObject<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
   const result: Record<string, unknown> = {};
@@ -852,6 +866,13 @@ interface ZedvevoContextType {
     duration: string;
     durationSec: number;
     coverUrl: string;
+    ogImageUrl?: string;
+    mobileThumbnailUrl?: string;
+    thumbnailVariants?: ThumbnailVariants;
+    imageAlt?: string;
+    seoTitle?: string;
+    seoDescription?: string;
+    publicUrl?: string;
     audioUrl: string;
     originalAudioUrl?: string;
     brandedAudioUrl?: string;
@@ -867,13 +888,34 @@ interface ZedvevoContextType {
     updates: Partial<
       Pick<
         MusicTrack,
-        'title' | 'featuring' | 'producer' | 'album' | 'albumId' | 'genre' | 'coverUrl' | 'lyrics' | 'description' | 'downloadPermitted' | 'isPublished'
+        | 'title'
+        | 'featuring'
+        | 'producer'
+        | 'album'
+        | 'albumId'
+        | 'genre'
+        | 'coverUrl'
+        | 'ogImageUrl'
+        | 'mobileThumbnailUrl'
+        | 'thumbnailVariants'
+        | 'imageAlt'
+        | 'seoTitle'
+        | 'seoDescription'
+        | 'publicUrl'
+        | 'lyrics'
+        | 'description'
+        | 'downloadPermitted'
+        | 'isPublished'
       >
     >
   ) => Promise<void>;
   createAlbum: (data: {
     title: string;
     coverUrl: string;
+    ogImageUrl?: string;
+    mobileThumbnailUrl?: string;
+    thumbnailVariants?: ThumbnailVariants;
+    imageAlt?: string;
     genre: string;
     releaseDate: string;
     description?: string;
@@ -895,6 +937,13 @@ interface ZedvevoContextType {
   uploadVideoRecord: (data: {
     title: string;
     thumbnailUrl: string;
+    ogImageUrl?: string;
+    mobileThumbnailUrl?: string;
+    thumbnailVariants?: ThumbnailVariants;
+    imageAlt?: string;
+    seoTitle?: string;
+    seoDescription?: string;
+    publicUrl?: string;
     videoUrl?: string;
     youtubeId?: string;
     sourceType: 'device' | 'youtube';
@@ -904,6 +953,28 @@ interface ZedvevoContextType {
     channelName?: string;
     fileHash?: string;
   }) => Promise<string>;
+  updateVideoDetails: (
+    videoId: string,
+    updates: Partial<
+      Pick<
+        VideoItem,
+        | 'title'
+        | 'thumbnailUrl'
+        | 'ogImageUrl'
+        | 'mobileThumbnailUrl'
+        | 'thumbnailVariants'
+        | 'imageAlt'
+        | 'seoTitle'
+        | 'seoDescription'
+        | 'publicUrl'
+        | 'category'
+        | 'description'
+        | 'channelName'
+        | 'downloadPermitted'
+        | 'isPublished'
+      >
+    >
+  ) => Promise<void>;
   createFeedPost: (data: {
     content: string;
     mediaUrl?: string;
@@ -931,6 +1002,8 @@ interface ZedvevoContextType {
     title: string;
     description?: string;
     imageUrl?: string;
+    ogImageUrl?: string;
+    imageAlt?: string;
     authorName?: string;
     youtubeId?: string;
     targetUserId?: string;
@@ -1524,16 +1597,62 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (adminSettings.accentColor) root.style.setProperty('--brand-accent', adminSettings.accentColor);
     if (adminSettings.playerPrimaryColor) root.style.setProperty('--player-primary', adminSettings.playerPrimaryColor);
     if (adminSettings.playerAccentColor) root.style.setProperty('--player-accent', adminSettings.playerAccentColor);
-    const resolvedTitle =
+    const appTitle =
       adminSettings.seoMetaTitle?.trim() ||
       (adminSettings.appName
         ? `${adminSettings.appName} — Music, Video, Podcasts & Creator Platform`
-        : '');
-    if (resolvedTitle) {
-      document.title = resolvedTitle;
+        : 'Zedvevo — Music, Video, Podcasts & Creator Platform');
+    const appDescription =
+      adminSettings.seoMetaDescription?.trim() ||
+      adminSettings.appDescription?.trim() ||
+      'Stream trending music, official music videos, podcasts, and creators on Zedvevo.';
+
+    let resolvedTitle = appTitle;
+    let resolvedDescription = appDescription;
+    let resolvedOgType = 'website';
+    let resolvedImage = `${window.location.origin}/assets/zedvevo-og.png`;
+    let resolvedImageAlt = 'Zedvevo Official Media Platform';
+    let resolvedUrl = window.location.href;
+
+    const activeVideo =
+      selectedPlayVideo?.kind === 'zedvevo'
+        ? rawPublicVideos.find((v) => v.id === selectedPlayVideo.id)
+        : selectedPlayVideo?.kind === 'youtube'
+        ? selectedPlayVideo.video
+        : null;
+
+    if (activeVideo) {
+      if ('sourceType' in activeVideo) {
+        const art = resolveVideoArtwork(activeVideo);
+        resolvedTitle = activeVideo.seoTitle || `${activeVideo.title} – ${activeVideo.artistName} | Zedvevo Videos`;
+        resolvedDescription = activeVideo.seoDescription || activeVideo.description || `Watch ${activeVideo.title} on Zedvevo Videos.`;
+        resolvedOgType = 'video.other';
+        resolvedImage = art.og1200.startsWith('http') ? art.og1200 : `${window.location.origin}${art.og1200.startsWith('/') ? '' : '/'}${art.og1200}`;
+        resolvedImageAlt = art.alt;
+        resolvedUrl = `${window.location.origin}/video/${encodeURIComponent(activeVideo.slug || activeVideo.id)}`;
+      } else {
+        resolvedTitle = `${activeVideo.title} – ${activeVideo.channelTitle || 'Zedvevo Videos'} | Zedvevo Videos`;
+        resolvedDescription = activeVideo.description || `Watch ${activeVideo.title} on Zedvevo Videos.`;
+        resolvedOgType = 'video.other';
+        resolvedImage = activeVideo.thumbnailUrl || resolvedImage;
+        resolvedImageAlt = `${activeVideo.title} thumbnail`;
+        resolvedUrl = `${window.location.origin}/video/${encodeURIComponent(activeVideo.youtubeId)}`;
+      }
+    } else if (currentTrack && currentTrack.mediaKind !== 'podcast_episode') {
+      const art = resolveTrackArtwork(currentTrack);
+      resolvedTitle = currentTrack.seoTitle || `${currentTrack.title} – ${currentTrack.artistName} | Zedvevo`;
+      resolvedDescription =
+        currentTrack.seoDescription ||
+        currentTrack.description ||
+        `Listen to "${currentTrack.title}" by ${currentTrack.artistName} on Zedvevo.`;
+      resolvedOgType = 'music.song';
+      resolvedImage = art.og1200.startsWith('http') ? art.og1200 : `${window.location.origin}${art.og1200.startsWith('/') ? '' : '/'}${art.og1200}`;
+      resolvedImageAlt = art.alt;
+      resolvedUrl = `${window.location.origin}/song/${encodeURIComponent(currentTrack.slug || currentTrack.id)}`;
     }
-    const resolvedDescription =
-      adminSettings.seoMetaDescription?.trim() || adminSettings.appDescription?.trim() || '';
+
+    document.title = resolvedTitle;
+
     const upsertMeta = (attr: 'name' | 'property', key: string, content: string) => {
       if (!content) return;
       let meta = document.querySelector<HTMLMetaElement>(`meta[${attr}='${key}']`);
@@ -1544,13 +1663,28 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
       meta.content = content;
     };
-    if (resolvedDescription) {
-      upsertMeta('name', 'description', resolvedDescription);
-      upsertMeta('property', 'og:description', resolvedDescription);
+
+    upsertMeta('name', 'description', resolvedDescription);
+    upsertMeta('property', 'og:title', resolvedTitle);
+    upsertMeta('property', 'og:description', resolvedDescription);
+    upsertMeta('property', 'og:type', resolvedOgType);
+    upsertMeta('property', 'og:url', resolvedUrl);
+    upsertMeta('property', 'og:image', resolvedImage);
+    upsertMeta('property', 'og:image:alt', resolvedImageAlt);
+    upsertMeta('name', 'twitter:card', 'summary_large_image');
+    upsertMeta('name', 'twitter:title', resolvedTitle);
+    upsertMeta('name', 'twitter:description', resolvedDescription);
+    upsertMeta('name', 'twitter:image', resolvedImage);
+    upsertMeta('name', 'twitter:image:alt', resolvedImageAlt);
+
+    let canonicalLink = document.querySelector<HTMLLinkElement>("link[rel='canonical']");
+    if (!canonicalLink) {
+      canonicalLink = document.createElement('link');
+      canonicalLink.rel = 'canonical';
+      document.head.appendChild(canonicalLink);
     }
-    if (resolvedTitle) {
-      upsertMeta('property', 'og:title', resolvedTitle);
-    }
+    canonicalLink.href = resolvedUrl;
+
     if (adminSettings.seoKeywords?.trim()) {
       upsertMeta('name', 'keywords', adminSettings.seoKeywords.trim());
     }
@@ -1570,7 +1704,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       document.head.appendChild(appleLink);
     }
     appleLink.href = resolvedFavicon || '/assets/zedvevo-icon-512.png';
-  }, [adminSettings]);
+  }, [adminSettings, currentTrack, selectedPlayVideo, rawPublicVideos]);
 
   const refreshOfficialYouTubeStatus = async (): Promise<OfficialYouTubeStatus> => {
     const status = await fetchOfficialYouTubeStatus();
@@ -3805,6 +3939,13 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     duration: string;
     durationSec: number;
     coverUrl: string;
+    ogImageUrl?: string;
+    mobileThumbnailUrl?: string;
+    thumbnailVariants?: ThumbnailVariants;
+    imageAlt?: string;
+    seoTitle?: string;
+    seoDescription?: string;
+    publicUrl?: string;
     audioUrl: string;
     originalAudioUrl?: string;
     brandedAudioUrl?: string;
@@ -3818,7 +3959,20 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (!firebaseUser || !currentProfile) throw new Error('Sign in required to upload music.');
     const id = makeId('track');
     const slug = makeContentSlug(data.title, id);
-    const payload = cleanObject({
+    const releaseDate = new Date().toISOString().split('T')[0];
+    const metaFields = buildSongMetadataFields({
+      id,
+      slug,
+      title: data.title,
+      artistName: currentProfile.displayName,
+      genre: data.genre,
+      description: data.description,
+      coverUrl: data.coverUrl,
+      ogImageUrl: data.ogImageUrl,
+      mobileThumbnailUrl: data.mobileThumbnailUrl,
+      thumbnailVariants: data.thumbnailVariants,
+    });
+    const corePayload = cleanObject({
       id,
       slug,
       title: data.title.trim(),
@@ -3839,8 +3993,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       jingleStatus: data.jingleStatus || 'none',
       downloadPermitted: data.downloadPermitted ?? (adminSettings.defaultDownloadsEnabled !== false),
       lyrics: data.lyrics?.trim(),
-      description: data.description?.trim(),
-      releaseDate: new Date().toISOString().split('T')[0],
+      description: data.description?.trim() || metaFields.seoDescription,
+      releaseDate,
       plays: 0,
       likes: 0,
       downloads: 0,
@@ -3850,16 +4004,40 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    const fullPayload = cleanObject({
+      ...corePayload,
+      ogImageUrl: data.ogImageUrl || metaFields.ogImageUrl,
+      mobileThumbnailUrl: data.mobileThumbnailUrl || metaFields.mobileThumbnailUrl,
+      thumbnailVariants: data.thumbnailVariants || metaFields.thumbnailVariants,
+      imageAlt: data.imageAlt || metaFields.imageAlt,
+      seoTitle: data.seoTitle || metaFields.seoTitle,
+      seoDescription: data.seoDescription || metaFields.seoDescription,
+      publicUrl: data.publicUrl || metaFields.publicUrl,
+      mediaType: 'song',
+    });
 
     try {
-      await setDoc(doc(db, 'musicTracks', id), payload);
+      try {
+        await setDoc(doc(db, 'musicTracks', id), fullPayload);
+      } catch (firstErr) {
+        if (!isPermissionDeniedFirestoreError(firstErr)) throw firstErr;
+        await setDoc(doc(db, 'musicTracks', id), corePayload);
+      }
       void registerShareMetadata({
         type: 'song',
         id,
         slug,
         title: `${data.title.trim()} — ${currentProfile.displayName}`,
-        description: data.description?.trim() || `${data.genre.trim()} on Zedvevo`,
-        imageUrl: data.coverUrl,
+        description: data.description?.trim() || metaFields.seoDescription,
+        imageUrl: data.ogImageUrl || metaFields.ogImageUrl,
+        ogImageUrl: data.ogImageUrl || metaFields.ogImageUrl,
+        mobileThumbnailUrl: data.mobileThumbnailUrl || metaFields.mobileThumbnailUrl,
+        imageAlt: data.imageAlt || metaFields.imageAlt,
+        seoTitle: data.seoTitle || metaFields.seoTitle,
+        seoDescription: data.seoDescription || metaFields.seoDescription,
+        duration: data.duration,
+        genre: data.genre.trim(),
+        releaseDate,
         authorName: currentProfile.displayName,
         isPublished: data.isPublished,
       });
@@ -3920,15 +4098,101 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     updates: Partial<
       Pick<
         MusicTrack,
-        'title' | 'featuring' | 'producer' | 'album' | 'albumId' | 'genre' | 'coverUrl' | 'lyrics' | 'description' | 'downloadPermitted' | 'isPublished'
+        | 'title'
+        | 'featuring'
+        | 'producer'
+        | 'album'
+        | 'albumId'
+        | 'genre'
+        | 'coverUrl'
+        | 'ogImageUrl'
+        | 'mobileThumbnailUrl'
+        | 'thumbnailVariants'
+        | 'imageAlt'
+        | 'seoTitle'
+        | 'seoDescription'
+        | 'publicUrl'
+        | 'lyrics'
+        | 'description'
+        | 'downloadPermitted'
+        | 'isPublished'
       >
     >
   ) => {
+    const existingTrack = [...allTracksAdmin, ...myTracks, ...tracks].find((t) => t.id === trackId);
+    const nextTitle = (updates.title ?? existingTrack?.title ?? 'Zedvevo Track').trim();
+    const nextArtist = existingTrack?.artistName || currentProfile?.displayName || 'Zedvevo Artist';
+    const nextGenre = (updates.genre ?? existingTrack?.genre ?? 'Music').trim();
+    const nextCover = (updates.coverUrl ?? existingTrack?.coverUrl ?? '').trim();
+    const nextDesc = (updates.description ?? existingTrack?.description ?? '').trim();
+    const slug = existingTrack?.slug || makeContentSlug(nextTitle, trackId);
+    const metaFields = buildSongMetadataFields({
+      id: trackId,
+      slug,
+      title: nextTitle,
+      artistName: nextArtist,
+      genre: nextGenre,
+      description: nextDesc,
+      coverUrl: nextCover,
+      ogImageUrl: updates.ogImageUrl,
+      mobileThumbnailUrl: updates.mobileThumbnailUrl,
+      thumbnailVariants: updates.thumbnailVariants,
+    });
+
+    const coreUpdates = cleanObject({
+      title: updates.title,
+      featuring: updates.featuring,
+      producer: updates.producer,
+      album: updates.album,
+      albumId: updates.albumId,
+      genre: updates.genre,
+      coverUrl: updates.coverUrl,
+      lyrics: updates.lyrics,
+      description: updates.description,
+      downloadPermitted: updates.downloadPermitted,
+      isPublished: updates.isPublished,
+      slug,
+      updatedAt: serverTimestamp(),
+    });
+    const fullUpdates = cleanObject({
+      ...coreUpdates,
+      ogImageUrl: updates.ogImageUrl || metaFields.ogImageUrl,
+      mobileThumbnailUrl: updates.mobileThumbnailUrl || metaFields.mobileThumbnailUrl,
+      thumbnailVariants: updates.thumbnailVariants || metaFields.thumbnailVariants,
+      imageAlt: updates.imageAlt || metaFields.imageAlt,
+      seoTitle: updates.seoTitle || metaFields.seoTitle,
+      seoDescription: updates.seoDescription || metaFields.seoDescription,
+      publicUrl: updates.publicUrl || metaFields.publicUrl,
+      mediaType: 'song',
+    });
+
     try {
-      await updateDoc(
-        doc(db, 'musicTracks', trackId),
-        cleanObject({ ...updates, updatedAt: serverTimestamp() })
-      );
+      try {
+        await updateDoc(doc(db, 'musicTracks', trackId), fullUpdates);
+      } catch (firstErr) {
+        if (!isPermissionDeniedFirestoreError(firstErr)) throw firstErr;
+        await updateDoc(doc(db, 'musicTracks', trackId), coreUpdates);
+      }
+      void registerShareMetadata({
+        type: 'song',
+        id: trackId,
+        slug,
+        title: `${nextTitle} — ${nextArtist}`,
+        description: nextDesc || metaFields.seoDescription,
+        imageUrl: metaFields.ogImageUrl,
+        ogImageUrl: metaFields.ogImageUrl,
+        mobileThumbnailUrl: metaFields.mobileThumbnailUrl,
+        imageAlt: metaFields.imageAlt,
+        seoTitle: metaFields.seoTitle,
+        seoDescription: metaFields.seoDescription,
+        genre: nextGenre,
+        duration: existingTrack?.duration,
+        releaseDate: existingTrack?.releaseDate,
+        plays: existingTrack?.plays,
+        likes: existingTrack?.likes,
+        authorName: nextArtist,
+        isPublished: updates.isPublished ?? existingTrack?.isPublished ?? true,
+      });
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `musicTracks/${trackId}`);
     }
@@ -3937,6 +4201,10 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const createAlbum = async (data: {
     title: string;
     coverUrl: string;
+    ogImageUrl?: string;
+    mobileThumbnailUrl?: string;
+    thumbnailVariants?: ThumbnailVariants;
+    imageAlt?: string;
     genre: string;
     releaseDate: string;
     description?: string;
@@ -3945,25 +4213,36 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }) => {
     if (!firebaseUser || !currentProfile) throw new Error('Sign in required to create an album.');
     const id = makeId('album');
+    const derived = deriveVariantsFromManagedUrl(data.coverUrl);
+    const corePayload = cleanObject({
+      id,
+      title: data.title.trim(),
+      artistId: firebaseUser.uid,
+      artistName: currentProfile.displayName,
+      coverUrl: data.coverUrl,
+      genre: data.genre.trim(),
+      releaseDate: data.releaseDate || new Date().toISOString().split('T')[0],
+      description: data.description?.trim(),
+      trackIds: data.trackIds || [],
+      likes: 0,
+      isPublished: data.isPublished,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    const fullPayload = cleanObject({
+      ...corePayload,
+      ogImageUrl: data.ogImageUrl || derived?.og1200,
+      mobileThumbnailUrl: data.mobileThumbnailUrl || derived?.mobile480,
+      thumbnailVariants: data.thumbnailVariants || derived || undefined,
+      imageAlt: data.imageAlt || `${data.title.trim()} by ${currentProfile.displayName} album cover`,
+    });
     try {
-      await setDoc(
-        doc(db, 'albums', id),
-        cleanObject({
-          id,
-          title: data.title.trim(),
-          artistId: firebaseUser.uid,
-          artistName: currentProfile.displayName,
-          coverUrl: data.coverUrl,
-          genre: data.genre.trim(),
-          releaseDate: data.releaseDate || new Date().toISOString().split('T')[0],
-          description: data.description?.trim(),
-          trackIds: data.trackIds || [],
-          likes: 0,
-          isPublished: data.isPublished,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        })
-      );
+      try {
+        await setDoc(doc(db, 'albums', id), fullPayload);
+      } catch (firstErr) {
+        if (!isPermissionDeniedFirestoreError(firstErr)) throw firstErr;
+        await setDoc(doc(db, 'albums', id), corePayload);
+      }
       return id;
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, `albums/${id}`);
@@ -4048,6 +4327,13 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const uploadVideoRecord = async (data: {
     title: string;
     thumbnailUrl: string;
+    ogImageUrl?: string;
+    mobileThumbnailUrl?: string;
+    thumbnailVariants?: ThumbnailVariants;
+    imageAlt?: string;
+    seoTitle?: string;
+    seoDescription?: string;
+    publicUrl?: string;
     videoUrl?: string;
     youtubeId?: string;
     sourceType: 'device' | 'youtube';
@@ -4060,7 +4346,21 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (!firebaseUser || !currentProfile) throw new Error('Sign in required to upload videos.');
     const id = makeId('video');
     const slug = makeContentSlug(data.title, id);
-    const payload = cleanObject({
+    const releaseDate = new Date().toISOString().split('T')[0];
+    const artistLabel = data.channelName?.trim() || currentProfile.displayName;
+    const metaFields = buildVideoMetadataFields({
+      id,
+      slug,
+      title: data.title,
+      artistName: artistLabel,
+      category: data.category,
+      description: data.description,
+      thumbnailUrl: data.thumbnailUrl,
+      ogImageUrl: data.ogImageUrl,
+      mobileThumbnailUrl: data.mobileThumbnailUrl,
+      thumbnailVariants: data.thumbnailVariants,
+    });
+    const corePayload = cleanObject({
       id,
       slug,
       title: data.title.trim(),
@@ -4073,8 +4373,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       sourceType: data.sourceType,
       category: data.category,
       duration: data.duration,
-      description: data.description?.trim(),
-      releaseDate: new Date().toISOString().split('T')[0],
+      description: data.description?.trim() || metaFields.seoDescription,
+      releaseDate,
       views: 0,
       likes: 0,
       commentsCount: 0,
@@ -4083,22 +4383,144 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    const fullPayload = cleanObject({
+      ...corePayload,
+      ogImageUrl: data.ogImageUrl || metaFields.ogImageUrl,
+      mobileThumbnailUrl: data.mobileThumbnailUrl || metaFields.mobileThumbnailUrl,
+      thumbnailVariants: data.thumbnailVariants || metaFields.thumbnailVariants,
+      imageAlt: data.imageAlt || metaFields.imageAlt,
+      seoTitle: data.seoTitle || metaFields.seoTitle,
+      seoDescription: data.seoDescription || metaFields.seoDescription,
+      publicUrl: data.publicUrl || metaFields.publicUrl,
+      mediaType: 'video',
+    });
     try {
-      await setDoc(doc(db, 'videos', id), payload);
+      try {
+        await setDoc(doc(db, 'videos', id), fullPayload);
+      } catch (firstErr) {
+        if (!isPermissionDeniedFirestoreError(firstErr)) throw firstErr;
+        await setDoc(doc(db, 'videos', id), corePayload);
+      }
       void registerShareMetadata({
         type: 'video',
         id,
         slug,
         title: data.title.trim(),
-        description: data.description?.trim() || 'Watch on Zedvevo Videos',
-        imageUrl: data.thumbnailUrl,
-        authorName: data.channelName?.trim() || currentProfile.displayName,
+        description: data.description?.trim() || metaFields.seoDescription,
+        imageUrl: data.ogImageUrl || metaFields.ogImageUrl,
+        ogImageUrl: data.ogImageUrl || metaFields.ogImageUrl,
+        mobileThumbnailUrl: data.mobileThumbnailUrl || metaFields.mobileThumbnailUrl,
+        imageAlt: data.imageAlt || metaFields.imageAlt,
+        seoTitle: data.seoTitle || metaFields.seoTitle,
+        seoDescription: data.seoDescription || metaFields.seoDescription,
+        category: data.category,
+        duration: data.duration,
+        releaseDate,
+        authorName: artistLabel,
         youtubeId: data.youtubeId,
         isPublished: true,
       });
       return id;
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, `videos/${id}`);
+    }
+  };
+
+  const updateVideoDetails = async (
+    videoId: string,
+    updates: Partial<
+      Pick<
+        VideoItem,
+        | 'title'
+        | 'thumbnailUrl'
+        | 'ogImageUrl'
+        | 'mobileThumbnailUrl'
+        | 'thumbnailVariants'
+        | 'imageAlt'
+        | 'seoTitle'
+        | 'seoDescription'
+        | 'publicUrl'
+        | 'category'
+        | 'description'
+        | 'channelName'
+        | 'downloadPermitted'
+        | 'isPublished'
+      >
+    >
+  ) => {
+    const existingVid = [...myVideos, ...videos].find((v) => v.id === videoId);
+    const nextTitle = (updates.title ?? existingVid?.title ?? 'Zedvevo Video').trim();
+    const nextArtist = updates.channelName ?? existingVid?.artistName ?? existingVid?.channelName ?? currentProfile?.displayName ?? 'Zedvevo Videos';
+    const nextCat = updates.category ?? existingVid?.category ?? 'music';
+    const nextThumb = (updates.thumbnailUrl ?? existingVid?.thumbnailUrl ?? '').trim();
+    const nextDesc = (updates.description ?? existingVid?.description ?? '').trim();
+    const slug = existingVid?.slug || makeContentSlug(nextTitle, videoId);
+    const metaFields = buildVideoMetadataFields({
+      id: videoId,
+      slug,
+      title: nextTitle,
+      artistName: nextArtist,
+      category: nextCat,
+      description: nextDesc,
+      thumbnailUrl: nextThumb,
+      ogImageUrl: updates.ogImageUrl,
+      mobileThumbnailUrl: updates.mobileThumbnailUrl,
+      thumbnailVariants: updates.thumbnailVariants,
+    });
+
+    const coreUpdates = cleanObject({
+      title: updates.title,
+      thumbnailUrl: updates.thumbnailUrl,
+      category: updates.category,
+      description: updates.description,
+      channelName: updates.channelName,
+      downloadPermitted: updates.downloadPermitted,
+      isPublished: updates.isPublished,
+      slug,
+      updatedAt: serverTimestamp(),
+    });
+    const fullUpdates = cleanObject({
+      ...coreUpdates,
+      ogImageUrl: updates.ogImageUrl || metaFields.ogImageUrl,
+      mobileThumbnailUrl: updates.mobileThumbnailUrl || metaFields.mobileThumbnailUrl,
+      thumbnailVariants: updates.thumbnailVariants || metaFields.thumbnailVariants,
+      imageAlt: updates.imageAlt || metaFields.imageAlt,
+      seoTitle: updates.seoTitle || metaFields.seoTitle,
+      seoDescription: updates.seoDescription || metaFields.seoDescription,
+      publicUrl: updates.publicUrl || metaFields.publicUrl,
+      mediaType: 'video',
+    });
+
+    try {
+      try {
+        await updateDoc(doc(db, 'videos', videoId), fullUpdates);
+      } catch (firstErr) {
+        if (!isPermissionDeniedFirestoreError(firstErr)) throw firstErr;
+        await updateDoc(doc(db, 'videos', videoId), coreUpdates);
+      }
+      void registerShareMetadata({
+        type: 'video',
+        id: videoId,
+        slug,
+        title: nextTitle,
+        description: nextDesc || metaFields.seoDescription,
+        imageUrl: metaFields.ogImageUrl,
+        ogImageUrl: metaFields.ogImageUrl,
+        mobileThumbnailUrl: metaFields.mobileThumbnailUrl,
+        imageAlt: metaFields.imageAlt,
+        seoTitle: metaFields.seoTitle,
+        seoDescription: metaFields.seoDescription,
+        category: nextCat,
+        duration: existingVid?.duration,
+        releaseDate: existingVid?.releaseDate,
+        views: existingVid?.views,
+        likes: existingVid?.likes,
+        authorName: nextArtist,
+        youtubeId: existingVid?.youtubeId,
+        isPublished: updates.isPublished ?? existingVid?.isPublished ?? true,
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `videos/${videoId}`);
     }
   };
 
@@ -4329,19 +4751,80 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     title: string;
     description?: string;
     imageUrl?: string;
+    ogImageUrl?: string;
+    imageAlt?: string;
     authorName?: string;
     youtubeId?: string;
     targetUserId?: string;
   }): Promise<{ url: string; method: 'native' | 'clipboard' }> => {
     const slugOrId = params.slug || params.id;
     const url = buildPublicShareUrl(params.type, slugOrId);
+
+    let matchedOgImage = params.ogImageUrl || params.imageUrl;
+    let matchedMobImage: string | undefined;
+    let matchedAlt: string | undefined = params.imageAlt;
+    let matchedSeoTitle: string | undefined;
+    let matchedSeoDesc: string | undefined;
+    let matchedGenre: string | undefined;
+    let matchedCategory: string | undefined;
+    let matchedDuration: string | undefined;
+    let matchedReleaseDate: string | undefined;
+    let matchedPlays: number | undefined;
+    let matchedViews: number | undefined;
+    let matchedLikes: number | undefined;
+
+    if (params.type === 'song') {
+      const t = tracks.find((item) => item.id === params.id || item.slug === slugOrId);
+      if (t) {
+        const art = resolveTrackArtwork(t);
+        matchedOgImage = art.og1200 || matchedOgImage;
+        matchedMobImage = art.mobile480;
+        matchedAlt = art.alt;
+        matchedSeoTitle = t.seoTitle;
+        matchedSeoDesc = t.seoDescription;
+        matchedGenre = t.genre;
+        matchedDuration = t.duration;
+        matchedReleaseDate = t.releaseDate;
+        matchedPlays = t.plays;
+        matchedLikes = t.likes;
+      }
+    } else if (params.type === 'video') {
+      const v = videos.find((item) => item.id === params.id || item.slug === slugOrId);
+      if (v) {
+        const art = resolveVideoArtwork(v);
+        matchedOgImage = art.og1200 || matchedOgImage;
+        matchedMobImage = art.mobile480;
+        matchedAlt = art.alt;
+        matchedSeoTitle = v.seoTitle;
+        matchedSeoDesc = v.seoDescription;
+        matchedCategory = v.category;
+        matchedDuration = v.duration;
+        matchedReleaseDate = v.releaseDate;
+        matchedViews = v.views;
+        matchedLikes = v.likes;
+      }
+    }
+
+    const derived = deriveVariantsFromManagedUrl(matchedOgImage);
     void registerShareMetadata({
       type: params.type,
       id: params.id,
       slug: params.slug,
       title: params.title,
       description: params.description,
-      imageUrl: params.imageUrl,
+      imageUrl: derived?.og1200 || matchedOgImage,
+      ogImageUrl: derived?.og1200 || matchedOgImage,
+      mobileThumbnailUrl: matchedMobImage || derived?.mobile480,
+      imageAlt: matchedAlt,
+      seoTitle: matchedSeoTitle,
+      seoDescription: matchedSeoDesc,
+      genre: matchedGenre,
+      category: matchedCategory,
+      duration: matchedDuration,
+      releaseDate: matchedReleaseDate,
+      plays: matchedPlays,
+      views: matchedViews,
+      likes: matchedLikes,
       authorName: params.authorName,
       youtubeId: params.youtubeId,
       isPublished: true,
@@ -5574,7 +6057,17 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         },
       });
 
-      const finalThumbnail = params.customThumbnailUrl || result.thumbnailUrl;
+      const rawFinalThumbnail = params.customThumbnailUrl || result.thumbnailUrl;
+      const processedYtThumb = await processMediaThumbnailApi({
+        mediaType: 'video',
+        sourceImageUrl: rawFinalThumbnail,
+        youtubeId: result.youtubeId,
+        title: result.title || params.title,
+        artistName: currentProfile.displayName,
+        genre: params.category,
+      }).catch(() => null);
+      const finalThumbnail = processedYtThumb?.thumbnailUrl || rawFinalThumbnail;
+
       await updateDoc(
         doc(db, 'youtube_upload_jobs', jobId),
         cleanObject({
@@ -5610,6 +6103,9 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         await uploadVideoRecord({
           title: result.title || params.title,
           thumbnailUrl: finalThumbnail,
+          ogImageUrl: processedYtThumb?.ogImageUrl,
+          mobileThumbnailUrl: processedYtThumb?.mobileThumbnailUrl,
+          thumbnailVariants: processedYtThumb?.thumbnailVariants,
           youtubeId: result.youtubeId,
           sourceType: 'youtube',
           category: params.category,
@@ -5671,10 +6167,21 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       ).catch(() => {});
 
       if (centralErr?.retryFileUrl && params.privacyStatus !== 'private') {
-        const fallbackThumb = params.customThumbnailUrl || '/assets/zedvevo-logo.svg';
+        const processedDirectThumb = await processMediaThumbnailApi({
+          mediaType: 'video',
+          sourceImageUrl: params.customThumbnailUrl,
+          sourceVideoUrl: centralErr.retryFileUrl,
+          title: params.title.trim(),
+          artistName: currentProfile.displayName,
+          genre: params.category,
+        }).catch(() => null);
+        const fallbackThumb = processedDirectThumb?.thumbnailUrl || params.customThumbnailUrl || '';
         const directVideoId = await uploadVideoRecord({
           title: params.title.trim(),
-          thumbnailUrl: fallbackThumb,
+          thumbnailUrl: fallbackThumb || '/assets/zedvevo-og.png',
+          ogImageUrl: processedDirectThumb?.ogImageUrl,
+          mobileThumbnailUrl: processedDirectThumb?.mobileThumbnailUrl,
+          thumbnailVariants: processedDirectThumb?.thumbnailVariants,
           videoUrl: centralErr.retryFileUrl,
           sourceType: 'device',
           category: params.category,
@@ -5700,7 +6207,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           videoId: directVideoId,
           videoUrl: centralErr.retryFileUrl,
           title: params.title.trim(),
-          thumbnailUrl: fallbackThumb,
+          thumbnailUrl: fallbackThumb || '/assets/zedvevo-og.png',
           privacyStatus: params.privacyStatus,
           publishedAsDirectStream: true,
           youtubePendingNote: errMsg,
@@ -7892,6 +8399,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         removeTrackFromPlaylist,
         deletePlaylist,
         uploadVideoRecord,
+        updateVideoDetails,
         createFeedPost,
         fetchPostComments,
         addPostComment,

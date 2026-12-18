@@ -410,7 +410,9 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
                       >
                         <SmartImage
                           src={track.coverUrl}
-                          alt={track.title}
+                          mobileSrc={track.mobileThumbnailUrl}
+                          variant="thumb"
+                          alt={track.imageAlt || track.title}
                           fallbackType="music"
                           className="w-full h-full object-cover"
                         />
@@ -477,7 +479,9 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
                     >
                       <SmartImage
                         src={album.coverUrl}
-                        alt={album.title}
+                        mobileSrc={album.mobileThumbnailUrl}
+                        variant="square"
+                        alt={album.imageAlt || album.title}
                         fallbackType="music"
                         className="aspect-square w-full rounded-2xl object-cover mb-2"
                       />
@@ -532,8 +536,10 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
                     <div className="relative aspect-video bg-[#071B3A]">
                       <SmartImage
                         src={vid.thumbnailUrl}
+                        mobileSrc={vid.mobileThumbnailUrl}
+                        variant="landscape"
                         youtubeId={vid.youtubeId}
-                        alt={vid.title}
+                        alt={vid.imageAlt || vid.title}
                         fallbackType="video"
                         className="w-full h-full object-cover"
                       />

@@ -108,8 +108,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
         key: string;
         id: string;
         title: string;
+        imageAlt?: string;
         subtitle: string;
         thumbnailUrl: string;
+        mobileThumbnailUrl?: string;
         duration?: string;
         views: number;
       }
@@ -117,8 +119,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
         kind: 'youtube';
         key: string;
         title: string;
+        imageAlt?: string;
         subtitle: string;
         thumbnailUrl: string;
+        mobileThumbnailUrl?: string;
         duration?: string;
         views: number;
         video: YouTubeChannelVideo;
@@ -139,8 +143,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
       key: v.id,
       id: v.id,
       title: v.title,
+      imageAlt: v.imageAlt || `${v.title} by ${v.artistName} — Zedvevo video thumbnail`,
       subtitle: `${v.artistName} · ${formatViewsMetric(v.views)}`,
       thumbnailUrl: v.thumbnailUrl,
+      mobileThumbnailUrl: v.mobileThumbnailUrl,
       duration: v.duration,
       views: v.views,
     })),
@@ -150,6 +156,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         kind: 'youtube' as const,
         key: `vid_${yt.youtubeId}`,
         title: yt.title,
+        imageAlt: `${yt.title} — ${yt.channelTitle || 'Zedvevo Videos'} video thumbnail`,
         subtitle: `${yt.channelTitle || 'Zedvevo Videos'}${yt.viewCount > 0 ? ` · ${formatViewsMetric(yt.viewCount)}` : ''}`,
         thumbnailUrl: yt.thumbnailUrl,
         duration: yt.duration,
@@ -262,7 +269,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 >
                   <SmartImage
                     src={track.coverUrl}
-                    alt={track.title}
+                    mobileSrc={track.mobileThumbnailUrl}
+                    variant="square"
+                    alt={track.imageAlt || track.title}
                     fallbackLabel={track.title}
                     fallbackType="music"
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
@@ -301,7 +310,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         id: track.id,
                         slug: track.slug,
                         title: `${track.title} — ${track.artistName}`,
+                        description: track.seoDescription || `Stream ${track.title} by ${track.artistName} on Zedvevo.`,
                         imageUrl: track.coverUrl,
+                        ogImageUrl: track.ogImageUrl,
+                        imageAlt: track.imageAlt,
                         authorName: track.artistName,
                         targetUserId: track.artistId,
                       }).catch(() => undefined)
@@ -448,8 +460,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       <div className="flex md:block items-center gap-3 min-w-0 flex-1">
                         <div className="relative w-16 h-16 md:w-full md:aspect-square rounded-2xl overflow-hidden bg-[#F5F7FA] shrink-0 md:mb-2.5">
                           <SmartImage
-                            src={entry.coverUrl}
-                            alt={entry.title}
+                            src={fullTrack?.coverUrl || entry.coverUrl}
+                            mobileSrc={fullTrack?.mobileThumbnailUrl}
+                            variant="square"
+                            priority={idx < 2}
+                            alt={fullTrack?.imageAlt || entry.title}
                             fallbackLabel={entry.title}
                             fallbackType="music"
                             className="w-full h-full object-cover"
@@ -652,7 +667,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 </div>
               ) : (
                 <div className="flex gap-4 overflow-x-auto pb-2 no-scrollbar">
-                  {popularVideoCards.slice(0, 36).map((card) => (
+                  {popularVideoCards.slice(0, 36).map((card, vIdx) => (
                     <button
                       key={card.key}
                       type="button"
@@ -669,7 +684,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       <div className="relative aspect-video bg-[#071B3A] overflow-hidden">
                         <SmartImage
                           src={card.thumbnailUrl}
-                          alt={card.title}
+                          mobileSrc={card.mobileThumbnailUrl}
+                          variant="landscape"
+                          priority={vIdx < 2}
+                          alt={card.imageAlt || card.title}
                           youtubeId={card.kind === 'youtube' ? card.video.youtubeId : undefined}
                           fallbackLabel={card.title}
                           fallbackType="video"
@@ -732,7 +750,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     <div className="aspect-square rounded-2xl overflow-hidden bg-[#F5F7FA] mb-2.5">
                       <SmartImage
                         src={album.coverUrl}
-                        alt={album.title}
+                        mobileSrc={album.mobileThumbnailUrl}
+                        variant="square"
+                        alt={album.imageAlt || album.title}
                         fallbackLabel={album.title}
                         fallbackType="music"
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
@@ -1135,7 +1155,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <div className="relative aspect-video bg-[#071B3A] overflow-hidden">
                   <SmartImage
                     src={card.thumbnailUrl}
-                    alt={card.title}
+                    mobileSrc={card.mobileThumbnailUrl}
+                    variant="landscape"
+                    priority={index < 2}
+                    alt={card.imageAlt || card.title}
                     youtubeId={card.kind === 'youtube' ? card.video.youtubeId : undefined}
                     fallbackLabel={card.title}
                     fallbackType="video"

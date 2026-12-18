@@ -146,8 +146,10 @@ export const MusicView: React.FC<MusicViewProps> = ({
         id: track.id,
         slug: track.slug,
         title: `${track.title} — ${track.artistName}`,
-        description: `Stream ${track.title} by ${track.artistName} (${track.genre}) on Zedvevo`,
+        description: track.seoDescription || `Stream ${track.title} by ${track.artistName} (${track.genre}) on Zedvevo`,
         imageUrl: track.coverUrl,
+        ogImageUrl: track.ogImageUrl,
+        imageAlt: track.imageAlt,
         authorName: track.artistName,
         targetUserId: track.artistId,
       });
@@ -251,7 +253,9 @@ export const MusicView: React.FC<MusicViewProps> = ({
           <div className="bg-gradient-to-br from-[#071B3A] to-[#102D52] text-white rounded-[28px] p-6 md:p-8 flex flex-col sm:flex-row items-center sm:items-end gap-6 shadow-xl">
             <SmartImage
               src={selectedAlbum.coverUrl}
-              alt={selectedAlbum.title}
+              mobileSrc={selectedAlbum.mobileThumbnailUrl}
+              variant="square"
+              alt={selectedAlbum.imageAlt || selectedAlbum.title}
               priority
               fallbackLabel={selectedAlbum.title}
               fallbackType="music"
@@ -327,7 +331,9 @@ export const MusicView: React.FC<MusicViewProps> = ({
                       <div className="relative w-11 h-11 rounded-xl overflow-hidden shrink-0">
                         <SmartImage
                           src={t.coverUrl}
-                          alt={t.title}
+                          mobileSrc={t.mobileThumbnailUrl}
+                          variant="thumb"
+                          alt={t.imageAlt || t.title}
                           fallbackLabel={t.title}
                           fallbackType="music"
                           className="w-full h-full object-cover"
@@ -392,7 +398,9 @@ export const MusicView: React.FC<MusicViewProps> = ({
                       <div className="relative aspect-square rounded-2xl overflow-hidden bg-[#F5F7FA] mb-2.5 cursor-pointer">
                         <SmartImage
                           src={album.coverUrl}
-                          alt={album.title}
+                          mobileSrc={album.mobileThumbnailUrl}
+                          variant="square"
+                          alt={album.imageAlt || album.title}
                           fallbackLabel={album.title}
                           fallbackType="music"
                           className="w-full h-full object-cover"
@@ -554,7 +562,10 @@ export const MusicView: React.FC<MusicViewProps> = ({
                     >
                       <SmartImage
                         src={track.coverUrl}
-                        alt={track.title}
+                        mobileSrc={track.mobileThumbnailUrl}
+                        variant="thumb"
+                        priority={idx < 3}
+                        alt={track.imageAlt || track.title}
                         fallbackLabel={track.title}
                         fallbackType="music"
                         className="w-full h-full object-cover"
@@ -690,7 +701,9 @@ export const MusicView: React.FC<MusicViewProps> = ({
             <div className="flex items-center gap-3">
               <SmartImage
                 src={inspectTrack.coverUrl}
-                alt={inspectTrack.title}
+                mobileSrc={inspectTrack.mobileThumbnailUrl}
+                variant="thumb"
+                alt={inspectTrack.imageAlt || inspectTrack.title}
                 fallbackLabel={inspectTrack.title}
                 fallbackType="music"
                 className="w-16 h-16 rounded-2xl object-cover"

@@ -13,6 +13,7 @@ import type {
   LipilaAdminConfig,
   MobileMoneyNetwork,
   ServerStorageStats,
+  ThumbnailVariants,
   YouTubeAdminConfig,
 } from '../types';
 
@@ -1322,6 +1323,93 @@ export async function fetchAdminStorageStats(): Promise<ServerStorageStats> {
   return parseAdminApiResponse<ServerStorageStats>(res, 'Failed to read server storage statistics');
 }
 
+export interface ProcessedMediaThumbnails {
+  ok: boolean;
+  primaryUrl: string;
+  coverUrl: string;
+  thumbnailUrl: string;
+  ogImageUrl: string;
+  mobileThumbnailUrl: string;
+  thumbnailVariants: ThumbnailVariants;
+  generatedFrom: 'uploaded_image' | 'video_frame' | 'remote_image' | 'studio_artwork';
+}
+
+export async function processMediaThumbnailApi(params: {
+  mediaType: 'song' | 'video' | 'album';
+  sourceImageUrl?: string;
+  sourceVideoUrl?: string;
+  youtubeId?: string;
+  title?: string;
+  artistName?: string;
+  genre?: string;
+}): Promise<ProcessedMediaThumbnails> {
+  const user = await waitForAuthUser('Sign in required to process media thumbnails.');
+  let token = await user.getIdToken();
+  const sendReq = (tok: string) =>
+    fetch('/api/media/process-thumbnail', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tok}`,
+      },
+      body: JSON.stringify(params),
+    });
+
+  let res = await sendReq(token);
+  if (res.status === 401) {
+    token = await user.getIdToken(true);
+    res = await sendReq(token);
+  }
+  const rawText = await res.text().catch(() => '');
+  const data = parseServerJsonResponse(res.status, rawText, 'Thumbnail processing');
+  if (!res.ok) {
+    throw new Error(
+      (typeof data.error === 'string' && data.error) || `Thumbnail processing failed (HTTP ${res.status}).`
+    );
+  }
+  return data as unknown as ProcessedMediaThumbnails;
+}
+
+export interface MediaMigrationAudit {
+  ok: boolean;
+  totalSongs: number;
+  songsMissingThumb: number;
+  songsNeedOptimize: number;
+  songsNeedMeta: number;
+  totalVideos: number;
+  videosMissingThumb: number;
+  videosNeedOptimize: number;
+  videosNeedMeta: number;
+}
+
+export async function fetchMediaMigrationAuditApi(): Promise<MediaMigrationAudit> {
+  const res = await fetchWithAdminTokenRetry('/api/media/migration-audit', (token) => ({
+    headers: { Authorization: `Bearer ${token}` },
+  }));
+  return parseAdminApiResponse<MediaMigrationAudit>(res, 'Failed to audit media thumbnails');
+}
+
+export async function runMediaMigrationApi(params?: {
+  mediaType?: 'all' | 'song' | 'video';
+  limit?: number;
+}): Promise<{
+  ok: boolean;
+  updatedSongs: number;
+  updatedVideos: number;
+  skipped: number;
+  errors: number;
+}> {
+  const res = await fetchWithAdminTokenRetry('/api/media/migrate-catalog', (token) => ({
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(params || {}),
+  }));
+  return parseAdminApiResponse(res, 'Catalog thumbnail migration failed');
+}
+
 export async function registerShareMetadata(payload: {
   type: 'video' | 'post' | 'song';
   id: string;
@@ -1329,7 +1417,21 @@ export async function registerShareMetadata(payload: {
   title: string;
   description?: string;
   imageUrl?: string;
+  thumbnailUrl?: string;
+  ogImageUrl?: string;
+  mobileThumbnailUrl?: string;
+  imageAlt?: string;
+  seoTitle?: string;
+  seoDescription?: string;
+  duration?: string;
+  genre?: string;
+  category?: string;
+  releaseDate?: string;
+  plays?: number;
+  views?: number;
+  likes?: number;
   authorName?: string;
+  creatorName?: string;
   youtubeId?: string;
   isPublished?: boolean;
 }) {
@@ -1342,7 +1444,11 @@ export async function registerShareMetadata(payload: {
     const res = await fetch('/api/share/register', {
       method: 'POST',
       headers,
-      body: JSON.stringify(payload),
+      body: JSON.stringify({
+        ...payload,
+        thumbnailUrl: payload.thumbnailUrl || payload.imageUrl,
+        creatorName: payload.creatorName || payload.authorName,
+      }),
     });
     return await res.json().catch(() => ({}));
   } catch {

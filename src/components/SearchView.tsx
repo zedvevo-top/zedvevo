@@ -439,7 +439,9 @@ export const SearchView: React.FC<SearchViewProps> = ({
                     >
                       <SmartImage
                         src={track.coverUrl}
-                        alt={track.title}
+                        mobileSrc={track.mobileThumbnailUrl}
+                        variant="thumb"
+                        alt={track.imageAlt || track.title}
                         fallbackType="music"
                         fallbackLabel={track.title}
                         className="w-12 h-12 rounded-xl object-cover shrink-0"
@@ -492,7 +494,9 @@ export const SearchView: React.FC<SearchViewProps> = ({
                     >
                       <SmartImage
                         src={album.coverUrl}
-                        alt={album.title}
+                        mobileSrc={album.mobileThumbnailUrl}
+                        variant="thumb"
+                        alt={album.imageAlt || album.title}
                         fallbackType="music"
                         fallbackLabel={album.title}
                         className="w-12 h-12 rounded-xl object-cover shrink-0"
@@ -612,7 +616,9 @@ export const SearchView: React.FC<SearchViewProps> = ({
                     >
                       <SmartImage
                         src={video.thumbnailUrl}
-                        alt={video.title}
+                        mobileSrc={video.mobileThumbnailUrl}
+                        variant="thumb"
+                        alt={video.imageAlt || video.title}
                         youtubeId={video.youtubeId}
                         fallbackType="video"
                         className="w-16 h-11 rounded-xl object-cover shrink-0"

@@ -566,7 +566,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
                       <div className="flex items-center gap-3 min-w-0">
                         <SmartImage
                           src={track.coverUrl}
-                          alt={track.title}
+                          mobileSrc={track.mobileThumbnailUrl}
+                          variant="thumb"
+                          alt={track.imageAlt || track.title}
                           fallbackType="music"
                           className="w-11 h-11 rounded-xl object-cover shrink-0"
                         />
@@ -604,8 +606,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
                       <div className="flex items-center gap-3 min-w-0">
                         <SmartImage
                           src={vid.thumbnailUrl}
+                          mobileSrc={vid.mobileThumbnailUrl}
+                          variant="thumb"
                           youtubeId={vid.youtubeId}
-                          alt={vid.title}
+                          alt={vid.imageAlt || vid.title}
                           fallbackType="video"
                           className="w-16 h-10 rounded-xl object-cover shrink-0 bg-[#071B3A]"
                         />
@@ -645,7 +649,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
                       <div className="flex items-center gap-3 min-w-0">
                         <SmartImage
                           src={alb.coverUrl}
-                          alt={alb.title}
+                          mobileSrc={alb.mobileThumbnailUrl}
+                          variant="thumb"
+                          alt={alb.imageAlt || alb.title}
                           fallbackType="music"
                           className="w-11 h-11 rounded-xl object-cover shrink-0"
                         />

@@ -241,7 +241,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               >
                 <SmartImage
                   src={album.coverUrl}
-                  alt={album.title}
+                  mobileSrc={album.mobileThumbnailUrl}
+                  variant="square"
+                  alt={album.imageAlt || album.title}
                   fallbackType="music"
                   className="aspect-square w-full rounded-2xl object-cover mb-2.5"
                 />
@@ -433,7 +435,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 >
                   <SmartImage
                     src={track.coverUrl}
-                    alt={track.title}
+                    mobileSrc={track.mobileThumbnailUrl}
+                    variant="thumb"
+                    alt={track.imageAlt || track.title}
                     fallbackType="music"
                     className="w-12 h-12 rounded-xl object-cover shrink-0"
                   />
@@ -565,6 +569,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 <div className="aspect-video bg-[#071B3A]">
                   <SmartImage
                     src={item.thumbnailUrl}
+                    variant="landscape"
                     youtubeId={item.youtubeId}
                     alt={item.title}
                     fallbackType="video"

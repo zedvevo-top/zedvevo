@@ -68,6 +68,13 @@ export interface UserPrivate {
   updatedAt?: unknown;
 }
 
+export interface ThumbnailVariants {
+  cover1000?: string;
+  thumb1280?: string;
+  og1200?: string;
+  mobile480?: string;
+}
+
 export interface MusicTrack {
   id: string;
   slug?: string;
@@ -82,6 +89,14 @@ export interface MusicTrack {
   duration: string;
   durationSec: number;
   coverUrl: string;
+  ogImageUrl?: string;
+  mobileThumbnailUrl?: string;
+  thumbnailVariants?: ThumbnailVariants;
+  imageAlt?: string;
+  seoTitle?: string;
+  seoDescription?: string;
+  publicUrl?: string;
+  mediaType?: 'song' | 'podcast_episode';
   audioUrl: string;
   originalAudioUrl?: string;
   brandedAudioUrl?: string;
@@ -113,6 +128,10 @@ export interface AlbumItem {
   artistId: string;
   artistName: string;
   coverUrl: string;
+  ogImageUrl?: string;
+  mobileThumbnailUrl?: string;
+  thumbnailVariants?: ThumbnailVariants;
+  imageAlt?: string;
   genre: string;
   releaseDate: string;
   description?: string;
@@ -468,6 +487,14 @@ export interface VideoItem {
   authorAvatarUrl?: string;
   verified?: boolean;
   thumbnailUrl: string;
+  ogImageUrl?: string;
+  mobileThumbnailUrl?: string;
+  thumbnailVariants?: ThumbnailVariants;
+  imageAlt?: string;
+  seoTitle?: string;
+  seoDescription?: string;
+  publicUrl?: string;
+  mediaType?: 'video';
   videoUrl?: string;
   allowedDownloadUrl?: string;
   youtubeId?: string;
