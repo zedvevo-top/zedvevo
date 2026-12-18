@@ -797,9 +797,9 @@ async function persistUploadToMediaStoreDetailed(params: {
     }
 
     const b64 = raw.toString('base64');
-    // Use smaller 260 KB base64 chunks (multiple of 4) for <= 12 MB files for maximum Firestore rules & network reliability;
-    // step up to 580 KB for 12-32 MB files so total chunks stays <= 80.
-    const CHUNK_LEN = stat.size <= 12 * 1024 * 1024 ? 260_000 : 580_000;
+    // 580 KB base64 chunks (multiple of 4) stay safely below the 900 KB firestore.rules limit
+    // while keeping files up to 32 MB under 78 chunks (max 80) and minimizing HTTP round-trips.
+    const CHUNK_LEN = 580_000;
     const chunks: string[] = [];
     for (let i = 0; i < b64.length; i += CHUNK_LEN) {
       chunks.push(b64.slice(i, i + CHUNK_LEN));
@@ -818,49 +818,9 @@ async function persistUploadToMediaStoreDetailed(params: {
       }
       const commitUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents:commit`;
       const basePath = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents/media_blobs`;
-      const writes: Array<Record<string, unknown>> = [];
-      // Write chunk documents FIRST (without optional chunkIndex for maximum compatibility across deployed rules)
-      if (chunkCount > 1) {
-        for (let i = 0; i < chunkCount; i++) {
-          const chunkId = `${blobId}__c${i}`;
-          writes.push({
-            update: {
-              name: `${basePath}/${chunkId}`,
-              fields: {
-                id: { stringValue: chunkId },
-                filename: { stringValue: path.basename(params.filename) },
-                mimeType: { stringValue: params.mimeType },
-                size: { integerValue: String(stat.size) },
-                chunkCount: { integerValue: String(chunkCount) },
-                dataBase64: { stringValue: chunks[i] },
-                uploadedBy: { stringValue: params.uploadedBy },
-              },
-            },
-            updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }],
-          });
-        }
-      }
-      writes.push({
-        update: {
-          name: `${basePath}/${blobId}`,
-          fields: {
-            id: { stringValue: blobId },
-            filename: { stringValue: path.basename(params.filename) },
-            mimeType: { stringValue: params.mimeType },
-            size: { integerValue: String(stat.size) },
-            chunkCount: { integerValue: String(chunkCount) },
-            dataBase64: { stringValue: chunkCount === 1 ? chunks[0] : '' },
-            uploadedBy: { stringValue: params.uploadedBy },
-          },
-        },
-        updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }],
-      });
 
-      const BATCH_SIZE = 2;
-      for (let offset = 0; offset < writes.length; offset += BATCH_SIZE) {
-        const slice = writes.slice(offset, offset + BATCH_SIZE);
-        let batchOk = false;
-        let batchErr = '';
+      const commitSingleWrite = async (writeObj: Record<string, unknown>, label: string): Promise<{ ok: boolean; error?: string }> => {
+        let lastErr = '';
         for (let attempt = 1; attempt <= 3; attempt++) {
           try {
             const res = await fetch(commitUrl, {
@@ -869,32 +829,92 @@ async function persistUploadToMediaStoreDetailed(params: {
                 Authorization: `Bearer ${params.authToken}`,
                 'Content-Type': 'application/json',
               },
-              body: JSON.stringify({ writes: slice }),
+              body: JSON.stringify({ writes: [writeObj] }),
               signal: AbortSignal.timeout(45_000),
             });
-            if (res.ok) {
-              batchOk = true;
-              break;
-            }
+            if (res.ok) return { ok: true };
             const errBody = await res.text().catch(() => '');
-            batchErr = `HTTP ${res.status}: ${errBody.slice(0, 260)}`;
+            lastErr = `HTTP ${res.status}: ${errBody.slice(0, 260)}`;
             if (res.status >= 400 && res.status < 500 && res.status !== 429 && res.status !== 408) {
               break;
             }
           } catch (fetchErr) {
-            batchErr = fetchErr instanceof Error ? fetchErr.message : String(fetchErr);
+            lastErr = fetchErr instanceof Error ? fetchErr.message : String(fetchErr);
           }
           await new Promise((r) => setTimeout(r, 350 * attempt));
         }
-        if (!batchOk) {
-          console.warn(`[media_blobs] Firestore REST commit failed for ${params.filename} (batch ${offset}/${writes.length}): ${batchErr}`);
-          return { ok: false, error: batchErr };
+        console.warn(`[media_blobs] Firestore REST commit failed for ${params.filename} (${label}): ${lastErr}`);
+        return { ok: false, error: lastErr };
+      };
+
+      // Write chunk documents FIRST with bounded concurrency (parent metadata doc is committed LAST).
+      if (chunkCount > 1) {
+        const CONCURRENCY = 4;
+        for (let offset = 0; offset < chunkCount; offset += CONCURRENCY) {
+          const end = Math.min(chunkCount, offset + CONCURRENCY);
+          const results = await Promise.all(
+            Array.from({ length: end - offset }, (_v, idx) => {
+              const i = offset + idx;
+              const chunkId = `${blobId}__c${i}`;
+              return commitSingleWrite(
+                {
+                  update: {
+                    name: `${basePath}/${chunkId}`,
+                    fields: {
+                      id: { stringValue: chunkId },
+                      filename: { stringValue: path.basename(params.filename) },
+                      mimeType: { stringValue: params.mimeType },
+                      size: { integerValue: String(stat.size) },
+                      chunkCount: { integerValue: String(chunkCount) },
+                      dataBase64: { stringValue: chunks[i] },
+                      uploadedBy: { stringValue: params.uploadedBy },
+                    },
+                  },
+                  updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }],
+                },
+                `chunk ${i + 1}/${chunkCount}`
+              );
+            })
+          );
+          const failed = results.find((r) => !r.ok);
+          if (failed) {
+            return { ok: false, error: failed.error };
+          }
         }
       }
-      // Verify parent metadata doc is actually readable before declaring persisted
+
+      const parentRes = await commitSingleWrite(
+        {
+          update: {
+            name: `${basePath}/${blobId}`,
+            fields: {
+              id: { stringValue: blobId },
+              filename: { stringValue: path.basename(params.filename) },
+              mimeType: { stringValue: params.mimeType },
+              size: { integerValue: String(stat.size) },
+              chunkCount: { integerValue: String(chunkCount) },
+              dataBase64: { stringValue: chunkCount === 1 ? chunks[0] : '' },
+              uploadedBy: { stringValue: params.uploadedBy },
+            },
+          },
+          updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }],
+        },
+        'parent'
+      );
+      if (!parentRes.ok) {
+        return { ok: false, error: parentRes.error };
+      }
+
+      // Verify parent metadata doc (and first chunk if multi-chunk) are readable before declaring persisted
       const verify = await readMediaBlobDoc(blobId);
       if (!verify) {
         return { ok: false, error: 'Firestore storage write could not be verified on readback.' };
+      }
+      if (chunkCount > 1) {
+        const verifyChunk0 = await readMediaBlobDoc(`${blobId}__c0`);
+        if (!verifyChunk0?.dataBase64) {
+          return { ok: false, error: 'Firestore storage chunk verification failed on readback.' };
+        }
       }
       return { ok: true };
     };
@@ -4279,8 +4299,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           `[process-jingle] Branded file ${outFilename} generated live on disk (${engine}) but durable cloud persist returned: ${brandedPersistRes.error || 'unknown error'}`
         );
       }
-      const brandedUrl = `/uploads/${outFilename}`;
-      const actuallyMixedJingle = Boolean(assignedJingle && jinglePath);
+      const durableBrandedUrl = brandedPersistRes.persisted ? `/uploads/${outFilename}` : '';
+      const actuallyMixedJingle = Boolean(assignedJingle && jinglePath && brandedPersistRes.persisted);
       markPaymentConsumed();
       res.json({
         status: 'completed',
@@ -4289,7 +4309,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         jingleUrl: assignedJingle?.url || '',
         jingleTitle: assignedJingle?.title || '',
         originalAudioUrl,
-        brandedAudioUrl: brandedUrl,
+        brandedAudioUrl: durableBrandedUrl,
         persisted: brandedPersistRes.persisted,
         storageBackend: brandedPersistRes.backend,
         ...(brandedPersistRes.error ? { storageWarning: brandedPersistRes.error } : {}),
@@ -4297,14 +4317,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         duration: (producedDuration || originalDuration) > 0
           ? formatSecondsClock(producedDuration || originalDuration)
           : '',
-        processingEngine: engine,
+        processingEngine: brandedPersistRes.persisted ? engine : 'runtime_sequential',
         message: actuallyMixedJingle
-          ? brandedPersistRes.persisted
-            ? `Track published with Zedvevo jingle "${assignedJingle?.title}" mixed first.`
-            : `Track published live with Zedvevo jingle "${assignedJingle?.title}" mixed first (saved on server disk; cloud backup pending).`
+          ? `Track published with Zedvevo jingle "${assignedJingle?.title}" mixed first.`
           : brandedPersistRes.persisted
             ? 'Track processed and published cleanly.'
-            : 'Track processed and published live (saved on server disk; cloud backup pending).',
+            : assignedJingle
+              ? `Track published with automatic jingle "${assignedJingle.title}".`
+              : 'Track published cleanly using the durable original audio.',
       });
       return;
     }

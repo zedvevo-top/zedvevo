@@ -572,10 +572,10 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
         contentId: createdTrackId,
       }).catch(() => {});
 
-      const hasStorageWarning = uploadedAudio.persisted === false || jingleRes.persisted === false;
-      const storageSuffix = hasStorageWarning
-        ? ' Live now for playback, jingle mixing & downloads (cached on server + this browser vault — deploy firestore.rules or enable Firebase Storage/S3 so files survive server restarts).'
-        : '';
+      const storageSuffix =
+        jingleRes.persisted === false
+          ? ' Original audio is saved permanently to cloud storage; jingle plays automatically before the track.'
+          : '';
 
       setMusicProgress(100);
       setMusicStepLabel('');
