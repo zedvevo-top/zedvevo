@@ -105,6 +105,8 @@ import {
   DownloadCenterTarget,
   DownloadFormatOption,
   FacebookShareTarget,
+  FacebookFeedPost,
+  FacebookPostEngagement,
   MetaPublicConfig,
 } from '../types';
 import {
@@ -1141,6 +1143,14 @@ interface ZedvevoContextType {
   ) => void;
   recordVideoView: (videoId: string) => Promise<void>;
   likePost: (postId: string) => Promise<void>;
+  fbEngagementByPost: Record<string, { likesCount: number; commentsCount: number }>;
+  likeFacebookPost: (post: FacebookFeedPost) => Promise<void>;
+  fetchFacebookPostComments: (postId: string) => Promise<FeedComment[]>;
+  addFacebookPostComment: (
+    postId: string,
+    content: string,
+    replyTo?: { parentCommentId?: string; replyToUserName?: string; replyToUserId?: string }
+  ) => Promise<void>;
 
   // Financial & Centralized Video Publishing
   createUploadRecord: (params: {
@@ -1425,6 +1435,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [rawPublicVideos, setRawPublicVideos] = useState<VideoItem[]>(() => cachedInit.videos || []);
   const [myVideos, setMyVideos] = useState<VideoItem[]>([]);
   const [feedPosts, setFeedPosts] = useState<FeedPost[]>(() => cachedInit.feedPosts || []);
+  const [fbEngagementByPost, setFbEngagementByPost] = useState<Record<string, { likesCount: number; commentsCount: number }>>({});
 
   const [rawPodcasts, setRawPodcasts] = useState<PodcastShow[]>(() => cachedInit.podcasts || []);
   const [rawPodcastEpisodes, setRawPodcastEpisodes] = useState<PodcastEpisode[]>(
@@ -1810,8 +1821,11 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       upsertMeta('name', 'keywords', adminSettings.seoKeywords.trim());
     }
     const resolvedFavicon = (adminSettings.faviconUrl || '').trim();
-    const iconHref = resolvedFavicon || '/assets/zedvevo-icon-192.png';
+    const iconHref = resolvedFavicon || '/assets/favicon-32x32.png';
     document.querySelectorAll<HTMLLinkElement>("link[rel~='icon']").forEach((el) => {
+      if (el.getAttribute('type') === 'image/svg+xml') {
+        el.removeAttribute('type');
+      }
       el.href = iconHref;
     });
     if (!document.querySelector("link[rel~='icon']")) {
@@ -1827,7 +1841,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       appleLink.rel = 'apple-touch-icon';
       document.head.appendChild(appleLink);
     }
-    appleLink.href = resolvedFavicon || '/assets/zedvevo-icon-512.png';
+    appleLink.href = resolvedFavicon || '/assets/apple-touch-icon.png';
   }, [adminSettings, currentTrack, selectedPlayVideo, rawPublicVideos]);
 
   const refreshOfficialYouTubeStatus = async (): Promise<OfficialYouTubeStatus> => {
@@ -2262,6 +2276,24 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     unsubs.push(
       onSnapshot(
+        query(collection(db, 'facebook_post_engagement'), where('likesCount', '>=', 0), limit(250)),
+        (snap) => {
+          const map: Record<string, { likesCount: number; commentsCount: number }> = {};
+          snap.docs.forEach((d) => {
+            const data = d.data() as FacebookPostEngagement;
+            map[d.id] = {
+              likesCount: Math.max(0, Number(data.likesCount || 0)),
+              commentsCount: Math.max(0, Number(data.commentsCount || 0)),
+            };
+          });
+          setFbEngagementByPost(map);
+        },
+        () => {}
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
         query(collection(db, 'weekly_top_songs'), where('rank', '>=', 1), where('rank', '<=', 5), limit(15)),
         (snap) => setWeeklyTopSongsStored(snap.docs.map((d) => d.data() as WeeklyTopSongEntry)),
         (err) => reportFirestoreListenerError(err, OperationType.LIST, 'weekly_top_songs')
@@ -2480,6 +2512,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const videoMatch = path.match(/^\/(?:share\/)?video\/([^/?#]+)/);
       const postMatch = path.match(/^\/(?:share\/)?post\/([^/?#]+)/);
       const songMatch = path.match(/^\/(?:share\/)?song\/([^/?#]+)/);
+      const albumMatch = path.match(/^\/(?:share\/)?album\/([^/?#]+)/);
+      const playlistMatch = path.match(/^\/(?:share\/)?playlist\/([^/?#]+)/);
       const podcastMatch = path.match(/^\/(?:share\/)?podcast\/([^/?#]+)/);
       const episodeMatch = path.match(/^\/(?:share\/)?episode\/([^/?#]+)/);
       const artistMatch = path.match(/^\/(?:share\/)?artist\/([^/?#]+)/);
@@ -2490,6 +2524,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const videoSlugOrId = params.get('shareVideo') || (videoMatch ? decodeURIComponent(videoMatch[1]) : '');
       const postSlugOrId = params.get('sharePost') || (postMatch ? decodeURIComponent(postMatch[1]) : '');
       const songSlugOrId = params.get('shareSong') || (songMatch ? decodeURIComponent(songMatch[1]) : '');
+      const albumSlugOrId = params.get('shareAlbum') || (albumMatch ? decodeURIComponent(albumMatch[1]) : '');
+      const playlistSlugOrId = params.get('sharePlaylist') || (playlistMatch ? decodeURIComponent(playlistMatch[1]) : '');
       const podcastSlugOrId = params.get('sharePodcast') || (podcastMatch ? decodeURIComponent(podcastMatch[1]) : '');
       const episodeSlugOrId = params.get('shareEpisode') || (episodeMatch ? decodeURIComponent(episodeMatch[1]) : '');
       const artistSlugOrId = params.get('shareArtist') || (artistMatch ? decodeURIComponent(artistMatch[1]) : '');
@@ -2504,6 +2540,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         videoSlugOrId ||
           postSlugOrId ||
           songSlugOrId ||
+          albumSlugOrId ||
+          playlistSlugOrId ||
           podcastSlugOrId ||
           episodeSlugOrId ||
           artistSlugOrId ||
@@ -2584,6 +2622,32 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             }
           });
         }
+      } else if (albumSlugOrId) {
+        setSharedRouteTab('music');
+        const matchedAlbum = albums.find(
+          (a) => a.id === albumSlugOrId || makeContentSlug(a.title, a.id) === albumSlugOrId
+        );
+        if (matchedAlbum) {
+          setSharedRouteEntity({ type: 'album', id: matchedAlbum.id });
+        } else {
+          setSharedRouteEntity({ type: 'album', id: albumSlugOrId });
+          void resolveShareMetadata('album', albumSlugOrId).then((meta) => {
+            if (meta?.id) setSharedRouteEntity({ type: 'album', id: meta.id });
+          });
+        }
+      } else if (playlistSlugOrId) {
+        setSharedRouteTab('music');
+        const matchedPlaylist = playlists.find(
+          (p) => p.id === playlistSlugOrId || makeContentSlug(p.title, p.id) === playlistSlugOrId
+        );
+        if (matchedPlaylist) {
+          setSharedRouteEntity({ type: 'playlist', id: matchedPlaylist.id });
+        } else {
+          setSharedRouteEntity({ type: 'playlist', id: playlistSlugOrId });
+          void resolveShareMetadata('playlist', playlistSlugOrId).then((meta) => {
+            if (meta?.id) setSharedRouteEntity({ type: 'playlist', id: meta.id });
+          });
+        }
       } else if (podcastSlugOrId) {
         setSharedRouteTab('podcasts');
         const matchedShow = rawPodcasts.find(
@@ -2661,6 +2725,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     loadingCatalog,
     videos.length,
     tracks.length,
+    albums.length,
+    playlists.length,
     feedPosts.length,
     rawPodcasts.length,
     rawPodcastEpisodes.length,
@@ -5363,6 +5429,22 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         matchedViews = v.views;
         matchedLikes = v.likes;
       }
+    } else if (params.type === 'album') {
+      const a = albums.find((item) => item.id === params.id || makeContentSlug(item.title, item.id) === slugOrId);
+      if (a) {
+        matchedOgImage = a.ogImageUrl || a.coverUrl || matchedOgImage;
+        matchedMobImage = a.mobileThumbnailUrl;
+        matchedAlt = a.imageAlt || `${a.title} by ${a.artistName} — Zedvevo Album`;
+        matchedGenre = a.genre;
+        matchedReleaseDate = a.releaseDate;
+      }
+    } else if (params.type === 'playlist') {
+      const pl = playlists.find((item) => item.id === params.id || makeContentSlug(item.title, item.id) === slugOrId);
+      if (pl) {
+        const firstTrack = tracks.find((t) => pl.trackIds.includes(t.id));
+        matchedOgImage = pl.coverUrl || firstTrack?.coverUrl || matchedOgImage;
+        matchedAlt = `${pl.title} playlist on Zedvevo`;
+      }
     } else if (params.type === 'nominee') {
       const n = awardNominees.find((item) => item.id === params.id);
       if (n) {
@@ -6256,6 +6338,136 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       subtitle: p?.content.slice(0, 80),
       imageUrl: p?.userAvatar,
     });
+  };
+
+  const likeFacebookPost = async (post: FacebookFeedPost) => {
+    if (!firebaseUser) {
+      openAuthModal('login');
+      return;
+    }
+    const cleanTargetId = post.id.replace(/[^a-zA-Z0-9_.-]/g, '_').slice(0, 100);
+    const lockKey = `fb_${cleanTargetId}`;
+    if (likePendingRef.current.has(lockKey)) return;
+    likePendingRef.current.add(lockKey);
+
+    const likeId = `feed_${cleanTargetId}_${firebaseUser.uid}`.slice(0, 155);
+    const likeRef = doc(db, 'likes', likeId);
+    const engRef = doc(db, 'facebook_post_engagement', cleanTargetId);
+
+    try {
+      const [likeSnap, engSnap] = await Promise.all([getDoc(likeRef), getDoc(engRef)]);
+      const batch = writeBatch(db);
+      if (likeSnap.exists()) {
+        batch.delete(likeRef);
+        if (engSnap.exists() && Number(engSnap.data()?.likesCount || 0) > 0) {
+          batch.update(engRef, {
+            likesCount: increment(-1),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } else {
+        batch.set(
+          likeRef,
+          cleanObject({
+            id: likeId,
+            targetType: 'feed',
+            targetId: cleanTargetId,
+            userId: firebaseUser.uid,
+            title: (post.customDisplayName || post.pageName || 'Facebook Page').slice(0, 190),
+            subtitle: (post.message || post.story || 'Facebook Page update').slice(0, 150),
+            imageUrl: post.thumbnailUrl || post.pagePictureUrl,
+            createdAt: serverTimestamp(),
+          })
+        );
+        if (engSnap.exists()) {
+          batch.update(engRef, {
+            likesCount: increment(1),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          batch.set(engRef, {
+            id: cleanTargetId,
+            likesCount: 1,
+            commentsCount: 0,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `facebook_post_engagement/${cleanTargetId}`);
+    } finally {
+      likePendingRef.current.delete(lockKey);
+    }
+  };
+
+  const fetchFacebookPostComments = async (postId: string): Promise<FeedComment[]> => {
+    const cleanId = postId.replace(/[^a-zA-Z0-9_.-]/g, '_').slice(0, 128);
+    try {
+      const q = query(
+        collection(db, 'facebook_post_engagement', cleanId, 'comments'),
+        where('postId', '==', cleanId),
+        limit(60)
+      );
+      const snap = await getDocs(q);
+      return snap.docs
+        .map((d) => d.data() as FeedComment)
+        .sort((a, b) => toMillis(a.createdAt) - toMillis(b.createdAt));
+    } catch {
+      return [];
+    }
+  };
+
+  const addFacebookPostComment = async (
+    postId: string,
+    content: string,
+    replyTo?: { parentCommentId?: string; replyToUserName?: string; replyToUserId?: string }
+  ) => {
+    if (!firebaseUser || !currentProfile) {
+      openAuthModal('login');
+      throw new Error('Sign in required to comment.');
+    }
+    const cleanId = postId.replace(/[^a-zA-Z0-9_.-]/g, '_').slice(0, 128);
+    const trimmed = content.trim();
+    if (!trimmed) return;
+    const commentId = makeId('fbc');
+    const engRef = doc(db, 'facebook_post_engagement', cleanId);
+    try {
+      const engSnap = await getDoc(engRef);
+      const batch = writeBatch(db);
+      if (engSnap.exists()) {
+        batch.update(engRef, {
+          commentsCount: increment(1),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.set(engRef, {
+          id: cleanId,
+          likesCount: 0,
+          commentsCount: 1,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      batch.set(
+        doc(db, 'facebook_post_engagement', cleanId, 'comments', commentId),
+        cleanObject({
+          id: commentId,
+          postId: cleanId,
+          userId: firebaseUser.uid,
+          userName: currentProfile.displayName,
+          userAvatar: currentProfile.avatarUrl,
+          content: trimmed.slice(0, 1000),
+          parentCommentId: replyTo?.parentCommentId,
+          replyToUserName: replyTo?.replyToUserName,
+          createdAt: serverTimestamp(),
+        })
+      );
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `facebook_post_engagement/${cleanId}/comments/${commentId}`);
+    }
   };
 
   // K12 Upload Workflow Records & Mobile Money Checkout Persistence
@@ -9253,6 +9465,10 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         recordVideoWatch,
         recordVideoView,
         likePost,
+        fbEngagementByPost,
+        likeFacebookPost,
+        fetchFacebookPostComments,
+        addFacebookPostComment,
         createUploadRecord,
         createOrUpdateUploadPayment,
         saveUploadProcessingJob,

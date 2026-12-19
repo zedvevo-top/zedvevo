@@ -1069,6 +1069,16 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidFacebookPostEngagement(data) {
+      return data.keys().hasAll(['id', 'likesCount', 'commentsCount', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'likesCount', 'commentsCount', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.likesCount is int && data.likesCount >= 0
+        && data.commentsCount is int && data.commentsCount >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidSocialConnection(data) {
       return data.keys().hasAll(['userId', 'platform', 'status', 'publishingSupported', 'updatedAt'])
         && data.keys().hasOnly(['userId', 'platform', 'accountName', 'status', 'publishingSupported', 'updatedAt'])
@@ -2489,6 +2499,78 @@ service cloud.firestore {
         && incoming().id == logId
         && incoming().createdAt == request.time;
       allow update, delete: if false;
+    }
+
+    // Zedvevo-native Likes & Comments for Facebook-sourced Feed Posts (kept separate from Meta API counts)
+    match /facebook_post_engagement/{postDocId} {
+      allow get: if isValidId(postDocId);
+      allow list: if resource.data.likesCount >= 0;
+      allow create: if isValidId(postDocId)
+        && isSignedIn()
+        && isValidFacebookPostEngagement(incoming())
+        && incoming().id == postDocId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (
+            incoming().likesCount == 1
+            && incoming().commentsCount == 0
+            && existsAfter(/databases/$(database)/documents/likes/$('feed_' + postDocId + '_' + request.auth.uid))
+          ) ||
+          (
+            incoming().likesCount == 0
+            && incoming().commentsCount == 1
+          )
+        );
+      allow update: if isValidId(postDocId)
+        && isSignedIn()
+        && isValidFacebookPostEngagement(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt'])
+            && incoming().commentsCount == existing().commentsCount
+            && (
+              (
+                incoming().likesCount == existing().likesCount + 1
+                && existsAfter(/databases/$(database)/documents/likes/$('feed_' + postDocId + '_' + request.auth.uid))
+              ) ||
+              (
+                existing().likesCount > 0
+                && incoming().likesCount == existing().likesCount - 1
+                && !existsAfter(/databases/$(database)/documents/likes/$('feed_' + postDocId + '_' + request.auth.uid))
+              )
+            )
+          ) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount', 'updatedAt'])
+            && incoming().likesCount == existing().likesCount
+            && incoming().commentsCount == existing().commentsCount + 1
+          )
+        );
+      allow delete: if isValidId(postDocId) && isAdmin();
+
+      match /comments/{commentId} {
+        allow get: if isValidId(postDocId) && isValidId(commentId);
+        allow list: if resource.data.postId == postDocId;
+        allow create: if isValidId(postDocId)
+          && isValidId(commentId)
+          && isSignedIn()
+          && isValidFeedComment(incoming())
+          && incoming().id == commentId
+          && incoming().postId == postDocId
+          && (
+            exists(/databases/$(database)/documents/facebook_post_engagement/$(postDocId)) ||
+            existsAfter(/databases/$(database)/documents/facebook_post_engagement/$(postDocId))
+          )
+          && incoming().createdAt == request.time;
+        allow delete: if isValidId(postDocId)
+          && isValidId(commentId)
+          && isSignedIn()
+          && (existing().userId == request.auth.uid || isAdmin());
+      }
     }
   }
 }

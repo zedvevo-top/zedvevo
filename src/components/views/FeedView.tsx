@@ -85,6 +85,10 @@ export const FeedView: React.FC<FeedViewProps> = ({
     openAuthModal,
     createFeedPost,
     likePost,
+    fbEngagementByPost,
+    likeFacebookPost,
+    fetchFacebookPostComments,
+    addFacebookPostComment,
     toggleSavePost,
     toggleFollowArtist,
     fetchPostComments,
@@ -179,23 +183,22 @@ export const FeedView: React.FC<FeedViewProps> = ({
   }, [selectedFbPageId]);
 
   const handleShareFacebookPost = async (fbPost: FacebookFeedPost) => {
-    const shareUrl = fbPost.permalinkUrl || window.location.href;
-    const shareTitle = `${fbPost.customDisplayName || fbPost.pageName} (Facebook Page)`;
-    const shareText = (fbPost.message || fbPost.story || '').slice(0, 140);
+    const shareTitle = `${fbPost.customDisplayName || fbPost.pageName} on Zedvevo`;
+    const shareText = (fbPost.message || fbPost.story || 'Facebook Page update on Zedvevo').slice(0, 140);
     try {
-      if (navigator.share) {
-        await navigator.share({ title: shareTitle, text: shareText, url: shareUrl });
-        showToast('Post shared!');
-        return;
-      }
+      const res = await shareContent({
+        type: 'post',
+        id: fbPost.id,
+        slug: fbPost.id,
+        title: shareTitle,
+        description: shareText,
+        imageUrl: fbPost.thumbnailUrl || fbPost.pagePictureUrl,
+        ogImageUrl: fbPost.thumbnailUrl || fbPost.pagePictureUrl,
+        authorName: fbPost.customDisplayName || fbPost.pageName,
+      });
+      showToast(res.method === 'clipboard' ? `Post link copied: ${res.url}` : 'Post shared!');
     } catch {
-      // Fall back to clipboard copy
-    }
-    try {
-      await navigator.clipboard.writeText(shareUrl);
-      showToast('Facebook post link copied.');
-    } catch {
-      showToast('Unable to copy link on this browser.');
+      // User cancelled share
     }
   };
 
@@ -370,12 +373,18 @@ export const FeedView: React.FC<FeedViewProps> = ({
       post,
     }));
 
-    const includeFb = feedFilter === 'all' || feedFilter === 'facebook' || feedFilter === 'media';
+    const includeFb =
+      feedFilter === 'all' ||
+      feedFilter === 'facebook' ||
+      feedFilter === 'media' ||
+      feedFilter === 'saved';
     if (includeFb) {
       const relevantFb =
         feedFilter === 'media'
           ? fbPosts.filter((fp) => fp.mediaType === 'photo' || fp.mediaType === 'gallery' || fp.mediaType === 'video')
-          : fbPosts;
+          : feedFilter === 'saved'
+            ? fbPosts.filter((fp) => savedPostIds.has(fp.id))
+            : fbPosts;
       relevantFb.forEach((fp) => {
         items.push({
           kind: 'facebook',
@@ -388,7 +397,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
 
     items.sort((a, b) => b.ts - a.ts);
     return items;
-  }, [filteredPosts, fbPosts, feedFilter]);
+  }, [filteredPosts, fbPosts, feedFilter, savedPostIds]);
 
   const submitting = uploadStatus === 'uploading' || uploadStatus === 'processing';
 
@@ -669,10 +678,22 @@ export const FeedView: React.FC<FeedViewProps> = ({
         <div className="space-y-4">
           {combinedFeedItems.map((entry) => {
             if (entry.kind === 'facebook') {
+              const eng = fbEngagementByPost[entry.post.id];
               return (
                 <FacebookPostCard
                   key={entry.key}
                   post={entry.post}
+                  zedLikesCount={eng?.likesCount || 0}
+                  zedCommentsCount={eng?.commentsCount || 0}
+                  isLiked={likedFeedIds.has(entry.post.id)}
+                  isSaved={savedPostIds.has(entry.post.id)}
+                  isHighlighted={highlightedPostId === entry.post.id}
+                  onToggleLike={(fp) => void likeFacebookPost(fp)}
+                  onToggleSave={(fp) => void toggleSavePost(fp.id)}
+                  fetchComments={fetchFacebookPostComments}
+                  onAddComment={addFacebookPostComment}
+                  allowComments={adminSettings.allowComments !== false || isAdmin}
+                  onSelectArtist={onSelectArtist}
                   onShare={(fp) => void handleShareFacebookPost(fp)}
                 />
               );

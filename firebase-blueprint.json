@@ -1131,6 +1131,19 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "pageDocId", "action", "status", "createdAt"]
+    },
+    "FacebookPostEngagement": {
+      "title": "FacebookPostEngagement",
+      "description": "Zedvevo-native aggregate likes and comments counters for synced Facebook Page posts (stored separately from Meta read-only metrics).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "likesCount": { "type": "integer", "minimum": 0 },
+        "commentsCount": { "type": "integer", "minimum": 0 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "likesCount", "commentsCount", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -1393,6 +1406,14 @@
     "/facebook_sync_logs/{logId}": {
       "schema": { "$ref": "#/entities/FacebookSyncLog" },
       "description": "Immutable synchronization and error logs for Facebook Pages."
+    },
+    "/facebook_post_engagement/{postDocId}": {
+      "schema": { "$ref": "#/entities/FacebookPostEngagement" },
+      "description": "Zedvevo-native likes and comments counters for Facebook-sourced feed posts."
+    },
+    "/facebook_post_engagement/{postDocId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/FeedComment" },
+      "description": "Zedvevo-native comments and nested replies on Facebook-sourced feed posts."
     }
   }
 }

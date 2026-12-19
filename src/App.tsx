@@ -47,6 +47,7 @@ function ZedvevoAppContent() {
   const [activeTab, setActiveTabState] = useState<string>('home');
   const [selectedArtistId, setSelectedArtistId] = useState<string | null>(null);
   const [selectedAlbumId, setSelectedAlbumId] = useState<string | null>(null);
+  const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
   const [selectedPodcastId, setSelectedPodcastId] = useState<string | null>(null);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [initialSearchQuery, setInitialSearchQuery] = useState('');
@@ -69,7 +70,7 @@ function ZedvevoAppContent() {
 
   useEffect(() => {
     scrollWindowToTop();
-  }, [activeTab, selectedArtistId, selectedAlbumId, selectedPodcastId, sharedRouteTab, selectedPlayVideo]);
+  }, [activeTab, selectedArtistId, selectedAlbumId, selectedPlaylistId, selectedPodcastId, sharedRouteTab, selectedPlayVideo]);
 
   useEffect(() => {
     if (sharedRouteTab) {
@@ -81,6 +82,10 @@ function ZedvevoAppContent() {
     if (!sharedRouteEntity) return;
     if (sharedRouteEntity.type === 'podcast') {
       setSelectedPodcastId(sharedRouteEntity.id);
+    } else if (sharedRouteEntity.type === 'album') {
+      setSelectedAlbumId(sharedRouteEntity.id);
+    } else if (sharedRouteEntity.type === 'playlist') {
+      setSelectedPlaylistId(sharedRouteEntity.id);
     } else if (sharedRouteEntity.type === 'artist' || sharedRouteEntity.type === 'profile') {
       setSelectedArtistId(sharedRouteEntity.id);
     }
@@ -177,6 +182,8 @@ function ZedvevoAppContent() {
             selectedAlbumId={selectedAlbumId}
             onSelectAlbum={handleSelectAlbum}
             onClearSelectedAlbum={() => setSelectedAlbumId(null)}
+            selectedPlaylistId={selectedPlaylistId}
+            onClearSelectedPlaylist={() => setSelectedPlaylistId(null)}
             onSelectArtist={handleSelectArtist}
           />
         )}

@@ -15,8 +15,9 @@ import {
   Disc,
   Mic,
   CheckCircle2,
+  Share2,
 } from 'lucide-react';
-import { useZedvevo } from '../../context/ZedvevoContext';
+import { useZedvevo, makeContentSlug } from '../../context/ZedvevoContext';
 import { AdSlot } from '../AdSlot';
 import { SmartImage } from '../SmartImage';
 import { formatFollowersMetric } from '../../utils/formatMetrics';
@@ -58,6 +59,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     watchHistory,
     likedVideoBookmarks,
     savedVideoBookmarks,
+    shareContent,
     playTrack,
     playPodcastEpisode,
     openVideoInPlayer,
@@ -355,6 +357,36 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                         </p>
                       </div>
                       <div className="flex items-center gap-1.5">
+                        {pl.isPublic && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const slug = makeContentSlug(pl.title, pl.id);
+                                const res = await shareContent({
+                                  type: 'playlist',
+                                  id: pl.id,
+                                  slug,
+                                  title: pl.title,
+                                  description: pl.description || `${pl.title} playlist on Zedvevo`,
+                                  imageUrl: pl.coverUrl || plTracks[0]?.coverUrl,
+                                  ogImageUrl: pl.coverUrl || plTracks[0]?.coverUrl,
+                                  authorName: pl.ownerName,
+                                  targetUserId: pl.ownerId,
+                                });
+                                setStatusMsg(
+                                  res.method === 'clipboard' ? `Playlist link copied: ${res.url}` : 'Playlist shared!'
+                                );
+                              } catch {
+                                // Ignore cancel
+                              }
+                            }}
+                            className="w-9 h-9 rounded-xl bg-[#F5F7FA] text-[#5A6B82] hover:text-[#236BCE] flex items-center justify-center"
+                            title="Share public playlist"
+                          >
+                            <Share2 className="w-4 h-4" />
+                          </button>
+                        )}
                         <button
                           type="button"
                           disabled={plTracks.length === 0}

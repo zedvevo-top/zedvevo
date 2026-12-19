@@ -630,6 +630,8 @@ export interface MetaAdminConfig {
   appSecretMasked: string;
   hasPageAccessToken: boolean;
   pageAccessTokenMasked: string;
+  hasUserAccessToken?: boolean;
+  userAccessTokenMasked?: string;
   hasWebhookVerifyToken: boolean;
   webhookVerifyTokenMasked: string;
   sharingEnabled: boolean;
@@ -752,6 +754,14 @@ export interface FacebookFeedPost {
   publishedAtMs: number;
   syncedAt: string;
   updatedAt: string;
+}
+
+export interface FacebookPostEngagement {
+  id: string;
+  likesCount: number;
+  commentsCount: number;
+  createdAt?: unknown;
+  updatedAt?: unknown;
 }
 
 export interface FacebookSyncLogItem {

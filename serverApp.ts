@@ -4695,6 +4695,16 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       const cfg = metaManager.getEffectiveConfig();
       return { appId: cfg.appId || '', appSecret: cfg.appSecret || '' };
     },
+    getGlobalMetaAuth: () => {
+      const cfg = metaManager.getEffectiveConfig();
+      return {
+        appId: cfg.appId || '',
+        appSecret: cfg.appSecret || '',
+        userAccessToken: cfg.userAccessToken || '',
+        pageId: cfg.pageId || '',
+        pageAccessToken: cfg.pageAccessToken || '',
+      };
+    },
   });
 
   // Short-lived server-side discovery cache so Page Access Tokens never touch frontend JS
@@ -5318,6 +5328,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const body = (req.body || {}) as Partial<StoredMetaConfig> & {
       clearAppSecret?: boolean;
       clearPageAccessToken?: boolean;
+      clearUserAccessToken?: boolean;
       clearWebhookVerifyToken?: boolean;
     };
 
@@ -5338,6 +5349,11 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         : typeof body.pageAccessToken === 'string' && body.pageAccessToken.trim()
           ? sanitizeCredentialInput(body.pageAccessToken).slice(0, 1024)
           : existing.pageAccessToken,
+      userAccessToken: body.clearUserAccessToken
+        ? ''
+        : typeof body.userAccessToken === 'string' && body.userAccessToken.trim()
+          ? sanitizeCredentialInput(body.userAccessToken).slice(0, 1024)
+          : existing.userAccessToken,
       webhookVerifyToken: body.clearWebhookVerifyToken
         ? ''
         : typeof body.webhookVerifyToken === 'string' && body.webhookVerifyToken.trim()
@@ -5775,8 +5791,31 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.status(403).json({ error: 'Only verified administrators can discover Facebook Pages.' });
       return;
     }
-    const body = (req.body || {}) as { userAccessToken?: string };
-    const result = await facebookPagesManager.discoverPagesFromUserToken(String(body.userAccessToken || ''));
+    const metaCfg = await hydrateMetaConfig(req.authToken);
+    const body = (req.body || {}) as { userAccessToken?: string; saveUserToken?: boolean };
+    const providedToken = sanitizeCredentialInput(String(body.userAccessToken || '')).slice(0, 1024);
+    const effectiveUserToken = providedToken || (metaCfg.userAccessToken || '').trim();
+    const result = await facebookPagesManager.discoverPagesFromUserToken(effectiveUserToken);
+
+    let savedUserToken = false;
+    if (result.ok && body.saveUserToken && providedToken) {
+      const existing = metaManager.readStoredConfig();
+      const next: StoredMetaConfig = {
+        ...existing,
+        userAccessToken: providedToken,
+        updatedAt: new Date().toISOString(),
+        updatedBy: req.userEmail || req.uid || 'admin',
+      };
+      metaManager.writeStoredConfig(next);
+      await writeServerConfigToFirestoreDetailed(
+        'meta',
+        next,
+        req.userEmail || req.uid || 'admin',
+        req.authToken
+      ).catch(() => ({ ok: false }));
+      savedUserToken = true;
+    }
+
     const nowMs = Date.now();
     // Clean expired entries
     for (const [k, v] of discoveredFbPagesCache.entries()) {
@@ -5815,6 +5854,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     res.status(result.ok ? 200 : 400).json({
       ok: result.ok,
       pages: safePages,
+      savedUserToken,
       message: result.message,
     });
   }));
@@ -5886,6 +5926,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.status(403).json({ error: 'Only verified administrators can connect Facebook Pages.' });
       return;
     }
+    await hydrateMetaConfig(req.authToken);
     const body = (req.body || {}) as {
       pageInput?: string;
       pageAccessToken?: string;
@@ -5895,7 +5936,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     };
     const result = await facebookPagesManager.connectPage({
       pageInput: String(body.pageInput || ''),
-      pageAccessToken: String(body.pageAccessToken || ''),
+      pageAccessToken: typeof body.pageAccessToken === 'string' ? body.pageAccessToken : '',
       customDisplayName: typeof body.customDisplayName === 'string' ? body.customDisplayName : '',
       autoSyncEnabled: body.autoSyncEnabled !== false,
       syncIntervalMinutes: Number(body.syncIntervalMinutes || 15),
@@ -8847,6 +8888,22 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           },
         },
       };
+    } else if (collectionName === 'playlists') {
+      where = {
+        fieldFilter: {
+          field: { fieldPath: 'isPublic' },
+          op: 'EQUAL',
+          value: { booleanValue: true },
+        },
+      };
+    } else if (collectionName === 'facebook_posts') {
+      where = {
+        fieldFilter: {
+          field: { fieldPath: 'publishedAtMs' },
+          op: 'GREATER_THAN_OR_EQUAL',
+          value: { integerValue: '0' },
+        },
+      };
     } else if (collectionName === 'advertisements') {
       where = {
         fieldFilter: {
@@ -8987,6 +9044,30 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         const rows = (await qRes.json()) as Array<{ document?: { name?: string; fields?: Record<string, unknown> } }>;
         const matchDoc = rows.find((r) => r.document)?.document;
         if (matchDoc) return decodeFirestoreDocument(matchDoc);
+      }
+
+      // Fallback: match against public collection documents when .slug is missing or generated from title + trailing 6-char ID
+      const publicDocs = await queryPublicFirestoreCollectionRest(collectionName, 250);
+      if (publicDocs && publicDocs.length > 0) {
+        const cleanLower = clean.toLowerCase();
+        const tailMatch = cleanLower.match(/-([a-z0-9]{5,10})$/)?.[1] || '';
+        const found = publicDocs.find((d) => {
+          const docId = String(d.id || '').trim();
+          const docSlug = String(d.slug || '').trim().toLowerCase();
+          const uname = String(d.username || '').trim().toLowerCase();
+          if (docId === clean || (docSlug && docSlug === cleanLower) || (uname && uname === cleanLower)) {
+            return true;
+          }
+          const rawTitle = String(d.title || d.name || d.displayName || d.stageName || '').trim();
+          const computedSlug = `${slugifySharePart(rawTitle || 'zedvevo')}-${docId.replace(/[^a-zA-Z0-9]/g, '').slice(-6)}`.toLowerCase();
+          if (computedSlug === cleanLower) return true;
+          if (tailMatch && tailMatch.length >= 6) {
+            const idTail6 = docId.replace(/[^a-zA-Z0-9]/g, '').slice(-6).toLowerCase();
+            if (idTail6 && idTail6 === tailMatch) return true;
+          }
+          return false;
+        });
+        if (found) return found;
       }
     } catch {
       // Ignore transient REST read errors
@@ -9368,6 +9449,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   const ALL_SHARE_TYPES: ShareContentType[] = [
     'home',
     'song',
+    'album',
+    'playlist',
     'video',
     'podcast',
     'episode',
@@ -9603,6 +9686,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     store[`${type}:${slug}`] = record;
     store[`id:${type}:${id}`] = record;
     writeShareMetaStore(store);
+    clearOgImageCache();
 
     res.json({
       ok: true,
@@ -9663,6 +9747,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const collectionMap: Record<ShareContentType, string> = {
       home: 'adminSettings',
       song: 'musicTracks',
+      album: 'albums',
+      playlist: 'playlists',
       video: 'videos',
       post: 'feedPosts',
       podcast: 'podcasts',
@@ -9678,11 +9764,32 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     if (!fsDoc && type === 'artist') {
       fsDoc = await readFirestoreDocByKeyOrSlug('publicProfiles', clean);
     }
+    if (!fsDoc && type === 'post') {
+      const enabledPageIds = new Set(facebookPagesManager.listPublicPages().map((p) => p.id));
+      const fbPost = facebookPagesManager
+        .readPostsRaw()
+        .find((fp) => enabledPageIds.has(fp.pageDocId) && (fp.id === clean || fp.fbPostId === clean));
+      if (fbPost) {
+        fsDoc = {
+          id: fbPost.id,
+          slug: fbPost.id,
+          userName: fbPost.customDisplayName || fbPost.pageName,
+          content: fbPost.message || fbPost.story || `${fbPost.customDisplayName || fbPost.pageName} on Zedvevo`,
+          mediaType: fbPost.mediaType === 'photo' || fbPost.mediaType === 'gallery' ? 'image' : fbPost.mediaType,
+          mediaUrl: fbPost.thumbnailUrl || fbPost.attachments?.[0]?.imageUrl || '',
+          thumbnailUrl: fbPost.thumbnailUrl || fbPost.pagePictureUrl || '',
+          userAvatar: fbPost.pagePictureUrl || '',
+          updatedAt: fbPost.updatedAt || fbPost.publishedAt,
+        };
+      }
+    }
 
     if (fsDoc) {
       // Strictly block unpublished / private / hidden records from leaking to crawlers
       if (
         (type === 'song' && fsDoc.isPublished === false) ||
+        (type === 'album' && fsDoc.isPublished === false) ||
+        (type === 'playlist' && fsDoc.isPublic === false) ||
         (type === 'video' && (fsDoc.isPublished === false || fsDoc.visibility === 'private')) ||
         (type === 'podcast' && fsDoc.isPublished === false) ||
         (type === 'episode' && fsDoc.isPublished === false) ||
@@ -9696,7 +9803,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       const docSlug = String(fsDoc.slug || slugifySharePart(clean));
 
       let title = String(fsDoc.title || fsDoc.displayName || fsDoc.name || sharingCfg.siteName);
-      let creatorName = String(fsDoc.artistName || fsDoc.channelName || fsDoc.userName || fsDoc.hostName || sharingCfg.siteName);
+      let creatorName = String(fsDoc.artistName || fsDoc.channelName || fsDoc.userName || fsDoc.hostName || fsDoc.ownerName || sharingCfg.siteName);
       let featuring = typeof fsDoc.featuring === 'string' && fsDoc.featuring.trim() ? fsDoc.featuring.trim() : '';
       let categoryName = '';
       let description = '';
@@ -9712,6 +9819,30 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         rawImage = String(fsDoc.coverUrl || fsDoc.ogImageUrl || '');
         description = `${creatorName}${featSuffix} • ${title} • ${viewsText}${fsDoc.description ? ` — ${String(fsDoc.description)}` : ''}`.slice(0, 280);
         badge = `${viewsText.toUpperCase()}`;
+      } else if (type === 'album') {
+        title = String(fsDoc.title || 'Zedvevo Album');
+        creatorName = String(fsDoc.artistName || 'Zedvevo Artist');
+        const trackTotal = Array.isArray(fsDoc.trackIds) ? fsDoc.trackIds.length : 0;
+        rawImage = String(fsDoc.coverUrl || fsDoc.ogImageUrl || '');
+        description = String(
+          fsDoc.description ||
+            `Stream the album "${title}" by ${creatorName}${trackTotal > 0 ? ` (${trackTotal} tracks)` : ''} on ${sharingCfg.siteName}.`
+        ).slice(0, 280);
+        badge = fsDoc.genre ? String(fsDoc.genre).toUpperCase() : 'OFFICIAL ALBUM';
+      } else if (type === 'playlist') {
+        title = String(fsDoc.title || 'Zedvevo Playlist');
+        creatorName = String(fsDoc.ownerName || sharingCfg.siteName);
+        const trackIds = Array.isArray(fsDoc.trackIds) ? fsDoc.trackIds.map(String) : [];
+        rawImage = String(fsDoc.coverUrl || fsDoc.ogImageUrl || '');
+        if (!rawImage && trackIds.length > 0) {
+          const firstTrack = await readFirestoreDocByKeyOrSlug('musicTracks', trackIds[0]).catch(() => null);
+          if (firstTrack?.coverUrl) rawImage = String(firstTrack.coverUrl);
+        }
+        description = String(
+          fsDoc.description ||
+            `Listen to "${title}" curated by ${creatorName} (${trackIds.length} songs) on ${sharingCfg.siteName}.`
+        ).slice(0, 280);
+        badge = `${trackIds.length} SONGS · PLAYLIST`;
       } else if (type === 'video') {
         title = String(fsDoc.title || 'Zedvevo Video');
         creatorName = String(fsDoc.artistName || fsDoc.channelName || 'Zedvevo Videos');
@@ -9768,6 +9899,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
       const derived = deriveServerManagedVariants(rawImage);
       const resolvedThumb = String(fsDoc.ogImageUrl || derived?.og1200 || rawImage || '');
+      const updatedIso = serializeTimestampMaybe(fsDoc.updatedAt) || new Date().toISOString();
 
       const rec: ShareMetaRecord = {
         type,
@@ -9793,7 +9925,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         plays: typeof fsDoc.plays === 'number' ? fsDoc.plays : undefined,
         likes: typeof fsDoc.likes === 'number' ? fsDoc.likes : undefined,
         youtubeId: typeof fsDoc.youtubeId === 'string' ? fsDoc.youtubeId : undefined,
-        updatedAt: typeof fsDoc.updatedAt === 'string' ? fsDoc.updatedAt : new Date().toISOString(),
+        updatedAt: updatedIso,
       };
       store[`${type}:${docSlug}`] = rec;
       store[`id:${type}:${docId}`] = rec;
@@ -12498,7 +12630,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     return `${proto}://${host}`;
   }
 
-  function buildShareHtmlTags(meta: ShareMetaRecord, origin: string, canonicalPath: string): string {
+  function buildShareHtmlTags(
+    meta: ShareMetaRecord,
+    origin: string,
+    canonicalPath: string,
+    options?: { noindex?: boolean }
+  ): string {
     const sharingCfg = readSharingConfig();
     const viewCountNum =
       typeof meta.views === 'number'
@@ -12510,16 +12647,19 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const artistWithFeat = meta.featuring
       ? `${meta.creatorName} ft. ${meta.featuring}`
       : meta.creatorName;
-    const fullTitle =
-      meta.type === 'home'
-        ? sharingCfg.siteName || 'Zedvevo'
-        : meta.type === 'song' || meta.type === 'video'
-        ? `${meta.title} — ${artistWithFeat} (${viewsLabel}) | ${sharingCfg.siteName}`
-        : meta.type === 'nominee'
-        ? `${meta.title} — ${meta.categoryName || meta.creatorName} | Zedvevo Local Awards`
-        : meta.seoTitle || `${meta.title} · ${meta.creatorName} | ${sharingCfg.siteName}`;
+    const fullTitle = options?.noindex
+      ? `Content Unavailable | ${sharingCfg.siteName || 'Zedvevo'}`
+      : meta.type === 'home'
+      ? sharingCfg.siteName || 'Zedvevo'
+      : meta.type === 'song' || meta.type === 'video'
+      ? `${meta.title} — ${artistWithFeat} (${viewsLabel}) | ${sharingCfg.siteName}`
+      : meta.type === 'nominee'
+      ? `${meta.title} — ${meta.categoryName || meta.creatorName} | Zedvevo Local Awards`
+      : meta.seoTitle || `${meta.title} · ${meta.creatorName} | ${sharingCfg.siteName}`;
     const fullDesc = (
-      meta.type === 'home'
+      options?.noindex
+        ? `This item on ${sharingCfg.siteName || 'Zedvevo'} is unavailable or private.`
+        : meta.type === 'home'
         ? sharingCfg.defaultDescription || `${sharingCfg.siteName || 'Zedvevo'} — Music, Videos, Podcasts & Local Awards.`
         : meta.type === 'song' || meta.type === 'video'
         ? `${artistWithFeat} • ${meta.title} • ${viewsLabel}${meta.type === 'song' ? ' • Stream & Download on ' : ' • Watch on '}${sharingCfg.siteName}.`
@@ -12532,16 +12672,22 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       `${sharingCfg.cacheVersion}-${String(meta.updatedAt || '').replace(/[^0-9]/g, '').slice(-6) || '1'}`
     );
     const ogKey = encodeURIComponent(meta.slug || meta.id || meta.type);
-    const absImage = `${origin}/api/og/${encodeURIComponent(meta.type)}/${ogKey}.jpg?v=${versionTag}`;
+    const absImage = options?.noindex
+      ? `${origin}/api/og/home/home.jpg?v=${versionTag}`
+      : `${origin}/api/og/${encodeURIComponent(meta.type)}/${ogKey}.jpg?v=${versionTag}`;
 
     const canonicalBase = process.env.PUBLIC_SHARE_BASE_URL ? PUBLIC_SHARE_BASE_URL : origin;
     const canonicalUrl = `${canonicalBase}${canonicalPath}`;
-    const imgAlt = meta.imageAlt || `${meta.title} — ${meta.creatorName}`;
+    const imgAlt = options?.noindex ? `${sharingCfg.siteName || 'Zedvevo'} Preview` : meta.imageAlt || `${meta.title} — ${meta.creatorName}`;
     const ogType =
       meta.type === 'video'
         ? 'video.other'
         : meta.type === 'song'
         ? 'music.song'
+        : meta.type === 'album'
+        ? 'music.album'
+        : meta.type === 'playlist'
+        ? 'music.playlist'
         : meta.type === 'artist' || meta.type === 'profile'
         ? 'profile'
         : meta.type === 'home'
@@ -12570,6 +12716,28 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             byArtist: { '@type': 'MusicGroup', name: meta.creatorName },
             genre: meta.genre || 'Music',
             datePublished: meta.releaseDate || meta.updatedAt,
+            url: canonicalUrl,
+          }
+        : meta.type === 'album'
+        ? {
+            '@context': 'https://schema.org',
+            '@type': 'MusicAlbum',
+            name: meta.title,
+            description: fullDesc,
+            image: absImage,
+            byArtist: { '@type': 'MusicGroup', name: meta.creatorName },
+            genre: meta.genre || 'Music',
+            datePublished: meta.releaseDate || meta.updatedAt,
+            url: canonicalUrl,
+          }
+        : meta.type === 'playlist'
+        ? {
+            '@context': 'https://schema.org',
+            '@type': 'MusicPlaylist',
+            name: meta.title,
+            description: fullDesc,
+            image: absImage,
+            author: { '@type': 'Person', name: meta.creatorName },
             url: canonicalUrl,
           }
         : meta.type === 'podcast' || meta.type === 'episode'
@@ -12613,9 +12781,10 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           };
 
     const jsonLd = JSON.stringify(structuredData).replace(/</g, '\\u003c');
-    return [
+    const lines = [
       `<title>${escapeHtmlAttr(fullTitle)}</title>`,
       `<link rel="canonical" href="${escapeHtmlAttr(canonicalUrl)}" />`,
+      ...(options?.noindex ? [`<meta name="robots" content="noindex, nofollow" />`] : []),
       `<meta name="description" content="${escapeHtmlAttr(fullDesc)}" />`,
       `<meta property="og:title" content="${escapeHtmlAttr(fullTitle)}" />`,
       `<meta property="og:description" content="${escapeHtmlAttr(fullDesc)}" />`,
@@ -12634,24 +12803,44 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       `<meta name="twitter:image" content="${escapeHtmlAttr(absImage)}" />`,
       `<meta name="twitter:image:alt" content="${escapeHtmlAttr(imgAlt)}" />`,
       `<script type="application/ld+json">${jsonLd}</script>`,
-    ].join('\n    ');
+    ];
+    return lines.join('\n    ');
   }
 
   function injectOgMetaIntoHtml(html: string, tags: string): string {
     const stripped = html
       .replace(/<title>[\s\S]*?<\/title>/i, '')
       .replace(/<link\s+rel=["']canonical["'][^>]*>\s*/gi, '')
-      .replace(/<meta\s+(?:name|property)=["'](?:description|og:[^"']+|twitter:[^"']+)["'][^>]*>\s*/gi, '');
+      .replace(/<meta\s+(?:name|property)=["'](?:robots|description|og:[^"']+|twitter:[^"']+)["'][^>]*>\s*/gi, '');
     return stripped.replace('</head>', `    ${tags}\n  </head>`);
   }
 
   const distDir = path.resolve(process.cwd(), 'dist');
+
+  app.get('/favicon.ico', (_req: Request, res: Response, next: NextFunction) => {
+    const candidates = [
+      path.resolve(distDir, 'favicon.ico'),
+      path.resolve(process.cwd(), 'public', 'favicon.ico'),
+      path.resolve(process.cwd(), 'public', 'assets', 'favicon-32x32.png'),
+    ];
+    for (const file of candidates) {
+      if (fs.existsSync(file)) {
+        res.setHeader('Content-Type', file.endsWith('.png') ? 'image/png' : 'image/x-icon');
+        res.setHeader('Cache-Control', 'public, max-age=86400');
+        res.sendFile(file);
+        return;
+      }
+    }
+    next();
+  });
 
   app.get(
     [
       '/video/:slug',
       '/post/:slug',
       '/song/:slug',
+      '/album/:slug',
+      '/playlist/:slug',
       '/podcast/:slug',
       '/episode/:slug',
       '/artist/:slug',
@@ -12676,6 +12865,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           shareKey = String(req.params.slug || '');
         } else if (req.path.startsWith('/song/')) {
           shareType = 'song';
+          shareKey = String(req.params.slug || '');
+        } else if (req.path.startsWith('/album/')) {
+          shareType = 'album';
+          shareKey = String(req.params.slug || '');
+        } else if (req.path.startsWith('/playlist/')) {
+          shareType = 'playlist';
           shareKey = String(req.params.slug || '');
         } else if (req.path.startsWith('/podcast/')) {
           shareType = 'podcast';
@@ -12707,6 +12902,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           shareType = 'song';
           shareKey = req.query.shareSong.trim();
           canonicalPath = `/song/${encodeURIComponent(shareKey)}`;
+        } else if (typeof req.query.shareAlbum === 'string' && req.query.shareAlbum.trim()) {
+          shareType = 'album';
+          shareKey = req.query.shareAlbum.trim();
+          canonicalPath = `/album/${encodeURIComponent(shareKey)}`;
+        } else if (typeof req.query.sharePlaylist === 'string' && req.query.sharePlaylist.trim()) {
+          shareType = 'playlist';
+          shareKey = req.query.sharePlaylist.trim();
+          canonicalPath = `/playlist/${encodeURIComponent(shareKey)}`;
         } else if (typeof req.query.sharePodcast === 'string' && req.query.sharePodcast.trim()) {
           shareType = 'podcast';
           shareKey = req.query.sharePodcast.trim();
@@ -12737,9 +12940,10 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           canonicalPath = '/awards';
         }
 
-        const meta =
-          (await resolvePublicShareMeta(shareType, shareKey)) ||
-          (await resolvePublicShareMeta('home', 'home'));
+        const isExplicitEntity = shareType !== 'home' && shareType !== 'awards';
+        const resolved = await resolvePublicShareMeta(shareType, shareKey);
+        const isMissingOrPrivate = isExplicitEntity && !resolved;
+        const meta = resolved || (await resolvePublicShareMeta('home', 'home'));
         if (!meta) {
           next();
           return;
@@ -12755,13 +12959,15 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           template = await options.transformHtml(req.originalUrl, template);
         }
         const origin = resolvePublicRequestOrigin(req);
-        const tags = buildShareHtmlTags(meta, origin, canonicalPath);
+        const tags = buildShareHtmlTags(meta, origin, canonicalPath, { noindex: isMissingOrPrivate });
         const output = injectOgMetaIntoHtml(template, tags);
         res
-          .status(200)
+          .status(isMissingOrPrivate ? 404 : 200)
           .set({
             'Content-Type': 'text/html; charset=utf-8',
-            'Cache-Control': 'public, max-age=60, s-maxage=300, stale-while-revalidate=600',
+            'Cache-Control': isMissingOrPrivate
+              ? 'no-store'
+              : 'public, max-age=60, s-maxage=300, stale-while-revalidate=600',
           })
           .end(output);
       } catch {

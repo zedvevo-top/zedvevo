@@ -62,6 +62,7 @@ export const AdminFacebookPagesSection: React.FC = () => {
   // Bulk discovery via Meta User Access Token
   const [showDiscover, setShowDiscover] = useState(false);
   const [discoverUserToken, setDiscoverUserToken] = useState('');
+  const [saveUserToken, setSaveUserToken] = useState(true);
   const [discovering, setDiscovering] = useState(false);
   const [discoveredPages, setDiscoveredPages] = useState<DiscoveredFacebookPageItem[]>([]);
   const [selectedDiscoverTokens, setSelectedDiscoverTokens] = useState<Set<string>>(new Set());
@@ -109,15 +110,11 @@ export const AdminFacebookPagesSection: React.FC = () => {
       setErr('Enter a Facebook Page URL, username, or numeric Page ID.');
       return;
     }
-    if (!pageAccessToken.trim()) {
-      setErr('Enter a valid Meta Page Access Token. A URL alone does not authorize reading page content.');
-      return;
-    }
     setConnecting(true);
     try {
       const res = await connectAdminFacebookPage({
         pageInput: pageInput.trim(),
-        pageAccessToken: pageAccessToken.trim(),
+        ...(pageAccessToken.trim() ? { pageAccessToken: pageAccessToken.trim() } : {}),
         customDisplayName: customDisplayName.trim() || undefined,
         autoSyncEnabled,
         syncIntervalMinutes,
@@ -143,20 +140,18 @@ export const AdminFacebookPagesSection: React.FC = () => {
     e.preventDefault();
     setMsg('');
     setErr('');
-    if (!discoverUserToken.trim()) {
-      setErr('Paste a Meta User Access Token with pages_show_list and pages_read_engagement permissions.');
-      return;
-    }
     setDiscovering(true);
     try {
-      const res = await discoverAdminFacebookPages(discoverUserToken.trim());
+      const res = await discoverAdminFacebookPages(discoverUserToken.trim(), saveUserToken);
       setDiscoverUserToken('');
       if (res.ok) {
         setDiscoveredPages(res.pages);
         setSelectedDiscoverTokens(
           new Set(res.pages.filter((p) => !p.alreadyConnected).map((p) => p.selectionToken))
         );
-        setMsg(res.message);
+        setMsg(
+          `${res.message}${res.savedUserToken ? ' Meta User Token saved securely for URL-only page connections.' : ''}`
+        );
       } else {
         setErr(res.message);
       }
@@ -397,24 +392,35 @@ export const AdminFacebookPagesSection: React.FC = () => {
         {showDiscover && (
           <div className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-2xl p-4 space-y-3">
             <p className="text-xs text-[#5A6B82]">
-              Paste a Meta <strong>User Access Token</strong> with <code className="font-mono">pages_show_list</code> to discover every Page your Meta account manages and connect multiple pages at once. The user token is discarded after discovery and never saved.
+              Paste a Meta <strong>User Access Token</strong> with <code className="font-mono">pages_show_list</code> (or leave blank to use your saved Meta User Token from Admin → Meta Facebook Integration) to discover every Page your Meta account manages.
             </p>
-            <form onSubmit={handleDiscover} className="flex flex-col sm:flex-row gap-2">
-              <input
-                type="password"
-                value={discoverUserToken}
-                onChange={(e) => setDiscoverUserToken(e.target.value)}
-                placeholder="Meta User Access Token (EAA...)"
-                className="flex-1 bg-white border border-[#DCE6F2] rounded-xl px-3.5 py-2.5 text-xs text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
-              />
-              <button
-                type="submit"
-                disabled={discovering}
-                className="bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold text-xs px-4 py-2.5 rounded-xl flex items-center justify-center gap-1.5 shrink-0"
-              >
-                {discovering ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Globe className="w-3.5 h-3.5" />}
-                Discover Pages
-              </button>
+            <form onSubmit={handleDiscover} className="space-y-2.5">
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="password"
+                  value={discoverUserToken}
+                  onChange={(e) => setDiscoverUserToken(e.target.value)}
+                  placeholder="Meta User Access Token (optional if already saved)"
+                  className="flex-1 bg-white border border-[#DCE6F2] rounded-xl px-3.5 py-2.5 text-xs text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                />
+                <button
+                  type="submit"
+                  disabled={discovering}
+                  className="bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold text-xs px-4 py-2.5 rounded-xl flex items-center justify-center gap-1.5 shrink-0"
+                >
+                  {discovering ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Globe className="w-3.5 h-3.5" />}
+                  Discover Pages
+                </button>
+              </div>
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#071B3A] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={saveUserToken}
+                  onChange={(e) => setSaveUserToken(e.target.checked)}
+                  className="accent-[#236BCE] w-4 h-4"
+                />
+                Save Meta User Token for URL-only page connections (encrypted server-side)
+              </label>
             </form>
 
             {discoveredPages.length > 0 && (
@@ -505,15 +511,14 @@ export const AdminFacebookPagesSection: React.FC = () => {
 
           <div className="md:col-span-2">
             <label className="block text-xs font-bold text-[#071B3A] mb-1 flex items-center gap-1.5">
-              <KeyRound className="w-3.5 h-3.5 text-[#236BCE]" /> Meta Page Access Token *
+              <KeyRound className="w-3.5 h-3.5 text-[#236BCE]" /> Meta Page Access Token (optional if Meta User Token is saved)
             </label>
             <input
               type="password"
               value={pageAccessToken}
               onChange={(e) => setPageAccessToken(e.target.value)}
-              placeholder="Paste long-lived Page Access Token (encrypted server-side)"
+              placeholder="Paste Page Access Token, or leave blank if a Meta User Token is saved for your Pages"
               className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3.5 py-2.5 text-sm text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
-              required
             />
           </div>
 

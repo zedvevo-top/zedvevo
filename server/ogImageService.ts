@@ -6,6 +6,8 @@ import sharp, { type OverlayOptions } from 'sharp';
 export type ShareContentType =
   | 'home'
   | 'song'
+  | 'album'
+  | 'playlist'
   | 'video'
   | 'podcast'
   | 'episode'
@@ -136,6 +138,10 @@ function getDefaultBadgeForType(type: ShareContentType): string {
   switch (type) {
     case 'song':
       return 'OFFICIAL MUSIC';
+    case 'album':
+      return 'OFFICIAL ALBUM';
+    case 'playlist':
+      return 'OFFICIAL PLAYLIST';
     case 'video':
       return 'OFFICIAL VIDEO';
     case 'podcast':

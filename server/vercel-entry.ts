@@ -25,8 +25,24 @@ function buildVercelExpressApp() {
     return createApiApp({
       isProd: true,
       postApiFallback: (fallbackApp) => {
-        // Fallback for rewritten share routes (/video/*, /post/*, /song/*) when no dynamic OG metadata matches
-        fallbackApp.get(['/video/*', '/post/*', '/song/*'], (_req: Request, res: Response) => {
+        // Fallback for rewritten share routes when dist/index.html needs to be served
+        fallbackApp.get(
+          [
+            '/video/*',
+            '/post/*',
+            '/song/*',
+            '/album/*',
+            '/playlist/*',
+            '/podcast/*',
+            '/episode/*',
+            '/artist/*',
+            '/profile/*',
+            '/nominee/*',
+            '/awards/*',
+            '/awards',
+            '/',
+          ],
+          (_req: Request, res: Response) => {
           const indexHtml = resolveDistIndexHtml();
           if (indexHtml) {
             res.status(200).sendFile(indexHtml);

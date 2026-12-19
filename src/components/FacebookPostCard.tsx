@@ -4,19 +4,36 @@ import {
   Heart,
   MessageSquare,
   Share2,
+  Bookmark,
   Play,
   Globe,
   X,
   ChevronLeft,
   ChevronRight,
+  CornerDownRight,
 } from 'lucide-react';
-import type { FacebookFeedPost } from '../types';
+import type { FacebookFeedPost, FeedComment } from '../types';
 import { SmartImage } from './SmartImage';
 import { formatCompactMetric } from '../utils/formatMetrics';
 
 interface FacebookPostCardProps {
   post: FacebookFeedPost;
   onShare: (post: FacebookFeedPost) => void;
+  zedLikesCount?: number;
+  zedCommentsCount?: number;
+  isLiked?: boolean;
+  isSaved?: boolean;
+  isHighlighted?: boolean;
+  onToggleLike?: (post: FacebookFeedPost) => void;
+  onToggleSave?: (post: FacebookFeedPost) => void;
+  fetchComments?: (postId: string) => Promise<FeedComment[]>;
+  onAddComment?: (
+    postId: string,
+    content: string,
+    replyTo?: { parentCommentId?: string; replyToUserName?: string; replyToUserId?: string }
+  ) => Promise<void>;
+  allowComments?: boolean;
+  onSelectArtist?: (uid: string) => void;
 }
 
 function formatPublishedLabel(iso: string, ms: number): string {
@@ -68,9 +85,34 @@ function renderLinkedText(text: string): React.ReactNode {
   });
 }
 
-export const FacebookPostCard: React.FC<FacebookPostCardProps> = ({ post, onShare }) => {
+export const FacebookPostCard: React.FC<FacebookPostCardProps> = ({
+  post,
+  onShare,
+  zedLikesCount = 0,
+  zedCommentsCount = 0,
+  isLiked = false,
+  isSaved = false,
+  isHighlighted = false,
+  onToggleLike,
+  onToggleSave,
+  fetchComments,
+  onAddComment,
+  allowComments = true,
+  onSelectArtist,
+}) => {
   const [expandedText, setExpandedText] = useState(false);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
+
+  const [commentsOpen, setCommentsOpen] = useState(false);
+  const [commentsLoading, setCommentsLoading] = useState(false);
+  const [comments, setComments] = useState<FeedComment[]>([]);
+  const [commentInput, setCommentInput] = useState('');
+  const [commentSubmitting, setCommentSubmitting] = useState(false);
+  const [replyingTo, setReplyingTo] = useState<{
+    commentId: string;
+    userName: string;
+    userId: string;
+  } | null>(null);
 
   const displayName = post.customDisplayName || post.pageName;
   const permalinkHref = safeHref(post.permalinkUrl);
@@ -91,14 +133,69 @@ export const FacebookPostCard: React.FC<FacebookPostCardProps> = ({ post, onShar
 
   const hasReactions = typeof post.reactionsCount === 'number' && post.reactionsCount >= 0;
   const hasLikes = typeof post.likesCount === 'number' && post.likesCount >= 0;
-  const primaryLikeCount = hasReactions ? post.reactionsCount! : hasLikes ? post.likesCount! : null;
-  const hasComments = typeof post.commentsCount === 'number' && post.commentsCount >= 0;
-  const hasShares = typeof post.sharesCount === 'number' && post.sharesCount >= 0;
+  const fbReactionCount = hasReactions ? post.reactionsCount! : hasLikes ? post.likesCount! : null;
+  const fbCommentCount = typeof post.commentsCount === 'number' && post.commentsCount >= 0 ? post.commentsCount : null;
+  const fbShareCount = typeof post.sharesCount === 'number' && post.sharesCount >= 0 ? post.sharesCount : null;
+  const hasAnyFbStats = fbReactionCount !== null || fbCommentCount !== null || fbShareCount !== null;
+
+  const handleToggleComments = async () => {
+    const nextOpen = !commentsOpen;
+    setCommentsOpen(nextOpen);
+    if (nextOpen && fetchComments) {
+      setCommentsLoading(true);
+      try {
+        const list = await fetchComments(post.id);
+        setComments(list);
+      } finally {
+        setCommentsLoading(false);
+      }
+    }
+  };
+
+  const handleSubmitComment = async () => {
+    if (!onAddComment || !commentInput.trim() || commentSubmitting) return;
+    setCommentSubmitting(true);
+    try {
+      await onAddComment(
+        post.id,
+        commentInput,
+        replyingTo
+          ? {
+              parentCommentId: replyingTo.commentId,
+              replyToUserName: replyingTo.userName,
+              replyToUserId: replyingTo.userId,
+            }
+          : undefined
+      );
+      setCommentInput('');
+      setReplyingTo(null);
+      if (fetchComments) {
+        const list = await fetchComments(post.id);
+        setComments(list);
+      }
+    } finally {
+      setCommentSubmitting(false);
+    }
+  };
+
+  const topComments = comments.filter((c) => !c.parentCommentId);
+  const repliesByParent = new Map<string, FeedComment[]>();
+  comments
+    .filter((c) => Boolean(c.parentCommentId))
+    .forEach((reply) => {
+      const pid = reply.parentCommentId!;
+      repliesByParent.set(pid, [...(repliesByParent.get(pid) || []), reply]);
+    });
 
   return (
     <>
-      <article className="ios-card p-5 card-3d space-y-3.5 border border-[#236BCE]/15">
-        {/* Header: Page Picture, Page Name, and subtle "Facebook Page" source label (no fake verified badge) */}
+      <article
+        id={`feed-post-${post.id}`}
+        className={`ios-card p-5 card-3d space-y-3.5 border transition-all ${
+          isHighlighted ? 'ring-2 ring-[#236BCE] border-[#236BCE]' : 'border-[#236BCE]/15'
+        }`}
+      >
+        {/* Header: Page Picture, Page Name, and subtle "Facebook Page" source label */}
         <div className="flex items-start justify-between gap-2">
           <div className="flex items-center gap-3 min-w-0">
             {post.pagePictureUrl ? (
@@ -241,11 +338,7 @@ export const FacebookPostCard: React.FC<FacebookPostCardProps> = ({ post, onShar
 
         {/* Multi-Photo Gallery */}
         {post.mediaType === 'gallery' && photoUrls.length > 1 && (
-          <div
-            className={`grid gap-1.5 rounded-2xl overflow-hidden ${
-              photoUrls.length === 2 ? 'grid-cols-2' : 'grid-cols-2'
-            }`}
-          >
+          <div className="grid grid-cols-2 gap-1.5 rounded-2xl overflow-hidden">
             {photoUrls.slice(0, 4).map((url, idx) => {
               const remaining = idx === 3 && photoUrls.length > 4 ? photoUrls.length - 4 : 0;
               return (
@@ -304,49 +397,218 @@ export const FacebookPostCard: React.FC<FacebookPostCardProps> = ({ post, onShar
           </a>
         )}
 
-        {/* Engagement Footer (only displays metrics permitted & returned by Meta API) */}
+        {/* Interactive Zedvevo Community Engagement Bar */}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-[#DCE6F2] text-xs font-semibold text-[#5A6B82]">
           <div className="flex flex-wrap items-center gap-4 sm:gap-5">
-            {primaryLikeCount !== null && (
-              <span className="inline-flex items-center gap-1.5 text-[#071B3A]">
-                <Heart className="w-4 h-4 text-[#236BCE]" />
-                <span className="tabular-nums">{formatCompactMetric(primaryLikeCount)}</span>
-              </span>
+            {onToggleLike && (
+              <button
+                type="button"
+                onClick={() => onToggleLike(post)}
+                className={`min-h-[36px] inline-flex items-center gap-1.5 transition-colors ${
+                  isLiked ? 'text-[#236BCE] font-bold' : 'hover:text-[#236BCE]'
+                }`}
+              >
+                <Heart className={`w-4 h-4 text-[#236BCE] ${isLiked ? 'fill-current' : ''}`} />
+                <span className="tabular-nums">{formatCompactMetric(zedLikesCount)}</span>
+              </button>
             )}
-            {hasComments && (
-              <span className="inline-flex items-center gap-1.5">
-                <MessageSquare className="w-4 h-4 text-[#5A6B82]" />
-                <span className="tabular-nums">{formatCompactMetric(post.commentsCount!)}</span>
+
+            {fetchComments && (
+              <button
+                type="button"
+                onClick={() => void handleToggleComments()}
+                className={`min-h-[36px] inline-flex items-center gap-1.5 transition-colors ${
+                  commentsOpen ? 'text-[#071B3A] font-bold' : 'hover:text-[#071B3A]'
+                }`}
+              >
+                <MessageSquare className="w-4 h-4" />
+                <span className="tabular-nums">{Math.max(zedCommentsCount, comments.length)}</span>
                 <span className="hidden sm:inline">Comments</span>
-              </span>
+              </button>
             )}
-            {hasShares && (
-              <span className="inline-flex items-center gap-1.5">
-                <span className="tabular-nums">{formatCompactMetric(post.sharesCount!)}</span>
-                <span>Shares</span>
-              </span>
-            )}
+
             <button
               type="button"
               onClick={() => onShare(post)}
-              className="min-h-[34px] inline-flex items-center gap-1.5 hover:text-[#236BCE] transition-colors"
+              className="min-h-[36px] inline-flex items-center gap-1.5 hover:text-[#236BCE] transition-colors"
             >
               <Share2 className="w-4 h-4" />
               <span>Share</span>
             </button>
           </div>
 
-          {permalinkHref && (
-            <a
-              href={permalinkHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-[#236BCE] hover:text-[#071B3A] font-bold inline-flex items-center gap-1 min-h-[34px]"
-            >
-              View on Facebook <ExternalLink className="w-3.5 h-3.5" />
-            </a>
-          )}
+          <div className="flex items-center gap-2">
+            {onToggleSave && (
+              <button
+                type="button"
+                onClick={() => onToggleSave(post)}
+                className={`min-h-[36px] inline-flex items-center gap-1 px-2.5 rounded-xl transition-colors ${
+                  isSaved ? 'text-[#236BCE] bg-[#EDF3FC] font-bold' : 'hover:text-[#071B3A]'
+                }`}
+              >
+                <Bookmark className={`w-4 h-4 ${isSaved ? 'fill-current' : ''}`} />
+                <span>{isSaved ? 'Saved' : 'Save'}</span>
+              </button>
+            )}
+          </div>
         </div>
+
+        {/* Read-only Meta metrics (kept separate from Zedvevo engagement) */}
+        {(hasAnyFbStats || permalinkHref) && (
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#64748B] bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl px-3 py-1.5">
+            <span>
+              {hasAnyFbStats ? (
+                <>
+                  On Facebook:
+                  {fbReactionCount !== null ? ` ${formatCompactMetric(fbReactionCount)} reactions` : ''}
+                  {fbCommentCount !== null ? ` · ${formatCompactMetric(fbCommentCount)} comments` : ''}
+                  {fbShareCount !== null ? ` · ${formatCompactMetric(fbShareCount)} shares` : ''}
+                </>
+              ) : (
+                'Synced from Facebook Page'
+              )}
+            </span>
+            {permalinkHref && (
+              <a
+                href={permalinkHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[#236BCE] hover:text-[#071B3A] font-bold inline-flex items-center gap-1"
+              >
+                View on Facebook <ExternalLink className="w-3 h-3" />
+              </a>
+            )}
+          </div>
+        )}
+
+        {/* Zedvevo Comments & Nested Replies Drawer */}
+        {commentsOpen && (
+          <div className="pt-3 border-t border-[#DCE6F2] space-y-3">
+            {replyingTo && (
+              <div className="flex items-center justify-between bg-[#EDF3FC] text-[#071B3A] text-xs px-3 py-1.5 rounded-xl">
+                <span>
+                  Replying to <strong>@{replyingTo.userName}</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setReplyingTo(null)}
+                  className="text-[#236BCE] font-bold"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+
+            {!allowComments ? (
+              <p className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                Comments are temporarily paused by the administrator.
+              </p>
+            ) : onAddComment ? (
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={commentInput}
+                  onChange={(e) => setCommentInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleSubmitComment();
+                    }
+                  }}
+                  placeholder={
+                    replyingTo
+                      ? `Reply to @${replyingTo.userName} on Zedvevo...`
+                      : 'Comment on Zedvevo...'
+                  }
+                  className="flex-1 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-[#236BCE] min-h-[40px]"
+                />
+                <button
+                  type="button"
+                  disabled={commentSubmitting || !commentInput.trim()}
+                  onClick={() => void handleSubmitComment()}
+                  className="bg-[#071B3A] disabled:opacity-50 text-white text-xs font-bold px-4 py-2 rounded-xl min-h-[40px]"
+                >
+                  {commentSubmitting ? 'Sending...' : replyingTo ? 'Send Reply' : 'Comment'}
+                </button>
+              </div>
+            ) : null}
+
+            {commentsLoading ? (
+              <p className="text-xs text-[#5A6B82]">Loading Zedvevo comments...</p>
+            ) : comments.length === 0 ? (
+              <p className="text-xs text-[#5A6B82]">No Zedvevo comments yet. Be the first to comment.</p>
+            ) : (
+              <div className="space-y-2.5">
+                {topComments.map((c) => {
+                  const replies = repliesByParent.get(c.id) || [];
+                  return (
+                    <div key={c.id} className="space-y-1.5">
+                      <div className="bg-[#F5F7FA] rounded-xl px-3 py-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => onSelectArtist && onSelectArtist(c.userId)}
+                            className="text-xs font-bold text-[#071B3A] hover:text-[#236BCE]"
+                          >
+                            {c.userName}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setReplyingTo({
+                                commentId: c.id,
+                                userName: c.userName,
+                                userId: c.userId,
+                              })
+                            }
+                            className="text-[11px] font-bold text-[#236BCE] hover:underline"
+                          >
+                            Reply
+                          </button>
+                        </div>
+                        <p className="text-xs text-[#142238] mt-0.5">{c.content}</p>
+                      </div>
+
+                      {replies.length > 0 && (
+                        <div className="pl-5 space-y-1.5 border-l-2 border-[#DCE6F2] ml-2">
+                          {replies.map((r) => (
+                            <div key={r.id} className="bg-[#F5F7FA] rounded-xl px-3 py-2">
+                              <div className="flex items-center justify-between gap-2">
+                                <p className="text-xs font-bold text-[#071B3A] flex items-center gap-1">
+                                  <CornerDownRight className="w-3 h-3 text-[#236BCE]" />
+                                  {r.userName}
+                                  {r.replyToUserName && (
+                                    <span className="text-[11px] font-normal text-[#5A6B82]">
+                                      to @{r.replyToUserName}
+                                    </span>
+                                  )}
+                                </p>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setReplyingTo({
+                                      commentId: c.id,
+                                      userName: r.userName,
+                                      userId: r.userId,
+                                    })
+                                  }
+                                  className="text-[11px] font-bold text-[#236BCE] hover:underline"
+                                >
+                                  Reply
+                                </button>
+                              </div>
+                              <p className="text-xs text-[#142238] mt-0.5">{r.content}</p>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
       </article>
 
       {/* Photo Gallery Lightbox */}

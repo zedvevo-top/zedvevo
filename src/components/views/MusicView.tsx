@@ -17,8 +17,8 @@ import {
   Share2,
   Flag,
 } from 'lucide-react';
-import { useZedvevo, toMillis } from '../../context/ZedvevoContext';
-import { MusicTrack } from '../../types';
+import { useZedvevo, toMillis, makeContentSlug } from '../../context/ZedvevoContext';
+import { AlbumItem, MusicTrack, PlaylistItem } from '../../types';
 import { AdSlot } from '../AdSlot';
 import { ZedvevoWatermark } from '../ZedvevoWatermark';
 import { SmartImage } from '../SmartImage';
@@ -29,6 +29,8 @@ interface MusicViewProps {
   selectedAlbumId?: string | null;
   onSelectAlbum?: (albumId: string) => void;
   onClearSelectedAlbum?: () => void;
+  selectedPlaylistId?: string | null;
+  onClearSelectedPlaylist?: () => void;
   onSelectArtist: (uid: string) => void;
 }
 
@@ -37,6 +39,8 @@ export const MusicView: React.FC<MusicViewProps> = ({
   selectedAlbumId,
   onSelectAlbum,
   onClearSelectedAlbum,
+  selectedPlaylistId,
+  onClearSelectedPlaylist,
   onSelectArtist,
 }) => {
   const {
@@ -56,6 +60,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
     likedAlbumIds,
     openDownloadCenter,
     openFacebookShare,
+    shareContent,
     buildPublicShareLink,
     downloadProgress,
     addToQueue,
@@ -69,7 +74,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
 
   const [activeSubTab, setLocalTab] = useState<
     'for_you' | 'trending' | 'top_charts' | 'albums' | 'playlists' | 'favourites' | 'recent'
-  >(selectedAlbumId ? 'albums' : 'for_you');
+  >(selectedAlbumId ? 'albums' : selectedPlaylistId ? 'playlists' : 'for_you');
   const [selectedGenre, setSelectedGenre] = useState<string>('All');
   const [inspectTrack, setInspectTrack] = useState<MusicTrack | null>(null);
   const [playlistModalTrack, setPlaylistModalTrack] = useState<MusicTrack | null>(null);
@@ -79,8 +84,15 @@ export const MusicView: React.FC<MusicViewProps> = ({
   useEffect(() => {
     if (selectedAlbumId) {
       setLocalTab('albums');
+    } else if (selectedPlaylistId) {
+      setLocalTab('playlists');
+      const timer = window.setTimeout(() => {
+        const el = document.getElementById(`playlist-card-${selectedPlaylistId}`);
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 250);
+      return () => window.clearTimeout(timer);
     }
-  }, [selectedAlbumId]);
+  }, [selectedAlbumId, selectedPlaylistId]);
 
   const dynamicGenres = ['All', ...Array.from(new Set(tracks.map((t) => t.genre).filter(Boolean)))];
 
@@ -166,6 +178,47 @@ export const MusicView: React.FC<MusicViewProps> = ({
     });
   };
 
+  const handleShareAlbum = async (album: AlbumItem) => {
+    try {
+      const slug = makeContentSlug(album.title, album.id);
+      const res = await shareContent({
+        type: 'album',
+        id: album.id,
+        slug,
+        title: album.title,
+        description: album.description || `${album.title} by ${album.artistName} — Listen on Zedvevo`,
+        imageUrl: album.ogImageUrl || album.coverUrl,
+        ogImageUrl: album.ogImageUrl || album.coverUrl,
+        authorName: album.artistName,
+        targetUserId: album.artistId,
+      });
+      setActionMsg(res.method === 'clipboard' ? `Album link copied: ${res.url}` : 'Album link shared!');
+    } catch {
+      // User cancelled share
+    }
+  };
+
+  const handleSharePlaylist = async (pl: PlaylistItem) => {
+    try {
+      const slug = makeContentSlug(pl.title, pl.id);
+      const firstTrack = tracks.find((t) => pl.trackIds.includes(t.id));
+      const res = await shareContent({
+        type: 'playlist',
+        id: pl.id,
+        slug,
+        title: pl.title,
+        description: pl.description || `${pl.title} playlist curated by ${pl.ownerName} on Zedvevo`,
+        imageUrl: pl.coverUrl || firstTrack?.coverUrl,
+        ogImageUrl: pl.coverUrl || firstTrack?.coverUrl,
+        authorName: pl.ownerName,
+        targetUserId: pl.ownerId,
+      });
+      setActionMsg(res.method === 'clipboard' ? `Playlist link copied: ${res.url}` : 'Playlist link shared!');
+    } catch {
+      // User cancelled share
+    }
+  };
+
   const handleReportTrack = async (track: MusicTrack) => {
     const reason = 'Copyright or policy violation';
     try {
@@ -232,6 +285,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
             onClick={() => {
               setLocalTab(tab.id);
               if (tab.id !== 'albums' && onClearSelectedAlbum) onClearSelectedAlbum();
+              if (tab.id !== 'playlists' && onClearSelectedPlaylist) onClearSelectedPlaylist();
             }}
             className={`px-4 py-2 rounded-2xl text-xs font-bold whitespace-nowrap transition-colors ${
               activeSubTab === tab.id
@@ -311,6 +365,13 @@ export const MusicView: React.FC<MusicViewProps> = ({
                 >
                   <Heart className={`w-4 h-4 ${likedAlbumIds.has(selectedAlbum.id) ? 'fill-current text-[#236BCE]' : ''}`} />
                   {likedAlbumIds.has(selectedAlbum.id) ? 'Liked Album' : 'Like Album'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleShareAlbum(selectedAlbum)}
+                  className="px-4 py-2.5 rounded-2xl text-xs font-bold inline-flex items-center gap-1.5 border bg-white/10 text-white border-white/20 hover:bg-white/20 transition-colors"
+                >
+                  <Share2 className="w-4 h-4" /> Share Album
                 </button>
               </div>
             </div>
@@ -451,6 +512,15 @@ export const MusicView: React.FC<MusicViewProps> = ({
                       >
                         <Heart className={`w-4 h-4 ${albumLiked ? 'fill-current' : ''}`} />
                       </button>
+                      <button
+                        type="button"
+                        aria-label="Share album"
+                        title="Share Album Link"
+                        onClick={() => void handleShareAlbum(album)}
+                        className="p-2 rounded-xl bg-[#F5F7FA] text-[#5A6B82] hover:text-[#236BCE] transition-colors"
+                      >
+                        <Share2 className="w-4 h-4" />
+                      </button>
                     </div>
                   </div>
                 );
@@ -469,23 +539,52 @@ export const MusicView: React.FC<MusicViewProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {allAvailablePlaylists.map((pl) => {
               const plTracks = tracks.filter((t) => pl.trackIds.includes(t.id));
+              const isHighlighted = selectedPlaylistId === pl.id;
               return (
-                <div key={pl.id} className="ios-card p-4 card-3d space-y-3">
+                <div
+                  key={pl.id}
+                  id={`playlist-card-${pl.id}`}
+                  className={`ios-card p-4 card-3d space-y-3 transition-all ${
+                    isHighlighted ? 'ring-2 ring-[#236BCE]' : ''
+                  }`}
+                >
                   <div className="flex items-center gap-3">
-                    <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-[#071B3A] to-[#236BCE] text-white flex items-center justify-center shrink-0">
-                      <ListMusic className="w-6 h-6" />
-                    </div>
+                    {pl.coverUrl || plTracks[0]?.coverUrl ? (
+                      <SmartImage
+                        src={pl.coverUrl || plTracks[0].coverUrl}
+                        variant="thumb"
+                        alt={pl.title}
+                        fallbackLabel={pl.title}
+                        fallbackType="music"
+                        className="w-14 h-14 rounded-2xl object-cover shrink-0"
+                      />
+                    ) : (
+                      <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-[#071B3A] to-[#236BCE] text-white flex items-center justify-center shrink-0">
+                        <ListMusic className="w-6 h-6" />
+                      </div>
+                    )}
                     <div className="min-w-0 flex-1">
                       <h4 className="font-bold text-sm text-[#071B3A] truncate">{pl.title}</h4>
                       <p className="text-xs text-[#5A6B82] truncate">
                         By {pl.ownerName} · {pl.trackIds.length} songs
                       </p>
                     </div>
+                    {pl.isPublic && (
+                      <button
+                        type="button"
+                        aria-label="Share playlist"
+                        title="Share Playlist Link"
+                        onClick={() => void handleSharePlaylist(pl)}
+                        className="w-9 h-9 rounded-full bg-[#F5F7FA] hover:bg-[#EDF3FC] text-[#5A6B82] hover:text-[#236BCE] flex items-center justify-center shrink-0"
+                      >
+                        <Share2 className="w-4 h-4" />
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={plTracks.length === 0}
                       onClick={() => plTracks.length > 0 && playTrack(plTracks[0], plTracks)}
-                      className="w-10 h-10 rounded-full bg-[#071B3A] text-white flex items-center justify-center disabled:opacity-40"
+                      className="w-10 h-10 rounded-full bg-[#071B3A] text-white flex items-center justify-center disabled:opacity-40 shrink-0"
                     >
                       <Play className="w-4 h-4 fill-current ml-0.5" />
                     </button>

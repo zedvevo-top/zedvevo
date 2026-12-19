@@ -387,6 +387,13 @@ export function createFacebookPagesManager(options: {
   encryptJson: (payload: unknown) => string;
   decryptJson: <T>(raw: string) => T | null;
   getGlobalMetaAppCredentials?: () => { appId: string; appSecret: string };
+  getGlobalMetaAuth?: () => {
+    appId: string;
+    appSecret: string;
+    userAccessToken?: string;
+    pageId?: string;
+    pageAccessToken?: string;
+  };
 }) {
   const pagesFile = path.resolve(options.dataDir, 'facebook-pages.enc.json');
   const postsFile = path.resolve(options.dataDir, 'facebook-posts.json');
@@ -1118,9 +1125,80 @@ export function createFacebookPagesManager(options: {
     }
   }
 
+  async function resolveAuthorizedPageToken(pageIdentifier: string): Promise<{
+    ok: boolean;
+    token?: string;
+    message?: string;
+  }> {
+    const authCfg = options.getGlobalMetaAuth?.();
+    const userToken = (authCfg?.userAccessToken || '').trim();
+    const cleanId = pageIdentifier.trim();
+    const cleanLower = cleanId.toLowerCase();
+
+    if (userToken) {
+      let resolvedNumericId: string | undefined;
+      try {
+        const lookupRes = await fetch(
+          `${GRAPH_BASE_URL}/${encodeURIComponent(cleanId)}?fields=id,username&access_token=${encodeURIComponent(userToken)}`,
+          { signal: AbortSignal.timeout(10_000) }
+        );
+        const lookupJson = (await lookupRes.json().catch(() => ({}))) as { id?: string };
+        if (lookupRes.ok && lookupJson.id) {
+          resolvedNumericId = String(lookupJson.id);
+        }
+      } catch {
+        // Ignore direct lookup error and still inspect /me/accounts
+      }
+
+      const discovered = await discoverPagesFromUserToken(userToken);
+      if (discovered.ok) {
+        const match = discovered.pages.find((p) => {
+          if (resolvedNumericId && p.pageId === resolvedNumericId) return true;
+          if (p.pageId === cleanId) return true;
+          if (p.username && p.username.toLowerCase() === cleanLower) return true;
+          try {
+            const seg = new URL(p.pageUrl).pathname.split('/').filter(Boolean)[0];
+            if (seg && seg.toLowerCase() === cleanLower) return true;
+          } catch {
+            // ignore URL parse error
+          }
+          return false;
+        });
+        if (match?.pageAccessToken) {
+          const exchanged = await tryExchangeLongLivedToken(match.pageAccessToken);
+          return { ok: true, token: exchanged.accessToken || match.pageAccessToken };
+        }
+      } else {
+        return {
+          ok: false,
+          message: discovered.message,
+        };
+      }
+    }
+
+    const globalPageToken = (authCfg?.pageAccessToken || '').trim();
+    const globalPageId = (authCfg?.pageId || '').trim();
+    if (globalPageToken) {
+      const check = await verifyPageWithMeta({
+        pageIdentifier: cleanId,
+        pageAccessToken: globalPageToken,
+      });
+      if (check.ok && check.pageId && (!globalPageId || check.pageId === globalPageId)) {
+        return { ok: true, token: globalPageToken };
+      }
+    }
+
+    return {
+      ok: false,
+      message: userToken
+        ? `Your saved Meta User Access Token does not appear to manage "${pageIdentifier}" (or lacks pages_show_list permission). Paste this Page's Meta Page Access Token directly to connect.`
+        : 'Enter a Meta Page Access Token, or save a Meta User Access Token in Admin > Meta Facebook Integration to connect your managed Facebook Pages by URL/ID.',
+    };
+  }
+
   async function connectPage(params: {
     pageInput: string;
-    pageAccessToken: string;
+    pageAccessToken?: string;
     customDisplayName?: string;
     autoSyncEnabled?: boolean;
     syncIntervalMinutes?: number;
@@ -1141,12 +1219,18 @@ export function createFacebookPagesManager(options: {
       };
     }
 
-    const tokenInput = (params.pageAccessToken || '').trim();
+    let tokenInput = (params.pageAccessToken || '').trim();
     if (!tokenInput) {
-      return {
-        ok: false,
-        message: 'A Meta Page Access Token is required to authorize reading this Facebook Page.',
-      };
+      const resolved = await resolveAuthorizedPageToken(parsed.identifier);
+      if (!resolved.ok || !resolved.token) {
+        return {
+          ok: false,
+          message:
+            resolved.message ||
+            'A Meta Page Access Token is required to authorize reading this Facebook Page.',
+        };
+      }
+      tokenInput = resolved.token;
     }
 
     const verified = await verifyPageWithMeta({

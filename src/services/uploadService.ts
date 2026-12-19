@@ -1739,6 +1739,8 @@ export type ShareContentType =
   | 'video'
   | 'post'
   | 'song'
+  | 'album'
+  | 'playlist'
   | 'podcast'
   | 'episode'
   | 'artist'

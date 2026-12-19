@@ -13,6 +13,16 @@
     { "source": "/video/(.*)", "destination": "/api/index" },
     { "source": "/post/(.*)", "destination": "/api/index" },
     { "source": "/song/(.*)", "destination": "/api/index" },
+    { "source": "/album/(.*)", "destination": "/api/index" },
+    { "source": "/playlist/(.*)", "destination": "/api/index" },
+    { "source": "/podcast/(.*)", "destination": "/api/index" },
+    { "source": "/episode/(.*)", "destination": "/api/index" },
+    { "source": "/artist/(.*)", "destination": "/api/index" },
+    { "source": "/profile/(.*)", "destination": "/api/index" },
+    { "source": "/nominee/(.*)", "destination": "/api/index" },
+    { "source": "/awards", "destination": "/api/index" },
+    { "source": "/awards/(.*)", "destination": "/api/index" },
+    { "source": "/", "destination": "/api/index" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
 }

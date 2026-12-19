@@ -10,6 +10,7 @@ export interface StoredMetaConfig {
   pageName?: string;
   pageUrl?: string;
   pageAccessToken?: string;
+  userAccessToken?: string;
   webhookVerifyToken?: string;
   sharingEnabled?: boolean;
   reelsEnabled?: boolean;
@@ -121,6 +122,7 @@ export function createMetaManager(options: {
       appSecret: (stored.appSecret || process.env.META_APP_SECRET || '').trim(),
       pageId: (stored.pageId || process.env.META_PAGE_ID || '').trim(),
       pageAccessToken: (stored.pageAccessToken || process.env.META_PAGE_ACCESS_TOKEN || '').trim(),
+      userAccessToken: (stored.userAccessToken || process.env.META_USER_ACCESS_TOKEN || '').trim(),
       webhookVerifyToken: (stored.webhookVerifyToken || process.env.META_WEBHOOK_VERIFY_TOKEN || '').trim(),
       sharingEnabled: stored.sharingEnabled !== false,
       reelsEnabled: Boolean(stored.reelsEnabled),
@@ -193,6 +195,8 @@ export function createMetaManager(options: {
       appSecretMasked: maskSecret(cfg.appSecret),
       hasPageAccessToken: Boolean(cfg.pageAccessToken),
       pageAccessTokenMasked: maskSecret(cfg.pageAccessToken),
+      hasUserAccessToken: Boolean(cfg.userAccessToken),
+      userAccessTokenMasked: maskSecret(cfg.userAccessToken),
       hasWebhookVerifyToken: Boolean(cfg.webhookVerifyToken),
       webhookVerifyTokenMasked: maskSecret(cfg.webhookVerifyToken),
       sharingEnabled: cfg.sharingEnabled,

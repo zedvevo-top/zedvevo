@@ -85,7 +85,7 @@ export async function fetchAdminFacebookPages(): Promise<{
 
 export async function connectAdminFacebookPage(payload: {
   pageInput: string;
-  pageAccessToken: string;
+  pageAccessToken?: string;
   customDisplayName?: string;
   autoSyncEnabled?: boolean;
   syncIntervalMinutes?: number;
@@ -116,20 +116,25 @@ export async function connectAdminFacebookPage(payload: {
   };
 }
 
-export async function discoverAdminFacebookPages(userAccessToken: string): Promise<{
+export async function discoverAdminFacebookPages(
+  userAccessToken: string,
+  saveUserToken = false
+): Promise<{
   ok: boolean;
   pages: DiscoveredFacebookPageItem[];
+  savedUserToken?: boolean;
   message: string;
 }> {
   const headers = await getAuthHeaders();
   const res = await fetch('/api/admin/facebook-pages/discover', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...headers },
-    body: JSON.stringify({ userAccessToken }),
+    body: JSON.stringify({ userAccessToken, saveUserToken }),
   });
   const data = (await res.json().catch(() => ({}))) as {
     ok?: boolean;
     pages?: DiscoveredFacebookPageItem[];
+    savedUserToken?: boolean;
     message?: string;
     error?: string;
   };
@@ -139,6 +144,7 @@ export async function discoverAdminFacebookPages(userAccessToken: string): Promi
   return {
     ok: Boolean(res.ok && data.ok),
     pages: Array.isArray(data.pages) ? data.pages : [],
+    savedUserToken: Boolean(data.savedUserToken),
     message: data.message || data.error || 'Discovery request failed.',
   };
 }

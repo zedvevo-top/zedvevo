@@ -43,6 +43,7 @@ export const AdminMetaSection: React.FC = () => {
   const [appSecret, setAppSecret] = useState('');
   const [pageId, setPageId] = useState('');
   const [pageAccessToken, setPageAccessToken] = useState('');
+  const [userAccessToken, setUserAccessToken] = useState('');
   const [webhookVerifyToken, setWebhookVerifyToken] = useState('');
   const [enabled, setEnabled] = useState(true);
   const [sharingEnabled, setSharingEnabled] = useState(true);
@@ -109,6 +110,7 @@ export const AdminMetaSection: React.FC = () => {
         ...(appSecret.trim() ? { appSecret } : {}),
         pageId,
         ...(pageAccessToken.trim() ? { pageAccessToken } : {}),
+        ...(userAccessToken.trim() ? { userAccessToken } : {}),
         ...(webhookVerifyToken.trim() ? { webhookVerifyToken } : {}),
         sharingEnabled,
         storiesEnabled,
@@ -121,6 +123,7 @@ export const AdminMetaSection: React.FC = () => {
       setConfig(res.config);
       setAppSecret('');
       setPageAccessToken('');
+      setUserAccessToken('');
       setWebhookVerifyToken('');
       setMsg(res.persistenceWarning || 'Meta Facebook settings encrypted and saved securely.');
       triggerPostSaveRefresh({ delayMs: 900 });
@@ -406,6 +409,26 @@ export const AdminMetaSection: React.FC = () => {
               placeholder={config?.hasPageAccessToken ? 'Leave blank to keep saved token' : 'Long-lived Page Access Token'}
               className="w-full min-h-[42px] rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] px-3 text-xs text-[#071B3A]"
             />
+          </label>
+
+          <label className="space-y-1 text-xs md:col-span-2">
+            <span className="font-bold text-[#071B3A] block">
+              Meta User Access Token {config?.hasUserAccessToken ? `(Saved: ${config.userAccessTokenMasked})` : '(Optional — URL-only Page Auto-Connect)'}
+            </span>
+            <input
+              type="password"
+              value={userAccessToken}
+              onChange={(e) => setUserAccessToken(e.target.value)}
+              placeholder={
+                config?.hasUserAccessToken
+                  ? 'Leave blank to keep saved Meta User Access Token'
+                  : 'User Access Token with pages_show_list & pages_read_engagement permissions'
+              }
+              className="w-full min-h-[42px] rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] px-3 text-xs text-[#071B3A]"
+            />
+            <span className="block text-[10px] text-[#5A6B82]">
+              When saved, Admin → Facebook Pages can connect any Page you manage from its URL, username, or ID without re-pasting tokens.
+            </span>
           </label>
 
           <label className="space-y-1 text-xs">
