@@ -654,7 +654,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
 
       {/* Posts */}
       {combinedFeedItems.length === 0 ? (
-        <div className="ios-card p-8 text-center space-y-1">
+        <div className="ios-card p-8 text-center space-y-3">
           <p className="text-sm font-bold text-[#071B3A]">
             {feedFilter === 'saved'
               ? 'No saved posts yet'
@@ -663,16 +663,48 @@ export const FeedView: React.FC<FeedViewProps> = ({
                 : feedFilter === 'facebook'
                   ? fbLoading
                     ? 'Loading Facebook Pages posts...'
-                    : 'No connected Facebook Page posts yet'
+                    : fbPages.length > 0
+                      ? 'Facebook Page Connected — Awaiting Post Sync Permission'
+                      : 'No connected Facebook Page posts yet'
                   : 'No community posts yet'}
           </p>
           <p className="text-xs text-[#5A6B82]">
             {feedFilter === 'saved'
               ? 'Tap Bookmark on any post to keep it in your Saved tab.'
               : feedFilter === 'facebook'
-                ? 'Administrators can connect Facebook Pages under Admin Dashboard → Facebook Pages.'
+                ? fbPages.length > 0
+                  ? 'Connected Pages appear below. Add a Meta Page Access Token or approved App Token in Admin Dashboard → Facebook Pages to sync timeline posts.'
+                  : 'Administrators can connect Facebook Pages under Admin Dashboard → Facebook Pages.'
                 : 'Follow creators or share a post, photo, or song above.'}
           </p>
+          {feedFilter === 'facebook' && fbPages.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 text-left max-w-2xl mx-auto">
+              {fbPages.map((pg) => (
+                <a
+                  key={pg.id}
+                  href={pg.pageUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="bg-[#F5F7FA] hover:bg-[#EDF3FC] border border-[#DCE6F2] rounded-2xl p-3.5 flex items-center gap-3 transition-colors"
+                >
+                  {pg.pictureUrl ? (
+                    <img src={pg.pictureUrl} alt={pg.displayName} className="w-11 h-11 rounded-full object-cover shrink-0 border border-[#DCE6F2]" />
+                  ) : (
+                    <div className="w-11 h-11 rounded-full bg-[#071B3A] text-white font-bold flex items-center justify-center shrink-0">
+                      {pg.displayName.charAt(0).toUpperCase()}
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-bold text-[#071B3A] truncate">{pg.displayName}</p>
+                    <p className="text-[11px] text-[#5A6B82] truncate">
+                      Facebook Page
+                      {typeof pg.followersCount === 'number' ? ` · ${pg.followersCount.toLocaleString()} followers` : ''}
+                    </p>
+                  </div>
+                </a>
+              ))}
+            </div>
+          )}
         </div>
       ) : (
         <div className="space-y-4">

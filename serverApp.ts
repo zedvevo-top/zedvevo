@@ -5578,11 +5578,185 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   }));
 
   // === MULTIPLE FACEBOOK PAGES INTEGRATION (OFFICIAL META GRAPH API) ===
-  function mirrorFacebookPageToFirestore(
+  let fbPostsHydratedAtMs = 0;
+  let fbAdminPagesHydratedAtMs = 0;
+
+  async function listFacebookCollectionFromFirestore(
+    collectionName: 'facebook_pages' | 'facebook_page_secrets' | 'facebook_posts',
+    authToken?: string,
+    maxRows = 200
+  ): Promise<Record<string, unknown>[]> {
+    const adminDb = getAdminFirestore();
+    if (adminDb) {
+      try {
+        const snap = await adminDb.collection(collectionName).limit(maxRows).get();
+        if (!snap.empty) {
+          return snap.docs.map((d) => ({ ...d.data(), id: d.id }));
+        }
+      } catch (err) {
+        recordAdminSdkFailure(err);
+      }
+    }
+    if (!firebaseProjectId || !firestoreDatabaseId) return [];
+    if ((collectionName === 'facebook_pages' || collectionName === 'facebook_page_secrets') && !authToken) {
+      return [];
+    }
+    try {
+      const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/${encodeURIComponent(collectionName)}?pageSize=${Math.min(maxRows, 300)}`;
+      const headers: Record<string, string> = authToken ? { Authorization: `Bearer ${authToken}` } : {};
+      const res = await fetch(url, { headers, signal: AbortSignal.timeout(5_000) });
+      if (!res.ok) return [];
+      const data = (await res.json()) as {
+        documents?: Array<{ name?: string; fields?: Record<string, Record<string, unknown>> }>;
+      };
+      return (data.documents || [])
+        .map((d) => parseFirestoreRestDoc(d))
+        .filter((d): d is Record<string, unknown> => Boolean(d));
+    } catch {
+      return [];
+    }
+  }
+
+  async function hydrateFacebookPagesFromFirestore(authToken?: string, force = false): Promise<void> {
+    const now = Date.now();
+    const shouldHydrateAdmin = Boolean(authToken) && (force || now - fbAdminPagesHydratedAtMs > 20_000);
+    const shouldHydratePosts = force || now - fbPostsHydratedAtMs > 30_000;
+    if (!shouldHydrateAdmin && !shouldHydratePosts) return;
+
+    try {
+      const [pageDocs, secretDocs, postDocs] = await Promise.all([
+        shouldHydrateAdmin ? listFacebookCollectionFromFirestore('facebook_pages', authToken, 200) : Promise.resolve([]),
+        shouldHydrateAdmin ? listFacebookCollectionFromFirestore('facebook_page_secrets', authToken, 200) : Promise.resolve([]),
+        shouldHydratePosts ? listFacebookCollectionFromFirestore('facebook_posts', authToken, 250) : Promise.resolve([]),
+      ]);
+
+      if (shouldHydrateAdmin) fbAdminPagesHydratedAtMs = now;
+      if (shouldHydratePosts) fbPostsHydratedAtMs = now;
+
+      const secretMap = new Map<
+        string,
+        {
+          pageAccessToken?: string;
+          tokenExpiresAt?: string;
+          scopes?: string[];
+          oldestCursor?: string;
+          hasMoreOlder?: boolean;
+        }
+      >();
+      for (const sec of secretDocs) {
+        const id = typeof sec.id === 'string' ? sec.id : '';
+        const enc = typeof sec.encryptedPayload === 'string' ? sec.encryptedPayload : '';
+        if (!id || !enc) continue;
+        const decoded = decryptConfigJson<{
+          pageAccessToken?: string;
+          tokenExpiresAt?: string;
+          scopes?: string[];
+          oldestCursor?: string;
+          hasMoreOlder?: boolean;
+        }>(enc);
+        if (decoded) secretMap.set(id, decoded);
+      }
+
+      const pages: StoredFacebookPage[] = [];
+      for (const doc of pageDocs) {
+        const id = typeof doc.id === 'string' ? doc.id : '';
+        const pageId = typeof doc.pageId === 'string' ? doc.pageId : '';
+        const pageName = typeof doc.pageName === 'string' ? doc.pageName : '';
+        if (!id || !pageId || !pageName) continue;
+        const sec = secretMap.get(id);
+        const nowIso = new Date().toISOString();
+        const statusRaw = String(doc.connectionStatus || 'untested');
+        const connectionStatus: StoredFacebookPage['connectionStatus'] =
+          statusRaw === 'connected' || statusRaw === 'error' || statusRaw === 'disabled' ? statusRaw : 'untested';
+        pages.push({
+          id,
+          pageId,
+          pageInput: typeof doc.pageInput === 'string' ? doc.pageInput : pageId,
+          pageUrl: typeof doc.pageUrl === 'string' ? doc.pageUrl : `https://www.facebook.com/${pageId}`,
+          customDisplayName: typeof doc.customDisplayName === 'string' ? doc.customDisplayName : '',
+          pageName,
+          username: typeof doc.username === 'string' ? doc.username : undefined,
+          about: typeof doc.about === 'string' ? doc.about : undefined,
+          pictureUrl: typeof doc.pictureUrl === 'string' ? doc.pictureUrl : undefined,
+          followersCount: typeof doc.followersCount === 'number' ? doc.followersCount : undefined,
+          pageAccessToken: sec?.pageAccessToken || '',
+          tokenExpiresAt: sec?.tokenExpiresAt || undefined,
+          scopes: Array.isArray(sec?.scopes) ? sec.scopes : undefined,
+          enabled: doc.enabled !== false,
+          autoSyncEnabled: doc.autoSyncEnabled !== false,
+          syncIntervalMinutes: typeof doc.syncIntervalMinutes === 'number' ? doc.syncIntervalMinutes : 15,
+          connectionStatus,
+          lastTestedAt: typeof doc.lastTestedAt === 'string' ? doc.lastTestedAt : undefined,
+          lastTestMessage: typeof doc.lastTestMessage === 'string' ? doc.lastTestMessage : undefined,
+          lastSyncedAt: typeof doc.lastSyncedAt === 'string' ? doc.lastSyncedAt : undefined,
+          lastSyncError: typeof doc.lastSyncError === 'string' ? doc.lastSyncError : undefined,
+          oldestCursor: sec?.oldestCursor || undefined,
+          hasMoreOlder: Boolean(sec?.hasMoreOlder),
+          postsCount: typeof doc.postsCount === 'number' ? doc.postsCount : 0,
+          createdAt: typeof doc.createdAt === 'string' ? doc.createdAt : nowIso,
+          updatedAt: typeof doc.updatedAt === 'string' ? doc.updatedAt : nowIso,
+        });
+      }
+
+      const posts: StoredFacebookPost[] = [];
+      for (const doc of postDocs) {
+        const id = typeof doc.id === 'string' ? doc.id : '';
+        const fbPostId = typeof doc.fbPostId === 'string' ? doc.fbPostId : '';
+        const pageDocId = typeof doc.pageDocId === 'string' ? doc.pageDocId : '';
+        const pageId = typeof doc.pageId === 'string' ? doc.pageId : '';
+        const pageName = typeof doc.pageName === 'string' ? doc.pageName : '';
+        if (!id || !fbPostId || !pageDocId || !pageId || !pageName) continue;
+        const mediaRaw = String(doc.mediaType || 'text');
+        const mediaType: StoredFacebookPost['mediaType'] =
+          mediaRaw === 'photo' || mediaRaw === 'gallery' || mediaRaw === 'video' || mediaRaw === 'link'
+            ? mediaRaw
+            : 'text';
+        const publishedAtMs = typeof doc.publishedAtMs === 'number' ? doc.publishedAtMs : Date.now();
+        const publishedAt = typeof doc.publishedAt === 'string' ? doc.publishedAt : new Date(publishedAtMs).toISOString();
+        const nowIso = new Date().toISOString();
+        posts.push({
+          id,
+          fbPostId,
+          pageDocId,
+          pageId,
+          pageName,
+          customDisplayName: typeof doc.customDisplayName === 'string' ? doc.customDisplayName : pageName,
+          pagePictureUrl: typeof doc.pagePictureUrl === 'string' ? doc.pagePictureUrl : undefined,
+          pageUrl: typeof doc.pageUrl === 'string' ? doc.pageUrl : `https://www.facebook.com/${pageId}`,
+          message: typeof doc.message === 'string' ? doc.message : '',
+          story: typeof doc.story === 'string' ? doc.story : undefined,
+          mediaType,
+          thumbnailUrl: typeof doc.thumbnailUrl === 'string' ? doc.thumbnailUrl : undefined,
+          videoUrl: typeof doc.videoUrl === 'string' ? doc.videoUrl : undefined,
+          attachments: Array.isArray(doc.attachments)
+            ? (doc.attachments as StoredFacebookPost['attachments'])
+            : [],
+          permalinkUrl:
+            typeof doc.permalinkUrl === 'string' ? doc.permalinkUrl : `https://www.facebook.com/${fbPostId}`,
+          likesCount: typeof doc.likesCount === 'number' ? doc.likesCount : null,
+          reactionsCount: typeof doc.reactionsCount === 'number' ? doc.reactionsCount : null,
+          commentsCount: typeof doc.commentsCount === 'number' ? doc.commentsCount : null,
+          sharesCount: typeof doc.sharesCount === 'number' ? doc.sharesCount : null,
+          publishedAt,
+          publishedAtMs,
+          syncedAt: nowIso,
+          updatedAt: typeof doc.updatedAt === 'string' ? doc.updatedAt : nowIso,
+        });
+      }
+
+      if (pages.length > 0 || posts.length > 0) {
+        facebookPagesManager.importHydratedData({ pages, posts });
+      }
+    } catch {
+      // Non-fatal hydration failure
+    }
+  }
+
+  async function mirrorFacebookPageToFirestore(
     page: StoredFacebookPage | null,
     authToken?: string,
     updatedBy?: string
-  ): void {
+  ): Promise<void> {
     if (!page || !authToken || !firebaseProjectId || !firestoreDatabaseId) return;
     const dbPath = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents`;
     const commitUrl = `https://firestore.googleapis.com/v1/${dbPath}:commit`;
@@ -5601,7 +5775,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     };
     if (page.username) fields.username = { stringValue: page.username.slice(0, 120) };
     if (page.about) fields.about = { stringValue: page.about.slice(0, 600) };
-    if (page.pictureUrl) fields.pictureUrl = { stringValue: page.pictureUrl.slice(0, 2048) };
+    if (page.pictureUrl && page.pictureUrl.length <= 2048) fields.pictureUrl = { stringValue: page.pictureUrl };
     if (typeof page.followersCount === 'number') fields.followersCount = { integerValue: String(Math.max(0, Math.round(page.followersCount))) };
     if (page.lastTestedAt) fields.lastTestedAt = { stringValue: page.lastTestedAt.slice(0, 48) };
     if (page.lastTestMessage) fields.lastTestMessage = { stringValue: page.lastTestMessage.slice(0, 400) };
@@ -5641,7 +5815,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       });
     }
 
-    void fetch(commitUrl, {
+    await fetch(commitUrl, {
       method: 'POST',
       headers: { Authorization: `Bearer ${authToken}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ writes }),
@@ -5686,10 +5860,10 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           },
         },
       };
-      if (post.pagePictureUrl) fields.pagePictureUrl = { stringValue: post.pagePictureUrl.slice(0, 2048) };
+      if (post.pagePictureUrl && post.pagePictureUrl.length <= 2048) fields.pagePictureUrl = { stringValue: post.pagePictureUrl };
       if (post.pageUrl) fields.pageUrl = { stringValue: post.pageUrl.slice(0, 2048) };
       if (post.story) fields.story = { stringValue: post.story.slice(0, 600) };
-      if (post.thumbnailUrl) fields.thumbnailUrl = { stringValue: post.thumbnailUrl.slice(0, 2048) };
+      if (post.thumbnailUrl && post.thumbnailUrl.length <= 2048) fields.thumbnailUrl = { stringValue: post.thumbnailUrl };
       if (post.videoUrl) fields.videoUrl = { stringValue: post.videoUrl.slice(0, 2048) };
       if (typeof post.likesCount === 'number') fields.likesCount = { integerValue: String(Math.max(0, Math.round(post.likesCount))) };
       if (typeof post.reactionsCount === 'number') fields.reactionsCount = { integerValue: String(Math.max(0, Math.round(post.reactionsCount))) };
@@ -5746,10 +5920,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
   // Public Endpoints (ZERO tokens or secrets exposed)
   app.get('/api/facebook-pages/public', safeAsync(async (_req: Request, res: Response) => {
+    await hydrateFacebookPagesFromFirestore();
     res.json({ pages: facebookPagesManager.listPublicPages() });
   }));
 
   app.get('/api/facebook-pages/feed', safeAsync(async (req: Request, res: Response) => {
+    await hydrateFacebookPagesFromFirestore();
     const pageDocId = typeof req.query.pageId === 'string' ? req.query.pageId.trim() : undefined;
     const mediaType = typeof req.query.mediaType === 'string' ? req.query.mediaType.trim() : undefined;
     const cursor = Number(req.query.cursor || 0);
@@ -5770,6 +5946,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.status(403).json({ error: 'Only verified administrators can manage Facebook Pages.' });
       return;
     }
+    await hydrateFacebookPagesFromFirestore(req.authToken);
     res.json({
       pages: facebookPagesManager.listAdminPages(),
       logs: facebookPagesManager.getLogs(undefined, 80),
@@ -5927,6 +6104,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
     await hydrateMetaConfig(req.authToken);
+    await hydrateFacebookPagesFromFirestore(req.authToken);
     const body = (req.body || {}) as {
       pageInput?: string;
       pageAccessToken?: string;
@@ -5945,7 +6123,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
     if (result.ok && result.page) {
       const stored = facebookPagesManager.getPageById(result.page.id);
-      mirrorFacebookPageToFirestore(stored, req.authToken, req.userEmail || req.uid);
+      await mirrorFacebookPageToFirestore(stored, req.authToken, req.userEmail || req.uid);
       mirrorFacebookPostsToFirestore(
         facebookPagesManager.readPostsRaw().filter((p) => p.pageDocId === result.page!.id),
         req.authToken
@@ -5961,10 +6139,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.status(403).json({ error: 'Only verified administrators can synchronize Facebook Pages.' });
       return;
     }
+    await hydrateMetaConfig(req.authToken);
+    await hydrateFacebookPagesFromFirestore(req.authToken);
     const summary = await facebookPagesManager.syncAllActivePages();
     for (const item of summary.results) {
       const stored = facebookPagesManager.getPageById(item.pageDocId);
-      mirrorFacebookPageToFirestore(stored, req.authToken, req.userEmail || req.uid);
+      await mirrorFacebookPageToFirestore(stored, req.authToken, req.userEmail || req.uid);
       if (item.ok) {
         mirrorFacebookPostsToFirestore(
           facebookPagesManager.readPostsRaw().filter((p) => p.pageDocId === item.pageDocId),
@@ -5980,6 +6160,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.status(403).json({ error: 'Only verified administrators can update Facebook Pages.' });
       return;
     }
+    await hydrateFacebookPagesFromFirestore(req.authToken);
     const pageDocId = String(req.params.id || '');
     const body = (req.body || {}) as {
       customDisplayName?: string;
@@ -5993,7 +6174,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       updatedBy: req.userEmail || req.uid || 'admin',
     });
     if (result.ok && result.page) {
-      mirrorFacebookPageToFirestore(facebookPagesManager.getPageById(pageDocId), req.authToken, req.userEmail || req.uid);
+      await mirrorFacebookPageToFirestore(facebookPagesManager.getPageById(pageDocId), req.authToken, req.userEmail || req.uid);
     }
     res.status(result.ok ? 200 : 400).json(result);
   }));
@@ -6003,13 +6184,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.status(403).json({ error: 'Only verified administrators can remove Facebook Pages.' });
       return;
     }
+    await hydrateFacebookPagesFromFirestore(req.authToken);
     const pageDocId = String(req.params.id || '');
     const deletePosts = req.query.deletePosts !== 'false';
     const result = facebookPagesManager.removePage(pageDocId, deletePosts);
     if (result.ok && req.authToken && firebaseProjectId && firestoreDatabaseId) {
       const dbPath = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents`;
       const commitUrl = `https://firestore.googleapis.com/v1/${dbPath}:commit`;
-      void fetch(commitUrl, {
+      await fetch(commitUrl, {
         method: 'POST',
         headers: { Authorization: `Bearer ${req.authToken}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -6029,9 +6211,11 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.status(403).json({ error: 'Only verified administrators can test Facebook Page connections.' });
       return;
     }
+    await hydrateMetaConfig(req.authToken);
+    await hydrateFacebookPagesFromFirestore(req.authToken);
     const pageDocId = String(req.params.id || '');
     const result = await facebookPagesManager.testPageConnection(pageDocId);
-    mirrorFacebookPageToFirestore(facebookPagesManager.getPageById(pageDocId), req.authToken, req.userEmail || req.uid);
+    await mirrorFacebookPageToFirestore(facebookPagesManager.getPageById(pageDocId), req.authToken, req.userEmail || req.uid);
     mirrorFacebookLogToFirestore(facebookPagesManager.getLogs(pageDocId, 1)[0], req.authToken);
     res.status(result.ok ? 200 : 400).json(result);
   }));
@@ -6041,13 +6225,15 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.status(403).json({ error: 'Only verified administrators can synchronize Facebook Pages.' });
       return;
     }
+    await hydrateMetaConfig(req.authToken);
+    await hydrateFacebookPagesFromFirestore(req.authToken);
     const pageDocId = String(req.params.id || '');
     const body = (req.body || {}) as { loadOlder?: boolean; limit?: number };
     const result = await facebookPagesManager.syncPagePosts(pageDocId, {
       loadOlder: Boolean(body.loadOlder),
       limit: Number(body.limit || 25),
     });
-    mirrorFacebookPageToFirestore(facebookPagesManager.getPageById(pageDocId), req.authToken, req.userEmail || req.uid);
+    await mirrorFacebookPageToFirestore(facebookPagesManager.getPageById(pageDocId), req.authToken, req.userEmail || req.uid);
     if (result.ok) {
       mirrorFacebookPostsToFirestore(
         facebookPagesManager.readPostsRaw().filter((p) => p.pageDocId === pageDocId),

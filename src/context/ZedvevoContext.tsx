@@ -2738,6 +2738,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   // Role-aware Profiles, Podcasts, Hero Banners, Advertisements listeners
   useEffect(() => {
+    if (!authReady) return;
     const unsubs: Array<() => void> = [];
 
     const profilesQ = isAdmin
@@ -2852,7 +2853,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
       unsubs.push(
         onSnapshot(
-          query(collection(db, 'award_categories'), limit(300)),
+          query(collection(db, 'award_categories'), where('campaignId', '>', ''), limit(300)),
           (snap) => {
             const list = snap.docs
               .map((d) => d.data() as AwardCategory)
@@ -2892,7 +2893,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return () => {
       unsubs.forEach((u) => u());
     };
-  }, [isAdmin]);
+  }, [authReady, isAdmin]);
 
   // Authenticated User Listeners
   useEffect(() => {
@@ -3025,383 +3026,391 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       )
     );
 
-    unsubs.push(
-      onSnapshot(
-        query(collection(db, 'streamingHistory'), where('userId', '==', uid), limit(60)),
-        (snap) => {
-          const list = snap.docs
-            .map((d) => d.data() as StreamingHistoryEntry)
-            .sort((a, b) => toMillis(b.playedAt) - toMillis(a.playedAt));
-          setStreamingHistory(list);
-        },
-        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'streamingHistory')
-      )
-    );
+    // Stagger secondary history, upload-job, and heavy admin audit listeners so the initial Listen handshake finishes immediately
+    let disposed = false;
+    const secondaryTimer = setTimeout(() => {
+      if (disposed) return;
 
-    unsubs.push(
-      onSnapshot(
-        query(collection(db, 'watchHistory'), where('userId', '==', uid), limit(40)),
-        (snap) => {
-          const list = snap.docs
-            .map((d) => d.data() as WatchHistoryEntry)
-            .sort((a, b) => toMillis(b.watchedAt) - toMillis(a.watchedAt));
-          setWatchHistory(list);
-        },
-        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'watchHistory')
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
-        query(collection(db, 'videoLikes'), where('userId', '==', uid), limit(60)),
-        (snap) => setLikedVideoBookmarks(snap.docs.map((d) => d.data() as VideoBookmark)),
-        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'videoLikes')
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
-        query(collection(db, 'videoDislikes'), where('userId', '==', uid), limit(60)),
-        (snap) => setDislikedVideoBookmarks(snap.docs.map((d) => d.data() as VideoBookmark)),
-        () => {}
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
-        query(collection(db, 'savedVideos'), where('userId', '==', uid), limit(60)),
-        (snap) => setSavedVideoBookmarks(snap.docs.map((d) => d.data() as VideoBookmark)),
-        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'savedVideos')
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
-        doc(db, 'userPreferences', uid),
-        (snap) => {
-          if (snap.exists()) {
-            const prefs = { ...DEFAULT_USER_VIDEO_PREFS, ...(snap.data() as UserVideoPreferences) };
-            setUserVideoPreferences(prefs);
-            try {
-              localStorage.setItem(VIDEO_PREFS_STORAGE_KEY, JSON.stringify(prefs));
-            } catch {
-              // Ignore
-            }
-          }
-        },
-        () => {}
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
-        query(collection(db, 'savedPosts'), where('userId', '==', uid), limit(120)),
-        (snap) => {
-          const ids = snap.docs.map((d) => (d.data() as SavedPost).postId);
-          setSavedPostIds(new Set(ids));
-        },
-        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'savedPosts')
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
-        isAdmin ? query(collection(db, 'payments'), limit(60)) : query(collection(db, 'payments'), where('userId', '==', uid), limit(30)),
-        (snap) => setPayments(snap.docs.map((d) => d.data() as PaymentRecord)),
-        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'payments')
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
-        isAdmin ? query(collection(db, 'withdrawals'), limit(60)) : query(collection(db, 'withdrawals'), where('artistId', '==', uid), limit(30)),
-        (snap) => setWithdrawals(snap.docs.map((d) => d.data() as WithdrawalRequest)),
-        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'withdrawals')
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
-        isAdmin
-          ? query(collection(db, 'audioProcessingJobs'), limit(80))
-          : query(collection(db, 'audioProcessingJobs'), where('artistId', '==', uid), limit(40)),
-        (snap) => {
-          const list = snap.docs
-            .map((d) => d.data() as AudioProcessingJob)
-            .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
-          setAudioProcessingJobs(list);
-        },
-        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'audioProcessingJobs')
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
-        isAdmin
-          ? query(collection(db, 'downloadRecords'), limit(80))
-          : query(collection(db, 'downloadRecords'), where('userId', '==', uid), limit(40)),
-        (snap) => {
-          const list = snap.docs
-            .map((d) => d.data() as DownloadRecord)
-            .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
-          setDownloadRecords(list);
-        },
-        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'downloadRecords')
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
-        isAdmin
-          ? query(collection(db, 'youtube_upload_jobs'), limit(150))
-          : query(collection(db, 'youtube_upload_jobs'), where('artistId', '==', uid), limit(80)),
-        (snap) => {
-          const list = snap.docs
-            .map((d) => d.data() as YouTubeUploadJob)
-            .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
-          setYoutubeUploadJobs(list);
-        },
-        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'youtube_upload_jobs')
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
-        isAdmin
-          ? query(collection(db, 'youtube_upload_history'), limit(150))
-          : query(collection(db, 'youtube_upload_history'), where('artistId', '==', uid), limit(80)),
-        (snap) => {
-          const list = snap.docs
-            .map((d) => d.data() as YouTubeUploadHistoryEntry)
-            .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
-          setYoutubeUploadHistory(list);
-        },
-        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'youtube_upload_history')
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
-        isAdmin ? query(collection(db, 'uploads'), limit(200)) : query(collection(db, 'uploads'), where('userId', '==', uid), limit(100)),
-        (snap) => {
-          const list = snap.docs
-            .map((d) => d.data() as UploadRecord)
-            .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
-          setUploadRecords(list);
-        },
-        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'uploads')
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
-        isAdmin
-          ? query(collection(db, 'upload_payments'), limit(120))
-          : query(collection(db, 'upload_payments'), where('userId', '==', uid), limit(60)),
-        (snap) => {
-          const list = snap.docs
-            .map((d) => d.data() as UploadPayment)
-            .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
-          setUploadPayments(list);
-        },
-        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'upload_payments')
-      )
-    );
-
-    unsubs.push(
-      onSnapshot(
-        isAdmin
-          ? query(collection(db, 'upload_processing_jobs'), limit(100))
-          : query(collection(db, 'upload_processing_jobs'), where('userId', '==', uid), limit(60)),
-        (snap) => {
-          const list = snap.docs
-            .map((d) => d.data() as UploadProcessingJob)
-            .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
-          setUploadProcessingJobs(list);
-        },
-        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'upload_processing_jobs')
-      )
-    );
-
-    if (isAdmin) {
       unsubs.push(
         onSnapshot(
-          doc(db, 'adminSettings', 'global'),
+          query(collection(db, 'streamingHistory'), where('userId', '==', uid), limit(60)),
+          (snap) => {
+            const list = snap.docs
+              .map((d) => d.data() as StreamingHistoryEntry)
+              .sort((a, b) => toMillis(b.playedAt) - toMillis(a.playedAt));
+            setStreamingHistory(list);
+          },
+          (err) => reportFirestoreListenerError(err, OperationType.LIST, 'streamingHistory')
+        )
+      );
+
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'watchHistory'), where('userId', '==', uid), limit(40)),
+          (snap) => {
+            const list = snap.docs
+              .map((d) => d.data() as WatchHistoryEntry)
+              .sort((a, b) => toMillis(b.watchedAt) - toMillis(a.watchedAt));
+            setWatchHistory(list);
+          },
+          (err) => reportFirestoreListenerError(err, OperationType.LIST, 'watchHistory')
+        )
+      );
+
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'videoLikes'), where('userId', '==', uid), limit(60)),
+          (snap) => setLikedVideoBookmarks(snap.docs.map((d) => d.data() as VideoBookmark)),
+          (err) => reportFirestoreListenerError(err, OperationType.LIST, 'videoLikes')
+        )
+      );
+
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'videoDislikes'), where('userId', '==', uid), limit(60)),
+          (snap) => setDislikedVideoBookmarks(snap.docs.map((d) => d.data() as VideoBookmark)),
+          () => {}
+        )
+      );
+
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'savedVideos'), where('userId', '==', uid), limit(60)),
+          (snap) => setSavedVideoBookmarks(snap.docs.map((d) => d.data() as VideoBookmark)),
+          (err) => reportFirestoreListenerError(err, OperationType.LIST, 'savedVideos')
+        )
+      );
+
+      unsubs.push(
+        onSnapshot(
+          doc(db, 'userPreferences', uid),
           (snap) => {
             if (snap.exists()) {
-              setAdminSettings((prev) =>
-                applyFallbackAdSettings(
-                  {
-                    ...DEFAULT_SETTINGS,
-                    ...prev,
-                    ...(snap.data() as AdminSettings),
-                  },
-                  fallbackAdsterraStateRef.current
-                )
-              );
+              const prefs = { ...DEFAULT_USER_VIDEO_PREFS, ...(snap.data() as UserVideoPreferences) };
+              setUserVideoPreferences(prefs);
+              try {
+                localStorage.setItem(VIDEO_PREFS_STORAGE_KEY, JSON.stringify(prefs));
+              } catch {
+                // Ignore
+              }
             }
           },
-          (err) => reportFirestoreListenerError(err, OperationType.GET, 'adminSettings/global')
-        )
-      );
-      unsubs.push(
-        onSnapshot(
-          query(collection(db, 'users'), limit(1000)),
-          (snap) => setAllUsers(snap.docs.map((d) => d.data() as UserPrivate)),
-          (err) => reportFirestoreListenerError(err, OperationType.LIST, 'users')
-        )
-      );
-      unsubs.push(
-        onSnapshot(
-          query(collection(db, 'musicTracks'), limit(350)),
-          (snap) => {
-            const list = snap.docs
-              .map((d) => d.data() as MusicTrack)
-              .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
-            setAllTracksAdmin(list);
-          },
-          (err) => reportFirestoreListenerError(err, OperationType.LIST, 'musicTracks')
-        )
-      );
-      unsubs.push(
-        onSnapshot(
-          query(collection(db, 'adminLogs'), limit(80)),
-          (snap) => {
-            const list = snap.docs
-              .map((d) => d.data() as AdminLog)
-              .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
-            setAdminLogs(list);
-          },
-          (err) => reportFirestoreListenerError(err, OperationType.LIST, 'adminLogs')
-        )
-      );
-      unsubs.push(
-        onSnapshot(
-          query(collection(db, 'advertisement_analytics'), limit(120)),
-          (snap) => {
-            const list = snap.docs
-              .map((d) => d.data() as AdvertisementAnalyticEvent)
-              .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
-            setAdAnalyticsEvents(list);
-          },
-          (err) => reportFirestoreListenerError(err, OperationType.LIST, 'advertisement_analytics')
-        )
-      );
-      unsubs.push(
-        onSnapshot(
-          query(collection(db, 'reports'), limit(120)),
-          (snap) => {
-            const list = snap.docs
-              .map((d) => d.data() as ContentReport)
-              .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
-            setReports(list);
-          },
-          (err) => reportFirestoreListenerError(err, OperationType.LIST, 'reports')
-        )
-      );
-      unsubs.push(
-        onSnapshot(
-          query(collection(db, 'admins'), limit(100)),
-          (snap) => setAdminsList(snap.docs.map((d) => ({ uid: d.id, ...(d.data() as Omit<AdminRecord, 'uid'>) }))),
-          (err) => reportFirestoreListenerError(err, OperationType.LIST, 'admins')
-        )
-      );
-      unsubs.push(
-        onSnapshot(
-          query(collection(db, 'awards_campaigns'), limit(100)),
-          (snap) => {
-            const list = snap.docs
-              .map((d) => d.data() as AwardsCampaign)
-              .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
-            setAwardsCampaigns(list);
-          },
-          (err) => reportFirestoreListenerError(err, OperationType.LIST, 'awards_campaigns')
-        )
-      );
-      unsubs.push(
-        onSnapshot(
-          query(collection(db, 'award_categories'), limit(400)),
-          (snap) => {
-            const list = snap.docs
-              .map((d) => d.data() as AwardCategory)
-              .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.name.localeCompare(b.name));
-            setAwardCategories(list);
-          },
-          (err) => reportFirestoreListenerError(err, OperationType.LIST, 'award_categories')
-        )
-      );
-      unsubs.push(
-        onSnapshot(
-          query(collection(db, 'award_nominees'), limit(600)),
-          (snap) => {
-            const list = snap.docs
-              .map((d) => d.data() as AwardNominee)
-              .sort((a, b) => (b.voteCount ?? 0) - (a.voteCount ?? 0) || a.name.localeCompare(b.name));
-            setAwardNominees(list);
-          },
-          (err) => reportFirestoreListenerError(err, OperationType.LIST, 'award_nominees')
-        )
-      );
-      unsubs.push(
-        onSnapshot(
-          query(collection(db, 'award_registrations'), limit(300)),
-          (snap) => {
-            const list = snap.docs
-              .map((d) => d.data() as AwardRegistration)
-              .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
-            setAwardRegistrations(list);
-          },
           () => {}
         )
       );
-      unsubs.push(
-        onSnapshot(
-          query(collection(db, 'award_votes'), limit(300)),
-          (snap) => {
-            const list = snap.docs
-              .map((d) => d.data() as AwardVote)
-              .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
-            setAwardVotes(list);
-          },
-          () => {}
-        )
-      );
-      unsubs.push(
-        onSnapshot(
-          query(collection(db, 'award_transactions'), limit(300)),
-          (snap) => {
-            const list = snap.docs
-              .map((d) => d.data() as AwardTransaction)
-              .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
-            setAwardTransactions(list);
-          },
-          () => {}
-        )
-      );
-      const loadAdminAwardsLedger = async () => {
-        try {
-          const res = await fetchAdminAwardsLedger();
-          if (res) {
-            if (res.registrations?.length) setAwardRegistrations(res.registrations);
-            if (res.votes?.length) setAwardVotes(res.votes);
-            if (res.transactions?.length) setAwardTransactions(res.transactions);
-          }
-        } catch {
-          // Live Firestore listeners already cover awards collections
-        }
-      };
-      void loadAdminAwardsLedger();
-    }
 
-    unsubs.push(
-      onSnapshot(
-        query(collection(db, 'socialConnections'), where('userId', '==', uid), limit(10)),
-        (snap) => setSocialConnections(snap.docs.map((d) => d.data() as SocialConnection)),
-        (err) => reportFirestoreListenerError(err, OperationType.LIST, 'socialConnections')
-      )
-    );
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'savedPosts'), where('userId', '==', uid), limit(120)),
+          (snap) => {
+            const ids = snap.docs.map((d) => (d.data() as SavedPost).postId);
+            setSavedPostIds(new Set(ids));
+          },
+          (err) => reportFirestoreListenerError(err, OperationType.LIST, 'savedPosts')
+        )
+      );
+
+      unsubs.push(
+        onSnapshot(
+          isAdmin ? query(collection(db, 'payments'), limit(60)) : query(collection(db, 'payments'), where('userId', '==', uid), limit(30)),
+          (snap) => setPayments(snap.docs.map((d) => d.data() as PaymentRecord)),
+          (err) => reportFirestoreListenerError(err, OperationType.LIST, 'payments')
+        )
+      );
+
+      unsubs.push(
+        onSnapshot(
+          isAdmin ? query(collection(db, 'withdrawals'), limit(60)) : query(collection(db, 'withdrawals'), where('artistId', '==', uid), limit(30)),
+          (snap) => setWithdrawals(snap.docs.map((d) => d.data() as WithdrawalRequest)),
+          (err) => reportFirestoreListenerError(err, OperationType.LIST, 'withdrawals')
+        )
+      );
+
+      unsubs.push(
+        onSnapshot(
+          isAdmin
+            ? query(collection(db, 'audioProcessingJobs'), limit(80))
+            : query(collection(db, 'audioProcessingJobs'), where('artistId', '==', uid), limit(40)),
+          (snap) => {
+            const list = snap.docs
+              .map((d) => d.data() as AudioProcessingJob)
+              .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+            setAudioProcessingJobs(list);
+          },
+          (err) => reportFirestoreListenerError(err, OperationType.LIST, 'audioProcessingJobs')
+        )
+      );
+
+      unsubs.push(
+        onSnapshot(
+          isAdmin
+            ? query(collection(db, 'downloadRecords'), limit(80))
+            : query(collection(db, 'downloadRecords'), where('userId', '==', uid), limit(40)),
+          (snap) => {
+            const list = snap.docs
+              .map((d) => d.data() as DownloadRecord)
+              .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+            setDownloadRecords(list);
+          },
+          (err) => reportFirestoreListenerError(err, OperationType.LIST, 'downloadRecords')
+        )
+      );
+
+      unsubs.push(
+        onSnapshot(
+          isAdmin
+            ? query(collection(db, 'youtube_upload_jobs'), limit(150))
+            : query(collection(db, 'youtube_upload_jobs'), where('artistId', '==', uid), limit(80)),
+          (snap) => {
+            const list = snap.docs
+              .map((d) => d.data() as YouTubeUploadJob)
+              .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+            setYoutubeUploadJobs(list);
+          },
+          (err) => reportFirestoreListenerError(err, OperationType.LIST, 'youtube_upload_jobs')
+        )
+      );
+
+      unsubs.push(
+        onSnapshot(
+          isAdmin
+            ? query(collection(db, 'youtube_upload_history'), limit(150))
+            : query(collection(db, 'youtube_upload_history'), where('artistId', '==', uid), limit(80)),
+          (snap) => {
+            const list = snap.docs
+              .map((d) => d.data() as YouTubeUploadHistoryEntry)
+              .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+            setYoutubeUploadHistory(list);
+          },
+          (err) => reportFirestoreListenerError(err, OperationType.LIST, 'youtube_upload_history')
+        )
+      );
+
+      unsubs.push(
+        onSnapshot(
+          isAdmin ? query(collection(db, 'uploads'), limit(200)) : query(collection(db, 'uploads'), where('userId', '==', uid), limit(100)),
+          (snap) => {
+            const list = snap.docs
+              .map((d) => d.data() as UploadRecord)
+              .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+            setUploadRecords(list);
+          },
+          (err) => reportFirestoreListenerError(err, OperationType.LIST, 'uploads')
+        )
+      );
+
+      unsubs.push(
+        onSnapshot(
+          isAdmin
+            ? query(collection(db, 'upload_payments'), limit(120))
+            : query(collection(db, 'upload_payments'), where('userId', '==', uid), limit(60)),
+          (snap) => {
+            const list = snap.docs
+              .map((d) => d.data() as UploadPayment)
+              .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+            setUploadPayments(list);
+          },
+          (err) => reportFirestoreListenerError(err, OperationType.LIST, 'upload_payments')
+        )
+      );
+
+      unsubs.push(
+        onSnapshot(
+          isAdmin
+            ? query(collection(db, 'upload_processing_jobs'), limit(100))
+            : query(collection(db, 'upload_processing_jobs'), where('userId', '==', uid), limit(60)),
+          (snap) => {
+            const list = snap.docs
+              .map((d) => d.data() as UploadProcessingJob)
+              .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+            setUploadProcessingJobs(list);
+          },
+          (err) => reportFirestoreListenerError(err, OperationType.LIST, 'upload_processing_jobs')
+        )
+      );
+
+      if (isAdmin) {
+        unsubs.push(
+          onSnapshot(
+            doc(db, 'adminSettings', 'global'),
+            (snap) => {
+              if (snap.exists()) {
+                setAdminSettings((prev) =>
+                  applyFallbackAdSettings(
+                    {
+                      ...DEFAULT_SETTINGS,
+                      ...prev,
+                      ...(snap.data() as AdminSettings),
+                    },
+                    fallbackAdsterraStateRef.current
+                  )
+                );
+              }
+            },
+            (err) => reportFirestoreListenerError(err, OperationType.GET, 'adminSettings/global')
+          )
+        );
+        unsubs.push(
+          onSnapshot(
+            query(collection(db, 'users'), limit(1000)),
+            (snap) => setAllUsers(snap.docs.map((d) => d.data() as UserPrivate)),
+            (err) => reportFirestoreListenerError(err, OperationType.LIST, 'users')
+          )
+        );
+        unsubs.push(
+          onSnapshot(
+            query(collection(db, 'musicTracks'), limit(350)),
+            (snap) => {
+              const list = snap.docs
+                .map((d) => d.data() as MusicTrack)
+                .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+              setAllTracksAdmin(list);
+            },
+            (err) => reportFirestoreListenerError(err, OperationType.LIST, 'musicTracks')
+          )
+        );
+        unsubs.push(
+          onSnapshot(
+            query(collection(db, 'adminLogs'), limit(80)),
+            (snap) => {
+              const list = snap.docs
+                .map((d) => d.data() as AdminLog)
+                .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+              setAdminLogs(list);
+            },
+            (err) => reportFirestoreListenerError(err, OperationType.LIST, 'adminLogs')
+          )
+        );
+        unsubs.push(
+          onSnapshot(
+            query(collection(db, 'advertisement_analytics'), limit(120)),
+            (snap) => {
+              const list = snap.docs
+                .map((d) => d.data() as AdvertisementAnalyticEvent)
+                .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+              setAdAnalyticsEvents(list);
+            },
+            (err) => reportFirestoreListenerError(err, OperationType.LIST, 'advertisement_analytics')
+          )
+        );
+        unsubs.push(
+          onSnapshot(
+            query(collection(db, 'reports'), limit(120)),
+            (snap) => {
+              const list = snap.docs
+                .map((d) => d.data() as ContentReport)
+                .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+              setReports(list);
+            },
+            (err) => reportFirestoreListenerError(err, OperationType.LIST, 'reports')
+          )
+        );
+        unsubs.push(
+          onSnapshot(
+            query(collection(db, 'admins'), limit(100)),
+            (snap) => setAdminsList(snap.docs.map((d) => ({ uid: d.id, ...(d.data() as Omit<AdminRecord, 'uid'>) }))),
+            (err) => reportFirestoreListenerError(err, OperationType.LIST, 'admins')
+          )
+        );
+        unsubs.push(
+          onSnapshot(
+            query(collection(db, 'awards_campaigns'), limit(100)),
+            (snap) => {
+              const list = snap.docs
+                .map((d) => d.data() as AwardsCampaign)
+                .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+              setAwardsCampaigns(list);
+            },
+            (err) => reportFirestoreListenerError(err, OperationType.LIST, 'awards_campaigns')
+          )
+        );
+        unsubs.push(
+          onSnapshot(
+            query(collection(db, 'award_categories'), limit(400)),
+            (snap) => {
+              const list = snap.docs
+                .map((d) => d.data() as AwardCategory)
+                .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.name.localeCompare(b.name));
+              setAwardCategories(list);
+            },
+            (err) => reportFirestoreListenerError(err, OperationType.LIST, 'award_categories')
+          )
+        );
+        unsubs.push(
+          onSnapshot(
+            query(collection(db, 'award_nominees'), limit(600)),
+            (snap) => {
+              const list = snap.docs
+                .map((d) => d.data() as AwardNominee)
+                .sort((a, b) => (b.voteCount ?? 0) - (a.voteCount ?? 0) || a.name.localeCompare(b.name));
+              setAwardNominees(list);
+            },
+            (err) => reportFirestoreListenerError(err, OperationType.LIST, 'award_nominees')
+          )
+        );
+        unsubs.push(
+          onSnapshot(
+            query(collection(db, 'award_registrations'), limit(300)),
+            (snap) => {
+              const list = snap.docs
+                .map((d) => d.data() as AwardRegistration)
+                .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+              setAwardRegistrations(list);
+            },
+            () => {}
+          )
+        );
+        unsubs.push(
+          onSnapshot(
+            query(collection(db, 'award_votes'), limit(300)),
+            (snap) => {
+              const list = snap.docs
+                .map((d) => d.data() as AwardVote)
+                .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+              setAwardVotes(list);
+            },
+            () => {}
+          )
+        );
+        unsubs.push(
+          onSnapshot(
+            query(collection(db, 'award_transactions'), limit(300)),
+            (snap) => {
+              const list = snap.docs
+                .map((d) => d.data() as AwardTransaction)
+                .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+              setAwardTransactions(list);
+            },
+            () => {}
+          )
+        );
+        const loadAdminAwardsLedger = async () => {
+          try {
+            const res = await fetchAdminAwardsLedger();
+            if (res) {
+              if (res.registrations?.length) setAwardRegistrations(res.registrations);
+              if (res.votes?.length) setAwardVotes(res.votes);
+              if (res.transactions?.length) setAwardTransactions(res.transactions);
+            }
+          } catch {
+            // Live Firestore listeners already cover awards collections
+          }
+        };
+        void loadAdminAwardsLedger();
+      }
+
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'socialConnections'), where('userId', '==', uid), limit(10)),
+          (snap) => setSocialConnections(snap.docs.map((d) => d.data() as SocialConnection)),
+          (err) => reportFirestoreListenerError(err, OperationType.LIST, 'socialConnections')
+        )
+      );
+    }, 900);
 
     return () => {
+      disposed = true;
+      clearTimeout(secondaryTimer);
       unsubs.forEach((u) => u());
     };
   }, [authReady, firebaseUser, isAdmin]);

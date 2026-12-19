@@ -1,15 +1,35 @@
 import { initializeApp } from 'firebase/app';
 import { browserLocalPersistence, getAuth, setPersistence } from 'firebase/auth';
-import { getFirestore, doc, getDocFromServer, initializeFirestore, persistentLocalCache, persistentMultipleTabManager } from 'firebase/firestore';
+import {
+  doc,
+  getDocFromServer,
+  initializeFirestore,
+  memoryLocalCache,
+  type Firestore,
+} from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
 const firestoreDatabaseId =
   (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId ||
   'ai-studio-zedvevo-f9f6ad68-1d73-4159-a278-fde289e500de';
-export const db = initializeFirestore(app, {
-  localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
-}, firestoreDatabaseId);
+
+function createFirestoreClient(): Firestore {
+  const settings =
+    typeof window !== 'undefined'
+      ? {
+          experimentalForceLongPolling: true,
+          ignoreUndefinedProperties: true,
+          localCache: memoryLocalCache(),
+        }
+      : {
+          ignoreUndefinedProperties: true,
+          localCache: memoryLocalCache(),
+        };
+  return initializeFirestore(app, settings, firestoreDatabaseId);
+}
+
+export const db = createFirestoreClient();
 export const auth = getAuth(app);
 void setPersistence(auth, browserLocalPersistence).catch(() => {});
 
@@ -120,14 +140,41 @@ export function handleFirestoreError(
   throw new Error('Unable to save changes right now. Please try again.');
 }
 
-async function testConnection() {
+async function runConnectionProbe(): Promise<void> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return;
+  }
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      recordAdminFirebaseError(error, OperationType.GET, 'test/connection');
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        return;
+      }
+      try {
+        await getDocFromServer(doc(db, 'test', 'connection'));
+      } catch (retryError) {
+        if (
+          retryError instanceof Error &&
+          retryError.message.includes('the client is offline') &&
+          (typeof navigator === 'undefined' || navigator.onLine !== false)
+        ) {
+          recordAdminFirebaseError(retryError, OperationType.GET, 'test/connection');
+        }
+      }
     }
   }
+}
+
+function testConnection() {
+  if (typeof window !== 'undefined' && typeof navigator !== 'undefined' && navigator.onLine === false) {
+    window.addEventListener('online', () => {
+      void runConnectionProbe();
+    }, { once: true });
+    return;
+  }
+  void runConnectionProbe();
 }
 
 testConnection();

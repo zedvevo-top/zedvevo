@@ -348,9 +348,9 @@ export const AdminFacebookPagesSection: React.FC = () => {
       <div className="bg-[#EDF3FC] border border-[#236BCE]/25 rounded-2xl p-4 flex items-start gap-3 text-xs text-[#142238]">
         <Info className="w-4 h-4 text-[#236BCE] shrink-0 mt-0.5" />
         <div className="space-y-1">
-          <p className="font-bold text-[#071B3A]">Meta API Permissions &amp; Security</p>
+          <p className="font-bold text-[#071B3A]">Meta API Permissions &amp; URL-Only Public Lookup</p>
           <p className="leading-relaxed">
-            A Facebook Page URL alone does not grant permission to read posts. Connect each page with a real Meta <strong>Page Access Token</strong> carrying <code className="bg-white px-1.5 py-0.5 rounded font-mono text-[11px]">pages_read_engagement</code> (and <code className="bg-white px-1.5 py-0.5 rounded font-mono text-[11px]">pages_show_list</code> for bulk discovery). Tokens are encrypted server-side and never sent to browsers.
+            Paste any public Facebook Page URL (such as <code className="bg-white px-1.5 py-0.5 rounded font-mono text-[11px]">https://www.facebook.com/YourPage</code>) to verify and connect its real Page Name, ID, avatar, and follower count immediately. To also synchronize timeline posts, photos, and videos into the feed, include a Meta <strong>Page Access Token</strong> (<code className="bg-white px-1.5 py-0.5 rounded font-mono text-[11px]">pages_read_engagement</code>), save a <strong>Meta User Access Token</strong> for Pages you manage, or configure a Meta App approved for <strong>Page Public Content Access</strong>.
           </p>
         </div>
       </div>
@@ -598,7 +598,9 @@ export const AdminFacebookPagesSection: React.FC = () => {
                     ? { label: 'Connected', cls: 'bg-emerald-50 text-emerald-700 border border-emerald-200' }
                     : page.connectionStatus === 'error'
                       ? { label: 'Error', cls: 'bg-red-50 text-red-700 border border-red-200' }
-                      : { label: 'Untested', cls: 'bg-amber-50 text-amber-700 border border-amber-200' };
+                      : !page.hasAccessToken
+                        ? { label: 'Public Profile · Token Needed for Posts', cls: 'bg-amber-50 text-amber-800 border border-amber-200' }
+                        : { label: 'Untested', cls: 'bg-amber-50 text-amber-700 border border-amber-200' };
 
               return (
                 <div
@@ -646,7 +648,7 @@ export const AdminFacebookPagesSection: React.FC = () => {
                             <span>{page.followersCount.toLocaleString()} followers</span>
                           )}
                           <span className="font-semibold text-[#071B3A]">{page.postsCount} synced posts</span>
-                          <span>Token: {page.accessTokenMasked || 'Missing'}</span>
+                          <span>Token: {page.accessTokenMasked || 'None (Public Profile only)'}</span>
                         </div>
                         <p className="text-[10px] text-[#64748B] mt-0.5">
                           Last synced: {formatRelativeOrDate(page.lastSyncedAt)}
@@ -721,8 +723,26 @@ export const AdminFacebookPagesSection: React.FC = () => {
                   </div>
 
                   {page.lastSyncError && (
-                    <div className="bg-red-50 border border-red-200 rounded-xl px-3 py-2 text-[11px] text-red-800">
-                      <strong>Last sync error:</strong> {page.lastSyncError}
+                    <div
+                      className={`rounded-xl px-3 py-2 text-[11px] flex flex-wrap items-center justify-between gap-2 ${
+                        !page.hasAccessToken && page.connectionStatus === 'untested'
+                          ? 'bg-amber-50 border border-amber-200 text-amber-900'
+                          : 'bg-red-50 border border-red-200 text-red-800'
+                      }`}
+                    >
+                      <span>
+                        <strong>{!page.hasAccessToken && page.connectionStatus === 'untested' ? 'Note:' : 'Last sync error:'}</strong>{' '}
+                        {page.lastSyncError}
+                      </span>
+                      {!page.hasAccessToken && !isEditing && (
+                        <button
+                          type="button"
+                          onClick={() => startEdit(page)}
+                          className="font-bold text-[#071B3A] underline shrink-0"
+                        >
+                          Add Page Token
+                        </button>
+                      )}
                     </div>
                   )}
 

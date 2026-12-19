@@ -700,6 +700,201 @@ export function createFacebookPagesManager(options: {
     }
   }
 
+  function decodeHtmlEntities(raw: string): string {
+    if (!raw) return '';
+    return raw
+      .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex) => {
+        const code = parseInt(hex, 16);
+        return Number.isFinite(code) ? String.fromCodePoint(code) : _m;
+      })
+      .replace(/&#(\d+);/g, (_m, dec) => {
+        const code = parseInt(dec, 10);
+        return Number.isFinite(code) ? String.fromCodePoint(code) : _m;
+      })
+      .replace(/&amp;/g, '&')
+      .replace(/&quot;/g, '"')
+      .replace(/&apos;/g, "'")
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&nbsp;/g, ' ');
+  }
+
+  function parseAbbreviatedCount(rawNum: string, suffix?: string): number | undefined {
+    const cleaned = rawNum.replace(/,/g, '').trim();
+    const num = Number(cleaned);
+    if (!Number.isFinite(num) || num < 0) return undefined;
+    const suf = (suffix || '').toUpperCase();
+    if (suf === 'K') return Math.round(num * 1000);
+    if (suf === 'M') return Math.round(num * 1_000_000);
+    if (suf === 'B') return Math.round(num * 1_000_000_000);
+    return Math.round(num);
+  }
+
+  async function lookupPublicPageFromUrl(
+    pageIdentifier: string,
+    fallbackUrl?: string
+  ): Promise<{
+    ok: boolean;
+    pageId?: string;
+    pageName?: string;
+    username?: string;
+    about?: string;
+    pageUrl?: string;
+    pictureUrl?: string;
+    followersCount?: number;
+    message: string;
+  }> {
+    const cleanId = (pageIdentifier || '').trim();
+    const canonicalTarget =
+      normalizeSafeHttpUrl(fallbackUrl) ||
+      `https://www.facebook.com/${encodeURIComponent(cleanId)}`;
+    const isNumericInput = /^[0-9]{5,32}$/.test(cleanId);
+
+    let resolvedId: string | undefined = isNumericInput ? cleanId : undefined;
+    let resolvedName: string | undefined;
+    let resolvedPic: string | undefined;
+    let resolvedAbout: string | undefined;
+    let resolvedUrl: string | undefined = canonicalTarget;
+    let resolvedFollowers: number | undefined;
+
+    // 1. Official Meta Page Plugin endpoint — consistently serves public Page identity, profileId, avatar & follower count
+    try {
+      const pluginUrl = `https://www.facebook.com/plugins/page.php?href=${encodeURIComponent(canonicalTarget)}&tabs=timeline&width=500&height=300`;
+      const pluginRes = await fetch(pluginUrl, {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          'Accept-Language': 'en-US,en;q=0.9',
+        },
+        signal: AbortSignal.timeout(12_000),
+      });
+      if (pluginRes.ok) {
+        const html = await pluginRes.text();
+
+        const profileIdMatch =
+          html.match(/"profileId"\s*:\s*"(\d{5,32})"/)?.[1] ||
+          html.match(/"userID"\s*:\s*"(\d{5,32})"/)?.[1] ||
+          html.match(/media_id=(\d{5,32})/)?.[1];
+        if (profileIdMatch) resolvedId = profileIdMatch;
+
+        // Avatar <img> inside the plugin header carries exact aria-label="<Page Name>" role="img" and src="https://scontent..."
+        const imgTagMatch =
+          html.match(/<img[^>]*aria-label="([^"]+)"[^>]*role="img"[^>]*>/i) ||
+          html.match(/<img[^>]*role="img"[^>]*aria-label="([^"]+)"[^>]*>/i);
+        if (imgTagMatch) {
+          const rawLabel = decodeHtmlEntities(imgTagMatch[1] || '').trim();
+          if (rawLabel && !/^(log in|facebook|profile picture)$/i.test(rawLabel)) {
+            resolvedName = rawLabel.slice(0, 160);
+          }
+          const srcMatch = imgTagMatch[0].match(/src="([^"]+)"/i)?.[1];
+          if (srcMatch) {
+            const safePic = normalizeSafeHttpUrl(decodeHtmlEntities(srcMatch));
+            if (safePic) resolvedPic = safePic;
+          }
+        }
+
+        if (!resolvedName) {
+          const anchorMatch = html.match(
+            /<a[^>]+href="https:\/\/www\.facebook\.com\/[^"]+"[^>]*>([^<]{2,120})<\/a>/i
+          )?.[1];
+          if (anchorMatch) {
+            const candidate = decodeHtmlEntities(anchorMatch).trim();
+            if (candidate && !/^(facebook|log in|follow page|share)$/i.test(candidate)) {
+              resolvedName = candidate.slice(0, 160);
+            }
+          }
+        }
+
+        const followersMatch = html.match(/([0-9][0-9,.]*)\s*([KMB])?\s*(?:followers|likes)/i);
+        if (followersMatch) {
+          const parsedCount = parseAbbreviatedCount(followersMatch[1], followersMatch[2]);
+          if (typeof parsedCount === 'number') resolvedFollowers = parsedCount;
+        }
+      }
+    } catch {
+      // Non-fatal; fallback to crawler OpenGraph metadata
+    }
+
+    // 2. Meta crawler OpenGraph tags for bio/description & canonical link when available
+    try {
+      const ogRes = await fetch(canonicalTarget, {
+        headers: {
+          'User-Agent': 'facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)',
+          'Accept-Language': 'en-US,en;q=0.9',
+        },
+        signal: AbortSignal.timeout(8_000),
+      });
+      if (ogRes.ok) {
+        const html = await ogRes.text();
+        const readMeta = (prop: string): string => {
+          const m1 = html.match(new RegExp(`<meta[^>]+(?:property|name)=["']${prop}["'][^>]+content=["']([^"']*)["']`, 'i'))?.[1];
+          const m2 = html.match(new RegExp(`<meta[^>]+content=["']([^"']*)["'][^>]+(?:property|name)=["']${prop}["']`, 'i'))?.[1];
+          return decodeHtmlEntities((m1 || m2 || '').trim());
+        };
+
+        const ogTitle = readMeta('og:title');
+        if (!resolvedName && ogTitle && !/^(log in|log into facebook|facebook)$/i.test(ogTitle)) {
+          resolvedName = ogTitle.slice(0, 160);
+        }
+
+        const ogUrl = normalizeSafeHttpUrl(readMeta('og:url'));
+        if (ogUrl && !ogUrl.includes('/login')) {
+          resolvedUrl = ogUrl;
+        }
+
+        const ogImg = normalizeSafeHttpUrl(readMeta('og:image'));
+        if (!resolvedPic && ogImg && ogImg.includes('fbcdn')) {
+          resolvedPic = ogImg;
+        }
+
+        if (!resolvedId) {
+          const ogId =
+            html.match(/"userID"\s*:\s*"(\d{5,32})"/)?.[1] ||
+            html.match(/"profileId"\s*:\s*"(\d{5,32})"/)?.[1] ||
+            html.match(/media_id=(\d{5,32})/)?.[1];
+          if (ogId) resolvedId = ogId;
+        }
+
+        const ogDesc = readMeta('og:description');
+        if (ogDesc && !/log in to facebook/i.test(ogDesc)) {
+          const stripped = ogDesc
+            .replace(/^[^.]*?\.\s*[0-9,.\sKMB]+\s*(?:likes|followers)(?:\s*[·•]\s*[0-9,.\sKMB]+\s*talking about this)?\.?\s*/i, '')
+            .replace(/^[^.]*?\d+\s*(?:likes|followers)(?:\s*[·•]\s*\d+\s*talking about this)?\.?\s*/i, '')
+            .trim();
+          if (stripped) resolvedAbout = stripped.slice(0, 500);
+          if (typeof resolvedFollowers !== 'number') {
+            const descCountMatch = ogDesc.match(/([0-9][0-9,.]*)\s*([KMB])?\s*(?:likes|followers)/i);
+            if (descCountMatch) {
+              resolvedFollowers = parseAbbreviatedCount(descCountMatch[1], descCountMatch[2]);
+            }
+          }
+        }
+      }
+    } catch {
+      // Non-fatal
+    }
+
+    if (!resolvedId || !resolvedName) {
+      return {
+        ok: false,
+        message:
+          'Could not verify this Facebook Page publicly. Confirm the Page URL is public and active, or paste a Meta Page Access Token.',
+      };
+    }
+
+    return {
+      ok: true,
+      pageId: resolvedId,
+      pageName: resolvedName,
+      username: !isNumericInput ? cleanId : undefined,
+      about: resolvedAbout,
+      pageUrl: resolvedUrl,
+      pictureUrl: resolvedPic,
+      followersCount: resolvedFollowers,
+      message: `Public Facebook Page profile verified for "${resolvedName}".`,
+    };
+  }
+
   async function verifyPageWithMeta(params: {
     pageIdentifier: string;
     pageAccessToken: string;
@@ -918,14 +1113,33 @@ export function createFacebookPagesManager(options: {
 
     const page = pages[idx];
     if (!page.pageAccessToken) {
-      return {
-        ok: false,
-        fetchedCount: 0,
-        newCount: 0,
-        updatedCount: 0,
-        hasMoreOlder: false,
-        message: 'Missing Page Access Token. Edit this page and add a valid token.',
-      };
+      // Retry automatic token resolution in case Admin later saved a Meta User Token or App Token
+      const resolved = await resolveAuthorizedPageToken(page.pageId || page.username || page.pageInput);
+      if (resolved.ok && resolved.token) {
+        page.pageAccessToken = resolved.token;
+        page.updatedAt = new Date().toISOString();
+        pages[idx] = page;
+        writePages(pages);
+      } else {
+        const nowIso = new Date().toISOString();
+        const reason =
+          'Public profile connected — timeline post sync requires a Meta Page Access Token (for Pages you manage) or a Meta App with Page Public Content Access.';
+        page.connectionStatus = 'untested';
+        page.lastSyncAttemptAt = nowIso;
+        page.lastSyncError = reason;
+        page.updatedAt = nowIso;
+        pages[idx] = page;
+        writePages(pages);
+        return {
+          ok: false,
+          fetchedCount: 0,
+          newCount: 0,
+          updatedCount: 0,
+          hasMoreOlder: Boolean(page.hasMoreOlder),
+          message: reason,
+          page: toAdminResponse(page),
+        };
+      }
     }
 
     activeSyncLocks.add(pageDocId);
@@ -1176,23 +1390,35 @@ export function createFacebookPagesManager(options: {
       }
     }
 
-    const globalPageToken = (authCfg?.pageAccessToken || '').trim();
-    const globalPageId = (authCfg?.pageId || '').trim();
-    if (globalPageToken) {
+    const appId = (authCfg?.appId || '').trim();
+    const appSecret = (authCfg?.appSecret || '').trim();
+    if (appId && appSecret) {
+      const appToken = `${appId}|${appSecret}`;
       const check = await verifyPageWithMeta({
         pageIdentifier: cleanId,
-        pageAccessToken: globalPageToken,
+        pageAccessToken: appToken,
       });
-      if (check.ok && check.pageId && (!globalPageId || check.pageId === globalPageId)) {
-        return { ok: true, token: globalPageToken };
+      if (check.ok && check.pageId) {
+        try {
+          const postsTestRes = await fetch(
+            `${GRAPH_BASE_URL}/${encodeURIComponent(check.pageId)}/posts?fields=id&limit=1&access_token=${encodeURIComponent(appToken)}`,
+            { signal: AbortSignal.timeout(8_000) }
+          );
+          const postsTestJson = (await postsTestRes.json().catch(() => ({}))) as { error?: unknown; data?: unknown[] };
+          if (postsTestRes.ok && !postsTestJson.error) {
+            return { ok: true, token: appToken };
+          }
+        } catch {
+          // App Token does not have Page Public Content Access for this Page
+        }
       }
     }
 
     return {
       ok: false,
       message: userToken
-        ? `Your saved Meta User Access Token does not appear to manage "${pageIdentifier}" (or lacks pages_show_list permission). Paste this Page's Meta Page Access Token directly to connect.`
-        : 'Enter a Meta Page Access Token, or save a Meta User Access Token in Admin > Meta Facebook Integration to connect your managed Facebook Pages by URL/ID.',
+        ? `Your saved Meta User Access Token does not manage "${pageIdentifier}" (or lacks pages_show_list / Page Public Content Access).`
+        : 'No Page Access Token or approved App Token is authorized for post reads on this Page.',
     };
   }
 
@@ -1220,17 +1446,109 @@ export function createFacebookPagesManager(options: {
     }
 
     let tokenInput = (params.pageAccessToken || '').trim();
+    let resolveMessage: string | undefined;
     if (!tokenInput) {
       const resolved = await resolveAuthorizedPageToken(parsed.identifier);
-      if (!resolved.ok || !resolved.token) {
+      if (resolved.ok && resolved.token) {
+        tokenInput = resolved.token;
+      } else {
+        resolveMessage = resolved.message;
+      }
+    }
+
+    // URL-only public connection path via official Meta Page Plugin + OpenGraph when no Graph API post token is available
+    if (!tokenInput) {
+      const publicMeta = await lookupPublicPageFromUrl(parsed.identifier, parsed.normalizedUrl);
+      if (!publicMeta.ok || !publicMeta.pageId || !publicMeta.pageName) {
         return {
           ok: false,
           message:
-            resolved.message ||
+            publicMeta.message ||
+            resolveMessage ||
             'A Meta Page Access Token is required to authorize reading this Facebook Page.',
         };
       }
-      tokenInput = resolved.token;
+
+      const pages = readPages();
+      const existingIdx = pages.findIndex((p) => p.pageId === publicMeta.pageId);
+      const existingPage = existingIdx >= 0 ? pages[existingIdx] : undefined;
+      const existingToken = existingPage?.pageAccessToken || '';
+      const nowIso = new Date().toISOString();
+      const syncInterval = Math.max(5, Math.min(1440, Math.round(Number(params.syncIntervalMinutes || 15))));
+      const tokenNote =
+        'Public profile connected. To sync posts into the feed, edit this Page and add a Meta Page Access Token (for Pages you manage) or configure a Meta App with Page Public Content Access.';
+
+      const savedPage: StoredFacebookPage = {
+        id: existingPage ? existingPage.id : `fbp_${crypto.randomBytes(8).toString('hex')}`,
+        pageId: publicMeta.pageId,
+        pageInput: params.pageInput.trim().slice(0, 300),
+        pageUrl: publicMeta.pageUrl || parsed.normalizedUrl || `https://www.facebook.com/${publicMeta.pageId}`,
+        customDisplayName:
+          (params.customDisplayName || '').trim().slice(0, 120) ||
+          (existingPage ? existingPage.customDisplayName : ''),
+        pageName: publicMeta.pageName,
+        username: publicMeta.username || existingPage?.username,
+        about: publicMeta.about ?? existingPage?.about,
+        pictureUrl: publicMeta.pictureUrl || existingPage?.pictureUrl,
+        followersCount:
+          typeof publicMeta.followersCount === 'number'
+            ? publicMeta.followersCount
+            : existingPage?.followersCount,
+        pageAccessToken: existingToken,
+        tokenExpiresAt: existingPage?.tokenExpiresAt,
+        scopes: existingPage?.scopes,
+        enabled: true,
+        autoSyncEnabled: params.autoSyncEnabled !== false,
+        syncIntervalMinutes: syncInterval,
+        connectionStatus: existingToken ? existingPage?.connectionStatus || 'connected' : 'untested',
+        lastTestedAt: nowIso,
+        lastTestMessage: existingToken ? existingPage?.lastTestMessage : publicMeta.message,
+        lastSyncedAt: existingPage?.lastSyncedAt,
+        lastSyncError: existingToken ? existingPage?.lastSyncError || '' : tokenNote,
+        oldestCursor: existingPage?.oldestCursor,
+        hasMoreOlder: existingPage?.hasMoreOlder || false,
+        postsCount: existingPage?.postsCount || 0,
+        createdAt: existingPage ? existingPage.createdAt : nowIso,
+        updatedAt: nowIso,
+        updatedBy: params.updatedBy || 'admin',
+      };
+
+      if (existingIdx >= 0) pages[existingIdx] = savedPage;
+      else pages.unshift(savedPage);
+      writePages(pages);
+
+      appendLog({
+        pageDocId: savedPage.id,
+        pageName: savedPage.customDisplayName || savedPage.pageName,
+        action: 'connect',
+        status: 'success',
+      });
+
+      if (existingToken) {
+        const syncRes = await syncPagePosts(savedPage.id, { limit: 25 });
+        return {
+          ok: true,
+          page: syncRes.page || toAdminResponse(savedPage),
+          syncResult: {
+            fetchedCount: syncRes.fetchedCount,
+            newCount: syncRes.newCount,
+            updatedCount: syncRes.updatedCount,
+            message: syncRes.message,
+          },
+          message: `Updated "${savedPage.pageName}" and refreshed posts.`,
+        };
+      }
+
+      const followersTxt =
+        typeof savedPage.followersCount === 'number'
+          ? ` (${savedPage.followersCount.toLocaleString()} followers, ID ${savedPage.pageId})`
+          : ` (ID ${savedPage.pageId})`;
+
+      return {
+        ok: true,
+        page: toAdminResponse(savedPage),
+        message: `Connected public Facebook Page "${savedPage.pageName}"${followersTxt}. Add a Meta Page Access Token or approved App Token anytime to sync timeline posts.`,
+      };
     }
 
     const verified = await verifyPageWithMeta({
@@ -1387,9 +1705,60 @@ export function createFacebookPagesManager(options: {
 
     const page = pages[idx];
     const nowIso = new Date().toISOString();
+
+    let tokenToUse = (page.pageAccessToken || '').trim();
+    if (!tokenToUse) {
+      const resolved = await resolveAuthorizedPageToken(page.pageId || page.username || page.pageInput);
+      if (resolved.ok && resolved.token) {
+        tokenToUse = resolved.token;
+        page.pageAccessToken = tokenToUse;
+      }
+    }
+
+    if (!tokenToUse) {
+      const publicCheck = await lookupPublicPageFromUrl(page.username || page.pageId, page.pageUrl);
+      page.lastTestedAt = nowIso;
+      if (publicCheck.ok) {
+        page.pageName = publicCheck.pageName || page.pageName;
+        page.username = publicCheck.username || page.username;
+        page.about = publicCheck.about ?? page.about;
+        page.pageUrl = publicCheck.pageUrl || page.pageUrl;
+        page.pictureUrl = publicCheck.pictureUrl || page.pictureUrl;
+        page.followersCount =
+          typeof publicCheck.followersCount === 'number'
+            ? publicCheck.followersCount
+            : page.followersCount;
+        page.connectionStatus = 'untested';
+        page.lastTestMessage =
+          'Public profile reachable on Facebook. Add a Meta Page Access Token or approved App Token to sync posts.';
+      } else {
+        page.connectionStatus = 'error';
+        page.lastTestMessage = publicCheck.message.slice(0, 400);
+      }
+      page.updatedAt = nowIso;
+      pages[idx] = page;
+      writePages(pages);
+
+      appendLog({
+        pageDocId: page.id,
+        pageName: page.customDisplayName || page.pageName,
+        action: 'test',
+        status: publicCheck.ok ? 'success' : 'error',
+        errorMessage: publicCheck.ok ? undefined : publicCheck.message.slice(0, 400),
+      });
+
+      return {
+        ok: publicCheck.ok,
+        page: toAdminResponse(page),
+        message: publicCheck.ok
+          ? `Public Facebook Page profile verified ("${page.pageName}"). Add a Meta Page Access Token or approved App Token to sync timeline posts.`
+          : publicCheck.message,
+      };
+    }
+
     const result = await verifyPageWithMeta({
       pageIdentifier: page.pageId,
-      pageAccessToken: page.pageAccessToken,
+      pageAccessToken: tokenToUse,
     });
 
     page.lastTestedAt = nowIso;
@@ -1511,6 +1880,66 @@ export function createFacebookPagesManager(options: {
     }
   }
 
+  function importHydratedData(hydrated: {
+    pages?: StoredFacebookPage[];
+    posts?: StoredFacebookPost[];
+  }): { pagesImported: number; postsImported: number } {
+    let pagesImported = 0;
+    let postsImported = 0;
+
+    if (Array.isArray(hydrated.pages) && hydrated.pages.length > 0) {
+      const current = readPages();
+      const byId = new Map<string, StoredFacebookPage>(current.map((p) => [p.id, p]));
+      const byPageId = new Map<string, StoredFacebookPage>(current.map((p) => [p.pageId, p]));
+      for (const incoming of hydrated.pages) {
+        if (!incoming?.id || !incoming?.pageId) continue;
+        const existing = byId.get(incoming.id) || byPageId.get(incoming.pageId);
+        if (!existing) {
+          byId.set(incoming.id, incoming);
+          byPageId.set(incoming.pageId, incoming);
+          pagesImported += 1;
+        } else {
+          // Merge missing token or fresher metadata without clobbering local tokens
+          const mergedToken = existing.pageAccessToken || incoming.pageAccessToken || '';
+          const incomingNewer = Date.parse(incoming.updatedAt || '') > Date.parse(existing.updatedAt || '');
+          const merged: StoredFacebookPage = {
+            ...(incomingNewer ? incoming : existing),
+            id: existing.id,
+            pageAccessToken: mergedToken,
+            tokenExpiresAt: existing.tokenExpiresAt || incoming.tokenExpiresAt,
+            scopes: existing.scopes?.length ? existing.scopes : incoming.scopes,
+            oldestCursor: existing.oldestCursor || incoming.oldestCursor,
+            hasMoreOlder: Boolean(existing.hasMoreOlder || incoming.hasMoreOlder),
+            postsCount: Math.max(existing.postsCount || 0, incoming.postsCount || 0),
+          };
+          byId.set(existing.id, merged);
+        }
+      }
+      if (pagesImported > 0 || byId.size !== current.length) {
+        writePages(Array.from(byId.values()));
+      } else {
+        writePages(Array.from(byId.values()));
+      }
+    }
+
+    if (Array.isArray(hydrated.posts) && hydrated.posts.length > 0) {
+      const currentPosts = readPosts();
+      const postMap = new Map<string, StoredFacebookPost>(currentPosts.map((p) => [p.fbPostId, p]));
+      for (const post of hydrated.posts) {
+        if (!post?.fbPostId) continue;
+        if (!postMap.has(post.fbPostId)) {
+          postMap.set(post.fbPostId, post);
+          postsImported += 1;
+        }
+      }
+      if (postsImported > 0) {
+        writePosts(Array.from(postMap.values()));
+      }
+    }
+
+    return { pagesImported, postsImported };
+  }
+
   // Lightweight background sync loop (checks every 60s; unref'd so process exits cleanly)
   const autoSyncTimer = setInterval(() => {
     void runScheduledAutoSync();
@@ -1525,6 +1954,7 @@ export function createFacebookPagesManager(options: {
     readPostsRaw: readPosts,
     getLogs,
     getPublicFeed,
+    lookupPublicPageFromUrl,
     discoverPagesFromUserToken,
     connectPage,
     updatePage,
@@ -1532,5 +1962,6 @@ export function createFacebookPagesManager(options: {
     syncPagePosts,
     syncAllActivePages,
     removePage,
+    importHydratedData,
   };
 }
