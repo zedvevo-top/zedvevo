@@ -128,6 +128,7 @@ import {
   rehydrateMissingAudioFromVault,
   registerShareMetadata,
   resolveShareMetadata,
+  ShareContentType,
   JingleProcessingResult,
   fetchAdminAwardsLedger,
 } from '../services/uploadService';
@@ -382,9 +383,31 @@ export function makeContentSlug(title: string, id: string): string {
   return `${base || 'zedvevo'}-${suffix}`;
 }
 
-export function buildPublicShareUrl(type: 'video' | 'post' | 'song', slugOrId: string): string {
-  const base = 'https://zedvevo.xyz';
-  return `${base}/${type}/${encodeURIComponent(slugOrId)}`;
+export function getPublicShareBaseUrl(): string {
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    const host = (window.location.hostname || '').toLowerCase();
+    if (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host.endsWith('.run.app') ||
+      host.endsWith('.vercel.app') ||
+      host === 'zedvevo.xyz' ||
+      host.endsWith('.zedvevo.xyz')
+    ) {
+      return window.location.origin.replace(/\/+$/, '');
+    }
+  }
+  return 'https://zedvevo.xyz';
+}
+
+export function buildPublicShareUrl(type: ShareContentType, slugOrId = ''): string {
+  const base = getPublicShareBaseUrl();
+  const cleanKey = (slugOrId || '').trim();
+  if (type === 'home') return `${base}/`;
+  if (type === 'awards') {
+    return cleanKey && cleanKey !== 'awards' ? `${base}/awards/${encodeURIComponent(cleanKey)}` : `${base}/awards`;
+  }
+  return `${base}/${type}/${encodeURIComponent(cleanKey)}`;
 }
 
 export function toMillis(ts: unknown): number {
@@ -776,9 +799,10 @@ interface ZedvevoContextType {
   downloadProgress: Record<string, number>;
   recentTrackIds: string[];
 
-  // Deep-link route target from /video/:slug, /post/:slug, /song/:slug, or ?tab=awards
+  // Deep-link route target from /video/:slug, /post/:slug, /song/:slug, /podcast/:slug, /episode/:slug, /artist/:slug, /profile/:slug, /nominee/:slug, /awards
   sharedRoutePostId: string | null;
-  sharedRouteTab: 'feed' | 'music' | 'videos' | 'awards' | null;
+  sharedRouteTab: 'feed' | 'music' | 'videos' | 'awards' | 'podcasts' | 'artists' | null;
+  sharedRouteEntity: { type: ShareContentType; id: string } | null;
   clearSharedRoute: () => void;
 
   // Local Awards State
@@ -1019,7 +1043,7 @@ interface ZedvevoContextType {
     replyTo?: { parentCommentId?: string; replyToUserName?: string; replyToUserId?: string }
   ) => Promise<void>;
   shareContent: (params: {
-    type: 'video' | 'post' | 'song';
+    type: ShareContentType;
     id: string;
     slug?: string;
     title: string;
@@ -1105,7 +1129,7 @@ interface ZedvevoContextType {
   facebookShareTarget: FacebookShareTarget | null;
   openFacebookShare: (target: FacebookShareTarget) => void;
   closeFacebookShare: () => void;
-  buildPublicShareLink: (type: 'song' | 'video' | 'post', slugOrId: string) => string;
+  buildPublicShareLink: (type: ShareContentType, slugOrId?: string) => string;
   metaPublicConfig: MetaPublicConfig | null;
   recordVideoWatch: (
     target: { kind: 'zedvevo'; id: string; progressSec?: number } | { kind: 'youtube'; video: YouTubeChannelVideo; progressSec?: number }
@@ -1465,7 +1489,10 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [savedPostIds, setSavedPostIds] = useState<Set<string>>(new Set());
   const [reports, setReports] = useState<ContentReport[]>([]);
   const [sharedRoutePostId, setSharedRoutePostId] = useState<string | null>(null);
-  const [sharedRouteTab, setSharedRouteTab] = useState<'feed' | 'music' | 'videos' | 'awards' | null>(null);
+  const [sharedRouteTab, setSharedRouteTab] = useState<
+    'feed' | 'music' | 'videos' | 'awards' | 'podcasts' | 'artists' | null
+  >(null);
+  const [sharedRouteEntity, setSharedRouteEntity] = useState<{ type: ShareContentType; id: string } | null>(null);
   const [awardsCampaigns, setAwardsCampaigns] = useState<AwardsCampaign[]>(
     () => cachedInit.awardsCampaigns || []
   );
@@ -2425,10 +2452,11 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return Array.from(map.values()).sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
   }, [rawPublicVideos, myVideos]);
 
-  // Handle shared video / post / song slug or query parameter on app mount
+  // Handle shared deep links for songs, videos, posts, podcasts, episodes, artists, profiles, nominees, and awards
   const clearSharedRoute = () => {
     setSharedRoutePostId(null);
     setSharedRouteTab(null);
+    setSharedRouteEntity(null);
   };
 
   useEffect(() => {
@@ -2440,15 +2468,40 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const videoMatch = path.match(/^\/(?:share\/)?video\/([^/?#]+)/);
       const postMatch = path.match(/^\/(?:share\/)?post\/([^/?#]+)/);
       const songMatch = path.match(/^\/(?:share\/)?song\/([^/?#]+)/);
+      const podcastMatch = path.match(/^\/(?:share\/)?podcast\/([^/?#]+)/);
+      const episodeMatch = path.match(/^\/(?:share\/)?episode\/([^/?#]+)/);
+      const artistMatch = path.match(/^\/(?:share\/)?artist\/([^/?#]+)/);
+      const profileMatch = path.match(/^\/(?:share\/)?profile\/([^/?#]+)/);
+      const nomineeMatch = path.match(/^\/(?:share\/)?(?:awards\/)?nominee\/([^/?#]+)/);
+      const awardsMatch = path.match(/^\/(?:share\/)?awards(?:\/([^/?#]+))?\/?$/);
 
       const videoSlugOrId = params.get('shareVideo') || (videoMatch ? decodeURIComponent(videoMatch[1]) : '');
       const postSlugOrId = params.get('sharePost') || (postMatch ? decodeURIComponent(postMatch[1]) : '');
       const songSlugOrId = params.get('shareSong') || (songMatch ? decodeURIComponent(songMatch[1]) : '');
+      const podcastSlugOrId = params.get('sharePodcast') || (podcastMatch ? decodeURIComponent(podcastMatch[1]) : '');
+      const episodeSlugOrId = params.get('shareEpisode') || (episodeMatch ? decodeURIComponent(episodeMatch[1]) : '');
+      const artistSlugOrId = params.get('shareArtist') || (artistMatch ? decodeURIComponent(artistMatch[1]) : '');
+      const profileSlugOrId = params.get('shareProfile') || (profileMatch ? decodeURIComponent(profileMatch[1]) : '');
+      const nomineeSlugOrId = params.get('shareNominee') || (nomineeMatch ? decodeURIComponent(nomineeMatch[1]) : '');
+      const awardsSlugOrId =
+        params.get('shareAwards') || (awardsMatch && awardsMatch[1] ? decodeURIComponent(awardsMatch[1]) : '');
       const tabParam = params.get('tab');
       const receiptParam = params.get('awardReceipt');
 
-      if (!videoSlugOrId && !postSlugOrId && !songSlugOrId) {
-        if (tabParam === 'awards' || receiptParam) {
+      const hasAnyEntity = Boolean(
+        videoSlugOrId ||
+          postSlugOrId ||
+          songSlugOrId ||
+          podcastSlugOrId ||
+          episodeSlugOrId ||
+          artistSlugOrId ||
+          profileSlugOrId ||
+          nomineeSlugOrId ||
+          awardsSlugOrId
+      );
+
+      if (!hasAnyEntity) {
+        if (tabParam === 'awards' || receiptParam || awardsMatch) {
           setSharedRouteTab('awards');
         }
         handledDeepLinkRef.current = true;
@@ -2519,11 +2572,91 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             }
           });
         }
+      } else if (podcastSlugOrId) {
+        setSharedRouteTab('podcasts');
+        const matchedShow = rawPodcasts.find(
+          (p) => p.id === podcastSlugOrId || makeContentSlug(p.title, p.id) === podcastSlugOrId
+        );
+        if (matchedShow) {
+          setSharedRouteEntity({ type: 'podcast', id: matchedShow.id });
+        } else {
+          setSharedRouteEntity({ type: 'podcast', id: podcastSlugOrId });
+          void resolveShareMetadata('podcast', podcastSlugOrId).then((meta) => {
+            if (meta?.id) setSharedRouteEntity({ type: 'podcast', id: meta.id });
+          });
+        }
+      } else if (episodeSlugOrId) {
+        setSharedRouteTab('podcasts');
+        const matchedEp = rawPodcastEpisodes.find(
+          (ep) => ep.id === episodeSlugOrId || makeContentSlug(ep.title, ep.id) === episodeSlugOrId
+        );
+        if (matchedEp) {
+          setSharedRouteEntity({ type: 'podcast', id: matchedEp.podcastId });
+          playPodcastEpisode(matchedEp, rawPodcastEpisodes.filter((e) => e.podcastId === matchedEp.podcastId));
+        } else {
+          void resolveShareMetadata('episode', episodeSlugOrId).then((meta) => {
+            if (meta?.id) {
+              const found = rawPodcastEpisodes.find((ep) => ep.id === meta.id);
+              if (found) {
+                setSharedRouteEntity({ type: 'podcast', id: found.podcastId });
+                playPodcastEpisode(found, rawPodcastEpisodes.filter((e) => e.podcastId === found.podcastId));
+              }
+            }
+          });
+        }
+      } else if (artistSlugOrId || profileSlugOrId) {
+        const key = artistSlugOrId || profileSlugOrId;
+        const shareKind: ShareContentType = artistSlugOrId ? 'artist' : 'profile';
+        setSharedRouteTab('artists');
+        const matchedProf = profiles.find(
+          (p) =>
+            p.uid === key ||
+            (p.username && p.username.toLowerCase() === key.toLowerCase()) ||
+            makeContentSlug(p.displayName, p.uid) === key
+        );
+        if (matchedProf) {
+          setSharedRouteEntity({ type: shareKind, id: matchedProf.uid });
+        } else {
+          setSharedRouteEntity({ type: shareKind, id: key });
+          void resolveShareMetadata(shareKind, key).then((meta) => {
+            if (meta?.id) setSharedRouteEntity({ type: shareKind, id: meta.id });
+          });
+        }
+      } else if (nomineeSlugOrId) {
+        setSharedRouteTab('awards');
+        const matchedNom = awardNominees.find(
+          (n) => n.id === nomineeSlugOrId || makeContentSlug(n.name, n.id) === nomineeSlugOrId
+        );
+        if (matchedNom) {
+          setSharedRouteEntity({ type: 'nominee', id: matchedNom.id });
+        } else {
+          setSharedRouteEntity({ type: 'nominee', id: nomineeSlugOrId });
+          void resolveShareMetadata('nominee', nomineeSlugOrId).then((meta) => {
+            if (meta?.id) setSharedRouteEntity({ type: 'nominee', id: meta.id });
+          });
+        }
+      } else if (awardsSlugOrId) {
+        setSharedRouteTab('awards');
+        const matchedCamp = awardsCampaigns.find(
+          (c) => c.id === awardsSlugOrId || makeContentSlug(c.title, c.id) === awardsSlugOrId
+        );
+        setSharedRouteEntity({ type: 'awards', id: matchedCamp ? matchedCamp.id : awardsSlugOrId });
       }
     } catch {
       handledDeepLinkRef.current = true;
     }
-  }, [loadingCatalog, videos.length, tracks.length, feedPosts.length, officialZedvevoVideos.length]);
+  }, [
+    loadingCatalog,
+    videos.length,
+    tracks.length,
+    feedPosts.length,
+    rawPodcasts.length,
+    rawPodcastEpisodes.length,
+    profiles.length,
+    awardNominees.length,
+    awardsCampaigns.length,
+    officialZedvevoVideos.length,
+  ]);
 
   // Role-aware Profiles, Podcasts, Hero Banners, Advertisements listeners
   useEffect(() => {
@@ -5153,7 +5286,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const shareContent = async (params: {
-    type: 'video' | 'post' | 'song';
+    type: ShareContentType;
     id: string;
     slug?: string;
     title: string;
@@ -5710,7 +5843,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setFacebookShareTarget(null);
   };
 
-  const buildPublicShareLink = (type: 'song' | 'video' | 'post', slugOrId: string) => {
+  const buildPublicShareLink = (type: ShareContentType, slugOrId = '') => {
     return buildPublicShareUrl(type, slugOrId);
   };
 
@@ -8927,6 +9060,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         recentTrackIds,
         sharedRoutePostId,
         sharedRouteTab,
+        sharedRouteEntity,
         clearSharedRoute,
         awardsCampaigns,
         awardCategories,

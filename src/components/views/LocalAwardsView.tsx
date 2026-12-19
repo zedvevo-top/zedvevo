@@ -27,7 +27,7 @@ import {
   Receipt,
   RefreshCw,
 } from 'lucide-react';
-import { useZedvevo } from '../../context/ZedvevoContext';
+import { useZedvevo, makeContentSlug } from '../../context/ZedvevoContext';
 import {
   AwardsCampaign,
   AwardCategory,
@@ -177,11 +177,13 @@ function downloadReceiptPng(receipt: AwardReceipt) {
 }
 
 export const LocalAwardsView: React.FC = () => {
-  const { awardsCampaigns, awardCategories, awardNominees, awardSettings } = useZedvevo();
+  const { awardsCampaigns, awardCategories, awardNominees, awardSettings, shareContent, sharedRouteEntity } =
+    useZedvevo();
 
   const [selectedCampaignId, setSelectedCampaignId] = useState<string>('');
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [sharedAwardNotice, setSharedAwardNotice] = useState<string>('');
 
   // Detail & action modals
   const [profileNominee, setProfileNominee] = useState<AwardNominee | null>(null);
@@ -642,6 +644,54 @@ export const LocalAwardsView: React.FC = () => {
     }
   };
 
+  useEffect(() => {
+    if (!sharedRouteEntity) return;
+    if (sharedRouteEntity.type === 'awards' && awardsCampaigns.length > 0) {
+      const found = awardsCampaigns.find((c) => c.id === sharedRouteEntity.id);
+      if (found) setSelectedCampaignId(found.id);
+    } else if (sharedRouteEntity.type === 'nominee' && awardNominees.length > 0) {
+      const foundNom = awardNominees.find((n) => n.id === sharedRouteEntity.id);
+      if (foundNom) {
+        if (foundNom.campaignId) setSelectedCampaignId(foundNom.campaignId);
+        setProfileNominee(foundNom);
+      }
+    }
+  }, [sharedRouteEntity, awardsCampaigns, awardNominees]);
+
+  const handleShareNominee = async (nom: AwardNominee) => {
+    const categoryName =
+      awardCategories.find((c) => c.id === nom.categoryId)?.name || 'Zedvevo Local Awards';
+    const slug = makeContentSlug(nom.name, nom.id);
+    const res = await shareContent({
+      type: 'nominee',
+      id: nom.id,
+      slug,
+      title: `${nom.name} — ${categoryName}`,
+      description:
+        nom.bio || `Vote for ${nom.name} in ${categoryName} at the Zedvevo Local Awards!`,
+      imageUrl: nom.photoUrl || selectedCampaign?.bannerUrl,
+      authorName: selectedCampaign?.title || 'Zedvevo Local Awards',
+    });
+    setSharedAwardNotice(res.method === 'clipboard' ? `Nominee link copied: ${res.url}` : `Shared ${nom.name}!`);
+    setTimeout(() => setSharedAwardNotice(''), 2800);
+  };
+
+  const handleShareCampaign = async () => {
+    const slug = selectedCampaign ? makeContentSlug(selectedCampaign.title, selectedCampaign.id) : '';
+    const res = await shareContent({
+      type: 'awards',
+      id: selectedCampaign?.id || 'awards',
+      slug,
+      title: selectedCampaign?.title || 'Zedvevo Local Awards',
+      description:
+        selectedCampaign?.description || 'Vote for your favorite Zambian artists & creators on Zedvevo Local Awards.',
+      imageUrl: selectedCampaign?.bannerUrl,
+      authorName: 'Zedvevo Local Awards',
+    });
+    setSharedAwardNotice(res.method === 'clipboard' ? `Awards link copied: ${res.url}` : 'Awards link ready to share!');
+    setTimeout(() => setSharedAwardNotice(''), 2800);
+  };
+
   const canRegisterNow = Boolean(
     selectedCampaign &&
       selectedCampaign.status === 'active' &&
@@ -779,7 +829,20 @@ export const LocalAwardsView: React.FC = () => {
                   <Vote className="w-4 h-4" />
                   Browse Nominees &amp; Vote
                 </button>
+                <button
+                  type="button"
+                  onClick={() => void handleShareCampaign()}
+                  className="bg-white/15 hover:bg-white/25 text-white font-semibold text-xs sm:text-sm px-4 py-3 rounded-2xl inline-flex items-center gap-2 transition-colors"
+                >
+                  <Share2 className="w-4 h-4" />
+                  Share Awards
+                </button>
               </div>
+              {sharedAwardNotice && (
+                <p className="text-xs font-semibold text-emerald-200 bg-emerald-500/20 border border-emerald-300/30 rounded-xl px-3 py-1.5 inline-block">
+                  {sharedAwardNotice}
+                </p>
+              )}
             </div>
 
             {/* Live Statistics Glass Panel */}
@@ -1070,6 +1133,14 @@ export const LocalAwardsView: React.FC = () => {
                       </button>
                       <button
                         type="button"
+                        aria-label={`Share ${nom.name}`}
+                        onClick={() => void handleShareNominee(nom)}
+                        className="p-2.5 rounded-xl bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#236BCE] transition-colors shrink-0"
+                      >
+                        <Share2 className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
                         disabled={!canVoteNow}
                         onClick={() => openVoteModal(nom)}
                         className={`flex-1 py-2.5 px-3 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-all ${
@@ -1182,6 +1253,13 @@ export const LocalAwardsView: React.FC = () => {
                   className="px-4 py-3 rounded-2xl bg-[#F5F7FA] text-[#071B3A] text-xs font-bold"
                 >
                   Close
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleShareNominee(profileNominee)}
+                  className="px-4 py-3 rounded-2xl bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  <Share2 className="w-4 h-4 text-[#236BCE]" /> Share
                 </button>
                 <button
                   type="button"

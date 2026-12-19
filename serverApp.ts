@@ -27,6 +27,15 @@ import {
   type DownloadSettingsConfig,
 } from './server/mediaConverter.ts';
 import {
+  clearOgImageCache,
+  generateBrandedOgCard,
+  getOgImageCacheStats,
+  inspectImageDimensions,
+  loadDefaultLogoBuffer,
+  optimizeUploadedImageVariants,
+  type ShareContentType,
+} from './server/ogImageService.ts';
+import {
   createMetaManager,
   type StoredMetaConfig,
 } from './server/metaIntegration.ts';
@@ -430,7 +439,7 @@ function getEffectiveYouTubeConfig(): EffectiveYouTubeConfig {
 }
 
 interface ShareMetaRecord {
-  type: 'video' | 'post' | 'song';
+  type: ShareContentType;
   id: string;
   slug: string;
   title: string;
@@ -3657,7 +3666,65 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
 
       const token = `mv_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+      const variantUrls: Record<string, string> = {};
       const isIconMode = params.mediaType === 'icon';
+
+      // Fast, high-quality sharp optimization first (works on every runtime without FFmpeg, outputs JPEG + WebP)
+      if (!isIconMode && fs.existsSync(masterSourcePath)) {
+        try {
+          const masterBuf = await fs.promises.readFile(masterSourcePath);
+          const sharpResult = await optimizeUploadedImageVariants(masterBuf);
+          if (sharpResult) {
+            const sharpSpecs = [
+              { key: 'cover1000', jpgName: `${token}_cover1000.jpg`, webpName: `${token}_cover1000.webp`, jpg: sharpResult.variants.cover1000Jpg, webp: sharpResult.variants.cover1000Webp },
+              { key: 'thumb1280', jpgName: `${token}_thumb1280.jpg`, webpName: `${token}_thumb1280.webp`, jpg: sharpResult.variants.thumb1280Jpg, webp: sharpResult.variants.thumb1280Webp },
+              { key: 'og1200', jpgName: `${token}_og1200.jpg`, webpName: `${token}_og1200.webp`, jpg: sharpResult.variants.og1200Jpg, webp: sharpResult.variants.og1200Webp },
+              { key: 'mobile480', jpgName: `${token}_mob480.jpg`, webpName: `${token}_mob480.webp`, jpg: sharpResult.variants.mobile480Jpg, webp: sharpResult.variants.mobile480Webp },
+            ];
+            for (const s of sharpSpecs) {
+              const jpgPath = path.resolve(UPLOADS_DIR, s.jpgName);
+              const webpPath = path.resolve(UPLOADS_DIR, s.webpName);
+              await fs.promises.writeFile(jpgPath, s.jpg);
+              await fs.promises.writeFile(webpPath, s.webp);
+              await persistUploadToMediaStore({
+                filename: s.jpgName,
+                filePath: jpgPath,
+                mimeType: 'image/jpeg',
+                uploadedBy: params.uploadedBy || 'system',
+                authToken: params.authToken,
+              });
+              await persistUploadToMediaStore({
+                filename: s.webpName,
+                filePath: webpPath,
+                mimeType: 'image/webp',
+                uploadedBy: params.uploadedBy || 'system',
+                authToken: params.authToken,
+              }).catch(() => {});
+              await tryUploadFileToFirebaseStorage(jpgPath, `thumbnails/${s.jpgName}`, 'image/jpeg').catch(() => null);
+              variantUrls[s.key] = `/uploads/${s.jpgName}`;
+            }
+            const coverUrl = variantUrls.cover1000;
+            const thumbnailUrl = variantUrls.thumb1280;
+            return {
+              primaryUrl: params.mediaType === 'video' ? thumbnailUrl : coverUrl,
+              coverUrl,
+              thumbnailUrl,
+              ogImageUrl: variantUrls.og1200,
+              mobileThumbnailUrl: variantUrls.mobile480,
+              thumbnailVariants: {
+                cover1000: coverUrl,
+                thumb1280: thumbnailUrl,
+                og1200: variantUrls.og1200,
+                mobile480: variantUrls.mobile480,
+              },
+              generatedFrom,
+            };
+          }
+        } catch {
+          // Fall through to FFmpeg renderer if sharp fails on an exotic source file
+        }
+      }
+
       const specs = isIconMode
         ? ([
             { key: 'cover1000', suffix: 'icon512.png', w: 512, h: 512, q: 2 },
@@ -3672,7 +3739,6 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             { key: 'mobile480', suffix: 'mob480.jpg', w: 480, h: 270, q: 4 },
           ] as const);
 
-      const variantUrls: Record<string, string> = {};
       for (const spec of specs) {
         const outName = `${token}_${spec.suffix}`;
         const outPath = path.resolve(UPLOADS_DIR, outName);
@@ -8625,9 +8691,157 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     });
   }));
 
+  const ALL_SHARE_TYPES: ShareContentType[] = [
+    'home',
+    'song',
+    'video',
+    'podcast',
+    'episode',
+    'artist',
+    'profile',
+    'nominee',
+    'awards',
+    'post',
+  ];
+
+  function parseShareContentType(raw: unknown): ShareContentType | null {
+    const s = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+    return (ALL_SHARE_TYPES as string[]).includes(s) ? (s as ShareContentType) : null;
+  }
+
+  interface SharingBrandingConfig {
+    siteName: string;
+    defaultTitle: string;
+    defaultDescription: string;
+    defaultLogoUrl: string;
+    domainLabel: string;
+    primaryColor: string;
+    accentColor: string;
+    cacheVersion: string;
+    updatedAt?: string;
+    updatedBy?: string;
+  }
+
+  const SHARING_CONFIG_FILE = path.resolve(process.cwd(), 'data', 'sharing-config.json');
+  const DEFAULT_SHARING_CONFIG: SharingBrandingConfig = {
+    siteName: 'Zedvevo',
+    defaultTitle: 'Zedvevo – Music, Video Streaming, Podcasts & Creator Platform',
+    defaultDescription: 'Stream music, videos, and podcasts by Zedvevo, follow artists across Zambia and Africa, vote in Local Awards, and share official releases.',
+    defaultLogoUrl: '/assets/zedvevo-icon-512.png',
+    domainLabel: 'zedvevo.xyz',
+    primaryColor: '#071B3A',
+    accentColor: '#236BCE',
+    cacheVersion: '1',
+  };
+  let sharingConfigCache: SharingBrandingConfig | null = null;
+
+  function readSharingConfig(): SharingBrandingConfig {
+    try {
+      if (fs.existsSync(SHARING_CONFIG_FILE)) {
+        const raw = JSON.parse(fs.readFileSync(SHARING_CONFIG_FILE, 'utf8')) as Partial<SharingBrandingConfig>;
+        const merged: SharingBrandingConfig = {
+          siteName: typeof raw.siteName === 'string' && raw.siteName.trim() ? raw.siteName.trim().slice(0, 60) : DEFAULT_SHARING_CONFIG.siteName,
+          defaultTitle: typeof raw.defaultTitle === 'string' && raw.defaultTitle.trim() ? raw.defaultTitle.trim().slice(0, 140) : DEFAULT_SHARING_CONFIG.defaultTitle,
+          defaultDescription: typeof raw.defaultDescription === 'string' && raw.defaultDescription.trim() ? raw.defaultDescription.trim().slice(0, 280) : DEFAULT_SHARING_CONFIG.defaultDescription,
+          defaultLogoUrl: typeof raw.defaultLogoUrl === 'string' && raw.defaultLogoUrl.trim() ? raw.defaultLogoUrl.trim().slice(0, 1024) : DEFAULT_SHARING_CONFIG.defaultLogoUrl,
+          domainLabel: typeof raw.domainLabel === 'string' && raw.domainLabel.trim() ? raw.domainLabel.trim().slice(0, 64) : DEFAULT_SHARING_CONFIG.domainLabel,
+          primaryColor: typeof raw.primaryColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.primaryColor) ? raw.primaryColor : DEFAULT_SHARING_CONFIG.primaryColor,
+          accentColor: typeof raw.accentColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.accentColor) ? raw.accentColor : DEFAULT_SHARING_CONFIG.accentColor,
+          cacheVersion: typeof raw.cacheVersion === 'string' && raw.cacheVersion.trim() ? raw.cacheVersion.trim().slice(0, 32) : DEFAULT_SHARING_CONFIG.cacheVersion,
+          updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined,
+          updatedBy: typeof raw.updatedBy === 'string' ? raw.updatedBy : undefined,
+        };
+        sharingConfigCache = merged;
+        return merged;
+      }
+    } catch {
+      // Ignore corrupt config file
+    }
+    return sharingConfigCache ? { ...sharingConfigCache } : { ...DEFAULT_SHARING_CONFIG };
+  }
+
+  function writeSharingConfig(next: SharingBrandingConfig): SharingBrandingConfig {
+    sharingConfigCache = { ...next };
+    try {
+      ensureDataDir();
+      const tmp = `${SHARING_CONFIG_FILE}.${process.pid}.${Date.now()}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(next, null, 2), { mode: 0o600 });
+      fs.renameSync(tmp, SHARING_CONFIG_FILE);
+    } catch {
+      // Non-fatal on read-only hosts
+    }
+    return next;
+  }
+
+  app.get('/api/share/config', (_req: Request, res: Response) => {
+    const cfg = readSharingConfig();
+    res.setHeader('Cache-Control', 'public, max-age=60');
+    res.json({ ok: true, config: cfg });
+  });
+
+  app.post('/api/admin/share/config', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Only verified administrators can update sharing settings.' });
+      return;
+    }
+    const body = (req.body || {}) as Partial<SharingBrandingConfig>;
+    const current = readSharingConfig();
+    const isSafeImg = (u: string) =>
+      u.startsWith('https://') || u.startsWith('/uploads/') || u.startsWith('/assets/');
+    const nextLogo =
+      typeof body.defaultLogoUrl === 'string' && isSafeImg(body.defaultLogoUrl.trim())
+        ? body.defaultLogoUrl.trim().slice(0, 1024)
+        : current.defaultLogoUrl;
+    const next: SharingBrandingConfig = {
+      siteName: typeof body.siteName === 'string' && body.siteName.trim() ? body.siteName.trim().slice(0, 60) : current.siteName,
+      defaultTitle: typeof body.defaultTitle === 'string' && body.defaultTitle.trim() ? body.defaultTitle.trim().slice(0, 140) : current.defaultTitle,
+      defaultDescription: typeof body.defaultDescription === 'string' && body.defaultDescription.trim() ? body.defaultDescription.trim().slice(0, 280) : current.defaultDescription,
+      defaultLogoUrl: nextLogo,
+      domainLabel: typeof body.domainLabel === 'string' && body.domainLabel.trim() ? body.domainLabel.trim().slice(0, 64) : current.domainLabel,
+      primaryColor: typeof body.primaryColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(body.primaryColor) ? body.primaryColor : current.primaryColor,
+      accentColor: typeof body.accentColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(body.accentColor) ? body.accentColor : current.accentColor,
+      cacheVersion: String(Date.now()).slice(-8),
+      updatedAt: new Date().toISOString(),
+      updatedBy: req.userEmail || req.uid || 'admin',
+    };
+    writeSharingConfig(next);
+    clearOgImageCache();
+    await writeAdminAuditLog({
+      adminId: req.uid || 'admin',
+      adminEmail: req.userEmail || 'admin',
+      action: 'Updated Sharing & WhatsApp Preview Branding',
+      targetType: 'sharing_config',
+      targetId: 'global',
+      details: `siteName=${next.siteName}`,
+    });
+    res.json({ ok: true, config: next });
+  }));
+
+  app.post('/api/admin/share/refresh-cache', requireFirebaseAuth, adminRateLimiter, (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Only verified administrators can refresh the preview cache.' });
+      return;
+    }
+    const clearedCards = clearOgImageCache();
+    const current = readSharingConfig();
+    const next: SharingBrandingConfig = {
+      ...current,
+      cacheVersion: String(Date.now()).slice(-8),
+      updatedAt: new Date().toISOString(),
+    };
+    writeSharingConfig(next);
+    writeShareMetaStore({});
+    res.json({
+      ok: true,
+      clearedCards,
+      cacheVersion: next.cacheVersion,
+      note: 'Server preview cache cleared and cache-busting version incremented. External platforms like WhatsApp cache link previews on their own servers — sharing the new versioned URL or waiting for WhatsApp TTL refreshes their card.',
+    });
+  });
+
   app.post('/api/share/register', requireFirebaseAuth, shareRateLimiter, (req: AuthenticatedRequest, res: Response) => {
     const body = (req.body || {}) as Record<string, unknown>;
-    const type = body.type === 'video' || body.type === 'post' || body.type === 'song' ? body.type : null;
+    const type = parseShareContentType(body.type);
     const id = typeof body.id === 'string' ? body.id.trim().slice(0, 128) : '';
     if (!type || !id) {
       res.status(400).json({ error: 'Valid share type and content ID are required.' });
@@ -8722,46 +8936,159 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     });
   });
 
-  async function resolvePublicShareMeta(type: 'video' | 'post' | 'song', key: string): Promise<ShareMetaRecord | null> {
+  async function resolvePublicShareMeta(type: ShareContentType, key: string): Promise<ShareMetaRecord | null> {
+    const sharingCfg = readSharingConfig();
     const clean = key.trim();
+
+    if (type === 'home') {
+      return {
+        type: 'home',
+        id: 'home',
+        slug: 'home',
+        title: sharingCfg.defaultTitle,
+        description: sharingCfg.defaultDescription,
+        creatorName: sharingCfg.siteName,
+        thumbnailUrl: sharingCfg.defaultLogoUrl,
+        ogImageUrl: sharingCfg.defaultLogoUrl,
+        imageAlt: `${sharingCfg.siteName} Official Platform`,
+        category: 'OFFICIAL PLATFORM',
+        updatedAt: sharingCfg.updatedAt || '2026-01-01T00:00:00.000Z',
+      };
+    }
+
+    if (type === 'awards' && (!clean || clean === 'awards' || clean === 'all' || clean === 'home')) {
+      const settingsDoc = await readFirestoreDocByKeyOrSlug('award_settings', 'global').catch(() => null);
+      const title = String((settingsDoc && settingsDoc.title) || 'Zedvevo Local Awards');
+      const desc = String(
+        (settingsDoc && settingsDoc.description) ||
+          'Discover nominees, categories, and vote live in the official Zedvevo Local Awards.'
+      );
+      return {
+        type: 'awards',
+        id: 'awards',
+        slug: 'awards',
+        title,
+        description: desc.slice(0, 280),
+        creatorName: sharingCfg.siteName,
+        thumbnailUrl: String((settingsDoc && settingsDoc.bannerUrl) || sharingCfg.defaultLogoUrl),
+        ogImageUrl: String((settingsDoc && settingsDoc.bannerUrl) || sharingCfg.defaultLogoUrl),
+        imageAlt: `${title} — Zedvevo`,
+        category: 'LOCAL AWARDS',
+        updatedAt: new Date().toISOString(),
+      };
+    }
+
     if (!clean) return null;
     const store = readShareMetaStore();
     const cached = store[`${type}:${slugifySharePart(clean)}`] || store[`${type}:${clean}`] || store[`id:${type}:${clean}`];
-    if (cached && cached.thumbnailUrl && !cached.thumbnailUrl.includes('zedvevo-logo.svg')) {
-      return cached;
+
+    // Helper: fetch doc from Firestore, strictly enforcing public visibility
+    const collectionMap: Record<ShareContentType, string> = {
+      home: 'adminSettings',
+      song: 'musicTracks',
+      video: 'videos',
+      post: 'feedPosts',
+      podcast: 'podcasts',
+      episode: 'podcast_episodes',
+      artist: 'artist_profiles',
+      profile: 'publicProfiles',
+      nominee: 'award_nominees',
+      awards: 'awards_campaigns',
+    };
+
+    const collectionName = collectionMap[type];
+    let fsDoc = await readFirestoreDocByKeyOrSlug(collectionName, clean);
+    if (!fsDoc && type === 'artist') {
+      fsDoc = await readFirestoreDocByKeyOrSlug('publicProfiles', clean);
     }
 
-    const collectionName = type === 'song' ? 'musicTracks' : type === 'video' ? 'videos' : 'feedPosts';
-    const fsDoc = await readFirestoreDocByKeyOrSlug(collectionName, clean);
     if (fsDoc) {
+      // Strictly block unpublished / private / hidden records from leaking to crawlers
+      if (
+        (type === 'song' && fsDoc.isPublished === false) ||
+        (type === 'video' && (fsDoc.isPublished === false || fsDoc.visibility === 'private')) ||
+        (type === 'podcast' && fsDoc.isPublished === false) ||
+        (type === 'episode' && fsDoc.isPublished === false) ||
+        (type === 'post' && fsDoc.isPublic === false) ||
+        (type === 'nominee' && (fsDoc.status === 'rejected' || fsDoc.status === 'hidden'))
+      ) {
+        return null;
+      }
+
       const docId = String(fsDoc.id || clean);
       const docSlug = String(fsDoc.slug || slugifySharePart(clean));
-      const title =
-        type === 'post'
-          ? `${String(fsDoc.userName || 'Zedvevo Creator')} on Zedvevo`
-          : String(fsDoc.title || 'Zedvevo Release');
-      const creatorName =
-        type === 'post'
-          ? String(fsDoc.userName || 'Zedvevo Creator')
-          : String(fsDoc.artistName || fsDoc.channelName || 'Zedvevo');
-      const rawImage =
-        type === 'song'
-          ? String(fsDoc.ogImageUrl || fsDoc.coverUrl || '')
-          : type === 'video'
-          ? String(fsDoc.ogImageUrl || fsDoc.thumbnailUrl || (fsDoc.youtubeId ? `https://i.ytimg.com/vi/${fsDoc.youtubeId}/hqdefault.jpg` : ''))
-          : String(fsDoc.mediaType === 'image' ? fsDoc.mediaUrl || '' : fsDoc.userAvatar || '');
+
+      let title = String(fsDoc.title || fsDoc.displayName || fsDoc.name || sharingCfg.siteName);
+      let creatorName = String(fsDoc.artistName || fsDoc.channelName || fsDoc.userName || fsDoc.hostName || sharingCfg.siteName);
+      let description = '';
+      let rawImage = '';
+      let badge = '';
+
+      if (type === 'song') {
+        title = String(fsDoc.title || 'Zedvevo Song');
+        creatorName = String(fsDoc.artistName || 'Zedvevo Artist');
+        rawImage = String(fsDoc.ogImageUrl || fsDoc.coverUrl || '');
+        description = String(fsDoc.seoDescription || fsDoc.description || `Stream and download "${title}" by ${creatorName} on ${sharingCfg.siteName}.`).slice(0, 280);
+        badge = String(fsDoc.genre || 'OFFICIAL MUSIC');
+      } else if (type === 'video') {
+        title = String(fsDoc.title || 'Zedvevo Video');
+        creatorName = String(fsDoc.artistName || fsDoc.channelName || 'Zedvevo Videos');
+        rawImage = String(fsDoc.ogImageUrl || fsDoc.thumbnailUrl || (fsDoc.youtubeId ? `https://i.ytimg.com/vi/${fsDoc.youtubeId}/hqdefault.jpg` : ''));
+        description = String(fsDoc.seoDescription || fsDoc.description || `Watch "${title}" by ${creatorName} on ${sharingCfg.siteName} Videos.`).slice(0, 280);
+        badge = String(fsDoc.category || 'OFFICIAL VIDEO');
+      } else if (type === 'post') {
+        creatorName = String(fsDoc.userName || 'Zedvevo Creator');
+        const snippet = String(fsDoc.content || '').trim();
+        title = snippet ? snippet.slice(0, 72) : `${creatorName} on ${sharingCfg.siteName}`;
+        description = snippet ? snippet.slice(0, 280) : `See this post by ${creatorName} on ${sharingCfg.siteName}.`;
+        rawImage = String(fsDoc.mediaType === 'image' ? fsDoc.mediaUrl || '' : fsDoc.thumbnailUrl || fsDoc.userAvatar || '');
+        badge = 'CREATOR POST';
+      } else if (type === 'podcast') {
+        title = String(fsDoc.title || 'Zedvevo Podcast');
+        creatorName = String(fsDoc.hostName || fsDoc.creatorName || sharingCfg.siteName);
+        rawImage = String(fsDoc.coverUrl || fsDoc.artworkUrl || '');
+        description = String(fsDoc.description || `Listen to ${title} hosted by ${creatorName} on ${sharingCfg.siteName}.`).slice(0, 280);
+        badge = String(fsDoc.category || 'PODCAST SHOW');
+      } else if (type === 'episode') {
+        title = String(fsDoc.title || 'Podcast Episode');
+        creatorName = String(fsDoc.podcastTitle || fsDoc.hostName || fsDoc.creatorName || sharingCfg.siteName);
+        rawImage = String(fsDoc.coverUrl || fsDoc.artworkUrl || fsDoc.podcastCoverUrl || '');
+        description = String(fsDoc.description || `Stream episode "${title}" from ${creatorName} on ${sharingCfg.siteName}.`).slice(0, 280);
+        badge = 'PODCAST EPISODE';
+      } else if (type === 'artist' || type === 'profile') {
+        // Strictly public profile fields only — never include email/phone/private fields
+        title = String(fsDoc.stageName || fsDoc.displayName || fsDoc.name || 'Zedvevo Artist');
+        creatorName = fsDoc.role ? String(fsDoc.role).toUpperCase() : type === 'artist' ? 'ARTIST' : 'MEMBER';
+        rawImage = String(fsDoc.avatarUrl || fsDoc.photoUrl || fsDoc.coverUrl || fsDoc.bannerUrl || '');
+        description = String(fsDoc.bio || `Follow ${title} and explore official music, videos, and updates on ${sharingCfg.siteName}.`).slice(0, 280);
+        badge = type === 'artist' ? 'ARTIST PROFILE' : 'CREATOR PROFILE';
+      } else if (type === 'nominee') {
+        title = String(fsDoc.name || fsDoc.nomineeName || fsDoc.title || 'Awards Nominee');
+        let categoryName = String(fsDoc.categoryName || '');
+        if (!categoryName && typeof fsDoc.categoryId === 'string' && fsDoc.categoryId) {
+          const catDoc = await readFirestoreDocByKeyOrSlug('award_categories', fsDoc.categoryId).catch(() => null);
+          if (catDoc?.name) categoryName = String(catDoc.name);
+        }
+        creatorName = categoryName ? `Nominee • ${categoryName}` : 'Zedvevo Local Awards';
+        rawImage = String(fsDoc.photoUrl || fsDoc.imageUrl || fsDoc.avatarUrl || '');
+        description = String(fsDoc.bio || fsDoc.description || `Vote for ${title} in ${categoryName || 'Zedvevo Local Awards'} on ${sharingCfg.siteName}!`).slice(0, 280);
+        badge = 'LOCAL AWARDS NOMINEE';
+      } else if (type === 'awards') {
+        title = String(fsDoc.title || fsDoc.name || 'Zedvevo Local Awards');
+        creatorName = sharingCfg.siteName;
+        rawImage = String(fsDoc.bannerUrl || fsDoc.coverUrl || '');
+        description = String(fsDoc.description || `Vote live for your favorite artists and creators in ${title} on ${sharingCfg.siteName}.`).slice(0, 280);
+        badge = 'LOCAL AWARDS';
+      }
+
       const derived = deriveServerManagedVariants(rawImage);
       const resolvedThumb = String(fsDoc.ogImageUrl || derived?.og1200 || rawImage || '');
-      const description =
-        type === 'post'
-          ? String(fsDoc.content || 'Post on Zedvevo').slice(0, 280)
-          : String(fsDoc.seoDescription || fsDoc.description || `Stream ${title} by ${creatorName} on Zedvevo.`).slice(0, 280);
 
       const rec: ShareMetaRecord = {
         type,
         id: docId,
         slug: docSlug,
-        title: type === 'song' ? `${title} — ${creatorName}` : title,
+        title,
         description,
         creatorName,
         thumbnailUrl: resolvedThumb,
@@ -8772,20 +9099,18 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         seoDescription: typeof fsDoc.seoDescription === 'string' ? fsDoc.seoDescription : undefined,
         duration: typeof fsDoc.duration === 'string' ? fsDoc.duration : undefined,
         genre: typeof fsDoc.genre === 'string' ? fsDoc.genre : undefined,
-        category: typeof fsDoc.category === 'string' ? fsDoc.category : undefined,
+        category: badge || (typeof fsDoc.category === 'string' ? fsDoc.category : undefined),
         releaseDate: typeof fsDoc.releaseDate === 'string' ? fsDoc.releaseDate : undefined,
         mediaType: type,
         views: typeof fsDoc.views === 'number' ? fsDoc.views : undefined,
         plays: typeof fsDoc.plays === 'number' ? fsDoc.plays : undefined,
         likes: typeof fsDoc.likes === 'number' ? fsDoc.likes : undefined,
         youtubeId: typeof fsDoc.youtubeId === 'string' ? fsDoc.youtubeId : undefined,
-        updatedAt: new Date().toISOString(),
+        updatedAt: typeof fsDoc.updatedAt === 'string' ? fsDoc.updatedAt : new Date().toISOString(),
       };
-      if (rec.thumbnailUrl) {
-        store[`${type}:${docSlug}`] = rec;
-        store[`id:${type}:${docId}`] = rec;
-        writeShareMetaStore(store);
-      }
+      store[`${type}:${docSlug}`] = rec;
+      store[`id:${type}:${docId}`] = rec;
+      writeShareMetaStore(store);
       return rec;
     }
 
@@ -8806,6 +9131,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             creatorName: cachedOfficial.channelTitle || 'Zedvevo Videos',
             thumbnailUrl: cachedOfficial.thumbnailUrl,
             ogImageUrl: cachedOfficial.thumbnailUrl,
+            category: 'OFFICIAL VIDEO',
             views: cachedOfficial.viewCount,
             likes: cachedOfficial.likeCount,
             youtubeId: ytId,
@@ -8828,6 +9154,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
               creatorName: oembed.author_name || 'Zedvevo Videos',
               thumbnailUrl: oembed.thumbnail_url || `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`,
               ogImageUrl: oembed.thumbnail_url || `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`,
+              category: 'OFFICIAL VIDEO',
               youtubeId: ytId,
               updatedAt: new Date().toISOString(),
             };
@@ -8840,24 +9167,273 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     return null;
   }
 
+  async function loadImageBufferForOg(rawUrl?: string): Promise<Buffer | null> {
+    const candidate = (rawUrl || '').trim();
+    if (!candidate) return null;
+    if (candidate.startsWith('/uploads/')) {
+      const diskPath = await ensureUploadFileOnDisk(candidate);
+      if (diskPath) {
+        return fs.promises.readFile(diskPath).catch(() => null);
+      }
+      return null;
+    }
+    if (candidate.startsWith('/assets/')) {
+      const assetRel = candidate.replace(/^\/+/, '');
+      const pubFile = path.resolve(process.cwd(), 'public', assetRel);
+      if (pubFile.startsWith(path.resolve(process.cwd(), 'public') + path.sep) && fs.existsSync(pubFile)) {
+        return fs.promises.readFile(pubFile).catch(() => null);
+      }
+      return null;
+    }
+    if (candidate.startsWith('data:image/')) {
+      const m = candidate.match(/^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=\s]+)$/i);
+      if (!m) return null;
+      const buf = Buffer.from(m[2], 'base64');
+      return buf.length >= 32 && buf.length <= 8 * 1024 * 1024 ? buf : null;
+    }
+    if (/^https?:\/\//i.test(candidate)) {
+      try {
+        const parsed = new URL(candidate);
+        const host = parsed.hostname.toLowerCase();
+        if (
+          host === 'localhost' ||
+          host.endsWith('.local') ||
+          /^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host) ||
+          host === '::1'
+        ) {
+          return null;
+        }
+        const resp = await fetch(parsed.toString(), { signal: AbortSignal.timeout(5_000) });
+        if (!resp.ok) return null;
+        const ct = (resp.headers.get('content-type') || '').toLowerCase();
+        if (!ct.startsWith('image/')) return null;
+        const arr = new Uint8Array(await resp.arrayBuffer());
+        if (arr.byteLength < 32 || arr.byteLength > 8 * 1024 * 1024) return null;
+        return Buffer.from(arr);
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  // Dynamic 1200x630 WhatsApp / Open Graph preview card endpoint (public, zero auth, zero redirect)
+  app.get('/api/og/:type/:keyFile', safeAsync(async (req: Request, res: Response) => {
+    const type = parseShareContentType(req.params.type);
+    const keyFile = String(req.params.keyFile || '');
+    const isWebp = /\.webp$/i.test(keyFile);
+    const key = keyFile.replace(/\.(jpe?g|png|webp)$/i, '');
+    if (!type) {
+      res.status(400).json({ error: 'Unsupported preview type.' });
+      return;
+    }
+    const sharingCfg = readSharingConfig();
+    const meta = (await resolvePublicShareMeta(type, key)) || (await resolvePublicShareMeta('home', 'home'));
+    const artworkBuf =
+      meta && meta.thumbnailUrl && !meta.thumbnailUrl.endsWith('.svg')
+        ? await loadImageBufferForOg(meta.thumbnailUrl)
+        : null;
+    const logoBuf =
+      (await loadImageBufferForOg(sharingCfg.defaultLogoUrl)) || loadDefaultLogoBuffer();
+
+    const cardBuf = await generateBrandedOgCard({
+      type: meta?.type || type,
+      title: meta?.title || sharingCfg.defaultTitle,
+      subtitle: meta?.creatorName || sharingCfg.siteName,
+      description: meta?.description || sharingCfg.defaultDescription,
+      badge: meta?.category || undefined,
+      brandName: sharingCfg.siteName,
+      domainLabel: sharingCfg.domainLabel,
+      primaryColor: sharingCfg.primaryColor,
+      accentColor: sharingCfg.accentColor,
+      artworkBuffer: artworkBuf,
+      logoBuffer: logoBuf,
+      format: isWebp ? 'webp' : 'jpeg',
+      cacheKey: `${type}:${key}:${sharingCfg.cacheVersion}:${isWebp ? 'webp' : 'jpg'}:${meta?.updatedAt || ''}`,
+    });
+
+    res.setHeader('Content-Type', isWebp ? 'image/webp' : 'image/jpeg');
+    res.setHeader('Content-Length', String(cardBuf.length));
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.status(200).send(cardBuf);
+  }));
+
   app.get('/api/share/meta', safeAsync(async (req: Request, res: Response) => {
-    const type = req.query.type === 'video' || req.query.type === 'post' || req.query.type === 'song' ? req.query.type : null;
+    const type = parseShareContentType(req.query.type);
     const key =
       typeof req.query.key === 'string' && req.query.key
         ? req.query.key
         : typeof req.query.slug === 'string'
         ? req.query.slug
         : '';
-    if (!type || !key) {
+    if (!type || (!key && type !== 'home' && type !== 'awards')) {
       res.status(400).json({ error: 'Share type and slug/id key required.' });
       return;
     }
-    const meta = await resolvePublicShareMeta(type, key);
+    const meta = await resolvePublicShareMeta(type, key || type);
     if (!meta) {
       res.status(404).json({ error: 'Public share metadata not found.' });
       return;
     }
+    res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300');
     res.json(meta);
+  }));
+
+  // Admin: diagnose any share URL exactly as WhatsApp / Facebook crawlers fetch it
+  app.get('/api/admin/share/diagnose', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Only verified administrators can run metadata diagnostics.' });
+      return;
+    }
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    const origin = resolvePublicRequestOrigin(req);
+    const targetUrl = rawUrl.startsWith('/')
+      ? `${origin}${rawUrl}`
+      : /^https?:\/\//i.test(rawUrl)
+      ? rawUrl
+      : `${origin}/`;
+
+    // Always inspect local loopback origin for internal paths so dev/preview containers work without hairpin issues
+    let fetchTarget = targetUrl;
+    try {
+      const parsed = new URL(targetUrl);
+      const localHost = new URL(origin).host;
+      if (parsed.host === localHost) {
+        fetchTarget = `http://127.0.0.1:${process.env.PORT || 3000}${parsed.pathname}${parsed.search}`;
+      }
+    } catch {
+      res.status(400).json({ error: 'Invalid URL to diagnose.' });
+      return;
+    }
+
+    const startMs = Date.now();
+    const htmlRes = await fetch(fetchTarget, {
+      redirect: 'manual',
+      headers: { 'User-Agent': 'WhatsApp/2.23.20.0 (Zedvevo Metadata Diagnostic)' },
+      signal: AbortSignal.timeout(8_000),
+    });
+    const html = await htmlRes.text();
+    const latencyMs = Date.now() - startMs;
+
+    const getMeta = (attr: 'property' | 'name', key: string): string => {
+      const re = new RegExp(`<meta[^>]+${attr}=["']${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}["'][^>]*content=["']([^"']*)["']`, 'i');
+      const alt = new RegExp(`<meta[^>]+content=["']([^"']*)["'][^>]*${attr}=["']${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}["']`, 'i');
+      return (html.match(re)?.[1] || html.match(alt)?.[1] || '').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+    };
+    const titleTag = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]?.trim() || '';
+    const canonical = html.match(/<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']+)["']/i)?.[1] || '';
+    const ogImage = getMeta('property', 'og:image');
+
+    let imageCheck: {
+      reachable: boolean;
+      status: number;
+      contentType: string;
+      sizeBytes: number;
+      width?: number;
+      height?: number;
+    } = { reachable: false, status: 0, contentType: '', sizeBytes: 0 };
+
+    if (ogImage) {
+      try {
+        let imgFetchUrl = ogImage;
+        const parsedImg = new URL(ogImage);
+        const parsedOrigin = new URL(origin);
+        if (parsedImg.host === parsedOrigin.host) {
+          imgFetchUrl = `http://127.0.0.1:${process.env.PORT || 3000}${parsedImg.pathname}${parsedImg.search}`;
+        }
+        const imgRes = await fetch(imgFetchUrl, { signal: AbortSignal.timeout(8_000) });
+        const imgCt = imgRes.headers.get('content-type') || '';
+        const imgArr = new Uint8Array(await imgRes.arrayBuffer());
+        const dims = imgRes.ok ? await inspectImageDimensions(Buffer.from(imgArr)) : null;
+        imageCheck = {
+          reachable: imgRes.ok && imgArr.byteLength > 256,
+          status: imgRes.status,
+          contentType: imgCt,
+          sizeBytes: imgArr.byteLength,
+          width: dims?.width,
+          height: dims?.height,
+        };
+      } catch {
+        // Keep unreachable result
+      }
+    }
+
+    const tags = {
+      title: titleTag,
+      canonical,
+      'og:title': getMeta('property', 'og:title'),
+      'og:description': getMeta('property', 'og:description'),
+      'og:image': ogImage,
+      'og:image:type': getMeta('property', 'og:image:type'),
+      'og:url': getMeta('property', 'og:url'),
+      'og:type': getMeta('property', 'og:type'),
+      'twitter:card': getMeta('name', 'twitter:card'),
+      'twitter:title': getMeta('name', 'twitter:title'),
+      'twitter:description': getMeta('name', 'twitter:description'),
+      'twitter:image': getMeta('name', 'twitter:image'),
+    };
+
+    const issues: string[] = [];
+    if (htmlRes.status >= 300 && htmlRes.status < 400) issues.push(`HTTP ${htmlRes.status} redirect detected — crawlers prefer direct HTTP 200.`);
+    if (htmlRes.status !== 200) issues.push(`Unexpected HTTP status ${htmlRes.status}.`);
+    if (!tags['og:title']) issues.push('Missing og:title.');
+    if (!tags['og:description']) issues.push('Missing og:description.');
+    if (!tags['og:image']) issues.push('Missing og:image.');
+    if (!tags['og:url']) issues.push('Missing og:url.');
+    if (!canonical) issues.push('Missing canonical link tag.');
+    if (!imageCheck.reachable) issues.push('og:image is unreachable or empty.');
+    if (imageCheck.width && imageCheck.height && (imageCheck.width !== 1200 || imageCheck.height !== 630)) {
+      issues.push(`og:image dimensions are ${imageCheck.width}x${imageCheck.height} (recommended 1200x630).`);
+    }
+
+    res.json({
+      ok: issues.length === 0,
+      testedUrl: targetUrl,
+      httpStatus: htmlRes.status,
+      latencyMs,
+      tags,
+      imageCheck,
+      issues,
+      cacheStats: getOgImageCacheStats(),
+    });
+  }));
+
+  // Admin: audit missing/broken/SVG sharing artwork across public collections
+  app.get('/api/admin/share/audit', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Only verified administrators can run sharing artwork audits.' });
+      return;
+    }
+    const collections: Array<{ type: ShareContentType; col: string; imgField: string; titleField: string }> = [
+      { type: 'song', col: 'musicTracks', imgField: 'coverUrl', titleField: 'title' },
+      { type: 'video', col: 'videos', imgField: 'thumbnailUrl', titleField: 'title' },
+      { type: 'podcast', col: 'podcasts', imgField: 'coverUrl', titleField: 'title' },
+      { type: 'nominee', col: 'award_nominees', imgField: 'photoUrl', titleField: 'name' },
+      { type: 'post', col: 'feedPosts', imgField: 'mediaUrl', titleField: 'content' },
+    ];
+    const items: Array<{ type: ShareContentType; id: string; title: string; imageUrl: string; status: 'ok' | 'missing' | 'svg' }> = [];
+    for (const c of collections) {
+      const docs = await listFirestoreCollectionDocs(c.col, req.authToken).catch(() => []);
+      for (const d of docs) {
+        const img = String(d[c.imgField] || d.ogImageUrl || d.coverUrl || d.thumbnailUrl || d.imageUrl || '');
+        const title = String(d[c.titleField] || d.title || d.name || d.id || '').slice(0, 80);
+        const status: 'ok' | 'missing' | 'svg' = !img
+          ? 'missing'
+          : /\.svg(\?|$)/i.test(img)
+          ? 'svg'
+          : 'ok';
+        items.push({ type: c.type, id: String(d.id || ''), title, imageUrl: img, status });
+      }
+    }
+    const missing = items.filter((i) => i.status === 'missing').length;
+    const svgOnly = items.filter((i) => i.status === 'svg').length;
+    res.json({
+      ok: true,
+      summary: { total: items.length, healthy: items.length - missing - svgOnly, missing, svgOnly },
+      issues: items.filter((i) => i.status !== 'ok').slice(0, 60),
+    });
   }));
 
   interface SiteMetricsStore {
@@ -10584,27 +11160,43 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   }
 
   function buildShareHtmlTags(meta: ShareMetaRecord, origin: string, canonicalPath: string): string {
+    const sharingCfg = readSharingConfig();
     const statText =
       typeof meta.views === 'number'
         ? `${meta.views.toLocaleString()} views`
         : typeof meta.plays === 'number'
         ? `${meta.plays.toLocaleString()} plays`
-        : 'Official Zedvevo release';
-    const fullTitle = meta.seoTitle || `${meta.title} · ${meta.creatorName} | Zedvevo`;
-    const fullDesc = (meta.seoDescription || `${meta.description} (${statText})`).slice(0, 280);
-    const derived = deriveServerManagedVariants(meta.ogImageUrl || meta.thumbnailUrl);
-    const preferredThumb = meta.ogImageUrl || derived?.og1200 || meta.thumbnailUrl;
-    const rawAbsImage = preferredThumb
-      ? preferredThumb.startsWith('http://')
-        ? preferredThumb.replace(/^http:\/\//i, 'https://')
-        : preferredThumb.startsWith('https://')
-        ? preferredThumb
-        : `${origin}${preferredThumb.startsWith('/') ? '' : '/'}${preferredThumb}`
-      : `${origin}/assets/zedvevo-og.png`;
-    const absImage = rawAbsImage;
+        : '';
+    const fullTitle =
+      meta.type === 'home'
+        ? meta.title || sharingCfg.defaultTitle
+        : meta.seoTitle || `${meta.title} · ${meta.creatorName} | ${sharingCfg.siteName}`;
+    const fullDesc = (
+      meta.seoDescription ||
+      (statText ? `${meta.description} (${statText})` : meta.description) ||
+      sharingCfg.defaultDescription
+    ).slice(0, 280);
+
+    const versionTag = encodeURIComponent(
+      `${sharingCfg.cacheVersion}-${String(meta.updatedAt || '').replace(/[^0-9]/g, '').slice(-6) || '1'}`
+    );
+    const ogKey = encodeURIComponent(meta.slug || meta.id || meta.type);
+    const absImage = `${origin}/api/og/${encodeURIComponent(meta.type)}/${ogKey}.jpg?v=${versionTag}`;
+
     const canonicalBase = process.env.PUBLIC_SHARE_BASE_URL ? PUBLIC_SHARE_BASE_URL : origin;
     const canonicalUrl = `${canonicalBase}${canonicalPath}`;
-    const imgAlt = meta.imageAlt || `${meta.title} by ${meta.creatorName}`;
+    const imgAlt = meta.imageAlt || `${meta.title} — ${meta.creatorName}`;
+    const ogType =
+      meta.type === 'video'
+        ? 'video.other'
+        : meta.type === 'song'
+        ? 'music.song'
+        : meta.type === 'artist' || meta.type === 'profile'
+        ? 'profile'
+        : meta.type === 'home'
+        ? 'website'
+        : 'article';
+
     const structuredData =
       meta.type === 'video'
         ? {
@@ -10629,6 +11221,36 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             datePublished: meta.releaseDate || meta.updatedAt,
             url: canonicalUrl,
           }
+        : meta.type === 'podcast' || meta.type === 'episode'
+        ? {
+            '@context': 'https://schema.org',
+            '@type': meta.type === 'episode' ? 'PodcastEpisode' : 'PodcastSeries',
+            name: meta.title,
+            description: fullDesc,
+            image: absImage,
+            author: { '@type': 'Person', name: meta.creatorName },
+            url: canonicalUrl,
+          }
+        : meta.type === 'artist' || meta.type === 'profile'
+        ? {
+            '@context': 'https://schema.org',
+            '@type': 'Person',
+            name: meta.title,
+            description: fullDesc,
+            image: absImage,
+            url: canonicalUrl,
+          }
+        : meta.type === 'home'
+        ? {
+            '@context': 'https://schema.org',
+            '@type': 'WebApplication',
+            name: sharingCfg.siteName,
+            applicationCategory: 'MultimediaApplication',
+            operatingSystem: 'All',
+            description: fullDesc,
+            image: absImage,
+            url: canonicalUrl,
+          }
         : {
             '@context': 'https://schema.org',
             '@type': 'SocialMediaPosting',
@@ -10638,6 +11260,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             author: { '@type': 'Person', name: meta.creatorName },
             url: canonicalUrl,
           };
+
     const jsonLd = JSON.stringify(structuredData).replace(/</g, '\\u003c');
     return [
       `<title>${escapeHtmlAttr(fullTitle)}</title>`,
@@ -10645,11 +11268,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       `<meta name="description" content="${escapeHtmlAttr(fullDesc)}" />`,
       `<meta property="og:title" content="${escapeHtmlAttr(fullTitle)}" />`,
       `<meta property="og:description" content="${escapeHtmlAttr(fullDesc)}" />`,
-      `<meta property="og:type" content="${meta.type === 'video' ? 'video.other' : meta.type === 'song' ? 'music.song' : 'article'}" />`,
+      `<meta property="og:type" content="${ogType}" />`,
       `<meta property="og:url" content="${escapeHtmlAttr(canonicalUrl)}" />`,
-      `<meta property="og:site_name" content="Zedvevo" />`,
+      `<meta property="og:site_name" content="${escapeHtmlAttr(sharingCfg.siteName)}" />`,
       `<meta property="og:image" content="${escapeHtmlAttr(absImage)}" />`,
       `<meta property="og:image:secure_url" content="${escapeHtmlAttr(absImage)}" />`,
+      `<meta property="og:image:type" content="image/jpeg" />`,
       `<meta property="og:image:width" content="1200" />`,
       `<meta property="og:image:height" content="630" />`,
       `<meta property="og:image:alt" content="${escapeHtmlAttr(imgAlt)}" />`,
@@ -10672,63 +11296,128 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
   const distDir = path.resolve(process.cwd(), 'dist');
 
-  app.get(['/video/:slug', '/post/:slug', '/song/:slug', '/'], safeAsync(async (req: Request, res: Response, next: NextFunction) => {
-    try {
-      let shareType: 'video' | 'post' | 'song' | null = null;
-      let shareKey = '';
-      let canonicalPath = req.path;
+  app.get(
+    [
+      '/video/:slug',
+      '/post/:slug',
+      '/song/:slug',
+      '/podcast/:slug',
+      '/episode/:slug',
+      '/artist/:slug',
+      '/profile/:slug',
+      '/nominee/:slug',
+      '/awards/nominee/:slug',
+      '/awards/:slug',
+      '/awards',
+      '/',
+    ],
+    safeAsync(async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        let shareType: ShareContentType = 'home';
+        let shareKey = 'home';
+        let canonicalPath = req.path;
 
-      if (req.path.startsWith('/video/')) {
-        shareType = 'video';
-        shareKey = String(req.params.slug || '');
-      } else if (req.path.startsWith('/post/')) {
-        shareType = 'post';
-        shareKey = String(req.params.slug || '');
-      } else if (req.path.startsWith('/song/')) {
-        shareType = 'song';
-        shareKey = String(req.params.slug || '');
-      } else if (typeof req.query.shareVideo === 'string' && req.query.shareVideo.trim()) {
-        shareType = 'video';
-        shareKey = req.query.shareVideo.trim();
-        canonicalPath = `/video/${encodeURIComponent(shareKey)}`;
-      } else if (typeof req.query.sharePost === 'string' && req.query.sharePost.trim()) {
-        shareType = 'post';
-        shareKey = req.query.sharePost.trim();
-        canonicalPath = `/post/${encodeURIComponent(shareKey)}`;
-      } else if (typeof req.query.shareSong === 'string' && req.query.shareSong.trim()) {
-        shareType = 'song';
-        shareKey = req.query.shareSong.trim();
-        canonicalPath = `/song/${encodeURIComponent(shareKey)}`;
-      }
+        if (req.path.startsWith('/video/')) {
+          shareType = 'video';
+          shareKey = String(req.params.slug || '');
+        } else if (req.path.startsWith('/post/')) {
+          shareType = 'post';
+          shareKey = String(req.params.slug || '');
+        } else if (req.path.startsWith('/song/')) {
+          shareType = 'song';
+          shareKey = String(req.params.slug || '');
+        } else if (req.path.startsWith('/podcast/')) {
+          shareType = 'podcast';
+          shareKey = String(req.params.slug || '');
+        } else if (req.path.startsWith('/episode/')) {
+          shareType = 'episode';
+          shareKey = String(req.params.slug || '');
+        } else if (req.path.startsWith('/artist/')) {
+          shareType = 'artist';
+          shareKey = String(req.params.slug || '');
+        } else if (req.path.startsWith('/profile/')) {
+          shareType = 'profile';
+          shareKey = String(req.params.slug || '');
+        } else if (req.path.startsWith('/awards/nominee/') || req.path.startsWith('/nominee/')) {
+          shareType = 'nominee';
+          shareKey = String(req.params.slug || '');
+        } else if (req.path === '/awards' || req.path.startsWith('/awards/')) {
+          shareType = 'awards';
+          shareKey = String(req.params.slug || 'awards');
+        } else if (typeof req.query.shareVideo === 'string' && req.query.shareVideo.trim()) {
+          shareType = 'video';
+          shareKey = req.query.shareVideo.trim();
+          canonicalPath = `/video/${encodeURIComponent(shareKey)}`;
+        } else if (typeof req.query.sharePost === 'string' && req.query.sharePost.trim()) {
+          shareType = 'post';
+          shareKey = req.query.sharePost.trim();
+          canonicalPath = `/post/${encodeURIComponent(shareKey)}`;
+        } else if (typeof req.query.shareSong === 'string' && req.query.shareSong.trim()) {
+          shareType = 'song';
+          shareKey = req.query.shareSong.trim();
+          canonicalPath = `/song/${encodeURIComponent(shareKey)}`;
+        } else if (typeof req.query.sharePodcast === 'string' && req.query.sharePodcast.trim()) {
+          shareType = 'podcast';
+          shareKey = req.query.sharePodcast.trim();
+          canonicalPath = `/podcast/${encodeURIComponent(shareKey)}`;
+        } else if (typeof req.query.shareEpisode === 'string' && req.query.shareEpisode.trim()) {
+          shareType = 'episode';
+          shareKey = req.query.shareEpisode.trim();
+          canonicalPath = `/episode/${encodeURIComponent(shareKey)}`;
+        } else if (typeof req.query.shareArtist === 'string' && req.query.shareArtist.trim()) {
+          shareType = 'artist';
+          shareKey = req.query.shareArtist.trim();
+          canonicalPath = `/artist/${encodeURIComponent(shareKey)}`;
+        } else if (typeof req.query.shareProfile === 'string' && req.query.shareProfile.trim()) {
+          shareType = 'profile';
+          shareKey = req.query.shareProfile.trim();
+          canonicalPath = `/profile/${encodeURIComponent(shareKey)}`;
+        } else if (typeof req.query.shareNominee === 'string' && req.query.shareNominee.trim()) {
+          shareType = 'nominee';
+          shareKey = req.query.shareNominee.trim();
+          canonicalPath = `/nominee/${encodeURIComponent(shareKey)}`;
+        } else if (typeof req.query.shareAwards === 'string' && req.query.shareAwards.trim()) {
+          shareType = 'awards';
+          shareKey = req.query.shareAwards.trim();
+          canonicalPath = `/awards/${encodeURIComponent(shareKey)}`;
+        } else if (req.query.tab === 'awards') {
+          shareType = 'awards';
+          shareKey = 'awards';
+          canonicalPath = '/awards';
+        }
 
-      if (!shareType || !shareKey) {
+        const meta =
+          (await resolvePublicShareMeta(shareType, shareKey)) ||
+          (await resolvePublicShareMeta('home', 'home'));
+        if (!meta) {
+          next();
+          return;
+        }
+
+        const htmlPath = isProd ? path.join(distDir, 'index.html') : path.resolve(process.cwd(), 'index.html');
+        if (!fs.existsSync(htmlPath)) {
+          next();
+          return;
+        }
+        let template = await fs.promises.readFile(htmlPath, 'utf8');
+        if (options.transformHtml) {
+          template = await options.transformHtml(req.originalUrl, template);
+        }
+        const origin = resolvePublicRequestOrigin(req);
+        const tags = buildShareHtmlTags(meta, origin, canonicalPath);
+        const output = injectOgMetaIntoHtml(template, tags);
+        res
+          .status(200)
+          .set({
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'public, max-age=60, s-maxage=300, stale-while-revalidate=600',
+          })
+          .end(output);
+      } catch {
         next();
-        return;
       }
-
-      const meta = await resolvePublicShareMeta(shareType, shareKey);
-      if (!meta) {
-        next();
-        return;
-      }
-
-      const htmlPath = isProd ? path.join(distDir, 'index.html') : path.resolve(process.cwd(), 'index.html');
-      if (!fs.existsSync(htmlPath)) {
-        next();
-        return;
-      }
-      let template = await fs.promises.readFile(htmlPath, 'utf8');
-      if (options.transformHtml) {
-        template = await options.transformHtml(req.originalUrl, template);
-      }
-      const origin = resolvePublicRequestOrigin(req);
-      const tags = buildShareHtmlTags(meta, origin, canonicalPath);
-      const output = injectOgMetaIntoHtml(template, tags);
-      res.status(200).set({ 'Content-Type': 'text/html' }).end(output);
-    } catch {
-      next();
-    }
-  }));
+    })
+  );
 
   if (typeof options.postApiFallback === 'function') {
     options.postApiFallback(app);

@@ -34,8 +34,16 @@ function scrollWindowToTop() {
 }
 
 function ZedvevoAppContent() {
-  const { adminSettings, isAdmin, openAuthModal, sharedRouteTab, sharedRoutePostId, clearSharedRoute, selectedPlayVideo } =
-    useZedvevo();
+  const {
+    adminSettings,
+    isAdmin,
+    openAuthModal,
+    sharedRouteTab,
+    sharedRoutePostId,
+    sharedRouteEntity,
+    clearSharedRoute,
+    selectedPlayVideo,
+  } = useZedvevo();
   const [activeTab, setActiveTabState] = useState<string>('home');
   const [selectedArtistId, setSelectedArtistId] = useState<string | null>(null);
   const [selectedAlbumId, setSelectedAlbumId] = useState<string | null>(null);
@@ -68,6 +76,15 @@ function ZedvevoAppContent() {
       setActiveTab(sharedRouteTab);
     }
   }, [sharedRouteTab]);
+
+  useEffect(() => {
+    if (!sharedRouteEntity) return;
+    if (sharedRouteEntity.type === 'podcast') {
+      setSelectedPodcastId(sharedRouteEntity.id);
+    } else if (sharedRouteEntity.type === 'artist' || sharedRouteEntity.type === 'profile') {
+      setSelectedArtistId(sharedRouteEntity.id);
+    }
+  }, [sharedRouteEntity]);
 
   useEffect(() => {
     if (activeTab === 'admin_dashboard' && !isAdmin) {

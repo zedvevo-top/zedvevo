@@ -18,8 +18,10 @@ import {
   ListMusic,
   X,
   Building2,
+  Share2,
+  Check,
 } from 'lucide-react';
-import { useZedvevo } from '../../context/ZedvevoContext';
+import { useZedvevo, makeContentSlug } from '../../context/ZedvevoContext';
 import { PublicProfile } from '../../types';
 import { AdSlot } from '../AdSlot';
 import { SmartImage } from '../SmartImage';
@@ -58,7 +60,9 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
     openVideoInPlayer,
     recordTrackDownload,
     firebaseUser,
+    shareContent,
   } = useZedvevo();
+  const [profileShareCopied, setProfileShareCopied] = useState(false);
 
   const [roleFilter, setRoleFilter] = useState<'all' | 'artist' | 'creator' | 'label' | 'influencer'>('all');
   const [profileSectionTab, setProfileSectionTab] = useState<'popular' | 'songs' | 'albums' | 'videos' | 'playlists'>('popular');
@@ -252,6 +256,33 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
                   {isFollowing ? 'Unfollow' : 'Follow'}
                 </button>
               )}
+              <button
+                type="button"
+                onClick={async () => {
+                  const slug = selectedProfile.username || makeContentSlug(selectedProfile.displayName, selectedProfile.uid);
+                  const res = await shareContent({
+                    type: 'artist',
+                    id: selectedProfile.uid,
+                    slug,
+                    title: selectedProfile.displayName,
+                    description:
+                      selectedProfile.bio ||
+                      `Stream music, videos & updates from ${selectedProfile.displayName} on Zedvevo.`,
+                    imageUrl: selectedProfile.avatarUrl || selectedProfile.coverUrl,
+                    authorName: selectedProfile.displayName,
+                    targetUserId: selectedProfile.uid,
+                  });
+                  if (res.method === 'clipboard') {
+                    setProfileShareCopied(true);
+                    setTimeout(() => setProfileShareCopied(false), 2400);
+                  }
+                }}
+                aria-label="Share artist profile"
+                className="px-4 py-2.5 rounded-2xl bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] text-xs font-bold inline-flex items-center gap-1.5 border border-[#DCE6F2]"
+              >
+                {profileShareCopied ? <Check className="w-4 h-4 text-emerald-600" /> : <Share2 className="w-4 h-4 text-[#236BCE]" />}
+                {profileShareCopied ? 'Copied' : 'Share'}
+              </button>
             </div>
           </div>
 

@@ -19,8 +19,10 @@ import {
   ListMusic,
   MessageSquare,
   Play,
+  Share2,
+  Check,
 } from 'lucide-react';
-import { useZedvevo, SUPER_ADMIN_EMAILS } from '../../context/ZedvevoContext';
+import { useZedvevo, SUPER_ADMIN_EMAILS, makeContentSlug } from '../../context/ZedvevoContext';
 import { uploadDeviceFile } from '../../services/uploadService';
 import { PublicProfile } from '../../types';
 import { SmartImage } from '../SmartImage';
@@ -54,7 +56,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
     myVideos,
     playTrack,
     openVideoInPlayer,
+    shareContent,
   } = useZedvevo();
+  const [profileShareCopied, setProfileShareCopied] = useState(false);
 
   const [contentTab, setContentTab] = useState<'songs' | 'videos' | 'albums' | 'playlists' | 'posts'>('songs');
 
@@ -383,10 +387,37 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
           </div>
 
           <div className="text-center sm:text-left flex-1">
-            <h2 className="font-display text-2xl font-extrabold text-[#071B3A] flex items-center justify-center sm:justify-start gap-1.5">
-              {currentProfile.displayName}
-              {currentProfile.verified && <CheckCircle2 className="w-5 h-5 text-[#236BCE]" />}
-            </h2>
+            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+              <h2 className="font-display text-2xl font-extrabold text-[#071B3A] flex items-center justify-center sm:justify-start gap-1.5">
+                {currentProfile.displayName}
+                {currentProfile.verified && <CheckCircle2 className="w-5 h-5 text-[#236BCE]" />}
+              </h2>
+              <button
+                type="button"
+                onClick={async () => {
+                  const slug = currentProfile.username || makeContentSlug(currentProfile.displayName, currentProfile.uid);
+                  const res = await shareContent({
+                    type: currentProfile.role === 'artist' || currentProfile.role === 'creator' ? 'artist' : 'profile',
+                    id: currentProfile.uid,
+                    slug,
+                    title: currentProfile.displayName,
+                    description:
+                      currentProfile.bio ||
+                      `Follow ${currentProfile.displayName} on Zedvevo for music, videos & updates.`,
+                    imageUrl: previewAvatarUrl || currentProfile.avatarUrl || previewCoverUrl || currentProfile.coverUrl,
+                    authorName: currentProfile.displayName,
+                  });
+                  if (res.method === 'clipboard') {
+                    setProfileShareCopied(true);
+                    setTimeout(() => setProfileShareCopied(false), 2400);
+                  }
+                }}
+                className="px-3 py-1 rounded-xl bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] text-[11px] font-bold inline-flex items-center gap-1 border border-[#DCE6F2]"
+              >
+                {profileShareCopied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Share2 className="w-3.5 h-3.5 text-[#236BCE]" />}
+                {profileShareCopied ? 'Link Copied' : 'Share Profile'}
+              </button>
+            </div>
             <p className="text-xs text-[#5A6B82] mt-1">
               {firebaseUser.email} · {isAdmin ? 'Administrator' : currentProfile.role}
             </p>

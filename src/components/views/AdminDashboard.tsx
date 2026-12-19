@@ -43,6 +43,7 @@ import {
   Trophy,
   Tv,
   Share2,
+  Globe,
 } from 'lucide-react';
 import { useZedvevo, DEFAULT_HOMEPAGE_SECTIONS, SUPER_ADMIN_EMAILS, toMillis } from '../../context/ZedvevoContext';
 import { SmartImage } from '../SmartImage';
@@ -51,6 +52,7 @@ import { AdminPlayerControlsSection } from '../admin/AdminPlayerControlsSection'
 import { AdminAdsterraSection } from '../admin/AdminAdsterraSection';
 import { AdminDownloadsSection } from '../admin/AdminDownloadsSection';
 import { AdminMetaSection } from '../admin/AdminMetaSection';
+import { AdminSharingSection } from '../admin/AdminSharingSection';
 import heroStageImg from '../../assets/images/hero_zedvevo_stage_1797167434927.jpg';
 import {
   uploadDeviceFile,
@@ -195,6 +197,7 @@ export const AdminDashboard: React.FC = () => {
     | 'jingle'
     | 'downloads'
     | 'meta_facebook'
+    | 'sharing'
     | 'content'
     | 'reports'
     | 'users'
@@ -1557,6 +1560,7 @@ export const AdminDashboard: React.FC = () => {
     { id: 'jingle', label: 'Jingle & Audio Mixer', icon: Volume2 },
     { id: 'downloads', label: 'Downloads & FFmpeg', icon: Download },
     { id: 'meta_facebook', label: 'Meta Facebook', icon: Share2 },
+    { id: 'sharing', label: 'WhatsApp & Previews', icon: Globe },
     { id: 'content', label: 'Music, Videos & Feed', icon: Music },
     { id: 'finance', label: 'Payments & Lipila', icon: DollarSign },
     { id: 'logs', label: 'Audit Logs', icon: History },
@@ -5978,6 +5982,8 @@ export const AdminDashboard: React.FC = () => {
       {tab === 'downloads' && <AdminDownloadsSection />}
 
       {tab === 'meta_facebook' && <AdminMetaSection />}
+
+      {tab === 'sharing' && <AdminSharingSection onSuccess={showSuccess} onError={(msg) => showError(msg, msg)} />}
 
       {/* ADMIN AUDIT LOGS */}
       {tab === 'logs' && (

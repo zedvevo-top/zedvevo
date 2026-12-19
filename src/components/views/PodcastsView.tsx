@@ -43,6 +43,7 @@ export const PodcastsView: React.FC<PodcastsViewProps> = ({
     likedEpisodeIds,
     addToQueue,
     loadingCatalog,
+    shareContent,
   } = useZedvevo();
 
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
@@ -135,16 +136,27 @@ export const PodcastsView: React.FC<PodcastsViewProps> = ({
       .sort((a, b) => (b.episodeNumber || 0) - (a.episodeNumber || 0));
   }, [podcastEpisodes, selectedShow]);
 
-  const handleShare = async (title: string, text: string) => {
+  const handleShare = async (params: {
+    type: 'podcast' | 'episode';
+    id: string;
+    title: string;
+    description: string;
+    imageUrl?: string;
+    authorName?: string;
+  }) => {
     try {
-      const shareData = { title, text, url: window.location.href };
-      if (navigator.share) {
-        await navigator.share(shareData);
-      } else if (navigator.clipboard) {
-        await navigator.clipboard.writeText(`${title} — ${window.location.href}`);
-      }
-      setShareFeedback('Link ready to share');
-      setTimeout(() => setShareFeedback(''), 2500);
+      const res = await shareContent({
+        type: params.type,
+        id: params.id,
+        title: params.title,
+        description: params.description,
+        imageUrl: params.imageUrl,
+        authorName: params.authorName,
+      });
+      setShareFeedback(
+        res.method === 'clipboard' ? `Link copied: ${res.url}` : `${params.type === 'episode' ? 'Episode' : 'Show'} link ready to share`
+      );
+      setTimeout(() => setShareFeedback(''), 3000);
     } catch {
       // Ignore cancelled share sheet
     }
@@ -305,7 +317,16 @@ export const PodcastsView: React.FC<PodcastsViewProps> = ({
           <button
             type="button"
             aria-label="Share episode"
-            onClick={() => void handleShare(ep.title, `Listen to ${ep.title} on Podcast by Zedvevo`)}
+            onClick={() =>
+              void handleShare({
+                type: 'episode',
+                id: ep.id,
+                title: ep.title,
+                description: ep.description || `Listen to ${ep.title} on ${ep.podcastTitle || 'Podcast by Zedvevo'}`,
+                imageUrl: ep.coverUrl,
+                authorName: ep.hostName || ep.podcastTitle || 'Zedvevo Podcasts',
+              })
+            }
             className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-[#5A6B82] hover:bg-[#F5F7FA] hover:text-[#071B3A]"
           >
             <Share2 className="w-4 h-4" />
@@ -395,7 +416,16 @@ export const PodcastsView: React.FC<PodcastsViewProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => void handleShare(selectedShow.title, `Listen to ${selectedShow.title} on Zedvevo`)}
+                onClick={() =>
+                  void handleShare({
+                    type: 'podcast',
+                    id: selectedShow.id,
+                    title: selectedShow.title,
+                    description: selectedShow.description || `Listen to ${selectedShow.title} hosted by ${selectedShow.hostName} on Zedvevo`,
+                    imageUrl: selectedShow.coverUrl,
+                    authorName: selectedShow.hostName || 'Zedvevo Podcasts',
+                  })
+                }
                 className="min-h-[44px] px-4 rounded-2xl bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs font-bold inline-flex items-center gap-1.5"
               >
                 <Share2 className="w-4 h-4" /> Share Show

@@ -1734,8 +1734,20 @@ export async function runMediaMigrationApi(params?: {
   return parseAdminApiResponse(res, 'Catalog thumbnail migration failed');
 }
 
+export type ShareContentType =
+  | 'home'
+  | 'video'
+  | 'post'
+  | 'song'
+  | 'podcast'
+  | 'episode'
+  | 'artist'
+  | 'profile'
+  | 'nominee'
+  | 'awards';
+
 export async function registerShareMetadata(payload: {
-  type: 'video' | 'post' | 'song';
+  type: ShareContentType;
   id: string;
   slug?: string;
   title: string;
@@ -1786,7 +1798,7 @@ export async function registerShareMetadata(payload: {
   }
 }
 
-export async function resolveShareMetadata(type: 'video' | 'post' | 'song', slugOrId: string) {
+export async function resolveShareMetadata(type: ShareContentType, slugOrId: string) {
   const res = await fetch(
     `/api/share/meta?type=${encodeURIComponent(type)}&key=${encodeURIComponent(slugOrId)}&slug=${encodeURIComponent(slugOrId)}`
   );
