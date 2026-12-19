@@ -1762,6 +1762,8 @@ export async function registerShareMetadata(payload: {
   duration?: string;
   genre?: string;
   category?: string;
+  categoryName?: string;
+  featuring?: string;
   releaseDate?: string;
   plays?: number;
   views?: number;
@@ -1981,6 +1983,43 @@ export async function fetchAwardReceiptApi(referenceId: string): Promise<AwardRe
   const res = await fetch(`/api/awards/receipt/${encodeURIComponent(referenceId)}`);
   if (!res.ok) return null;
   return (await res.json().catch(() => null)) as AwardReceipt | null;
+}
+
+export async function fetchPublicAwardsApi(): Promise<{
+  campaigns: AwardsCampaign[];
+  categories: AwardCategory[];
+  nominees: AwardNominee[];
+  settings?: { defaultNominationFeeZmw?: number; defaultVotePriceZmw?: number; currency?: string };
+}> {
+  const res = await fetch('/api/awards/public', { cache: 'no-store' });
+  if (!res.ok) {
+    throw new Error('Unable to refresh public awards standings.');
+  }
+  const data = (await res.json().catch(() => ({}))) as {
+    campaigns?: AwardsCampaign[];
+    categories?: AwardCategory[];
+    nominees?: AwardNominee[];
+    settings?: { defaultNominationFeeZmw?: number; defaultVotePriceZmw?: number; currency?: string };
+  };
+  return {
+    campaigns: Array.isArray(data.campaigns) ? data.campaigns : [],
+    categories: Array.isArray(data.categories) ? data.categories : [],
+    nominees: Array.isArray(data.nominees) ? data.nominees : [],
+    settings: data.settings,
+  };
+}
+
+export async function syncAwardsLedgerApi(): Promise<{
+  ok: boolean;
+  syncedNominees: number;
+  syncedVotes: number;
+  errors: string[];
+}> {
+  const res = await fetchWithAdminTokenRetry('/api/admin/awards/sync-ledger', (token) => ({
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  }));
+  return parseAdminApiResponse(res, 'Failed to sync public awards ledger');
 }
 
 export async function fetchAdminAwardsLedger(): Promise<{

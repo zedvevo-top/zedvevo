@@ -15,6 +15,7 @@ import { useZedvevo } from '../../context/ZedvevoContext';
 import { AwardCategory, AwardNominee, AwardsCampaign } from '../../types';
 import { uploadDeviceFile } from '../../services/uploadService';
 import { SmartImage } from '../SmartImage';
+import { triggerPostSaveRefresh } from '../../utils/refreshHelper';
 
 interface AdminAwardsSectionProps {
   onSuccess: (msg: string) => void;
@@ -138,6 +139,7 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
         allowFreeVotingDefault: allowFreeVoteDefault,
       });
       onSuccess('Global Local Awards settings saved.');
+      triggerPostSaveRefresh({ delayMs: 900 });
     } catch (err) {
       onError(err, 'Failed to save global awards settings.');
     } finally {
@@ -176,6 +178,7 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
       setSelectedCampaignId(id);
       resetCampaignForm();
       onSuccess(editingCampaignId ? 'Awards campaign updated.' : 'Awards campaign created.');
+      triggerPostSaveRefresh({ delayMs: 900 });
     } catch (err) {
       onError(err, 'Failed to save awards campaign.');
     } finally {
@@ -212,6 +215,7 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
       });
       resetCategoryForm();
       onSuccess(editingCategoryId ? 'Award category updated.' : 'Award category added.');
+      triggerPostSaveRefresh({ delayMs: 900 });
     } catch (err) {
       onError(err, 'Failed to save award category.');
     } finally {
@@ -249,6 +253,7 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
       });
       resetNomineeForm();
       onSuccess(editingNomineeId ? 'Nominee updated in real time.' : 'Nominee added to campaign.');
+      triggerPostSaveRefresh({ delayMs: 900 });
     } catch (err) {
       onError(err, 'Failed to save award nominee.');
     } finally {

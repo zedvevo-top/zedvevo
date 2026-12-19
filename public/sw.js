@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'zedvevo-2026-12-19-v6';
+const CACHE_VERSION = 'zedvevo-2026-12-19-v7';
 
 self.addEventListener('install', () => {
   self.skipWaiting();

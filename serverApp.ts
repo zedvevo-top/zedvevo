@@ -45,6 +45,26 @@ import {
   putObjectToCloudStorage,
   type ActiveStorageBackend,
 } from './server/objectStorage.ts';
+import {
+  fulfillNominationInLedger,
+  fulfillVoteInLedger,
+  getLedgerNomineeById,
+  getLedgerRegistration,
+  getLedgerSyncPendingItems,
+  getLedgerTransaction,
+  getLedgerUnsyncedNomineeCounts,
+  getLedgerUnsyncedVoteCredits,
+  getPublicLedgerNominees,
+  isPermissionDeniedError,
+  markLedgerNomineeSynced,
+  markLedgerVoteSynced,
+  recordInstantFreeNominationInLedger,
+  recordInstantFreeVoteInLedger,
+  recordPendingNominationInLedger,
+  recordPendingVoteInLedger,
+  updateLedgerRegistrationStatus,
+  updateLedgerTransactionStatus,
+} from './server/awardsLedger.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -454,6 +474,8 @@ interface ShareMetaRecord {
   duration?: string;
   genre?: string;
   category?: string;
+  categoryName?: string;
+  featuring?: string;
   releaseDate?: string;
   mediaType?: string;
   views?: number;
@@ -9070,6 +9092,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       duration: typeof body.duration === 'string' ? body.duration.trim().slice(0, 20) : undefined,
       genre: typeof body.genre === 'string' ? body.genre.trim().slice(0, 60) : undefined,
       category: typeof body.category === 'string' ? body.category.trim().slice(0, 60) : undefined,
+      categoryName: typeof body.categoryName === 'string' ? body.categoryName.trim().slice(0, 120) : undefined,
+      featuring: typeof body.featuring === 'string' ? body.featuring.trim().slice(0, 160) : undefined,
       releaseDate: typeof body.releaseDate === 'string' ? body.releaseDate.trim().slice(0, 40) : undefined,
       mediaType: type,
       views: typeof body.views === 'number' && Number.isFinite(body.views) ? body.views : undefined,
@@ -9102,17 +9126,18 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const clean = key.trim();
 
     if (type === 'home') {
+      const appName = sharingCfg.siteName || 'Zedvevo';
       return {
         type: 'home',
         id: 'home',
         slug: 'home',
-        title: sharingCfg.defaultTitle,
-        description: sharingCfg.defaultDescription,
-        creatorName: sharingCfg.siteName,
-        thumbnailUrl: sharingCfg.defaultLogoUrl,
-        ogImageUrl: sharingCfg.defaultLogoUrl,
-        imageAlt: `${sharingCfg.siteName} Official Platform`,
-        category: 'OFFICIAL PLATFORM',
+        title: appName,
+        description: sharingCfg.defaultDescription || `${appName} — Official Music, Videos, Podcasts & Local Awards.`,
+        creatorName: appName,
+        thumbnailUrl: sharingCfg.defaultLogoUrl || '/assets/zedvevo-icon-512.png',
+        ogImageUrl: sharingCfg.defaultLogoUrl || '/assets/zedvevo-icon-512.png',
+        imageAlt: `${appName} App Logo`,
+        category: 'OFFICIAL APP',
         updatedAt: sharingCfg.updatedAt || '2026-01-01T00:00:00.000Z',
       };
     }
@@ -9181,6 +9206,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
       let title = String(fsDoc.title || fsDoc.displayName || fsDoc.name || sharingCfg.siteName);
       let creatorName = String(fsDoc.artistName || fsDoc.channelName || fsDoc.userName || fsDoc.hostName || sharingCfg.siteName);
+      let featuring = typeof fsDoc.featuring === 'string' && fsDoc.featuring.trim() ? fsDoc.featuring.trim() : '';
+      let categoryName = '';
       let description = '';
       let rawImage = '';
       let badge = '';
@@ -9188,15 +9215,21 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       if (type === 'song') {
         title = String(fsDoc.title || 'Zedvevo Song');
         creatorName = String(fsDoc.artistName || 'Zedvevo Artist');
-        rawImage = String(fsDoc.ogImageUrl || fsDoc.coverUrl || '');
-        description = String(fsDoc.seoDescription || fsDoc.description || `Stream and download "${title}" by ${creatorName} on ${sharingCfg.siteName}.`).slice(0, 280);
-        badge = String(fsDoc.genre || 'OFFICIAL MUSIC');
+        const featSuffix = featuring ? ` ft. ${featuring}` : '';
+        const viewCount = Number(fsDoc.views ?? fsDoc.plays ?? 0);
+        const viewsText = `${(Number.isFinite(viewCount) ? viewCount : 0).toLocaleString()} views`;
+        rawImage = String(fsDoc.coverUrl || fsDoc.ogImageUrl || '');
+        description = `${creatorName}${featSuffix} • ${title} • ${viewsText}${fsDoc.description ? ` — ${String(fsDoc.description)}` : ''}`.slice(0, 280);
+        badge = `${viewsText.toUpperCase()}`;
       } else if (type === 'video') {
         title = String(fsDoc.title || 'Zedvevo Video');
         creatorName = String(fsDoc.artistName || fsDoc.channelName || 'Zedvevo Videos');
-        rawImage = String(fsDoc.ogImageUrl || fsDoc.thumbnailUrl || (fsDoc.youtubeId ? `https://i.ytimg.com/vi/${fsDoc.youtubeId}/hqdefault.jpg` : ''));
-        description = String(fsDoc.seoDescription || fsDoc.description || `Watch "${title}" by ${creatorName} on ${sharingCfg.siteName} Videos.`).slice(0, 280);
-        badge = String(fsDoc.category || 'OFFICIAL VIDEO');
+        const featSuffix = featuring ? ` ft. ${featuring}` : '';
+        const viewCount = Number(fsDoc.views ?? fsDoc.plays ?? 0);
+        const viewsText = `${(Number.isFinite(viewCount) ? viewCount : 0).toLocaleString()} views`;
+        rawImage = String(fsDoc.thumbnailUrl || fsDoc.ogImageUrl || (fsDoc.youtubeId ? `https://i.ytimg.com/vi/${fsDoc.youtubeId}/hqdefault.jpg` : ''));
+        description = `${creatorName}${featSuffix} • ${title} • ${viewsText}${fsDoc.description ? ` — ${String(fsDoc.description)}` : ''}`.slice(0, 280);
+        badge = `${viewsText.toUpperCase()}`;
       } else if (type === 'post') {
         creatorName = String(fsDoc.userName || 'Zedvevo Creator');
         const snippet = String(fsDoc.content || '').trim();
@@ -9225,14 +9258,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         badge = type === 'artist' ? 'ARTIST PROFILE' : 'CREATOR PROFILE';
       } else if (type === 'nominee') {
         title = String(fsDoc.name || fsDoc.nomineeName || fsDoc.title || 'Awards Nominee');
-        let categoryName = String(fsDoc.categoryName || '');
+        categoryName = String(fsDoc.categoryName || '');
         if (!categoryName && typeof fsDoc.categoryId === 'string' && fsDoc.categoryId) {
           const catDoc = await readFirestoreDocByKeyOrSlug('award_categories', fsDoc.categoryId).catch(() => null);
           if (catDoc?.name) categoryName = String(catDoc.name);
         }
-        creatorName = categoryName ? `Nominee • ${categoryName}` : 'Zedvevo Local Awards';
+        creatorName = categoryName || 'Zedvevo Local Awards';
         rawImage = String(fsDoc.photoUrl || fsDoc.imageUrl || fsDoc.avatarUrl || '');
-        description = String(fsDoc.bio || fsDoc.description || `Vote for ${title} in ${categoryName || 'Zedvevo Local Awards'} on ${sharingCfg.siteName}!`).slice(0, 280);
+        description = `${title} • ${categoryName || 'Zedvevo Local Awards'}${fsDoc.location ? ` • ${String(fsDoc.location)}` : ''}`.slice(0, 280);
         badge = 'LOCAL AWARDS NOMINEE';
       } else if (type === 'awards') {
         title = String(fsDoc.title || fsDoc.name || 'Zedvevo Local Awards');
@@ -9261,6 +9294,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         duration: typeof fsDoc.duration === 'string' ? fsDoc.duration : undefined,
         genre: typeof fsDoc.genre === 'string' ? fsDoc.genre : undefined,
         category: badge || (typeof fsDoc.category === 'string' ? fsDoc.category : undefined),
+        categoryName: categoryName || undefined,
+        featuring: featuring || undefined,
         releaseDate: typeof fsDoc.releaseDate === 'string' ? fsDoc.releaseDate : undefined,
         mediaType: type,
         views: typeof fsDoc.views === 'number' ? fsDoc.views : undefined,
@@ -9397,12 +9432,23 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const logoBuf =
       (await loadImageBufferForOg(sharingCfg.defaultLogoUrl)) || loadDefaultLogoBuffer();
 
+    const resolvedType = meta?.type || type;
+    const cardSubtitle =
+      meta && (resolvedType === 'song' || resolvedType === 'video') && meta.featuring
+        ? `${meta.creatorName} ft. ${meta.featuring}`
+        : meta && resolvedType === 'nominee' && meta.categoryName
+        ? meta.categoryName
+        : meta?.creatorName || sharingCfg.siteName;
+    const cardBadge =
+      meta && (resolvedType === 'song' || resolvedType === 'video')
+        ? `${Number(meta.views ?? meta.plays ?? 0).toLocaleString()} VIEWS`
+        : meta?.category || undefined;
     const cardBuf = await generateBrandedOgCard({
-      type: meta?.type || type,
+      type: resolvedType,
       title: meta?.title || sharingCfg.defaultTitle,
-      subtitle: meta?.creatorName || sharingCfg.siteName,
+      subtitle: cardSubtitle,
       description: meta?.description || sharingCfg.defaultDescription,
-      badge: meta?.category || undefined,
+      badge: cardBadge,
       brandName: sharingCfg.siteName,
       domainLabel: sharingCfg.domainLabel,
       primaryColor: sharingCfg.primaryColor,
@@ -9758,10 +9804,13 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     try {
       const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/${encodeURIComponent(collectionName)}/${encodeURIComponent(docId)}`;
       const res = await fetch(url, { signal: AbortSignal.timeout(4_000) });
-      if (!res.ok) return null;
+      if (!res.ok) return collectionName === 'award_nominees' ? getLedgerNomineeById(docId) : null;
       const doc = (await res.json()) as { name?: string; fields?: Record<string, Record<string, unknown>> };
-      return parseFirestoreRestDoc(doc);
+      return parseFirestoreRestDoc(doc) || (collectionName === 'award_nominees' ? getLedgerNomineeById(docId) : null);
     } catch {
+      if (collectionName === 'award_nominees') {
+        return getLedgerNomineeById(docId);
+      }
       return null;
     }
   }
@@ -9844,19 +9893,36 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     message: string;
   }> {
     const adminDb = getAdminFirestore();
-    if (!adminDb) {
-      return {
-        ok: false,
-        status: 'failed',
-        verified: false,
-        approved: false,
-        message: 'Server Firebase Admin SDK is not initialized for durable nomination verification.',
-      };
+    let regData: Record<string, unknown> | null = null;
+    let useLedgerFallback = false;
+
+    if (adminDb) {
+      try {
+        const regRef = adminDb.collection('award_registrations').doc(referenceId);
+        const regSnap = await regRef.get();
+        if (regSnap.exists) {
+          regData = regSnap.data() as Record<string, unknown>;
+        }
+      } catch (err) {
+        recordAdminSdkFailure(err);
+        if (!isPermissionDeniedError(err)) {
+          throw err;
+        }
+        useLedgerFallback = true;
+      }
+    } else {
+      useLedgerFallback = true;
     }
 
-    const regRef = adminDb.collection('award_registrations').doc(referenceId);
-    const regSnap = await regRef.get();
-    if (!regSnap.exists) {
+    if (!regData) {
+      const ledgerReg = getLedgerRegistration(referenceId);
+      if (ledgerReg) {
+        regData = ledgerReg as unknown as Record<string, unknown>;
+        useLedgerFallback = true;
+      }
+    }
+
+    if (!regData) {
       return {
         ok: false,
         status: 'failed',
@@ -9865,7 +9931,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         message: 'Nominee registration reference not found.',
       };
     }
-    const regData = regSnap.data() as Record<string, unknown>;
+
+    const regRef = adminDb && !useLedgerFallback ? adminDb.collection('award_registrations').doc(referenceId) : null;
     const amountZmw = Number(regData.amount || 0);
     const existingReceipt = {
       paymentReference: referenceId,
@@ -9921,44 +9988,48 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
 
     if (gw.status !== 'paid') {
-      await Promise.all([
-        regRef.set(
-          {
-            paymentStatus: gw.status,
-            providerTransactionId: gw.providerTransactionId || regData.providerTransactionId || '',
-            statusMessage: gw.message,
-            updatedAt: FieldValue.serverTimestamp(),
-          },
-          { merge: true }
-        ),
-        adminDb.collection('award_payments').doc(referenceId).set(
-          {
-            status: gw.status,
-            providerTransactionId: gw.providerTransactionId || '',
-            statusMessage: gw.message,
-            updatedAt: FieldValue.serverTimestamp(),
-          },
-          { merge: true }
-        ),
-        adminDb.collection('award_transactions').doc(referenceId).set(
-          {
-            status: gw.status,
-            providerTransactionId: gw.providerTransactionId || '',
-            statusMessage: gw.message,
-            updatedAt: FieldValue.serverTimestamp(),
-          },
-          { merge: true }
-        ),
-        adminDb.collection('lipila_transactions').doc(referenceId).set(
-          {
-            status: gw.status,
-            providerTransactionId: gw.providerTransactionId || '',
-            statusMessage: gw.message,
-            updatedAt: FieldValue.serverTimestamp(),
-          },
-          { merge: true }
-        ),
-      ]);
+      if (useLedgerFallback || !regRef || !adminDb) {
+        updateLedgerRegistrationStatus(referenceId, gw.status, gw.providerTransactionId || '', gw.message);
+      } else {
+        await Promise.all([
+          regRef.set(
+            {
+              paymentStatus: gw.status,
+              providerTransactionId: gw.providerTransactionId || regData.providerTransactionId || '',
+              statusMessage: gw.message,
+              updatedAt: FieldValue.serverTimestamp(),
+            },
+            { merge: true }
+          ),
+          adminDb.collection('award_payments').doc(referenceId).set(
+            {
+              status: gw.status,
+              providerTransactionId: gw.providerTransactionId || '',
+              statusMessage: gw.message,
+              updatedAt: FieldValue.serverTimestamp(),
+            },
+            { merge: true }
+          ),
+          adminDb.collection('award_transactions').doc(referenceId).set(
+            {
+              status: gw.status,
+              providerTransactionId: gw.providerTransactionId || '',
+              statusMessage: gw.message,
+              updatedAt: FieldValue.serverTimestamp(),
+            },
+            { merge: true }
+          ),
+          adminDb.collection('lipila_transactions').doc(referenceId).set(
+            {
+              status: gw.status,
+              providerTransactionId: gw.providerTransactionId || '',
+              statusMessage: gw.message,
+              updatedAt: FieldValue.serverTimestamp(),
+            },
+            { merge: true }
+          ),
+        ]);
+      }
       return {
         ok: true,
         status: gw.status,
@@ -9970,7 +10041,11 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
     if (gw.currency !== 'ZMW' || gw.amount < amountZmw || !gw.providerTransactionId) {
       const mismatchMsg = 'Payment verification failed: currency or amount mismatch from Lipila gateway.';
-      await regRef.set({ paymentStatus: 'failed', statusMessage: mismatchMsg, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+      if (useLedgerFallback || !regRef) {
+        updateLedgerRegistrationStatus(referenceId, 'failed', gw.providerTransactionId || '', mismatchMsg);
+      } else {
+        await regRef.set({ paymentStatus: 'failed', statusMessage: mismatchMsg, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+      }
       return {
         ok: false,
         status: 'failed',
@@ -9982,6 +10057,24 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
     // Atomic idempotent approval + nominee publication
     const nomineeId = String(regData.nomineeId || `nom_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`);
+    if (useLedgerFallback || !regRef || !adminDb) {
+      fulfillNominationInLedger(referenceId, gw.providerTransactionId, nowIso);
+      return {
+        ok: true,
+        status: 'paid',
+        verified: true,
+        approved: true,
+        nomineeId,
+        receipt: {
+          ...existingReceipt,
+          nomineeId,
+          providerTransactionId: gw.providerTransactionId,
+          status: 'paid',
+          verifiedAt: nowIso,
+        },
+        message: 'Payment verified! Your nomination is live in its registered category.',
+      };
+    }
     await adminDb.runTransaction(async (txn) => {
       const freshReg = await txn.get(regRef);
       const freshData = freshReg.data() as Record<string, unknown> | undefined;
@@ -10117,18 +10210,36 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     message: string;
   }> {
     const adminDb = getAdminFirestore();
-    if (!adminDb) {
-      return {
-        ok: false,
-        status: 'failed',
-        verified: false,
-        message: 'Server Firebase Admin SDK is not initialized for durable vote verification.',
-      };
+    let txData: Record<string, unknown> | null = null;
+    let useLedgerFallback = false;
+
+    if (adminDb) {
+      try {
+        const txRef = adminDb.collection('award_transactions').doc(referenceId);
+        const txSnap = await txRef.get();
+        if (txSnap.exists) {
+          txData = txSnap.data() as Record<string, unknown>;
+        }
+      } catch (err) {
+        recordAdminSdkFailure(err);
+        if (!isPermissionDeniedError(err)) {
+          throw err;
+        }
+        useLedgerFallback = true;
+      }
+    } else {
+      useLedgerFallback = true;
     }
 
-    const txRef = adminDb.collection('award_transactions').doc(referenceId);
-    const txSnap = await txRef.get();
-    if (!txSnap.exists) {
+    if (!txData) {
+      const ledgerTx = getLedgerTransaction(referenceId);
+      if (ledgerTx) {
+        txData = ledgerTx as unknown as Record<string, unknown>;
+        useLedgerFallback = true;
+      }
+    }
+
+    if (!txData) {
       return {
         ok: false,
         status: 'failed',
@@ -10136,7 +10247,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         message: 'Vote transaction reference not found.',
       };
     }
-    const txData = txSnap.data() as Record<string, unknown>;
+    const txRef = adminDb && !useLedgerFallback ? adminDb.collection('award_transactions').doc(referenceId) : null;
     const amountZmw = Number(txData.amount || 0);
     const voteQuantity = Math.max(1, Math.round(Number(txData.voteQuantity || 1)));
     const receiptBase = {
@@ -10190,45 +10301,68 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
 
     if (gw.status !== 'paid') {
-      await Promise.all([
-        txRef.set(
-          {
-            status: gw.status,
-            providerTransactionId: gw.providerTransactionId || txData.providerTransactionId || '',
-            statusMessage: gw.message,
-            updatedAt: FieldValue.serverTimestamp(),
-          },
-          { merge: true }
-        ),
-        adminDb.collection('award_payments').doc(referenceId).set(
-          {
-            status: gw.status,
-            providerTransactionId: gw.providerTransactionId || '',
-            statusMessage: gw.message,
-            updatedAt: FieldValue.serverTimestamp(),
-          },
-          { merge: true }
-        ),
-        adminDb.collection('lipila_transactions').doc(referenceId).set(
-          {
-            status: gw.status,
-            providerTransactionId: gw.providerTransactionId || '',
-            statusMessage: gw.message,
-            updatedAt: FieldValue.serverTimestamp(),
-          },
-          { merge: true }
-        ),
-      ]);
+      if (useLedgerFallback || !txRef || !adminDb) {
+        updateLedgerTransactionStatus(referenceId, gw.status, gw.providerTransactionId || '', gw.message);
+      } else {
+        await Promise.all([
+          txRef.set(
+            {
+              status: gw.status,
+              providerTransactionId: gw.providerTransactionId || txData.providerTransactionId || '',
+              statusMessage: gw.message,
+              updatedAt: FieldValue.serverTimestamp(),
+            },
+            { merge: true }
+          ),
+          adminDb.collection('award_payments').doc(referenceId).set(
+            {
+              status: gw.status,
+              providerTransactionId: gw.providerTransactionId || '',
+              statusMessage: gw.message,
+              updatedAt: FieldValue.serverTimestamp(),
+            },
+            { merge: true }
+          ),
+          adminDb.collection('lipila_transactions').doc(referenceId).set(
+            {
+              status: gw.status,
+              providerTransactionId: gw.providerTransactionId || '',
+              statusMessage: gw.message,
+              updatedAt: FieldValue.serverTimestamp(),
+            },
+            { merge: true }
+          ),
+        ]);
+      }
       return { ok: true, status: gw.status, verified: false, message: gw.message };
     }
 
     if (gw.currency !== 'ZMW' || gw.amount < amountZmw || !gw.providerTransactionId) {
       const mismatchMsg = 'Payment verification rejected: amount or currency mismatch from Lipila gateway.';
-      await txRef.set({ status: 'failed', statusMessage: mismatchMsg, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+      if (useLedgerFallback || !txRef) {
+        updateLedgerTransactionStatus(referenceId, 'failed', gw.providerTransactionId || '', mismatchMsg);
+      } else {
+        await txRef.set({ status: 'failed', statusMessage: mismatchMsg, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+      }
       return { ok: false, status: 'failed', verified: false, message: mismatchMsg };
     }
 
     // Atomic idempotent vote credit
+    if (useLedgerFallback || !txRef || !adminDb) {
+      fulfillVoteInLedger(referenceId, gw.providerTransactionId, formatMaskedPhone(String(txData.phoneNumber || '')), nowIso);
+      return {
+        ok: true,
+        status: 'paid',
+        verified: true,
+        receipt: {
+          ...receiptBase,
+          providerTransactionId: gw.providerTransactionId,
+          status: 'paid',
+          verifiedAt: nowIso,
+        },
+        message: `Thank you! ${voteQuantity} vote${voteQuantity > 1 ? 's' : ''} counted immediately for ${String(txData.nomineeName || 'nominee')}.`,
+      };
+    }
     await adminDb.runTransaction(async (txn) => {
       const freshTx = await txn.get(txRef);
       const freshData = freshTx.data() as Record<string, unknown> | undefined;
@@ -10404,12 +10538,50 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       listAwardCollection('award_nominees', 400),
       readAwardDoc('award_settings', 'global'),
     ]);
-    const publicCampaigns = campaigns.filter((c) => c.status !== 'draft');
-    const publicNominees = nominees.filter((n) => n.status === 'approved');
+    const voteCredits = getLedgerUnsyncedVoteCredits();
+    const nomCounts = getLedgerUnsyncedNomineeCounts();
+    const ledgerNominees = getPublicLedgerNominees();
+
+    const publicCampaigns = campaigns
+      .filter((c) => c.status !== 'draft')
+      .map((c) => {
+        const id = String(c.id || '');
+        return {
+          ...c,
+          totalVotes: Number(c.totalVotes || 0) + (voteCredits.byCampaign[id] || 0),
+          totalNominees: Number(c.totalNominees || 0) + (nomCounts.byCampaign[id] || 0),
+        };
+      });
+
+    const publicCategories = categories.map((cat) => {
+      const id = String(cat.id || '');
+      return {
+        ...cat,
+        totalVotes: Number(cat.totalVotes || 0) + (voteCredits.byCategory[id] || 0),
+        nomineeCount: Number(cat.nomineeCount || 0) + (nomCounts.byCategory[id] || 0),
+      };
+    });
+
+    const mergedById = new Map<string, Record<string, unknown>>();
+    for (const n of nominees) {
+      if (n.status !== 'approved') continue;
+      const id = String(n.id || '');
+      mergedById.set(id, {
+        ...n,
+        voteCount: Number(n.voteCount || 0) + (voteCredits.byNominee[id] || 0),
+      });
+    }
+    for (const ln of ledgerNominees) {
+      const id = String(ln.id || '');
+      if (!mergedById.has(id)) {
+        mergedById.set(id, ln);
+      }
+    }
+
     res.json({
       campaigns: publicCampaigns,
-      categories,
-      nominees: publicNominees,
+      categories: publicCategories,
+      nominees: Array.from(mergedById.values()),
       settings: settings || { defaultNominationFeeZmw: 20, defaultVotePriceZmw: 5, currency: 'ZMW' },
     });
   }));
@@ -10481,12 +10653,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const authoritativeFee = isFree ? 0 : Math.max(0, Number(rawCatFee ?? rawCampFee));
 
     const adminDb = getAdminFirestore();
-    if (!adminDb) {
-      res.status(503).json({
-        error: 'Durable awards database writes require Firebase Admin SDK credentials (FIREBASE_SERVICE_ACCOUNT_JSON or GCP IAM access).',
-      });
-      return;
-    }
+    const isAdminFreeFallback = isAdminReq && Boolean(req.authToken);
 
     const paymentReference = `ZED-NOM-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
     const nomineeId = `nom_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
@@ -10503,98 +10670,259 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         ? 'Admin nomination published immediately at no cost.'
         : 'Free nomination approved automatically.';
 
-      await adminDb.runTransaction(async (txn) => {
-        txn.set(adminDb.collection('award_nominees').doc(nomineeId), {
-          id: nomineeId,
-          campaignId,
-          categoryId,
-          name: fullName,
-          bio,
-          photoUrl,
-          promoImageUrl,
-          location,
-          phoneNumber: cleanPhone,
-          email,
-          socialLinks,
-          status: 'approved',
-          paymentStatus: 'free',
-          registrationReference: paymentReference,
-          amountPaidZmw: 0,
-          voteCount: 0,
-          isWinner: false,
-          submittedByUid: req.uid || '',
-          createdAt: FieldValue.serverTimestamp(),
-          updatedAt: FieldValue.serverTimestamp(),
-        });
+      let wroteDurably = false;
+      if (adminDb) {
+        try {
+          await adminDb.runTransaction(async (txn) => {
+            txn.set(adminDb.collection('award_nominees').doc(nomineeId), {
+              id: nomineeId,
+              campaignId,
+              categoryId,
+              name: fullName,
+              bio,
+              photoUrl,
+              promoImageUrl,
+              location,
+              phoneNumber: cleanPhone,
+              email,
+              socialLinks,
+              status: 'approved',
+              paymentStatus: 'free',
+              registrationReference: paymentReference,
+              amountPaidZmw: 0,
+              voteCount: 0,
+              isWinner: false,
+              submittedByUid: req.uid || '',
+              createdAt: FieldValue.serverTimestamp(),
+              updatedAt: FieldValue.serverTimestamp(),
+            });
 
-        txn.set(adminDb.collection('award_registrations').doc(paymentReference), {
-          id: paymentReference,
-          paymentReference,
-          nomineeId,
-          campaignId,
-          campaignTitle: String(campaign.title || 'Zedvevo Local Awards'),
-          categoryId,
-          categoryName: String(category.name || 'Category'),
-          fullName,
-          phoneNumber: cleanPhone,
-          email,
-          bio,
-          photoUrl,
-          promoImageUrl,
-          location,
-          socialLinks,
-          amount: 0,
-          currency: 'ZMW',
-          paymentMethod: freeMethodLabel,
-          status: 'approved',
-          paymentStatus: 'free',
-          fulfilled: true,
-          verifiedAt: nowIso,
-          submittedByUid: req.uid || '',
-          createdAt: FieldValue.serverTimestamp(),
-          updatedAt: FieldValue.serverTimestamp(),
-        });
+            txn.set(adminDb.collection('award_registrations').doc(paymentReference), {
+              id: paymentReference,
+              paymentReference,
+              nomineeId,
+              campaignId,
+              campaignTitle: String(campaign.title || 'Zedvevo Local Awards'),
+              categoryId,
+              categoryName: String(category.name || 'Category'),
+              fullName,
+              phoneNumber: cleanPhone,
+              email,
+              bio,
+              photoUrl,
+              promoImageUrl,
+              location,
+              socialLinks,
+              amount: 0,
+              currency: 'ZMW',
+              paymentMethod: freeMethodLabel,
+              status: 'approved',
+              paymentStatus: 'free',
+              fulfilled: true,
+              verifiedAt: nowIso,
+              submittedByUid: req.uid || '',
+              createdAt: FieldValue.serverTimestamp(),
+              updatedAt: FieldValue.serverTimestamp(),
+            });
 
-        txn.set(adminDb.collection('award_transactions').doc(paymentReference), {
-          id: paymentReference,
-          paymentReference,
-          kind: 'nomination',
-          campaignId,
-          campaignTitle: String(campaign.title || 'Zedvevo Local Awards'),
-          categoryId,
-          categoryName: String(category.name || 'Category'),
-          nomineeId,
-          nomineeName: fullName,
-          amount: 0,
-          currency: 'ZMW',
-          paymentMethod: freeMethodLabel,
-          phoneNumber: cleanPhone,
-          status: 'paid',
-          fulfilled: true,
-          verifiedAt: nowIso,
-          statusMessage: freeStatusMsg,
-          createdAt: FieldValue.serverTimestamp(),
-          updatedAt: FieldValue.serverTimestamp(),
-        });
+            txn.set(adminDb.collection('award_transactions').doc(paymentReference), {
+              id: paymentReference,
+              paymentReference,
+              kind: 'nomination',
+              campaignId,
+              campaignTitle: String(campaign.title || 'Zedvevo Local Awards'),
+              categoryId,
+              categoryName: String(category.name || 'Category'),
+              nomineeId,
+              nomineeName: fullName,
+              amount: 0,
+              currency: 'ZMW',
+              paymentMethod: freeMethodLabel,
+              phoneNumber: cleanPhone,
+              status: 'paid',
+              fulfilled: true,
+              verifiedAt: nowIso,
+              statusMessage: freeStatusMsg,
+              createdAt: FieldValue.serverTimestamp(),
+              updatedAt: FieldValue.serverTimestamp(),
+            });
 
-        txn.set(
-          adminDb.collection('awards_campaigns').doc(campaignId),
-          {
-            totalNominees: FieldValue.increment(1),
-            updatedAt: FieldValue.serverTimestamp(),
+            txn.set(
+              adminDb.collection('awards_campaigns').doc(campaignId),
+              {
+                totalNominees: FieldValue.increment(1),
+                updatedAt: FieldValue.serverTimestamp(),
+              },
+              { merge: true }
+            );
+
+            txn.set(
+              adminDb.collection('award_categories').doc(categoryId),
+              {
+                nomineeCount: FieldValue.increment(1),
+                updatedAt: FieldValue.serverTimestamp(),
+              },
+              { merge: true }
+            );
+          });
+          wroteDurably = true;
+        } catch (err) {
+          recordAdminSdkFailure(err);
+          if (!isPermissionDeniedError(err) && !isAdminFreeFallback) {
+            throw err;
+          }
+        }
+      }
+
+      if (!wroteDurably && isAdminFreeFallback && firebaseProjectId && firestoreDatabaseId) {
+        const dbPath = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents`;
+        const commitUrl = `https://firestore.googleapis.com/v1/${dbPath}:commit`;
+        const restRes = await fetch(commitUrl, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${req.authToken}`,
+            'Content-Type': 'application/json',
           },
-          { merge: true }
-        );
+          body: JSON.stringify({
+            writes: [
+              {
+                update: {
+                  name: `${dbPath}/award_nominees/${nomineeId}`,
+                  fields: {
+                    id: { stringValue: nomineeId },
+                    campaignId: { stringValue: campaignId },
+                    categoryId: { stringValue: categoryId },
+                    name: { stringValue: fullName },
+                    bio: { stringValue: bio },
+                    photoUrl: { stringValue: photoUrl },
+                    promoImageUrl: { stringValue: promoImageUrl },
+                    location: { stringValue: location },
+                    phoneNumber: { stringValue: cleanPhone },
+                    email: { stringValue: email },
+                    status: { stringValue: 'approved' },
+                    paymentStatus: { stringValue: 'free' },
+                    registrationReference: { stringValue: paymentReference },
+                    amountPaidZmw: { doubleValue: 0 },
+                    voteCount: { integerValue: '0' },
+                    isWinner: { booleanValue: false },
+                    submittedByUid: { stringValue: req.uid || '' },
+                  },
+                },
+                updateTransforms: [
+                  { fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' },
+                  { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+                ],
+              },
+              {
+                transform: {
+                  document: `${dbPath}/awards_campaigns/${campaignId}`,
+                  fieldTransforms: [
+                    { fieldPath: 'totalNominees', increment: { integerValue: '1' } },
+                    { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+                  ],
+                },
+              },
+              {
+                transform: {
+                  document: `${dbPath}/award_categories/${categoryId}`,
+                  fieldTransforms: [
+                    { fieldPath: 'nomineeCount', increment: { integerValue: '1' } },
+                    { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+                  ],
+                },
+              },
+            ],
+          }),
+          signal: AbortSignal.timeout(8_000),
+        });
+        if (!restRes.ok) {
+          const txt = await restRes.text().catch(() => '');
+          res.status(restRes.status).json({
+            error: `Could not publish admin nominee in Firestore (HTTP ${restRes.status}): ${txt.slice(0, 180)}`,
+          });
+          return;
+        }
+        wroteDurably = true;
+      }
 
-        txn.set(
-          adminDb.collection('award_categories').doc(categoryId),
-          {
-            nomineeCount: FieldValue.increment(1),
-            updatedAt: FieldValue.serverTimestamp(),
+      if (!wroteDurably) {
+        recordInstantFreeNominationInLedger({
+          nominee: {
+            id: nomineeId,
+            campaignId,
+            categoryId,
+            name: fullName,
+            bio,
+            photoUrl,
+            promoImageUrl,
+            location,
+            phoneNumber: cleanPhone,
+            email,
+            socialLinks: socialLinks as Record<string, string>,
+            status: 'approved',
+            paymentStatus: 'free',
+            registrationReference: paymentReference,
+            amountPaidZmw: 0,
+            voteCount: 0,
+            isWinner: false,
+            submittedByUid: req.uid || '',
+            createdAt: nowIso,
+            updatedAt: nowIso,
           },
-          { merge: true }
-        );
-      });
+          registration: {
+            id: paymentReference,
+            paymentReference,
+            providerTransactionId: '',
+            nomineeId,
+            campaignId,
+            campaignTitle: String(campaign.title || 'Zedvevo Local Awards'),
+            categoryId,
+            categoryName: String(category.name || 'Category'),
+            fullName,
+            phoneNumber: cleanPhone,
+            email,
+            bio,
+            photoUrl,
+            promoImageUrl,
+            location,
+            socialLinks: socialLinks as Record<string, string>,
+            amount: 0,
+            currency: 'ZMW',
+            paymentMethod: freeMethodLabel,
+            status: 'approved',
+            paymentStatus: 'free',
+            fulfilled: true,
+            statusMessage: freeStatusMsg,
+            submittedByUid: req.uid || '',
+            verifiedAt: nowIso,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          },
+          transaction: {
+            id: paymentReference,
+            paymentReference,
+            providerTransactionId: '',
+            kind: 'nomination',
+            campaignId,
+            campaignTitle: String(campaign.title || 'Zedvevo Local Awards'),
+            categoryId,
+            categoryName: String(category.name || 'Category'),
+            nomineeId,
+            nomineeName: fullName,
+            amount: 0,
+            currency: 'ZMW',
+            paymentMethod: freeMethodLabel,
+            phoneNumber: cleanPhone,
+            status: 'paid',
+            fulfilled: true,
+            statusMessage: freeStatusMsg,
+            verifiedAt: nowIso,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          },
+        });
+        wroteDurably = true;
+      }
 
       res.json({
         ok: true,
@@ -10690,93 +11018,157 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       ? classifyLipilaGatewayStatus('failed', gatewayMsg)
       : 'pending';
 
-    await Promise.all([
-      adminDb.collection('award_registrations').doc(paymentReference).set({
-        id: paymentReference,
-        paymentReference,
-        providerTransactionId: providerTxId || '',
-        nomineeId,
-        campaignId,
-        campaignTitle: String(campaign.title || 'Zedvevo Local Awards'),
-        categoryId,
-        categoryName: String(category.name || 'Category'),
-        fullName,
-        phoneNumber: normalizedPhone,
-        email,
-        bio,
-        photoUrl,
-        promoImageUrl,
-        location,
-        socialLinks,
-        amount: authoritativeFee,
-        currency: 'ZMW',
-        paymentMethod,
-        status: response.ok ? 'pending_payment' : 'payment_failed',
-        paymentStatus: initialStatus,
-        fulfilled: false,
-        statusMessage: response.ok ? merchantInstructions : gatewayMsg || 'Lipila rejected request.',
-        submittedByUid: req.uid || '',
-        createdAt: FieldValue.serverTimestamp(),
-        updatedAt: FieldValue.serverTimestamp(),
-      }),
-      adminDb.collection('award_payments').doc(paymentReference).set({
-        id: paymentReference,
-        paymentReference,
-        providerTransactionId: providerTxId || '',
-        kind: 'nomination',
-        campaignId,
-        categoryId,
-        nomineeId,
-        amount: authoritativeFee,
-        currency: 'ZMW',
-        paymentMethod,
-        phoneNumber: normalizedPhone,
-        status: initialStatus,
-        fulfilled: false,
-        statusMessage: response.ok ? merchantInstructions : gatewayMsg,
-        createdAt: FieldValue.serverTimestamp(),
-        updatedAt: FieldValue.serverTimestamp(),
-      }),
-      adminDb.collection('award_transactions').doc(paymentReference).set({
-        id: paymentReference,
-        paymentReference,
-        providerTransactionId: providerTxId || '',
-        kind: 'nomination',
-        campaignId,
-        campaignTitle: String(campaign.title || 'Zedvevo Local Awards'),
-        categoryId,
-        categoryName: String(category.name || 'Category'),
-        nomineeId,
-        nomineeName: fullName,
-        amount: authoritativeFee,
-        currency: 'ZMW',
-        paymentMethod,
-        phoneNumber: normalizedPhone,
-        status: initialStatus,
-        fulfilled: false,
-        statusMessage: response.ok ? merchantInstructions : gatewayMsg,
-        createdAt: FieldValue.serverTimestamp(),
-        updatedAt: FieldValue.serverTimestamp(),
-      }),
-      adminDb.collection('lipila_transactions').doc(paymentReference).set({
-        id: paymentReference,
-        paymentReference,
-        providerTransactionId: providerTxId || '',
-        userId: req.uid || 'public_nominee',
-        txType: 'award_nomination',
-        campaignId,
-        categoryId,
-        nomineeId,
-        amount: authoritativeFee,
-        currency: 'ZMW',
-        paymentMethod,
-        phoneNumber: normalizedPhone,
-        status: initialStatus,
-        statusMessage: response.ok ? merchantInstructions : gatewayMsg,
-        createdAt: FieldValue.serverTimestamp(),
-        updatedAt: FieldValue.serverTimestamp(),
-      }),
-    ]);
+    let savedPendingInDb = false;
+    if (adminDb) {
+      try {
+        await Promise.all([
+          adminDb.collection('award_registrations').doc(paymentReference).set({
+            id: paymentReference,
+            paymentReference,
+            providerTransactionId: providerTxId || '',
+            nomineeId,
+            campaignId,
+            campaignTitle: String(campaign.title || 'Zedvevo Local Awards'),
+            categoryId,
+            categoryName: String(category.name || 'Category'),
+            fullName,
+            phoneNumber: normalizedPhone,
+            email,
+            bio,
+            photoUrl,
+            promoImageUrl,
+            location,
+            socialLinks,
+            amount: authoritativeFee,
+            currency: 'ZMW',
+            paymentMethod,
+            status: response.ok ? 'pending_payment' : 'payment_failed',
+            paymentStatus: initialStatus,
+            fulfilled: false,
+            statusMessage: response.ok ? merchantInstructions : gatewayMsg || 'Lipila rejected request.',
+            submittedByUid: req.uid || '',
+            createdAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+          }),
+          adminDb.collection('award_payments').doc(paymentReference).set({
+            id: paymentReference,
+            paymentReference,
+            providerTransactionId: providerTxId || '',
+            kind: 'nomination',
+            campaignId,
+            categoryId,
+            nomineeId,
+            amount: authoritativeFee,
+            currency: 'ZMW',
+            paymentMethod,
+            phoneNumber: normalizedPhone,
+            status: initialStatus,
+            fulfilled: false,
+            statusMessage: response.ok ? merchantInstructions : gatewayMsg,
+            createdAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+          }),
+          adminDb.collection('award_transactions').doc(paymentReference).set({
+            id: paymentReference,
+            paymentReference,
+            providerTransactionId: providerTxId || '',
+            kind: 'nomination',
+            campaignId,
+            campaignTitle: String(campaign.title || 'Zedvevo Local Awards'),
+            categoryId,
+            categoryName: String(category.name || 'Category'),
+            nomineeId,
+            nomineeName: fullName,
+            amount: authoritativeFee,
+            currency: 'ZMW',
+            paymentMethod,
+            phoneNumber: normalizedPhone,
+            status: initialStatus,
+            fulfilled: false,
+            statusMessage: response.ok ? merchantInstructions : gatewayMsg,
+            createdAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+          }),
+          adminDb.collection('lipila_transactions').doc(paymentReference).set({
+            id: paymentReference,
+            paymentReference,
+            providerTransactionId: providerTxId || '',
+            userId: req.uid || 'public_nominee',
+            txType: 'award_nomination',
+            campaignId,
+            categoryId,
+            nomineeId,
+            amount: authoritativeFee,
+            currency: 'ZMW',
+            paymentMethod,
+            phoneNumber: normalizedPhone,
+            status: initialStatus,
+            statusMessage: response.ok ? merchantInstructions : gatewayMsg,
+            createdAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+          }),
+        ]);
+        savedPendingInDb = true;
+      } catch (err) {
+        recordAdminSdkFailure(err);
+        if (!isPermissionDeniedError(err)) throw err;
+      }
+    }
+    if (!savedPendingInDb) {
+      recordPendingNominationInLedger(
+        {
+          id: paymentReference,
+          paymentReference,
+          providerTransactionId: providerTxId || '',
+          nomineeId,
+          campaignId,
+          campaignTitle: String(campaign.title || 'Zedvevo Local Awards'),
+          categoryId,
+          categoryName: String(category.name || 'Category'),
+          fullName,
+          phoneNumber: normalizedPhone,
+          email,
+          bio,
+          photoUrl,
+          promoImageUrl,
+          location,
+          socialLinks: socialLinks as Record<string, string>,
+          amount: authoritativeFee,
+          currency: 'ZMW',
+          paymentMethod,
+          status: response.ok ? 'pending_payment' : 'payment_failed',
+          paymentStatus: initialStatus,
+          fulfilled: false,
+          statusMessage: response.ok ? merchantInstructions : gatewayMsg || 'Lipila rejected request.',
+          submittedByUid: req.uid || '',
+          verifiedAt: '',
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+        {
+          id: paymentReference,
+          paymentReference,
+          providerTransactionId: providerTxId || '',
+          kind: 'nomination',
+          campaignId,
+          campaignTitle: String(campaign.title || 'Zedvevo Local Awards'),
+          categoryId,
+          categoryName: String(category.name || 'Category'),
+          nomineeId,
+          nomineeName: fullName,
+          amount: authoritativeFee,
+          currency: 'ZMW',
+          paymentMethod,
+          phoneNumber: normalizedPhone,
+          status: initialStatus,
+          fulfilled: false,
+          statusMessage: response.ok ? merchantInstructions : gatewayMsg,
+          verifiedAt: '',
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        }
+      );
+    }
 
     if (!response.ok) {
       res.status(response.status === 402 ? 402 : response.status).json({
@@ -10877,12 +11269,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const totalAmountZmw = Math.round(unitPriceZmw * voteQuantity * 100) / 100;
 
     const adminDb = getAdminFirestore();
-    if (!adminDb) {
-      res.status(503).json({
-        error: 'Durable voting writes require Firebase Admin SDK credentials (FIREBASE_SERVICE_ACCOUNT_JSON or GCP IAM access).',
-      });
-      return;
-    }
+    const isAdminVoteFallback = isAdminReq && Boolean(req.authToken);
 
     const paymentReference = `ZED-VOTE-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
     const nowIso = new Date().toISOString();
@@ -10890,68 +11277,183 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     if (totalAmountZmw === 0) {
       const cleanPhone = normalizeZambianMobile(phoneRaw) || phoneRaw.slice(0, 30) || (isAdminReq ? 'Admin' : 'Free Vote');
       const freeVoteMethod = isAdminReq ? 'Admin Free Access' : 'Free Vote';
-      await adminDb.runTransaction(async (txn) => {
-        txn.set(adminDb.collection('award_votes').doc(paymentReference), {
-          id: paymentReference,
-          paymentReference,
-          campaignId,
-          campaignTitle: String(campaign.title || 'Zedvevo Local Awards'),
-          categoryId,
-          categoryName: String(category.name || 'Category'),
-          nomineeId,
-          nomineeName: String(nominee.name || 'Nominee'),
-          voteQuantity,
-          unitPriceZmw: 0,
-          amountPaidZmw: 0,
-          currency: 'ZMW',
-          paymentMethod: freeVoteMethod,
-          maskedPhone: formatMaskedPhone(cleanPhone),
-          voterName,
-          status: 'confirmed',
-          verifiedAt: nowIso,
-          createdAt: FieldValue.serverTimestamp(),
-        });
+      let voteWroteDurably = false;
+      if (adminDb) {
+        try {
+          await adminDb.runTransaction(async (txn) => {
+            txn.set(adminDb.collection('award_votes').doc(paymentReference), {
+              id: paymentReference,
+              paymentReference,
+              campaignId,
+              campaignTitle: String(campaign.title || 'Zedvevo Local Awards'),
+              categoryId,
+              categoryName: String(category.name || 'Category'),
+              nomineeId,
+              nomineeName: String(nominee.name || 'Nominee'),
+              voteQuantity,
+              unitPriceZmw: 0,
+              amountPaidZmw: 0,
+              currency: 'ZMW',
+              paymentMethod: freeVoteMethod,
+              maskedPhone: formatMaskedPhone(cleanPhone),
+              voterName,
+              status: 'confirmed',
+              verifiedAt: nowIso,
+              createdAt: FieldValue.serverTimestamp(),
+            });
 
-        txn.set(adminDb.collection('award_transactions').doc(paymentReference), {
-          id: paymentReference,
-          paymentReference,
-          kind: 'vote',
-          campaignId,
-          campaignTitle: String(campaign.title || 'Zedvevo Local Awards'),
-          categoryId,
-          categoryName: String(category.name || 'Category'),
-          nomineeId,
-          nomineeName: String(nominee.name || 'Nominee'),
-          voteQuantity,
-          unitPriceZmw: 0,
-          amount: 0,
-          currency: 'ZMW',
-          paymentMethod: freeVoteMethod,
-          phoneNumber: cleanPhone,
-          status: 'paid',
-          fulfilled: true,
-          verifiedAt: nowIso,
-          statusMessage: isAdminReq ? 'Admin vote counted immediately at no cost.' : 'Free vote recorded.',
-          createdAt: FieldValue.serverTimestamp(),
-          updatedAt: FieldValue.serverTimestamp(),
-        });
+            txn.set(adminDb.collection('award_transactions').doc(paymentReference), {
+              id: paymentReference,
+              paymentReference,
+              kind: 'vote',
+              campaignId,
+              campaignTitle: String(campaign.title || 'Zedvevo Local Awards'),
+              categoryId,
+              categoryName: String(category.name || 'Category'),
+              nomineeId,
+              nomineeName: String(nominee.name || 'Nominee'),
+              voteQuantity,
+              unitPriceZmw: 0,
+              amount: 0,
+              currency: 'ZMW',
+              paymentMethod: freeVoteMethod,
+              phoneNumber: cleanPhone,
+              status: 'paid',
+              fulfilled: true,
+              verifiedAt: nowIso,
+              statusMessage: isAdminReq ? 'Admin vote counted immediately at no cost.' : 'Free vote recorded.',
+              createdAt: FieldValue.serverTimestamp(),
+              updatedAt: FieldValue.serverTimestamp(),
+            });
 
-        txn.set(
-          adminDb.collection('award_nominees').doc(nomineeId),
-          { voteCount: FieldValue.increment(voteQuantity), updatedAt: FieldValue.serverTimestamp() },
-          { merge: true }
+            txn.set(
+              adminDb.collection('award_nominees').doc(nomineeId),
+              { voteCount: FieldValue.increment(voteQuantity), updatedAt: FieldValue.serverTimestamp() },
+              { merge: true }
+            );
+            txn.set(
+              adminDb.collection('award_categories').doc(categoryId),
+              { totalVotes: FieldValue.increment(voteQuantity), updatedAt: FieldValue.serverTimestamp() },
+              { merge: true }
+            );
+            txn.set(
+              adminDb.collection('awards_campaigns').doc(campaignId),
+              { totalVotes: FieldValue.increment(voteQuantity), updatedAt: FieldValue.serverTimestamp() },
+              { merge: true }
+            );
+          });
+          voteWroteDurably = true;
+        } catch (err) {
+          recordAdminSdkFailure(err);
+          if (!isPermissionDeniedError(err) && !isAdminVoteFallback) {
+            throw err;
+          }
+        }
+      }
+
+      if (!voteWroteDurably && isAdminVoteFallback && firebaseProjectId && firestoreDatabaseId) {
+        const dbPath = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents`;
+        const commitUrl = `https://firestore.googleapis.com/v1/${dbPath}:commit`;
+        const restRes = await fetch(commitUrl, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${req.authToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            writes: [
+              {
+                transform: {
+                  document: `${dbPath}/award_nominees/${nomineeId}`,
+                  fieldTransforms: [
+                    { fieldPath: 'voteCount', increment: { integerValue: String(voteQuantity) } },
+                    { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+                  ],
+                },
+              },
+              {
+                transform: {
+                  document: `${dbPath}/award_categories/${categoryId}`,
+                  fieldTransforms: [
+                    { fieldPath: 'totalVotes', increment: { integerValue: String(voteQuantity) } },
+                    { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+                  ],
+                },
+              },
+              {
+                transform: {
+                  document: `${dbPath}/awards_campaigns/${campaignId}`,
+                  fieldTransforms: [
+                    { fieldPath: 'totalVotes', increment: { integerValue: String(voteQuantity) } },
+                    { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+                  ],
+                },
+              },
+            ],
+          }),
+          signal: AbortSignal.timeout(8_000),
+        });
+        if (!restRes.ok) {
+          const txt = await restRes.text().catch(() => '');
+          res.status(restRes.status).json({
+            error: `Could not record admin vote in Firestore (HTTP ${restRes.status}): ${txt.slice(0, 180)}`,
+          });
+          return;
+        }
+        voteWroteDurably = true;
+      }
+
+      if (!voteWroteDurably) {
+        recordInstantFreeVoteInLedger(
+          {
+            id: paymentReference,
+            paymentReference,
+            providerTransactionId: '',
+            campaignId,
+            campaignTitle: String(campaign.title || 'Zedvevo Local Awards'),
+            categoryId,
+            categoryName: String(category.name || 'Category'),
+            nomineeId,
+            nomineeName: String(nominee.name || 'Nominee'),
+            voteQuantity,
+            unitPriceZmw: 0,
+            amountPaidZmw: 0,
+            currency: 'ZMW',
+            paymentMethod: freeVoteMethod,
+            maskedPhone: formatMaskedPhone(cleanPhone),
+            voterName,
+            status: 'confirmed',
+            verifiedAt: nowIso,
+            createdAt: nowIso,
+          },
+          {
+            id: paymentReference,
+            paymentReference,
+            providerTransactionId: '',
+            kind: 'vote',
+            campaignId,
+            campaignTitle: String(campaign.title || 'Zedvevo Local Awards'),
+            categoryId,
+            categoryName: String(category.name || 'Category'),
+            nomineeId,
+            nomineeName: String(nominee.name || 'Nominee'),
+            voteQuantity,
+            unitPriceZmw: 0,
+            amount: 0,
+            currency: 'ZMW',
+            paymentMethod: freeVoteMethod,
+            phoneNumber: cleanPhone,
+            voterName,
+            status: 'paid',
+            fulfilled: true,
+            statusMessage: isAdminReq ? 'Admin vote counted immediately at no cost.' : 'Free vote recorded.',
+            verifiedAt: nowIso,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          }
         );
-        txn.set(
-          adminDb.collection('award_categories').doc(categoryId),
-          { totalVotes: FieldValue.increment(voteQuantity), updatedAt: FieldValue.serverTimestamp() },
-          { merge: true }
-        );
-        txn.set(
-          adminDb.collection('awards_campaigns').doc(campaignId),
-          { totalVotes: FieldValue.increment(voteQuantity), updatedAt: FieldValue.serverTimestamp() },
-          { merge: true }
-        );
-      });
+        voteWroteDurably = true;
+      }
 
       res.json({
         ok: true,
@@ -11046,28 +11548,82 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       ? classifyLipilaGatewayStatus('failed', gatewayMsg)
       : 'pending';
 
-    await Promise.all([
-      adminDb.collection('award_payments').doc(paymentReference).set({
-        id: paymentReference,
-        paymentReference,
-        providerTransactionId: providerTxId || '',
-        kind: 'vote',
-        campaignId,
-        categoryId,
-        nomineeId,
-        voteQuantity,
-        unitPriceZmw,
-        amount: totalAmountZmw,
-        currency: 'ZMW',
-        paymentMethod,
-        phoneNumber: normalizedPhone,
-        status: initialStatus,
-        fulfilled: false,
-        statusMessage: response.ok ? merchantInstructions : gatewayMsg,
-        createdAt: FieldValue.serverTimestamp(),
-        updatedAt: FieldValue.serverTimestamp(),
-      }),
-      adminDb.collection('award_transactions').doc(paymentReference).set({
+    let savedPendingVoteInDb = false;
+    if (adminDb) {
+      try {
+        await Promise.all([
+          adminDb.collection('award_payments').doc(paymentReference).set({
+            id: paymentReference,
+            paymentReference,
+            providerTransactionId: providerTxId || '',
+            kind: 'vote',
+            campaignId,
+            categoryId,
+            nomineeId,
+            voteQuantity,
+            unitPriceZmw,
+            amount: totalAmountZmw,
+            currency: 'ZMW',
+            paymentMethod,
+            phoneNumber: normalizedPhone,
+            status: initialStatus,
+            fulfilled: false,
+            statusMessage: response.ok ? merchantInstructions : gatewayMsg,
+            createdAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+          }),
+          adminDb.collection('award_transactions').doc(paymentReference).set({
+            id: paymentReference,
+            paymentReference,
+            providerTransactionId: providerTxId || '',
+            kind: 'vote',
+            campaignId,
+            campaignTitle: String(campaign.title || 'Zedvevo Local Awards'),
+            categoryId,
+            categoryName: String(category.name || 'Category'),
+            nomineeId,
+            nomineeName: String(nominee.name || 'Nominee'),
+            voteQuantity,
+            unitPriceZmw,
+            amount: totalAmountZmw,
+            currency: 'ZMW',
+            paymentMethod,
+            phoneNumber: normalizedPhone,
+            voterName,
+            status: initialStatus,
+            fulfilled: false,
+            statusMessage: response.ok ? merchantInstructions : gatewayMsg,
+            createdAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+          }),
+          adminDb.collection('lipila_transactions').doc(paymentReference).set({
+            id: paymentReference,
+            paymentReference,
+            providerTransactionId: providerTxId || '',
+            userId: req.uid || 'public_voter',
+            txType: 'award_vote',
+            campaignId,
+            categoryId,
+            nomineeId,
+            voteQuantity,
+            amount: totalAmountZmw,
+            currency: 'ZMW',
+            paymentMethod,
+            phoneNumber: normalizedPhone,
+            status: initialStatus,
+            statusMessage: response.ok ? merchantInstructions : gatewayMsg,
+            createdAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+          }),
+        ]);
+        savedPendingVoteInDb = true;
+      } catch (err) {
+        recordAdminSdkFailure(err);
+        if (!isPermissionDeniedError(err)) throw err;
+      }
+    }
+    if (!savedPendingVoteInDb) {
+      recordPendingVoteInLedger({
         id: paymentReference,
         paymentReference,
         providerTransactionId: providerTxId || '',
@@ -11088,29 +11644,11 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         status: initialStatus,
         fulfilled: false,
         statusMessage: response.ok ? merchantInstructions : gatewayMsg,
-        createdAt: FieldValue.serverTimestamp(),
-        updatedAt: FieldValue.serverTimestamp(),
-      }),
-      adminDb.collection('lipila_transactions').doc(paymentReference).set({
-        id: paymentReference,
-        paymentReference,
-        providerTransactionId: providerTxId || '',
-        userId: req.uid || 'public_voter',
-        txType: 'award_vote',
-        campaignId,
-        categoryId,
-        nomineeId,
-        voteQuantity,
-        amount: totalAmountZmw,
-        currency: 'ZMW',
-        paymentMethod,
-        phoneNumber: normalizedPhone,
-        status: initialStatus,
-        statusMessage: response.ok ? merchantInstructions : gatewayMsg,
-        createdAt: FieldValue.serverTimestamp(),
-        updatedAt: FieldValue.serverTimestamp(),
-      }),
-    ]);
+        verifiedAt: '',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+    }
 
     if (!response.ok) {
       res.status(response.status === 402 ? 402 : response.status).json({
@@ -11163,7 +11701,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.status(400).json({ error: 'Receipt reference is required.' });
       return;
     }
-    const tx = await readAwardDoc('award_transactions', referenceId);
+    const tx =
+      (await readAwardDoc('award_transactions', referenceId)) ||
+      (getLedgerTransaction(referenceId) as unknown as Record<string, unknown> | null);
     if (!tx) {
       res.status(404).json({ error: 'Receipt not found.' });
       return;
@@ -11186,6 +11726,135 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       status: String(tx.status || 'pending'),
       verifiedAt: serializeTimestampMaybe(tx.verifiedAt) || serializeTimestampMaybe(tx.updatedAt),
     });
+  }));
+
+  app.post('/api/admin/awards/sync-ledger', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req) || !req.authToken) {
+      res.status(403).json({ error: 'Only verified administrators can sync awards ledger records to Firestore.' });
+      return;
+    }
+    if (!firebaseProjectId || !firestoreDatabaseId) {
+      res.status(503).json({ error: 'Firebase project configuration is missing.' });
+      return;
+    }
+    const pending = getLedgerSyncPendingItems();
+    const dbPath = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents`;
+    const commitUrl = `https://firestore.googleapis.com/v1/${dbPath}:commit`;
+    let syncedNominees = 0;
+    let syncedVotes = 0;
+    const errors: string[] = [];
+
+    for (const nom of pending.nominees) {
+      const restRes = await fetch(commitUrl, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${req.authToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          writes: [
+            {
+              update: {
+                name: `${dbPath}/award_nominees/${nom.id}`,
+                fields: {
+                  id: { stringValue: nom.id },
+                  campaignId: { stringValue: nom.campaignId },
+                  categoryId: { stringValue: nom.categoryId },
+                  name: { stringValue: nom.name },
+                  bio: { stringValue: nom.bio || '' },
+                  photoUrl: { stringValue: nom.photoUrl || '' },
+                  promoImageUrl: { stringValue: nom.promoImageUrl || '' },
+                  location: { stringValue: nom.location || '' },
+                  phoneNumber: { stringValue: nom.phoneNumber || '' },
+                  email: { stringValue: nom.email || '' },
+                  status: { stringValue: 'approved' },
+                  paymentStatus: { stringValue: nom.paymentStatus },
+                  registrationReference: { stringValue: nom.registrationReference },
+                  amountPaidZmw: { doubleValue: Number(nom.amountPaidZmw || 0) },
+                  voteCount: { integerValue: '0' },
+                  isWinner: { booleanValue: Boolean(nom.isWinner) },
+                  submittedByUid: { stringValue: nom.submittedByUid || '' },
+                },
+              },
+              updateTransforms: [
+                { fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' },
+                { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+              ],
+            },
+            {
+              transform: {
+                document: `${dbPath}/awards_campaigns/${nom.campaignId}`,
+                fieldTransforms: [
+                  { fieldPath: 'totalNominees', increment: { integerValue: '1' } },
+                  { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+                ],
+              },
+            },
+            {
+              transform: {
+                document: `${dbPath}/award_categories/${nom.categoryId}`,
+                fieldTransforms: [
+                  { fieldPath: 'nomineeCount', increment: { integerValue: '1' } },
+                  { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+                ],
+              },
+            },
+          ],
+        }),
+        signal: AbortSignal.timeout(8_000),
+      });
+      if (restRes.ok) {
+        markLedgerNomineeSynced(nom.id);
+        syncedNominees += 1;
+      } else {
+        errors.push(`nominee ${nom.id}: HTTP ${restRes.status}`);
+      }
+    }
+
+    for (const vote of pending.votes) {
+      const qty = Math.max(1, Math.round(Number(vote.voteQuantity || 1)));
+      const restRes = await fetch(commitUrl, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${req.authToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          writes: [
+            {
+              transform: {
+                document: `${dbPath}/award_nominees/${vote.nomineeId}`,
+                fieldTransforms: [
+                  { fieldPath: 'voteCount', increment: { integerValue: String(qty) } },
+                  { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+                ],
+              },
+            },
+            {
+              transform: {
+                document: `${dbPath}/award_categories/${vote.categoryId}`,
+                fieldTransforms: [
+                  { fieldPath: 'totalVotes', increment: { integerValue: String(qty) } },
+                  { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+                ],
+              },
+            },
+            {
+              transform: {
+                document: `${dbPath}/awards_campaigns/${vote.campaignId}`,
+                fieldTransforms: [
+                  { fieldPath: 'totalVotes', increment: { integerValue: String(qty) } },
+                  { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+                ],
+              },
+            },
+          ],
+        }),
+        signal: AbortSignal.timeout(8_000),
+      });
+      if (restRes.ok) {
+        markLedgerVoteSynced(vote.paymentReference);
+        syncedVotes += 1;
+      } else {
+        errors.push(`vote ${vote.paymentReference}: HTTP ${restRes.status}`);
+      }
+    }
+
+    res.json({ ok: errors.length === 0, syncedNominees, syncedVotes, errors });
   }));
 
   app.get('/api/admin/awards/transactions', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
@@ -11340,20 +12009,32 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
   function buildShareHtmlTags(meta: ShareMetaRecord, origin: string, canonicalPath: string): string {
     const sharingCfg = readSharingConfig();
-    const statText =
+    const viewCountNum =
       typeof meta.views === 'number'
-        ? `${meta.views.toLocaleString()} views`
+        ? meta.views
         : typeof meta.plays === 'number'
-        ? `${meta.plays.toLocaleString()} plays`
-        : '';
+        ? meta.plays
+        : 0;
+    const viewsLabel = `${(Number.isFinite(viewCountNum) ? viewCountNum : 0).toLocaleString()} views`;
+    const artistWithFeat = meta.featuring
+      ? `${meta.creatorName} ft. ${meta.featuring}`
+      : meta.creatorName;
     const fullTitle =
       meta.type === 'home'
-        ? meta.title || sharingCfg.defaultTitle
+        ? sharingCfg.siteName || 'Zedvevo'
+        : meta.type === 'song' || meta.type === 'video'
+        ? `${meta.title} — ${artistWithFeat} (${viewsLabel}) | ${sharingCfg.siteName}`
+        : meta.type === 'nominee'
+        ? `${meta.title} — ${meta.categoryName || meta.creatorName} | Zedvevo Local Awards`
         : meta.seoTitle || `${meta.title} · ${meta.creatorName} | ${sharingCfg.siteName}`;
     const fullDesc = (
-      meta.seoDescription ||
-      (statText ? `${meta.description} (${statText})` : meta.description) ||
-      sharingCfg.defaultDescription
+      meta.type === 'home'
+        ? sharingCfg.defaultDescription || `${sharingCfg.siteName || 'Zedvevo'} — Music, Videos, Podcasts & Local Awards.`
+        : meta.type === 'song' || meta.type === 'video'
+        ? `${artistWithFeat} • ${meta.title} • ${viewsLabel}${meta.type === 'song' ? ' • Stream & Download on ' : ' • Watch on '}${sharingCfg.siteName}.`
+        : meta.type === 'nominee'
+        ? `${meta.title} • Category: ${meta.categoryName || meta.creatorName} • Vote live on Zedvevo Local Awards.`
+        : meta.seoDescription || meta.description || sharingCfg.defaultDescription
     ).slice(0, 280);
 
     const versionTag = encodeURIComponent(

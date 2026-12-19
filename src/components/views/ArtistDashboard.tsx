@@ -34,7 +34,8 @@ import {
   Image as ImageIcon,
   Send,
 } from 'lucide-react';
-import { useZedvevo, toMillis } from '../../context/ZedvevoContext';
+import { useZedvevo, toMillis, buildPublicShareUrl, makeContentSlug } from '../../context/ZedvevoContext';
+import { savePostUploadShareCard, triggerPostSaveRefresh } from '../../utils/refreshHelper';
 import {
   uploadDeviceFile,
   readMediaDuration,
@@ -606,6 +607,22 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       if (draft.coverPreview) URL.revokeObjectURL(draft.coverPreview);
       setCoverPreview('');
       setCopyrightOk(false);
+
+      const songSlug = makeContentSlug(titleSnap, createdTrackId);
+      const songShareUrl = buildPublicShareUrl('song', songSlug);
+      savePostUploadShareCard({
+        type: 'song',
+        id: createdTrackId,
+        slug: songSlug,
+        title: titleSnap,
+        artistName: currentProfile.displayName,
+        featuring: draft.songFeaturing.trim() || undefined,
+        views: 0,
+        imageUrl: finalOgImageUrl || finalCoverUrl,
+        shareUrl: songShareUrl,
+        publishedAt: new Date().toISOString(),
+      });
+      triggerPostSaveRefresh({ delayMs: 900, redirectUrl: '/?tab=home', forceReload: true });
     } catch (err) {
       inFlightProofRef.current.delete(lockKey);
       const msg = err instanceof Error ? err.message : 'Song processing failed.';
@@ -706,6 +723,8 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
     setPublishedDirectVideoId(null);
     setVideoProgress(8);
 
+    let savedVideoIdForShare = '';
+    let savedVideoThumbForShare = '/assets/zedvevo-og.png';
     try {
       void createUploadRecord({
         id: uploadIdToUse,
@@ -762,6 +781,8 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
         }).catch(() => {});
 
         setVideoProgress(100);
+        savedVideoIdForShare = res.videoId || res.youtubeId || uploadIdToUse;
+        savedVideoThumbForShare = customThumbUrl || res.thumbnailUrl || '/assets/zedvevo-og.png';
         if (res.publishedAsDirectStream && res.videoId) {
           setPublishedDirectVideoId(res.videoId);
           setVideoStatusMsg({
@@ -843,6 +864,8 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
         }).catch(() => {});
 
         setVideoProgress(100);
+        savedVideoIdForShare = createdVidId;
+        savedVideoThumbForShare = processedThumb?.ogImageUrl || finalThumbUrl || '/assets/zedvevo-og.png';
         setPublishedDirectVideoId(createdVidId);
         setVideoStatusMsg({
           type: 'success',
@@ -861,6 +884,22 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       setThumbFile(null);
       if (draft.thumbPreview) URL.revokeObjectURL(draft.thumbPreview);
       setThumbPreview('');
+
+      const vidContentId = savedVideoIdForShare || uploadIdToUse;
+      const vidSlug = makeContentSlug(titleSnap, String(vidContentId));
+      const vidShareUrl = buildPublicShareUrl('video', vidSlug);
+      savePostUploadShareCard({
+        type: 'video',
+        id: String(vidContentId),
+        slug: vidSlug,
+        title: titleSnap,
+        artistName: currentProfile.displayName,
+        views: 0,
+        imageUrl: savedVideoThumbForShare,
+        shareUrl: vidShareUrl,
+        publishedAt: new Date().toISOString(),
+      });
+      triggerPostSaveRefresh({ delayMs: 900, redirectUrl: '/?tab=home', forceReload: true });
     } catch (err) {
       inFlightProofRef.current.delete(lockKey);
       const msg = err instanceof Error ? err.message : 'Video upload failed.';

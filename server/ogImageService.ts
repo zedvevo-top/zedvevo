@@ -273,29 +273,40 @@ export async function generateBrandedOgCard(params: OgCardParams): Promise<Buffe
   let cardArtBuffer: Buffer | null = null;
   let logoTileBuffer: Buffer | null = null;
 
+  const isHomeType = params.type === 'home';
   const isWideType = params.type === 'video' || params.type === 'post';
-  const artW = isWideType ? 540 : 456;
-  const artH = isWideType ? 340 : 456;
-  const artX = 64;
+  const artW = isHomeType ? 360 : isWideType ? 540 : 456;
+  const artH = isHomeType ? 360 : isWideType ? 340 : 456;
+  const artX = isHomeType ? 84 : 64;
   const artY = Math.round((HEIGHT - artH) / 2);
-  const artRadius = params.type === 'artist' || params.type === 'profile' ? 228 : 28;
+  const artRadius = isHomeType ? 72 : params.type === 'artist' || params.type === 'profile' ? 228 : 28;
 
-  if (params.artworkBuffer && params.artworkBuffer.length >= 64) {
+  const primaryVisualBuffer = isHomeType
+    ? (params.logoBuffer && params.logoBuffer.length >= 64 ? params.logoBuffer : params.artworkBuffer)
+    : params.artworkBuffer;
+
+  if (primaryVisualBuffer && primaryVisualBuffer.length >= 64) {
     try {
-      bgBuffer = await sharp(params.artworkBuffer, { failOn: 'none' })
-        .rotate()
-        .resize(WIDTH, HEIGHT, { fit: 'cover', position: 'attention' })
-        .blur(36)
-        .modulate({ brightness: 0.36, saturation: 1.25 })
-        .toBuffer();
+      if (!isHomeType) {
+        bgBuffer = await sharp(primaryVisualBuffer, { failOn: 'none' })
+          .rotate()
+          .resize(WIDTH, HEIGHT, { fit: 'cover', position: 'attention' })
+          .blur(36)
+          .modulate({ brightness: 0.36, saturation: 1.25 })
+          .toBuffer();
+      }
 
       const maskSvg = Buffer.from(
         `<svg width="${artW}" height="${artH}" xmlns="http://www.w3.org/2000/svg"><rect x="0" y="0" width="${artW}" height="${artH}" rx="${artRadius}" ry="${artRadius}" fill="#ffffff"/></svg>`
       );
 
-      cardArtBuffer = await sharp(params.artworkBuffer, { failOn: 'none' })
+      cardArtBuffer = await sharp(primaryVisualBuffer, { failOn: 'none' })
         .rotate()
-        .resize(artW, artH, { fit: 'cover', position: 'attention' })
+        .resize(artW, artH, {
+          fit: isHomeType ? 'contain' : 'cover',
+          position: isHomeType ? 'centre' : 'attention',
+          background: { r: 255, g: 255, b: 255, alpha: 0 },
+        })
         .composite([{ input: maskSvg, blend: 'dest-in' }])
         .png()
         .toBuffer();

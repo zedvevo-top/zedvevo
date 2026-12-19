@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { MetaVerifiedBadge } from '../MetaVerifiedBadge';
+import { triggerPostSaveRefresh } from '../../utils/refreshHelper';
 import {
   CheckCircle2,
   Upload,
@@ -282,6 +283,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
       });
       setProfileMsg('Profile saved and published.');
       setShowPreviewModal(false);
+      triggerPostSaveRefresh({ delayMs: 900 });
     } catch (err) {
       setProfileMsg(err instanceof Error ? err.message : 'Could not save profile.');
     } finally {

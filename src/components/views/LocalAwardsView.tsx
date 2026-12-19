@@ -28,6 +28,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { useZedvevo, makeContentSlug } from '../../context/ZedvevoContext';
+import { scrollWindowToTop } from '../../utils/refreshHelper';
 import {
   AwardsCampaign,
   AwardCategory,
@@ -42,6 +43,8 @@ import {
   initiatePublicAwardVoteApi,
   pollPublicAwardVoteStatus,
   fetchAwardReceiptApi,
+  fetchPublicAwardsApi,
+  syncAwardsLedgerApi,
 } from '../../services/uploadService';
 import awardsHeroFallback from '../../assets/images/hero_zedvevo_awards_1797167435757.jpg';
 import { SmartImage } from '../SmartImage';
@@ -177,8 +180,17 @@ function downloadReceiptPng(receipt: AwardReceipt) {
 }
 
 export const LocalAwardsView: React.FC = () => {
-  const { awardsCampaigns, awardCategories, awardNominees, awardSettings, isAdmin, shareContent, sharedRouteEntity } =
-    useZedvevo();
+  const {
+    awardsCampaigns,
+    awardCategories,
+    awardNominees,
+    awardSettings,
+    isAdmin,
+    shareContent,
+    sharedRouteEntity,
+    adminSaveAwardNominee,
+    adminCastAwardVote,
+  } = useZedvevo();
 
   const [selectedCampaignId, setSelectedCampaignId] = useState<string>('');
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
@@ -238,23 +250,84 @@ export const LocalAwardsView: React.FC = () => {
     receipt: AwardReceipt | null;
   } | null>(null);
 
+  // Live public server-ledger snapshot (merges unauthenticated public paid/free records immediately)
+  const [publicAwardsData, setPublicAwardsData] = useState<{
+    campaigns: AwardsCampaign[];
+    categories: AwardCategory[];
+    nominees: AwardNominee[];
+  }>({ campaigns: [], categories: [], nominees: [] });
+
   const votePollRef = useRef<number | null>(null);
   const regPollRef = useRef<number | null>(null);
   const voteFinalizedRef = useRef<boolean>(false);
   const regFinalizedRef = useRef<boolean>(false);
+  const adminSyncAttemptedRef = useRef<boolean>(false);
+
+  const refreshPublicAwards = async () => {
+    try {
+      const data = await fetchPublicAwardsApi();
+      setPublicAwardsData({
+        campaigns: data.campaigns,
+        categories: data.categories,
+        nominees: data.nominees,
+      });
+    } catch {
+      // Non-fatal: Firestore live snapshots remain active
+    }
+  };
+
+  useEffect(() => {
+    void refreshPublicAwards();
+    const timer = window.setInterval(() => {
+      void refreshPublicAwards();
+    }, 10_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!isAdmin || adminSyncAttemptedRef.current) return;
+    adminSyncAttemptedRef.current = true;
+    void syncAwardsLedgerApi()
+      .then((res) => {
+        if ((res.syncedNominees || 0) > 0 || (res.syncedVotes || 0) > 0) {
+          void refreshPublicAwards();
+        }
+      })
+      .catch(() => {
+        // Silent best-effort sync; admin can still use all live features
+      });
+  }, [isAdmin]);
+
+  const mergedCampaigns = useMemo(() => {
+    const byId = new Map<string, AwardsCampaign>();
+    awardsCampaigns.forEach((c) => byId.set(c.id, c));
+    publicAwardsData.campaigns.forEach((pc) => {
+      const existing = byId.get(pc.id);
+      if (!existing) {
+        byId.set(pc.id, pc);
+      } else {
+        byId.set(pc.id, {
+          ...existing,
+          totalVotes: Math.max(Number(existing.totalVotes || 0), Number(pc.totalVotes || 0)),
+          totalNominees: Math.max(Number(existing.totalNominees || 0), Number(pc.totalNominees || 0)),
+        });
+      }
+    });
+    return Array.from(byId.values());
+  }, [awardsCampaigns, publicAwardsData.campaigns]);
 
   // Pick initial campaign (active first, then paused/closed)
   useEffect(() => {
-    if (awardsCampaigns.length === 0) return;
-    if (selectedCampaignId && awardsCampaigns.some((c) => c.id === selectedCampaignId)) return;
+    if (mergedCampaigns.length === 0) return;
+    if (selectedCampaignId && mergedCampaigns.some((c) => c.id === selectedCampaignId)) return;
     const preferred =
-      awardsCampaigns.find((c) => c.status === 'active') ||
-      awardsCampaigns.find((c) => c.status === 'paused') ||
-      awardsCampaigns[0];
+      mergedCampaigns.find((c) => c.status === 'active') ||
+      mergedCampaigns.find((c) => c.status === 'paused') ||
+      mergedCampaigns[0];
     if (preferred) {
       setSelectedCampaignId(preferred.id);
     }
-  }, [awardsCampaigns, selectedCampaignId]);
+  }, [mergedCampaigns, selectedCampaignId]);
 
   // Auto-open shared receipt link if ?awardReceipt=... is present
   useEffect(() => {
@@ -281,17 +354,33 @@ export const LocalAwardsView: React.FC = () => {
   }, []);
 
   const selectedCampaign = useMemo(
-    () => awardsCampaigns.find((c) => c.id === selectedCampaignId) || awardsCampaigns[0] || null,
-    [awardsCampaigns, selectedCampaignId]
+    () => mergedCampaigns.find((c) => c.id === selectedCampaignId) || mergedCampaigns[0] || null,
+    [mergedCampaigns, selectedCampaignId]
   );
 
-  const campaignCategories = useMemo(
-    () =>
-      awardCategories
-        .filter((c) => c.campaignId === selectedCampaign?.id)
-        .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.name.localeCompare(b.name)),
-    [awardCategories, selectedCampaign?.id]
-  );
+  const campaignCategories = useMemo(() => {
+    const byId = new Map<string, AwardCategory>();
+    awardCategories
+      .filter((c) => c.campaignId === selectedCampaign?.id)
+      .forEach((c) => byId.set(c.id, c));
+    publicAwardsData.categories
+      .filter((c) => c.campaignId === selectedCampaign?.id)
+      .forEach((pc) => {
+        const existing = byId.get(pc.id);
+        if (!existing) {
+          byId.set(pc.id, pc);
+        } else {
+          byId.set(pc.id, {
+            ...existing,
+            totalVotes: Math.max(Number(existing.totalVotes || 0), Number(pc.totalVotes || 0)),
+            nomineeCount: Math.max(Number(existing.nomineeCount || 0), Number(pc.nomineeCount || 0)),
+          });
+        }
+      });
+    return Array.from(byId.values()).sort(
+      (a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.name.localeCompare(b.name)
+    );
+  }, [awardCategories, publicAwardsData.categories, selectedCampaign?.id]);
 
   useEffect(() => {
     if (selectedCategoryId !== 'all' && !campaignCategories.some((c) => c.id === selectedCategoryId)) {
@@ -304,28 +393,39 @@ export const LocalAwardsView: React.FC = () => {
 
   const approvedCampaignNominees = useMemo(() => {
     const mergedById = new Map<string, AwardNominee>();
+    const applyNominee = (n: AwardNominee) => {
+      const credit = optimisticVoteCredits[n.id];
+      const existing = mergedById.get(n.id);
+      const baseVotes = Math.max(existing?.voteCount || 0, n.voteCount || 0);
+      const effectiveVotes = credit
+        ? Math.max(baseVotes, credit.baseline + credit.added)
+        : baseVotes;
+      mergedById.set(
+        n.id,
+        existing
+          ? { ...existing, ...n, voteCount: effectiveVotes }
+          : effectiveVotes !== (n.voteCount || 0)
+            ? { ...n, voteCount: effectiveVotes }
+            : n
+      );
+    };
+
     awardNominees
       .filter((n) => n.campaignId === selectedCampaign?.id && n.status === 'approved')
-      .forEach((n) => {
-        const credit = optimisticVoteCredits[n.id];
-        const effectiveVotes = credit
-          ? Math.max(n.voteCount || 0, credit.baseline + credit.added)
-          : n.voteCount || 0;
-        mergedById.set(n.id, effectiveVotes !== (n.voteCount || 0) ? { ...n, voteCount: effectiveVotes } : n);
-      });
+      .forEach(applyNominee);
+    publicAwardsData.nominees
+      .filter((n) => n.campaignId === selectedCampaign?.id && n.status === 'approved')
+      .forEach(applyNominee);
     optimisticNominees
-      .filter((n) => n.campaignId === selectedCampaign?.id && !mergedById.has(n.id))
+      .filter((n) => n.campaignId === selectedCampaign?.id)
       .forEach((n) => {
-        const credit = optimisticVoteCredits[n.id];
-        const effectiveVotes = credit
-          ? Math.max(n.voteCount || 0, credit.baseline + credit.added)
-          : n.voteCount || 0;
-        mergedById.set(n.id, { ...n, voteCount: effectiveVotes });
+        if (!mergedById.has(n.id)) applyNominee(n);
       });
+
     return Array.from(mergedById.values()).sort(
       (a, b) => (b.voteCount ?? 0) - (a.voteCount ?? 0) || a.name.localeCompare(b.name)
     );
-  }, [awardNominees, optimisticNominees, optimisticVoteCredits, selectedCampaign?.id]);
+  }, [awardNominees, publicAwardsData.nominees, optimisticNominees, optimisticVoteCredits, selectedCampaign?.id]);
 
   const categoryTotals = useMemo(() => {
     const map = new Map<string, number>();
@@ -435,6 +535,8 @@ export const LocalAwardsView: React.FC = () => {
       message: `${qty} vote${qty > 1 ? 's' : ''} counted immediately for ${targetNominee.name}!`,
       receipt,
     });
+    void refreshPublicAwards();
+    scrollWindowToTop();
   };
 
   const checkVoteOnce = async (
@@ -482,6 +584,33 @@ export const LocalAwardsView: React.FC = () => {
     );
 
     try {
+      if (isAdmin) {
+        const direct = await adminCastAwardVote({
+          campaignId: selectedCampaign.id,
+          categoryId: targetNominee.categoryId,
+          nomineeId: targetNominee.id,
+          voteQuantity: qty,
+        });
+        const adminReceipt: AwardReceipt = {
+          paymentReference: direct.paymentReference,
+          kind: 'vote',
+          campaignId: selectedCampaign.id,
+          campaignTitle: selectedCampaign.title,
+          categoryId: targetNominee.categoryId,
+          categoryName: voteNomineeCategory?.name || 'Category',
+          nomineeId: targetNominee.id,
+          nomineeName: targetNominee.name,
+          voteQuantity: qty,
+          amount: 0,
+          currency: 'ZMW',
+          paymentMethod: 'Admin Free Access',
+          status: 'paid',
+          verifiedAt: new Date().toISOString(),
+        };
+        finalizeVoteSuccess(targetNominee, qty, adminReceipt);
+        return;
+      }
+
       const res = await initiatePublicAwardVoteApi({
         campaignId: selectedCampaign.id,
         categoryId: targetNominee.categoryId,
@@ -586,6 +715,8 @@ export const LocalAwardsView: React.FC = () => {
       message: `${draftNominee.name} is now live in ${catName}!`,
       receipt,
     });
+    void refreshPublicAwards();
+    scrollWindowToTop();
 
     setRegName('');
     setRegBio('');
@@ -674,6 +805,55 @@ export const LocalAwardsView: React.FC = () => {
     );
 
     try {
+      if (isAdmin) {
+        const paymentReference = `ZED-ADMIN-NOM-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+        const savedId = await adminSaveAwardNominee({
+          campaignId: selectedCampaign.id,
+          categoryId: regCategoryId,
+          name: regName.trim(),
+          bio: regBio.trim(),
+          photoUrl: regPhotoUrl.trim() || '',
+          promoImageUrl: regPromoUrl.trim() || '',
+          location: regLocation.trim() || 'Zambia',
+          phoneNumber: regPhone.trim() || 'Admin',
+          email: regEmail.trim() || '',
+          socialLinks: draftTemplate.socialLinks,
+          status: 'approved',
+          paymentStatus: 'free',
+          registrationReference: paymentReference,
+          amountPaidZmw: 0,
+          voteCount: 0,
+          isWinner: false,
+        });
+        const catName =
+          campaignCategories.find((c) => c.id === regCategoryId)?.name || 'Category';
+        const adminReceipt: AwardReceipt = {
+          paymentReference,
+          kind: 'nomination',
+          campaignId: selectedCampaign.id,
+          campaignTitle: selectedCampaign.title,
+          categoryId: regCategoryId,
+          categoryName: catName,
+          nomineeId: savedId,
+          nomineeName: regName.trim(),
+          amount: 0,
+          currency: 'ZMW',
+          paymentMethod: 'Admin Free Access',
+          status: 'paid',
+          verifiedAt: new Date().toISOString(),
+        };
+        finalizeRegistrationSuccess(
+          {
+            ...draftTemplate,
+            id: savedId,
+            registrationReference: paymentReference,
+            paymentStatus: 'free',
+          },
+          adminReceipt
+        );
+        return;
+      }
+
       const res = await registerAwardNomineeApi({
         campaignId: selectedCampaign.id,
         categoryId: regCategoryId,
@@ -774,17 +954,18 @@ export const LocalAwardsView: React.FC = () => {
 
   useEffect(() => {
     if (!sharedRouteEntity) return;
-    if (sharedRouteEntity.type === 'awards' && awardsCampaigns.length > 0) {
-      const found = awardsCampaigns.find((c) => c.id === sharedRouteEntity.id);
+    if (sharedRouteEntity.type === 'awards' && mergedCampaigns.length > 0) {
+      const found = mergedCampaigns.find((c) => c.id === sharedRouteEntity.id);
       if (found) setSelectedCampaignId(found.id);
-    } else if (sharedRouteEntity.type === 'nominee' && awardNominees.length > 0) {
-      const foundNom = awardNominees.find((n) => n.id === sharedRouteEntity.id);
+    } else if (sharedRouteEntity.type === 'nominee') {
+      const allNominees = [...awardNominees, ...publicAwardsData.nominees];
+      const foundNom = allNominees.find((n) => n.id === sharedRouteEntity.id);
       if (foundNom) {
         if (foundNom.campaignId) setSelectedCampaignId(foundNom.campaignId);
         setProfileNominee(foundNom);
       }
     }
-  }, [sharedRouteEntity, awardsCampaigns, awardNominees]);
+  }, [sharedRouteEntity, mergedCampaigns, awardNominees, publicAwardsData.nominees]);
 
   const handleShareNominee = async (nom: AwardNominee) => {
     const categoryName =
@@ -794,10 +975,11 @@ export const LocalAwardsView: React.FC = () => {
       type: 'nominee',
       id: nom.id,
       slug,
-      title: `${nom.name} — ${categoryName}`,
+      title: nom.name,
       description:
         nom.bio || `Vote for ${nom.name} in ${categoryName} at the Zedvevo Local Awards!`,
       imageUrl: nom.photoUrl || selectedCampaign?.bannerUrl,
+      categoryName,
       authorName: selectedCampaign?.title || 'Zedvevo Local Awards',
     });
     setSharedAwardNotice(res.method === 'clipboard' ? `Nominee link copied: ${res.url}` : `Shared ${nom.name}!`);

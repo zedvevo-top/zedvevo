@@ -8,6 +8,7 @@ import {
   formatLikesMetric,
   formatViewsMetric,
 } from '../../utils/formatMetrics';
+import { triggerPostSaveRefresh } from '../../utils/refreshHelper';
 
 interface AdminPlayerControlsSectionProps {
   onSuccess: (msg: string) => void;
@@ -79,6 +80,7 @@ export const AdminPlayerControlsSection: React.FC<AdminPlayerControlsSectionProp
         playerRecommendationCategories: recCategories,
       });
       onSuccess('Video player branding, colors, autoplay, download permissions, and recommendations saved.');
+      triggerPostSaveRefresh({ delayMs: 900 });
     } catch (err) {
       onError(err, 'Failed to save video player settings.');
     } finally {

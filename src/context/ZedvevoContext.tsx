@@ -1053,6 +1053,10 @@ interface ZedvevoContextType {
     ogImageUrl?: string;
     imageAlt?: string;
     authorName?: string;
+    featuring?: string;
+    categoryName?: string;
+    views?: number;
+    plays?: number;
     youtubeId?: string;
     targetUserId?: string;
   }) => Promise<{ url: string; method: 'native' | 'clipboard' }>;
@@ -1356,6 +1360,12 @@ interface ZedvevoContextType {
   adminSaveAwardNominee: (data: Partial<AwardNominee> & { campaignId: string; categoryId: string; name: string }) => Promise<string>;
   adminSetAwardNomineeStatus: (nomineeId: string, status: AwardNominee['status']) => Promise<void>;
   adminAdjustAwardNomineeVotes: (nomineeId: string, voteCount: number) => Promise<void>;
+  adminCastAwardVote: (params: {
+    campaignId: string;
+    categoryId: string;
+    nomineeId: string;
+    voteQuantity: number;
+  }) => Promise<{ paymentReference: string; nextVoteCount: number }>;
   adminDeleteAwardNominee: (nomineeId: string) => Promise<void>;
   adminAnnounceAwardWinners: (campaignId: string, categoryWinnersMap?: Record<string, string>) => Promise<void>;
   adminSaveAwardSettings: (updates: Partial<AwardSettings>) => Promise<void>;
@@ -5297,6 +5307,10 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     ogImageUrl?: string;
     imageAlt?: string;
     authorName?: string;
+    featuring?: string;
+    categoryName?: string;
+    views?: number;
+    plays?: number;
     youtubeId?: string;
     targetUserId?: string;
   }): Promise<{ url: string; method: 'native' | 'clipboard' }> => {
@@ -5309,12 +5323,13 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     let matchedSeoTitle: string | undefined;
     let matchedSeoDesc: string | undefined;
     let matchedGenre: string | undefined;
-    let matchedCategory: string | undefined;
+    let matchedCategory: string | undefined = params.categoryName;
     let matchedDuration: string | undefined;
     let matchedReleaseDate: string | undefined;
-    let matchedPlays: number | undefined;
-    let matchedViews: number | undefined;
+    let matchedPlays: number | undefined = params.plays;
+    let matchedViews: number | undefined = params.views;
     let matchedLikes: number | undefined;
+    let matchedFeaturing: string | undefined = params.featuring;
 
     if (params.type === 'song') {
       const t = tracks.find((item) => item.id === params.id || item.slug === slugOrId);
@@ -5329,7 +5344,9 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         matchedDuration = t.duration;
         matchedReleaseDate = t.releaseDate;
         matchedPlays = t.plays;
+        matchedViews = matchedViews ?? t.plays;
         matchedLikes = t.likes;
+        matchedFeaturing = matchedFeaturing || t.featuring || undefined;
       }
     } else if (params.type === 'video') {
       const v = videos.find((item) => item.id === params.id || item.slug === slugOrId);
@@ -5345,6 +5362,13 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         matchedReleaseDate = v.releaseDate;
         matchedViews = v.views;
         matchedLikes = v.likes;
+      }
+    } else if (params.type === 'nominee') {
+      const n = awardNominees.find((item) => item.id === params.id);
+      if (n) {
+        const cat = awardCategories.find((c) => c.id === n.categoryId);
+        matchedCategory = matchedCategory || cat?.name || 'Zedvevo Local Awards';
+        matchedOgImage = n.photoUrl || matchedOgImage;
       }
     }
 
@@ -5363,6 +5387,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       seoDescription: matchedSeoDesc,
       genre: matchedGenre,
       category: matchedCategory,
+      categoryName: matchedCategory,
+      featuring: matchedFeaturing,
       duration: matchedDuration,
       releaseDate: matchedReleaseDate,
       plays: matchedPlays,
@@ -8855,10 +8881,22 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         await updateDoc(doc(db, 'award_nominees', id), updatePayload);
         logAdminAction('Updated Award Nominee', 'award_nominee', id, data.name);
       } else {
-        await setDoc(doc(db, 'award_nominees', id), {
+        const batch = writeBatch(db);
+        batch.set(doc(db, 'award_nominees', id), {
           ...payload,
           createdAt: serverTimestamp(),
         });
+        if (payload.status === 'approved') {
+          batch.update(doc(db, 'awards_campaigns', data.campaignId), {
+            totalNominees: increment(1),
+            updatedAt: serverTimestamp(),
+          });
+          batch.update(doc(db, 'award_categories', data.categoryId), {
+            nomineeCount: increment(1),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await batch.commit();
         logAdminAction('Added Award Nominee', 'award_nominee', id, data.name);
       }
       return id;
@@ -8917,6 +8955,40 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       logAdminAction('Adjusted Nominee Votes', 'award_nominee', nomineeId, `Votes set to ${nextVotes}`);
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `award_nominees/${nomineeId}`);
+    }
+  };
+
+  const adminCastAwardVote = async (params: {
+    campaignId: string;
+    categoryId: string;
+    nomineeId: string;
+    voteQuantity: number;
+  }): Promise<{ paymentReference: string; nextVoteCount: number }> => {
+    if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    const qty = Math.max(1, Math.min(1000, Math.round(Number(params.voteQuantity) || 1)));
+    const target = awardNominees.find((n) => n.id === params.nomineeId);
+    const nextVoteCount = Math.max(0, Number(target?.voteCount ?? 0) + qty);
+    const paymentReference = `ZED-ADMIN-VOTE-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+    try {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'award_nominees', params.nomineeId), {
+        voteCount: increment(qty),
+        updatedAt: serverTimestamp(),
+      });
+      batch.update(doc(db, 'award_categories', params.categoryId), {
+        totalVotes: increment(qty),
+        updatedAt: serverTimestamp(),
+      });
+      batch.update(doc(db, 'awards_campaigns', params.campaignId), {
+        totalVotes: increment(qty),
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+      logAdminAction('Admin Free Vote', 'award_nominee', params.nomineeId, `+${qty} votes (${paymentReference})`);
+      return { paymentReference, nextVoteCount };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `award_nominees/${params.nomineeId}`);
+      throw error;
     }
   };
 
@@ -9251,6 +9323,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         adminSaveAwardNominee,
         adminSetAwardNomineeStatus,
         adminAdjustAwardNomineeVotes,
+        adminCastAwardVote,
         adminDeleteAwardNominee,
         adminAnnounceAwardWinners,
         adminSaveAwardSettings,

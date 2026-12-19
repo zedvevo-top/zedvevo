@@ -19,6 +19,7 @@ import {
   SingleAdNetworkConfig,
 } from '../../types';
 import { resolveAdsterraSnippet, SandboxedAdCodeFrame } from '../AdSlot';
+import { triggerPostSaveRefresh } from '../../utils/refreshHelper';
 
 interface AdminAdsterraSectionProps {
   onSuccess: (message: string) => void;
@@ -230,6 +231,7 @@ export const AdminAdsterraSection: React.FC<AdminAdsterraSectionProps> = ({ onSu
         googleAdSenseClientId: googleAdSenseId.trim(),
       });
       onSuccess('Ad networks (Adsterra, AdMaven, HilltopAds, AdMob, Google Ads) saved to Firebase.');
+      triggerPostSaveRefresh({ delayMs: 900 });
     } catch (err) {
       onError(err, 'Failed to save Adsterra integration settings.');
     } finally {

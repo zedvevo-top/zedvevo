@@ -23,8 +23,16 @@ import {
   TrendingUp,
   Trophy,
   Download,
+  Copy,
+  Check,
+  X,
 } from 'lucide-react';
 import { useZedvevo, DEFAULT_HOMEPAGE_SECTIONS, toMillis } from '../../context/ZedvevoContext';
+import {
+  clearPostUploadShareCard,
+  readPostUploadShareCard,
+  type PostUploadShareCard,
+} from '../../utils/refreshHelper';
 import { YouTubeChannelVideo } from '../../types';
 import { AdSlot } from '../AdSlot';
 import { ZedvevoWatermark } from '../ZedvevoWatermark';
@@ -92,8 +100,28 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   const [bannerIdx, setBannerIdx] = useState(0);
   const [expandedRails, setExpandedRails] = useState<Record<string, boolean>>({});
+  const [postUploadCard, setPostUploadCard] = useState<PostUploadShareCard | null>(() =>
+    readPostUploadShareCard()
+  );
+  const [copiedPostUploadLink, setCopiedPostUploadLink] = useState(false);
   const toggleRailExpanded = (key: string) =>
     setExpandedRails((prev) => ({ ...prev, [key]: !prev[key] }));
+
+  const handleCopyPostUploadLink = async () => {
+    if (!postUploadCard) return;
+    try {
+      await navigator.clipboard.writeText(postUploadCard.shareUrl);
+      setCopiedPostUploadLink(true);
+      window.setTimeout(() => setCopiedPostUploadLink(false), 2400);
+    } catch {
+      // Fallback ignored
+    }
+  };
+
+  const handleDismissPostUploadCard = () => {
+    clearPostUploadShareCard();
+    setPostUploadCard(null);
+  };
 
   const artistsOnly = profiles
     .filter((p) => p.role === 'artist')
@@ -1021,6 +1049,88 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   return (
     <div className="max-w-7xl mx-auto px-4 pt-4 pb-36 space-y-8">
+      {postUploadCard && (
+        <section
+          aria-label="Upload published share card"
+          className="ios-card p-4 sm:p-5 border border-emerald-200 bg-emerald-50/75 shadow-lg rounded-3xl"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+            <div className="w-16 h-16 rounded-2xl overflow-hidden bg-[#071B3A] shrink-0">
+              <SmartImage
+                src={postUploadCard.imageUrl || '/assets/zedvevo-og.png'}
+                fallbackSrc="/assets/zedvevo-og.png"
+                alt={postUploadCard.title}
+                fallbackLabel={postUploadCard.title}
+                fallbackType={postUploadCard.type === 'video' ? 'video' : 'music'}
+                className="w-full h-full object-cover"
+              />
+            </div>
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex items-center gap-1.5 text-emerald-700 text-xs font-extrabold">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>
+                  Your {postUploadCard.type === 'video' ? 'video' : 'song'} is live! Share link ready
+                </span>
+              </div>
+              <h3 className="font-display text-base font-extrabold text-[#071B3A] truncate">
+                {postUploadCard.title}
+              </h3>
+              <p className="text-xs text-[#5A6B82] truncate">
+                {postUploadCard.artistName}
+                {postUploadCard.featuring ? ` ft. ${postUploadCard.featuring}` : ''} •{' '}
+                {postUploadCard.views.toLocaleString()} views
+              </p>
+              <div className="flex items-center gap-2 pt-1">
+                <input
+                  type="text"
+                  readOnly
+                  value={postUploadCard.shareUrl}
+                  aria-label="Published share link"
+                  className="flex-1 min-w-0 h-9 rounded-xl bg-white border border-emerald-200 px-3 text-[11px] font-mono text-[#071B3A]"
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleCopyPostUploadLink()}
+                  className="h-9 px-3.5 rounded-xl bg-[#071B3A] hover:bg-[#102D52] text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
+                >
+                  {copiedPostUploadLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copiedPostUploadLink ? 'Copied' : 'Copy Link'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    openFacebookShare({
+                      mediaId: postUploadCard.id,
+                      mediaType: postUploadCard.type,
+                      slug: postUploadCard.slug,
+                      title: postUploadCard.title,
+                      artistName: postUploadCard.artistName,
+                      description: `${postUploadCard.artistName}${
+                        postUploadCard.featuring ? ` ft. ${postUploadCard.featuring}` : ''
+                      } • ${postUploadCard.title} • ${postUploadCard.views.toLocaleString()} views`,
+                      thumbnailUrl: postUploadCard.imageUrl || '/assets/zedvevo-og.png',
+                      ogImageUrl: postUploadCard.imageUrl || '/assets/zedvevo-og.png',
+                      shareUrl: postUploadCard.shareUrl,
+                    })
+                  }
+                  className="h-9 px-3.5 rounded-xl bg-[#236BCE] hover:bg-[#1D5BB3] text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  Share
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDismissPostUploadCard}
+                  aria-label="Dismiss upload link card"
+                  className="h-9 w-9 rounded-xl bg-white border border-[#DCE6F2] text-[#5A6B82] hover:text-[#071B3A] inline-flex items-center justify-center shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
       {/* Hero Sliding Banner */}
       {adminSettings.showHeroBanner !== false && (
       <section aria-label="Featured Showcase">

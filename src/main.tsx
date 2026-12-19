@@ -2,7 +2,15 @@ import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
 
-const SW_VERSION = '2026-12-19-v6';
+import { purgeStaleBrowserCaches, scrollWindowToTop } from './utils/refreshHelper';
+
+const SW_VERSION = '2026-12-19-v7';
+
+// Automatically clear stale Cache Storage entries after a refresh (keeps instant localStorage boot intact)
+if (typeof window !== 'undefined') {
+  scrollWindowToTop();
+  void purgeStaleBrowserCaches(false);
+}
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
@@ -23,6 +31,7 @@ if ('serviceWorker' in navigator) {
         void reg.update().catch(() => {});
         document.addEventListener('visibilitychange', () => {
           if (document.visibilityState === 'visible') {
+            void purgeStaleBrowserCaches(false);
             void reg.update().catch(() => {});
           }
         });

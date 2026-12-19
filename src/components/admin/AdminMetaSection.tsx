@@ -16,6 +16,7 @@ import {
   Info,
 } from 'lucide-react';
 import { useZedvevo, buildPublicShareUrl, makeContentSlug } from '../../context/ZedvevoContext';
+import { triggerPostSaveRefresh } from '../../utils/refreshHelper';
 import {
   fetchAdminMetaConfig,
   fetchAdminMetaHistory,
@@ -122,6 +123,7 @@ export const AdminMetaSection: React.FC = () => {
       setPageAccessToken('');
       setWebhookVerifyToken('');
       setMsg(res.persistenceWarning || 'Meta Facebook settings encrypted and saved securely.');
+      triggerPostSaveRefresh({ delayMs: 900 });
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Failed to save Meta configuration.');
     } finally {
