@@ -2398,6 +2398,348 @@ Watch on Zedvevo: ${baseRecord.linkUrl}`.slice(0, 2200));
   };
 }
 
+// server/adsterraService.ts
+var DEFAULT_ADSTERRA_PUBLISHER_ID = "3074779";
+var ADSTERRA_API_BASE = "https://api3.adsterratools.com/publisher";
+var MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function formatDateIso(date) {
+  return date.toISOString().slice(0, 10);
+}
+function formatMonthLabel(ym) {
+  const [y, m] = ym.split("-");
+  const idx = Number(m) - 1;
+  if (idx >= 0 && idx < 12 && y) {
+    return `${MONTH_NAMES[idx]} ${y}`;
+  }
+  return ym;
+}
+function safeNum(val) {
+  const n = Number(val);
+  return Number.isFinite(n) ? n : 0;
+}
+function computeCpm(revenue, impressions) {
+  if (impressions <= 0) return 0;
+  return Number((revenue / impressions * 1e3).toFixed(3));
+}
+function computeCtr(clicks, impressions) {
+  if (impressions <= 0) return 0;
+  return Number((clicks / impressions * 100).toFixed(3));
+}
+function roundUsd(val) {
+  return Number(val.toFixed(4));
+}
+function getEffectiveAdsterraPublisherId() {
+  const cleaned = (process.env.ADSTERRA_PUBLISHER_ID || DEFAULT_ADSTERRA_PUBLISHER_ID).trim().replace(/^["']|["']$/g, "");
+  return cleaned || DEFAULT_ADSTERRA_PUBLISHER_ID;
+}
+function getEffectiveAdsterraApiKey() {
+  return (process.env.ADSTERRA_API_KEY || "").trim().replace(/^["']|["']$/g, "");
+}
+function createAdsterraService() {
+  const cache = /* @__PURE__ */ new Map();
+  const CACHE_TTL_MS = 6e4;
+  async function adsterraGet(apiKey, endpoint, params) {
+    const url = new URL(`${ADSTERRA_API_BASE}/${endpoint}`);
+    if (params) {
+      for (const [k, v] of Object.entries(params)) {
+        if (v !== void 0 && v !== "") {
+          url.searchParams.append(k, String(v));
+        }
+      }
+    }
+    const res = await fetch(url.toString(), {
+      method: "GET",
+      headers: {
+        "X-API-Key": apiKey,
+        Accept: "application/json"
+      },
+      signal: AbortSignal.timeout(1e4)
+    });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => "");
+      let msg = `Adsterra API returned HTTP ${res.status}`;
+      if (res.status === 401 || res.status === 403) {
+        msg = "Adsterra API rejected the ADSTERRA_API_KEY secret (HTTP " + res.status + "). Verify the key in Settings \u2192 Secrets.";
+      } else if (res.status === 429) {
+        msg = "Adsterra API rate limit reached (HTTP 429). Please wait a moment and click Refresh Live.";
+      } else {
+        try {
+          const parsed = JSON.parse(errText);
+          if (parsed?.message) msg = `Adsterra API: ${parsed.message} (HTTP ${res.status})`;
+        } catch {
+        }
+      }
+      throw new Error(msg);
+    }
+    return await res.json();
+  }
+  function buildUnconfiguredPayload(publisherId, selectedDomainId, errorMsg) {
+    return {
+      configured: false,
+      connected: false,
+      publisherId,
+      currency: "USD",
+      balanceNote: "Set the ADSTERRA_API_KEY secret on the server to stream real-time Adsterra earnings and monthly revenue.",
+      error: errorMsg,
+      fetchedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      selectedDomainId,
+      summary: {
+        estimatedTotalEarnings: 0,
+        previousYearEarnings: 0,
+        last12MonthsEarnings: 0,
+        last12MonthsImpressions: 0,
+        last12MonthsClicks: 0,
+        thisMonthEarnings: 0,
+        thisMonthImpressions: 0,
+        thisMonthClicks: 0,
+        thisMonthCpm: 0,
+        thisMonthCtr: 0,
+        lastMonthEarnings: 0,
+        todayEarnings: 0,
+        todayImpressions: 0,
+        todayClicks: 0,
+        todayCpm: 0,
+        yesterdayEarnings: 0,
+        zedvevoDomainEarnings12m: 0,
+        zedvevoDomainImpressions12m: 0,
+        zedvevoDomainClicks12m: 0,
+        zedvevoDomainThisMonthEarnings: 0
+      },
+      monthlyBreakdown: [],
+      domains: [],
+      placements: [],
+      availableDomains: []
+    };
+  }
+  async function fetchLiveStats(options) {
+    const publisherId = getEffectiveAdsterraPublisherId();
+    const apiKey = getEffectiveAdsterraApiKey();
+    const selectedDomainId = typeof options?.domainId === "number" && Number.isFinite(options.domainId) && options.domainId > 0 ? Math.trunc(options.domainId) : null;
+    if (!apiKey) {
+      return buildUnconfiguredPayload(publisherId, selectedDomainId);
+    }
+    const cacheKey = selectedDomainId ? `domain_${selectedDomainId}` : "all";
+    const cached = cache.get(cacheKey);
+    if (!options?.forceRefresh && cached && cached.expiresAt > Date.now()) {
+      return cached.payload;
+    }
+    const now = /* @__PURE__ */ new Date();
+    const todayIso = formatDateIso(now);
+    const yesterdayDate = new Date(now);
+    yesterdayDate.setUTCDate(yesterdayDate.getUTCDate() - 1);
+    const yesterdayIso = formatDateIso(yesterdayDate);
+    const currentYear = now.getUTCFullYear();
+    const currentMonthKey = todayIso.slice(0, 7);
+    const thisMonthStartIso = `${currentMonthKey}-01`;
+    const lastMonthDate = new Date(Date.UTC(currentYear, now.getUTCMonth() - 1, 1));
+    const lastMonthKey = formatDateIso(lastMonthDate).slice(0, 7);
+    const start12mDate = new Date(Date.UTC(currentYear, now.getUTCMonth() - 11, 1));
+    const minAllowedStart = new Date(now);
+    minAllowedStart.setUTCDate(minAllowedStart.getUTCDate() - 364);
+    const rollingStartIso = start12mDate < minAllowedStart ? formatDateIso(minAllowedStart) : formatDateIso(start12mDate);
+    const prevYearStartIso = `${currentYear - 1}-01-01`;
+    const prevYearEndIso = `${currentYear - 1}-12-31`;
+    const domainFilterParam = selectedDomainId ? String(selectedDomainId) : void 0;
+    const [
+      domainsRes,
+      placementsRes,
+      daily12mRes,
+      prevYearRes,
+      byDomain12mRes,
+      byPlacementMonthRes
+    ] = await Promise.all([
+      adsterraGet(apiKey, "domains.json"),
+      adsterraGet(apiKey, "placements.json"),
+      adsterraGet(apiKey, "stats.json", {
+        start_date: rollingStartIso,
+        finish_date: todayIso,
+        "group_by[]": "date",
+        domain: domainFilterParam
+      }),
+      adsterraGet(apiKey, "stats.json", {
+        start_date: prevYearStartIso,
+        finish_date: prevYearEndIso,
+        "group_by[]": "date",
+        domain: domainFilterParam
+      }).catch(() => ({ items: [] })),
+      adsterraGet(apiKey, "stats.json", {
+        start_date: rollingStartIso,
+        finish_date: todayIso,
+        "group_by[]": "domain"
+      }),
+      adsterraGet(apiKey, "stats.json", {
+        start_date: thisMonthStartIso,
+        finish_date: todayIso,
+        "group_by[]": "placement",
+        domain: domainFilterParam
+      })
+    ]);
+    const availableDomains = (domainsRes.items || []).filter((d) => typeof d.id === "number" && typeof d.title === "string").map((d) => ({ id: d.id, title: d.title }));
+    const domainTitleMap = /* @__PURE__ */ new Map();
+    let zedvevoDomainId = null;
+    for (const d of availableDomains) {
+      domainTitleMap.set(d.id, d.title);
+      if (d.title.toLowerCase().includes("zedvevo.xyz") || d.title.toLowerCase() === "zedvevo") {
+        zedvevoDomainId = d.id;
+      }
+    }
+    const placementMetaMap = /* @__PURE__ */ new Map();
+    for (const p of placementsRes.items || []) {
+      if (typeof p.id !== "number") continue;
+      const dId = typeof p.domain_id === "number" ? p.domain_id : 0;
+      placementMetaMap.set(p.id, {
+        id: p.id,
+        domainId: dId,
+        domainTitle: domainTitleMap.get(dId),
+        title: p.alias || p.title || `Placement #${p.id}`,
+        alias: p.alias,
+        directUrl: p.direct_url
+      });
+    }
+    const monthlyMap = /* @__PURE__ */ new Map();
+    for (let offset = 11; offset >= 0; offset -= 1) {
+      const dt = new Date(Date.UTC(currentYear, now.getUTCMonth() - offset, 1));
+      const ym = formatDateIso(dt).slice(0, 7);
+      monthlyMap.set(ym, { revenue: 0, impressions: 0, clicks: 0 });
+    }
+    let last12MonthsEarnings = 0;
+    let last12MonthsImpressions = 0;
+    let last12MonthsClicks = 0;
+    let todayEarnings = 0;
+    let todayImpressions = 0;
+    let todayClicks = 0;
+    let yesterdayEarnings = 0;
+    for (const row of daily12mRes.items || []) {
+      const dateStr = String(row.date || "").slice(0, 10);
+      const rev = safeNum(row.revenue);
+      const imp = Math.round(safeNum(row.impression));
+      const clicks = Math.round(safeNum(row.clicks));
+      last12MonthsEarnings += rev;
+      last12MonthsImpressions += imp;
+      last12MonthsClicks += clicks;
+      if (dateStr === todayIso) {
+        todayEarnings += rev;
+        todayImpressions += imp;
+        todayClicks += clicks;
+      } else if (dateStr === yesterdayIso) {
+        yesterdayEarnings += rev;
+      }
+      if (dateStr.length >= 7) {
+        const ym = dateStr.slice(0, 7);
+        const bucket = monthlyMap.get(ym) || { revenue: 0, impressions: 0, clicks: 0 };
+        bucket.revenue += rev;
+        bucket.impressions += imp;
+        bucket.clicks += clicks;
+        monthlyMap.set(ym, bucket);
+      }
+    }
+    const monthlyBreakdown = Array.from(monthlyMap.entries()).sort(([a], [b]) => b.localeCompare(a)).map(([month, agg]) => ({
+      month,
+      label: formatMonthLabel(month),
+      revenue: roundUsd(agg.revenue),
+      impressions: agg.impressions,
+      clicks: agg.clicks,
+      cpm: computeCpm(agg.revenue, agg.impressions),
+      ctr: computeCtr(agg.clicks, agg.impressions)
+    }));
+    const thisMonthAgg = monthlyMap.get(currentMonthKey) || { revenue: 0, impressions: 0, clicks: 0 };
+    const lastMonthAgg = monthlyMap.get(lastMonthKey) || { revenue: 0, impressions: 0, clicks: 0 };
+    let previousYearEarnings = 0;
+    for (const row of prevYearRes.items || []) {
+      const dateStr = String(row.date || "").slice(0, 10);
+      if (dateStr && dateStr < rollingStartIso) {
+        previousYearEarnings += safeNum(row.revenue);
+      }
+    }
+    const domains = (byDomain12mRes.items || []).map((row) => {
+      const dId = Number(row.domain || 0);
+      const title = domainTitleMap.get(dId) || `Domain #${dId}`;
+      const rev = safeNum(row.revenue);
+      const imp = Math.round(safeNum(row.impression));
+      const clicks = Math.round(safeNum(row.clicks));
+      return {
+        domainId: dId,
+        domainTitle: title,
+        revenue: roundUsd(rev),
+        impressions: imp,
+        clicks,
+        cpm: computeCpm(rev, imp),
+        ctr: computeCtr(clicks, imp),
+        isPrimaryZedvevo: dId === zedvevoDomainId || title.toLowerCase().includes("zedvevo.xyz")
+      };
+    }).sort((a, b) => Number(b.isPrimaryZedvevo) - Number(a.isPrimaryZedvevo) || b.revenue - a.revenue || b.impressions - a.impressions);
+    let zedvevoDomainThisMonthEarnings = 0;
+    if (zedvevoDomainId) {
+      const zedMonthRes = await adsterraGet(apiKey, "stats.json", {
+        start_date: thisMonthStartIso,
+        finish_date: todayIso,
+        "group_by[]": "domain",
+        domain: zedvevoDomainId
+      }).catch(() => ({ items: [] }));
+      zedvevoDomainThisMonthEarnings = (zedMonthRes.items || []).reduce((s, r) => s + safeNum(r.revenue), 0);
+    }
+    const zedDom = domains.find((d) => d.isPrimaryZedvevo);
+    const placements = (byPlacementMonthRes.items || []).map((row) => {
+      const pId = Number(row.placement || 0);
+      const meta = placementMetaMap.get(pId);
+      const rev = safeNum(row.revenue);
+      const imp = Math.round(safeNum(row.impression));
+      const clicks = Math.round(safeNum(row.clicks));
+      return {
+        placementId: pId,
+        domainId: meta?.domainId,
+        domainTitle: meta?.domainTitle,
+        title: meta?.title || `Placement #${pId}`,
+        revenue: roundUsd(rev),
+        impressions: imp,
+        clicks,
+        cpm: computeCpm(rev, imp),
+        ctr: computeCtr(clicks, imp)
+      };
+    }).sort((a, b) => b.revenue - a.revenue || b.impressions - a.impressions);
+    const payload = {
+      configured: true,
+      connected: true,
+      publisherId,
+      currency: "USD",
+      balanceNote: "Adsterra API v3 reports live verified earnings (not net payout withdrawals). Use your Adsterra panel for paid-out balance history.",
+      fetchedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      dbLastUpdateTime: daily12mRes.dbLastUpdateTime,
+      dbDateTime: daily12mRes.dbDateTime,
+      selectedDomainId,
+      summary: {
+        estimatedTotalEarnings: roundUsd(previousYearEarnings + last12MonthsEarnings),
+        previousYearEarnings: roundUsd(previousYearEarnings),
+        last12MonthsEarnings: roundUsd(last12MonthsEarnings),
+        last12MonthsImpressions,
+        last12MonthsClicks,
+        thisMonthEarnings: roundUsd(thisMonthAgg.revenue),
+        thisMonthImpressions: thisMonthAgg.impressions,
+        thisMonthClicks: thisMonthAgg.clicks,
+        thisMonthCpm: computeCpm(thisMonthAgg.revenue, thisMonthAgg.impressions),
+        thisMonthCtr: computeCtr(thisMonthAgg.clicks, thisMonthAgg.impressions),
+        lastMonthEarnings: roundUsd(lastMonthAgg.revenue),
+        todayEarnings: roundUsd(todayEarnings),
+        todayImpressions,
+        todayClicks,
+        todayCpm: computeCpm(todayEarnings, todayImpressions),
+        yesterdayEarnings: roundUsd(yesterdayEarnings),
+        zedvevoDomainEarnings12m: zedDom ? zedDom.revenue : 0,
+        zedvevoDomainImpressions12m: zedDom ? zedDom.impressions : 0,
+        zedvevoDomainClicks12m: zedDom ? zedDom.clicks : 0,
+        zedvevoDomainThisMonthEarnings: roundUsd(zedvevoDomainThisMonthEarnings)
+      },
+      monthlyBreakdown,
+      domains,
+      placements,
+      availableDomains
+    };
+    cache.set(cacheKey, { expiresAt: Date.now() + CACHE_TTL_MS, payload });
+    return payload;
+  }
+  return { fetchLiveStats };
+}
+
 // server/facebookPagesManager.ts
 import crypto4 from "crypto";
 import fs5 from "fs";
@@ -4809,6 +5151,17 @@ function mintUploadAuthToken(payload) {
 function toMediaBlobDocId(filename) {
   return path8.basename(filename).replace(/[^a-zA-Z0-9_\-]/g, "_").slice(0, 140);
 }
+var FIRESTORE_QUOTA_COOLDOWN_MS = 6e4;
+var firestoreQuotaCooldownUntil = 0;
+function isFirestoreQuotaError(statusOrText, bodyText = "") {
+  if (typeof statusOrText === "number" && statusOrText === 429) return true;
+  const hay = `${typeof statusOrText === "string" ? statusOrText : ""} ${bodyText}`.toLowerCase();
+  return hay.includes("resource_exhausted") || hay.includes("quota limit exceeded") || hay.includes("quota exceeded") || hay.includes("free daily read units") || hay.includes("free daily write units");
+}
+function getFirestoreQuotaMessage() {
+  const upgradeHint = firebaseProjectId && firestoreDatabaseId ? ` Upgrade at https://console.firebase.google.com/project/${firebaseProjectId}/firestore/databases/${firestoreDatabaseId}/data?openUpgradeDialog=true or enable Firebase Storage / S3 / R2.` : " Enable Firebase Storage or configure S3/R2 for unlimited persistent audio storage.";
+  return `Firestore daily free-tier quota is exhausted (resets midnight Pacific).${upgradeHint}`;
+}
 async function persistUploadToMediaStoreDetailed(params) {
   const MAX_FIRESTORE_PERSIST_BYTES = 32 * 1024 * 1024;
   try {
@@ -4851,10 +5204,14 @@ async function persistUploadToMediaStoreDetailed(params) {
       if (!firebaseProjectId || !firestoreDatabaseId || !params.authToken || !params.uploadedBy) {
         return { ok: false, error: "Missing Firebase auth context for durable storage." };
       }
+      if (Date.now() < firestoreQuotaCooldownUntil) {
+        return { ok: false, error: getFirestoreQuotaMessage(), quotaExceeded: true };
+      }
       const commitUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents:commit`;
       const basePath = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents/media_blobs`;
       const commitSingleWrite = async (writeObj, label) => {
         let lastErr = "";
+        let hitQuota = false;
         for (let attempt = 1; attempt <= 3; attempt++) {
           try {
             const res = await fetch(commitUrl, {
@@ -4868,8 +5225,14 @@ async function persistUploadToMediaStoreDetailed(params) {
             });
             if (res.ok) return { ok: true };
             const errBody = await res.text().catch(() => "");
+            if (isFirestoreQuotaError(res.status, errBody)) {
+              firestoreQuotaCooldownUntil = Date.now() + FIRESTORE_QUOTA_COOLDOWN_MS;
+              hitQuota = true;
+              lastErr = getFirestoreQuotaMessage();
+              break;
+            }
             lastErr = `HTTP ${res.status}: ${errBody.slice(0, 260)}`;
-            if (res.status >= 400 && res.status < 500 && res.status !== 429 && res.status !== 408) {
+            if (res.status >= 400 && res.status < 500 && res.status !== 408) {
               break;
             }
           } catch (fetchErr) {
@@ -4878,7 +5241,7 @@ async function persistUploadToMediaStoreDetailed(params) {
           await new Promise((r) => setTimeout(r, 350 * attempt));
         }
         console.warn(`[media_blobs] Firestore REST commit failed for ${params.filename} (${label}): ${lastErr}`);
-        return { ok: false, error: lastErr };
+        return { ok: false, error: lastErr, quotaExceeded: hitQuota };
       };
       if (chunkCount > 1) {
         const CONCURRENCY = 4;
@@ -4910,7 +5273,7 @@ async function persistUploadToMediaStoreDetailed(params) {
           );
           const failed = results.find((r) => !r.ok);
           if (failed) {
-            return { ok: false, error: failed.error };
+            return { ok: false, error: failed.error, quotaExceeded: failed.quotaExceeded };
           }
         }
       }
@@ -4933,15 +5296,24 @@ async function persistUploadToMediaStoreDetailed(params) {
         "parent"
       );
       if (!parentRes.ok) {
-        return { ok: false, error: parentRes.error };
+        return { ok: false, error: parentRes.error, quotaExceeded: parentRes.quotaExceeded };
+      }
+      if (Date.now() < firestoreQuotaCooldownUntil) {
+        return { ok: true };
       }
       const verify = await readMediaBlobDoc(blobId);
       if (!verify) {
+        if (Date.now() < firestoreQuotaCooldownUntil) {
+          return { ok: true };
+        }
         return { ok: false, error: "Firestore storage write could not be verified on readback." };
       }
       if (chunkCount > 1) {
         const verifyChunk0 = await readMediaBlobDoc(`${blobId}__c0`);
         if (!verifyChunk0?.dataBase64) {
+          if (Date.now() < firestoreQuotaCooldownUntil) {
+            return { ok: true };
+          }
           return { ok: false, error: "Firestore storage chunk verification failed on readback." };
         }
       }
@@ -5009,14 +5381,24 @@ async function persistUploadToMediaStoreDetailed(params) {
     if (params.authToken && params.uploadedBy) {
       const restRes = await persistViaRest();
       if (restRes.ok) return { persisted: true, backend: "firestore_media_blobs" };
+      if (restRes.quotaExceeded) {
+        return {
+          persisted: false,
+          backend: "ephemeral_disk",
+          error: restRes.error || getFirestoreQuotaMessage(),
+          quotaExceeded: true
+        };
+      }
       lastError = restRes.error || lastError;
     }
     const adminRes = await persistViaAdminSdk();
     if (adminRes.ok) return { persisted: true, backend: "firestore_media_blobs" };
+    const hitAdminQuota = isFirestoreQuotaError(adminRes.error || "");
     return {
       persisted: false,
       backend: "ephemeral_disk",
-      error: lastError || adminRes.error || "Could not save file to durable storage."
+      error: hitAdminQuota ? getFirestoreQuotaMessage() : lastError || adminRes.error || "Could not save file to durable storage.",
+      ...hitAdminQuota ? { quotaExceeded: true } : {}
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -5047,11 +5429,19 @@ async function readMediaBlobDoc(docId) {
     }
   }
   if (!firebaseProjectId || !firestoreDatabaseId) return null;
+  if (Date.now() < firestoreQuotaCooldownUntil) return null;
   const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/media_blobs/${encodeURIComponent(docId)}`;
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
       const res = await fetch(url, { signal: AbortSignal.timeout(2e4) });
       if (res.status === 404) return null;
+      if (res.status === 429) {
+        const bodyText = await res.text().catch(() => "");
+        if (isFirestoreQuotaError(429, bodyText)) {
+          firestoreQuotaCooldownUntil = Date.now() + FIRESTORE_QUOTA_COOLDOWN_MS;
+        }
+        return null;
+      }
       if (!res.ok) {
         if (attempt === 3) return null;
         await new Promise((r) => setTimeout(r, 250 * attempt));
@@ -6514,7 +6904,8 @@ function createApiApp(options = {}) {
         configured: Boolean(process.env.BOOMPLAY_PARTNER_KEY)
       },
       adsterra: {
-        configured: Boolean(process.env.ADSTERRA_API_KEY)
+        configured: Boolean(getEffectiveAdsterraApiKey()),
+        publisherId: getEffectiveAdsterraPublisherId()
       }
     });
   }));
@@ -6554,6 +6945,7 @@ function createApiApp(options = {}) {
           category: info ? info.category : "other",
           persisted: persistRes.persisted,
           storageBackend: persistRes.backend,
+          ...persistRes.quotaExceeded ? { quotaExceeded: true } : {},
           ...persistRes.error ? { persistError: persistRes.error } : {}
         });
       } catch (uploadErr) {
@@ -6830,6 +7222,7 @@ function createApiApp(options = {}) {
       category: info.category,
       persisted: persistRes.persisted,
       storageBackend: persistRes.backend,
+      ...persistRes.quotaExceeded ? { quotaExceeded: true } : {},
       ...persistRes.error ? { persistError: persistRes.error } : {}
     });
   }));
@@ -6860,12 +7253,14 @@ function createApiApp(options = {}) {
       s3Configured: objStatus.s3Configured,
       firebaseStorageReachable: objStatus.firebaseStorageReachable,
       firebaseStorageStatus: objStatus.firebaseStorageStatus,
+      firestoreQuotaExceeded: Date.now() < firestoreQuotaCooldownUntil,
       ephemeralDisk: true,
       firestoreFallbackLimitMb: 32,
       ...isAdminCaller ? {
         s3Bucket: objStatus.s3Bucket,
         s3EndpointHost: objStatus.s3EndpointHost,
         firebaseStorageBucket: objStatus.firebaseStorageBucket,
+        firestoreUpgradeUrl: firebaseProjectId && firestoreDatabaseId ? `https://console.firebase.google.com/project/${firebaseProjectId}/firestore/databases/${firestoreDatabaseId}/data?openUpgradeDialog=true` : "",
         localCacheFiles: localFiles,
         localCacheBytes: localBytes
       } : {}
@@ -6921,10 +7316,16 @@ function createApiApp(options = {}) {
       }
     });
   });
-  function resolveUploadUrlPath(mediaUrl) {
+  function extractCleanUploadFilename(mediaUrl) {
     if (typeof mediaUrl !== "string" || !mediaUrl.startsWith("/uploads/")) return null;
-    const filename = path8.basename(mediaUrl.slice("/uploads/".length));
+    const withoutQuery = mediaUrl.slice("/uploads/".length).split("?")[0].split("#")[0];
+    const filename = path8.basename(withoutQuery.trim());
     if (!filename || filename === "." || filename === ".." || filename.includes("..")) return null;
+    return filename;
+  }
+  function resolveUploadUrlPath(mediaUrl) {
+    const filename = extractCleanUploadFilename(mediaUrl);
+    if (!filename) return null;
     const resolved = path8.resolve(UPLOADS_DIR, filename);
     if (!resolved.startsWith(UPLOADS_DIR + path8.sep)) return null;
     try {
@@ -6938,9 +7339,8 @@ function createApiApp(options = {}) {
   async function ensureUploadFileOnDisk(mediaUrl) {
     const existing = resolveUploadUrlPath(mediaUrl);
     if (existing) return existing;
-    if (typeof mediaUrl !== "string" || !mediaUrl.startsWith("/uploads/")) return null;
-    const filename = path8.basename(mediaUrl.slice("/uploads/".length));
-    if (!filename || filename === "." || filename === ".." || filename.includes("..")) return null;
+    const filename = extractCleanUploadFilename(mediaUrl);
+    if (!filename) return null;
     const resolved = path8.resolve(UPLOADS_DIR, filename);
     if (!resolved.startsWith(UPLOADS_DIR + path8.sep)) return null;
     const stored = await readUploadFromMediaStore(filename);
@@ -8278,6 +8678,58 @@ function createApiApp(options = {}) {
     const result = await downloadManager.cleanupExpiredArtifacts(forceAll);
     const tempStorage = await downloadManager.getTempStorageUsage();
     res.json({ ok: true, ...result, tempStorage });
+  }));
+  const adsterraService = createAdsterraService();
+  app2.get("/api/admin/adsterra/stats", requireFirebaseAuth, adminRateLimiter, safeAsync(async (req, res) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: "Only verified administrators can view Adsterra earnings." });
+      return;
+    }
+    const forceRefresh = req.query.refresh === "1" || req.query.refresh === "true";
+    const rawDomainId = typeof req.query.domainId === "string" ? Number(req.query.domainId) : NaN;
+    const domainId = Number.isFinite(rawDomainId) && rawDomainId > 0 ? Math.trunc(rawDomainId) : null;
+    try {
+      const stats = await adsterraService.fetchLiveStats({ forceRefresh, domainId });
+      res.json(stats);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Unable to reach Adsterra Publisher API.";
+      res.status(502).json({
+        configured: Boolean(getEffectiveAdsterraApiKey()),
+        connected: false,
+        publisherId: getEffectiveAdsterraPublisherId(),
+        currency: "USD",
+        balanceNote: "Live Adsterra API fetch failed. Check ADSTERRA_API_KEY and network connectivity.",
+        error: message,
+        fetchedAt: (/* @__PURE__ */ new Date()).toISOString(),
+        selectedDomainId: domainId,
+        summary: {
+          estimatedTotalEarnings: 0,
+          previousYearEarnings: 0,
+          last12MonthsEarnings: 0,
+          last12MonthsImpressions: 0,
+          last12MonthsClicks: 0,
+          thisMonthEarnings: 0,
+          thisMonthImpressions: 0,
+          thisMonthClicks: 0,
+          thisMonthCpm: 0,
+          thisMonthCtr: 0,
+          lastMonthEarnings: 0,
+          todayEarnings: 0,
+          todayImpressions: 0,
+          todayClicks: 0,
+          todayCpm: 0,
+          yesterdayEarnings: 0,
+          zedvevoDomainEarnings12m: 0,
+          zedvevoDomainImpressions12m: 0,
+          zedvevoDomainClicks12m: 0,
+          zedvevoDomainThisMonthEarnings: 0
+        },
+        monthlyBreakdown: [],
+        domains: [],
+        placements: [],
+        availableDomains: []
+      });
+    }
   }));
   app2.get("/api/downloads/probe", safeAsync(async (req, res) => {
     const fileUrl = typeof req.query.file === "string" ? req.query.file.trim() : "";
