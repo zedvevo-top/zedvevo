@@ -15,7 +15,7 @@ service firebase.storage {
       return isSignedIn()
         && request.auth.token.email_verified == true
         && (
-          request.auth.token.email in ['topkuchalo@gmail.com', 'songiezkuchalo@gmail.com', 'aluyetaxizambia@gmail.com', 'bantuplayservice@gmail.com']
+          request.auth.token.email in ['topkuchalo@gmail.com', 'songiezkuchalo@gmail.com', 'aluyetaxizambia@gmail.com', 'bantuplayservice@gmail.com', 'zedvevopro@gmail.com']
         );
     }
 

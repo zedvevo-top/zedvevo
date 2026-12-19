@@ -30,12 +30,12 @@ function readAppletConfig(): AppletFirebaseConfig {
 const appletConfig = readAppletConfig();
 
 export const RESOLVED_FIREBASE_PROJECT_ID =
-  (process.env.FIREBASE_PROJECT_ID || appletConfig.projectId || 'plenary-cat-4c43l').trim();
+  (process.env.FIREBASE_PROJECT_ID || appletConfig.projectId || 'gen-lang-client-0523194160').trim();
 
 export const RESOLVED_FIRESTORE_DATABASE_ID =
   (process.env.FIREBASE_DATABASE_ID ||
     appletConfig.firestoreDatabaseId ||
-    'ai-studio-zedvevo-f9f6ad68-1d73-4159-a278-fde289e500de').trim();
+    'ai-studio-zedvevo-4d0850e1-74ad-4e0c-8c67-5dcd997b2965').trim();
 
 export const RESOLVED_FIREBASE_OAUTH_CLIENT_ID =
   (process.env.FIREBASE_OAUTH_CLIENT_ID || appletConfig.oAuthClientId || '').trim();

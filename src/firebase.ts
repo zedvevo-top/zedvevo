@@ -12,7 +12,7 @@ import firebaseConfig from '../firebase-applet-config.json';
 const app = initializeApp(firebaseConfig);
 const firestoreDatabaseId =
   (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId ||
-  'ai-studio-zedvevo-f9f6ad68-1d73-4159-a278-fde289e500de';
+  'ai-studio-zedvevo-4d0850e1-74ad-4e0c-8c67-5dcd997b2965';
 
 function createFirestoreClient(): Firestore {
   const settings =

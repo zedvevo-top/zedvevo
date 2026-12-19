@@ -143,8 +143,8 @@ var appletConfig, RESOLVED_FIREBASE_PROJECT_ID, RESOLVED_FIRESTORE_DATABASE_ID, 
 var init_firebaseAdmin = __esm({
   "server/firebaseAdmin.ts"() {
     appletConfig = readAppletConfig();
-    RESOLVED_FIREBASE_PROJECT_ID = (process.env.FIREBASE_PROJECT_ID || appletConfig.projectId || "plenary-cat-4c43l").trim();
-    RESOLVED_FIRESTORE_DATABASE_ID = (process.env.FIREBASE_DATABASE_ID || appletConfig.firestoreDatabaseId || "ai-studio-zedvevo-f9f6ad68-1d73-4159-a278-fde289e500de").trim();
+    RESOLVED_FIREBASE_PROJECT_ID = (process.env.FIREBASE_PROJECT_ID || appletConfig.projectId || "gen-lang-client-0523194160").trim();
+    RESOLVED_FIRESTORE_DATABASE_ID = (process.env.FIREBASE_DATABASE_ID || appletConfig.firestoreDatabaseId || "ai-studio-zedvevo-4d0850e1-74ad-4e0c-8c67-5dcd997b2965").trim();
     RESOLVED_FIREBASE_OAUTH_CLIENT_ID = (process.env.FIREBASE_OAUTH_CLIENT_ID || appletConfig.oAuthClientId || "").trim();
     cachedApp = null;
     cachedDb = null;
@@ -4724,6 +4724,7 @@ var ADMIN_EMAILS = /* @__PURE__ */ new Set([
   "topkuchalo@gmail.com",
   "aluyetaxizambia@gmail.com",
   "bantuplayservice@gmail.com",
+  "zedvevopro@gmail.com",
   ...(process.env.ADMIN_EMAILS || "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean)
 ]);
 function isAdminEmail(email) {
@@ -4791,8 +4792,8 @@ function getUploadSigningSecret() {
     } catch {
     }
   }
-  const projectSeed = process.env.FIREBASE_PROJECT_ID || "plenary-cat-4c43l";
-  const dbSeed = process.env.FIREBASE_DATABASE_ID || "ai-studio-zedvevo-f9f6ad68-1d73-4159-a278-fde289e500de";
+  const projectSeed = process.env.FIREBASE_PROJECT_ID || RESOLVED_FIREBASE_PROJECT_ID || "gen-lang-client-0523194160";
+  const dbSeed = process.env.FIREBASE_DATABASE_ID || RESOLVED_FIRESTORE_DATABASE_ID || "ai-studio-zedvevo-4d0850e1-74ad-4e0c-8c67-5dcd997b2965";
   return crypto6.createHash("sha256").update(`zedvevo-runtime-secret:${projectSeed}:${dbSeed}`).digest("hex");
 }
 var UPLOAD_SIGNING_SECRET = getUploadSigningSecret();
@@ -5738,9 +5739,9 @@ function classifyLipilaGatewayStatus(rawStatus, rawMessage) {
   }
   return "pending";
 }
-var firebaseProjectId = RESOLVED_FIREBASE_PROJECT_ID || "plenary-cat-4c43l";
-var firestoreDatabaseId = RESOLVED_FIRESTORE_DATABASE_ID || "ai-studio-zedvevo-f9f6ad68-1d73-4159-a278-fde289e500de";
-var firebaseOAuthClientId = RESOLVED_FIREBASE_OAUTH_CLIENT_ID || "1064288291317-di0q9vtvggptrd4ulhv9g2h5dmi60l63.apps.googleusercontent.com";
+var firebaseProjectId = RESOLVED_FIREBASE_PROJECT_ID || "gen-lang-client-0523194160";
+var firestoreDatabaseId = RESOLVED_FIRESTORE_DATABASE_ID || "ai-studio-zedvevo-4d0850e1-74ad-4e0c-8c67-5dcd997b2965";
+var firebaseOAuthClientId = RESOLVED_FIREBASE_OAUTH_CLIENT_ID || "137678739797-emfard88hg6vps9d4l82f8uugesj30kq.apps.googleusercontent.com";
 try {
   const candidatePaths = [path8.resolve(process.cwd(), "firebase-applet-config.json")];
   try {

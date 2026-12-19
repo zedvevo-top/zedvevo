@@ -22,8 +22,8 @@ service cloud.firestore {
     function isAdmin() {
       return isSignedIn() && (
         request.auth.uid == 'eKBborbEhkODnpOvnEo2JSHisiM2' ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        (request.auth.token.keys().hasAll(['email']) && request.auth.token.email in ['songiezkuchalo@gmail.com', 'topkuchalo@gmail.com', 'aluyetaxizambia@gmail.com', 'bantuplayservice@gmail.com'])
+        ('email' in request.auth.token && request.auth.token.email is string && request.auth.token.email.lower() in ['songiezkuchalo@gmail.com', 'topkuchalo@gmail.com', 'aluyetaxizambia@gmail.com', 'bantuplayservice@gmail.com', 'zedvevopro@gmail.com']) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
 
@@ -1936,8 +1936,8 @@ service cloud.firestore {
 
     // Legacy Advertising Campaigns & Hero Banners
     match /advertisingCampaigns/{campaignId} {
-      allow get: if isValidId(campaignId) && (existing().active == true || isAdmin());
-      allow list: if resource.data.active == true || isAdmin();
+      allow get: if isValidId(campaignId) && (isAdmin() || existing().active == true);
+      allow list: if isAdmin() || resource.data.active == true;
       allow create: if isValidId(campaignId) && isAdmin() && isValidAdCampaign(incoming()) && incoming().id == campaignId && incoming().createdAt == request.time && incoming().updatedAt == request.time;
       allow update: if isValidId(campaignId)
         && isSignedIn()
@@ -1954,8 +1954,8 @@ service cloud.firestore {
     }
 
     match /heroBanners/{bannerId} {
-      allow get: if isValidId(bannerId) && (existing().active == true || isAdmin());
-      allow list: if resource.data.active == true || isAdmin();
+      allow get: if isValidId(bannerId) && (isAdmin() || existing().active == true);
+      allow list: if isAdmin() || resource.data.active == true;
       allow create: if isValidId(bannerId) && isAdmin() && isValidHeroBanner(incoming()) && incoming().id == bannerId && incoming().createdAt == request.time;
       allow update: if isValidId(bannerId) && isAdmin() && isValidHeroBanner(incoming()) && incoming().id == existing().id && incoming().createdAt == existing().createdAt;
       allow delete: if isValidId(bannerId) && isAdmin();
@@ -2344,8 +2344,8 @@ service cloud.firestore {
     // --- Local Awards Collections (Hardened RBAC + Schema Enforcement) ---
 
     match /awards_campaigns/{campaignId} {
-      allow get: if isValidId(campaignId) && (existing().status in ['active', 'paused', 'closed'] || isAdmin());
-      allow list: if resource.data.status in ['active', 'paused', 'closed'] || isAdmin();
+      allow get: if isValidId(campaignId) && (isAdmin() || existing().status in ['active', 'paused', 'closed']);
+      allow list: if isAdmin() || resource.data.status in ['active', 'paused', 'closed'];
       allow create: if isValidId(campaignId)
         && isAdmin()
         && isValidAwardsCampaign(incoming())
@@ -2381,8 +2381,8 @@ service cloud.firestore {
     }
 
     match /award_nominees/{nomineeId} {
-      allow get: if isValidId(nomineeId) && (existing().status == 'approved' || isAdmin());
-      allow list: if resource.data.status == 'approved' || isAdmin();
+      allow get: if isValidId(nomineeId) && (isAdmin() || existing().status == 'approved');
+      allow list: if isAdmin() || resource.data.status == 'approved';
       allow create: if isValidId(nomineeId)
         && isAdmin()
         && isValidAwardNominee(incoming())
@@ -2483,7 +2483,7 @@ service cloud.firestore {
 
     match /facebook_posts/{postDocId} {
       allow get: if isValidId(postDocId);
-      allow list: if resource.data.publishedAtMs >= 0 || isAdmin();
+      allow list: if isAdmin() || resource.data.publishedAtMs >= 0;
       allow create, update: if isValidId(postDocId)
         && isAdmin()
         && isValidFacebookPost(incoming())

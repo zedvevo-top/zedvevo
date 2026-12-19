@@ -92,6 +92,7 @@ const ADMIN_EMAILS = new Set([
   'topkuchalo@gmail.com',
   'aluyetaxizambia@gmail.com',
   'bantuplayservice@gmail.com',
+  'zedvevopro@gmail.com',
   ...(process.env.ADMIN_EMAILS || '')
     .split(',')
     .map((e) => e.trim().toLowerCase())
@@ -188,8 +189,8 @@ function getUploadSigningSecret(): string {
 
   // Deterministic deployment-scoped key so encrypted Firestore serverConfig documents
   // remain readable across Vercel cold-starts even when optional UPLOAD_AUTH_SECRET is unset.
-  const projectSeed = process.env.FIREBASE_PROJECT_ID || 'plenary-cat-4c43l';
-  const dbSeed = process.env.FIREBASE_DATABASE_ID || 'ai-studio-zedvevo-f9f6ad68-1d73-4159-a278-fde289e500de';
+  const projectSeed = process.env.FIREBASE_PROJECT_ID || RESOLVED_FIREBASE_PROJECT_ID || 'gen-lang-client-0523194160';
+  const dbSeed = process.env.FIREBASE_DATABASE_ID || RESOLVED_FIRESTORE_DATABASE_ID || 'ai-studio-zedvevo-4d0850e1-74ad-4e0c-8c67-5dcd997b2965';
   return crypto.createHash('sha256').update(`zedvevo-runtime-secret:${projectSeed}:${dbSeed}`).digest('hex');
 }
 
@@ -1504,11 +1505,11 @@ function classifyLipilaGatewayStatus(rawStatus: unknown, rawMessage: unknown): L
 }
 
 // Load Firebase projectId (Admin SDK + REST token verification)
-let firebaseProjectId = RESOLVED_FIREBASE_PROJECT_ID || 'plenary-cat-4c43l';
+let firebaseProjectId = RESOLVED_FIREBASE_PROJECT_ID || 'gen-lang-client-0523194160';
 let firestoreDatabaseId =
-  RESOLVED_FIRESTORE_DATABASE_ID || 'ai-studio-zedvevo-f9f6ad68-1d73-4159-a278-fde289e500de';
+  RESOLVED_FIRESTORE_DATABASE_ID || 'ai-studio-zedvevo-4d0850e1-74ad-4e0c-8c67-5dcd997b2965';
 let firebaseOAuthClientId =
-  RESOLVED_FIREBASE_OAUTH_CLIENT_ID || '1064288291317-di0q9vtvggptrd4ulhv9g2h5dmi60l63.apps.googleusercontent.com';
+  RESOLVED_FIREBASE_OAUTH_CLIENT_ID || '137678739797-emfard88hg6vps9d4l82f8uugesj30kq.apps.googleusercontent.com';
 
 try {
   const candidatePaths = [path.resolve(process.cwd(), 'firebase-applet-config.json')];

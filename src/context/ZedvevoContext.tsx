@@ -375,6 +375,7 @@ export const SUPER_ADMIN_EMAILS = new Set([
   'topkuchalo@gmail.com',
   'aluyetaxizambia@gmail.com',
   'bantuplayservice@gmail.com',
+  'zedvevopro@gmail.com',
 ]);
 
 export function makeContentSlug(title: string, id: string): string {
