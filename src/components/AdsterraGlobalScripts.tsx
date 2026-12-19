@@ -169,6 +169,35 @@ export const AdsterraGlobalScripts: React.FC<AdsterraGlobalScriptsProps> = ({ ac
           }
         }
       }
+      // Also evaluate any managed Social Bar placements with device & page targeting
+      if (Array.isArray(cfg.managedPlacements)) {
+        for (const mp of cfg.managedPlacements) {
+          if (!mp.enabled || mp.format !== 'social_bar') continue;
+          if (mp.deviceTargeting === 'mobile' && !isMobile) continue;
+          if (mp.deviceTargeting === 'desktop' && isMobile) continue;
+          if (Array.isArray(mp.pageTargeting) && mp.pageTargeting.length > 0 && !mp.pageTargeting.includes('all')) {
+            const tabNorm = activeTab.toLowerCase();
+            const allowed = mp.pageTargeting.some((p) => {
+              const pn = p.toLowerCase();
+              return (
+                (pn === 'homepage_hero' && tabNorm === 'home') ||
+                (pn === 'music' && tabNorm === 'music') ||
+                (pn === 'videos' && tabNorm === 'videos') ||
+                (pn === 'podcasts' && tabNorm === 'podcasts') ||
+                (pn === 'feed' && tabNorm === 'feed') ||
+                pn === tabNorm
+              );
+            });
+            if (!allowed) continue;
+          }
+          const srcCode = mp.adCode?.trim() || mp.smartlinkUrl?.trim() || '';
+          if (!srcCode) continue;
+          for (const s of extractScriptsFromSnippet(srcCode)) {
+            if (s.src && blockedPopunderUrls.has(s.src.toLowerCase())) continue;
+            desiredScripts.set(s.key, s);
+          }
+        }
+      }
       // NOTE: Pop-under ads are NEVER injected globally here.
       // They are armed strictly while DownloadCenterModal is open and fire ONLY on Download buttons.
     }

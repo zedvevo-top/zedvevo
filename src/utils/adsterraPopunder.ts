@@ -240,6 +240,17 @@ export function collectPopunderCandidates(params: {
     pushAll(parsePopunderInput('Adsterra', adsterraConfig.popunderZoneId, 'url'));
   }
 
+  if (adsterraConfig?.enabled && Array.isArray(adsterraConfig.managedPlacements)) {
+    for (const mp of adsterraConfig.managedPlacements) {
+      if (!mp.enabled || mp.format !== 'popunder') continue;
+      if (mp.deviceTargeting === 'mobile' && !isMobile) continue;
+      if (mp.deviceTargeting === 'desktop' && isMobile) continue;
+      const label = mp.name?.trim() || 'Adsterra Popunder';
+      pushAll(parsePopunderInput(label, mp.smartlinkUrl, 'url'));
+      pushAll(parsePopunderInput(label, mp.adCode, 'code'));
+    }
+  }
+
   if (adNetworksConfig?.admaven?.enabled && adNetworksConfig.admaven.popunderEnabled) {
     pushAll(parsePopunderInput('AdMaven', adNetworksConfig.admaven.popunderUrl, 'url'));
     pushAll(parsePopunderInput('AdMaven', adNetworksConfig.admaven.popunderCode, 'code'));

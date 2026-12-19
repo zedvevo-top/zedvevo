@@ -975,7 +975,7 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'encryptedPayload', 'updatedAt'])
         && data.keys().hasOnly(['id', 'encryptedPayload', 'updatedBy', 'updatedAt'])
         && isValidId(data.id)
-        && data.id in ['youtube', 'lipila', 'youtube_session', 'jingles', 'meta', 'downloads']
+        && data.id in ['youtube', 'lipila', 'youtube_session', 'jingles', 'meta', 'downloads', 'adsterra']
         && data.encryptedPayload is string && data.encryptedPayload.size() >= 1 && data.encryptedPayload.size() <= 16384
         && (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 128))
         && data.updatedAt is timestamp;
@@ -2059,12 +2059,12 @@ service cloud.firestore {
     match /serverConfig/{configId} {
       allow get, list: if isAdmin();
       allow create, update: if isValidId(configId)
-        && configId in ['youtube', 'lipila', 'youtube_session', 'jingles', 'meta', 'downloads']
+        && configId in ['youtube', 'lipila', 'youtube_session', 'jingles', 'meta', 'downloads', 'adsterra']
         && isAdmin()
         && isValidServerConfig(incoming())
         && incoming().id == configId
         && incoming().updatedAt == request.time;
-      allow delete: if isValidId(configId) && configId in ['youtube', 'lipila', 'youtube_session', 'jingles', 'meta', 'downloads'] && isAdmin();
+      allow delete: if isValidId(configId) && configId in ['youtube', 'lipila', 'youtube_session', 'jingles', 'meta', 'downloads', 'adsterra'] && isAdmin();
     }
 
     // Artist Profiles (Canonical artist registration directory)

@@ -906,7 +906,7 @@
       "description": "Encrypted server-side integration configuration (YouTube OAuth/API, Lipila Mobile Money, Official YouTube Session).",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "enum": ["youtube", "lipila", "youtube_session", "jingles", "meta", "downloads"] },
+        "id": { "type": "string", "enum": ["youtube", "lipila", "youtube_session", "jingles", "meta", "downloads", "adsterra"] },
         "encryptedPayload": { "type": "string", "maxLength": 16384 },
         "updatedBy": { "type": "string", "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time" }

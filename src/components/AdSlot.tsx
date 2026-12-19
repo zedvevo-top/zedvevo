@@ -293,6 +293,8 @@ function mapSlotPlacementToAdsterraKey(placement: AdvertisementPlacement): Adste
       return 'videos';
     case 'podcasts':
       return 'podcasts';
+    case 'feed':
+      return 'feed';
     case 'home_below_featured':
     case 'home_between_sections':
     case 'home_between_collections':
@@ -335,15 +337,69 @@ export const AdSlot: React.FC<AdSlotProps> = ({
     const mappedKey = mapSlotPlacementToAdsterraKey(placement);
     if (!mappedKey) return null;
 
+    // Prefer explicitly managed display/native/direct_link placement for this position first
+    const managedList = Array.isArray(cfg.managedPlacements) ? cfg.managedPlacements : [];
+    const matchingManaged = managedList.find((mp) => {
+      if (!mp.enabled) return false;
+      if (mp.format === 'popunder' || mp.format === 'social_bar') return false;
+      if (mp.position !== mappedKey) return false;
+      if (mp.deviceTargeting === 'mobile' && !isMobile) return false;
+      if (mp.deviceTargeting === 'desktop' && isMobile) return false;
+      if (Array.isArray(mp.pageTargeting) && mp.pageTargeting.length > 0 && !mp.pageTargeting.includes('all')) {
+        const pageHit = mp.pageTargeting.includes(mappedKey) || (sectionId ? mp.pageTargeting.includes(sectionId) : false);
+        if (!pageHit) return false;
+      }
+      if (mp.maxPerSession && mp.maxPerSession > 0) {
+        try {
+          const seen = Number(sessionStorage.getItem(`zed_mp_sess_${mp.id}`) || '0');
+          if (seen >= mp.maxPerSession) return false;
+        } catch {
+          // ignore storage errors
+        }
+      }
+      return Boolean(mp.adCode?.trim() || mp.smartlinkUrl?.trim() || mp.placementId?.trim());
+    });
+
+    if (matchingManaged) {
+      const resolved = resolveAdsterraSnippet(
+        matchingManaged.adCode || (matchingManaged.format === 'direct_link' ? matchingManaged.smartlinkUrl : ''),
+        matchingManaged.placementId || '',
+        matchingManaged.format,
+        isMobile
+      );
+      if (resolved.code || resolved.directLinkUrl) {
+        return {
+          id: `adsterra_mp_${matchingManaged.id}`,
+          title: matchingManaged.name || 'Featured Partner',
+          description: resolved.directLinkUrl ? 'Sponsored destination on Zedvevo' : undefined,
+          provider: 'Adsterra',
+          mediaType: resolved.directLinkUrl && !resolved.code ? 'image' : 'script',
+          adFormat: matchingManaged.format,
+          publisherId: cfg.publisherId || adminSettings.adsterraPublisherId || '',
+          zoneId: matchingManaged.placementId || '',
+          adCode: resolved.code,
+          targetUrl: resolved.directLinkUrl || matchingManaged.smartlinkUrl,
+          placement,
+          deviceTargeting: matchingManaged.deviceTargeting,
+          maxImpressionsPerSession: matchingManaged.maxPerSession || undefined,
+          impressions: 0,
+          clicks: 0,
+          active: true,
+        };
+      }
+    }
+
     const unit = cfg.placements?.[mappedKey];
     if (!unit?.enabled) return null;
+    if (unit.deviceTargeting === 'mobile' && !isMobile) return null;
+    if (unit.deviceTargeting === 'desktop' && isMobile) return null;
 
     const resolved = resolveAdsterraSnippet(unit.adCode, unit.zoneId, unit.format, isMobile);
     if (!resolved.code && !resolved.directLinkUrl) return null;
 
     return {
       id: `adsterra_cfg_${mappedKey}`,
-      title: 'Featured Partner',
+      title: unit.name || 'Featured Partner',
       description: resolved.directLinkUrl ? 'Sponsored destination on Zedvevo' : undefined,
       provider: 'Adsterra',
       mediaType: resolved.directLinkUrl && !resolved.code ? 'image' : 'script',
@@ -357,7 +413,7 @@ export const AdSlot: React.FC<AdSlotProps> = ({
       clicks: 0,
       active: true,
     };
-  }, [adminSettings.adsterraConfig, adminSettings.adsterraPublisherId, placement, isMobile]);
+  }, [adminSettings.adsterraConfig, adminSettings.adsterraPublisherId, placement, isMobile, sectionId]);
 
   const eligibleAd = useMemo(() => {
     const nowMs = Date.now();

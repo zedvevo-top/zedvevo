@@ -2,16 +2,23 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Code2,
   Copy,
   Eye,
+  EyeOff,
   Globe,
   KeyRound,
   Layers,
+  Loader2,
+  Plus,
   Power,
   RefreshCw,
+  Save,
   ShieldCheck,
   Sparkles,
+  Trash2,
 } from 'lucide-react';
 import { useZedvevo } from '../../context/ZedvevoContext';
 import {
@@ -19,20 +26,32 @@ import {
   AdNetworksConfig,
   AdsterraConfig,
   AdsterraLiveStatsPayload,
+  AdsterraManagedFormat,
+  AdsterraManagedPlacement,
   AdsterraPlacementConfig,
   AdsterraPlacementKey,
+  DeviceTargeting,
   SingleAdNetworkConfig,
 } from '../../types';
-import { fetchAdminAdsterraStats } from '../../services/downloadMetaService';
+import {
+  fetchAdminAdsterraConfig,
+  fetchAdminAdsterraStats,
+  saveAdminAdsterraConfig,
+  testAdminAdsterraConnection,
+  type AdsterraConnectionTestResult,
+  type AdsterraServerConfigSummary,
+} from '../../services/downloadMetaService';
 import { resolveAdsterraSnippet, SandboxedAdCodeFrame } from '../AdSlot';
 import { triggerPostSaveRefresh } from '../../utils/refreshHelper';
+import { AdminAdsterraRevenueCard } from './AdminAdsterraRevenueCard';
 
 interface AdminAdsterraSectionProps {
   onSuccess: (message: string) => void;
   onError: (err: unknown, fallback: string) => void;
+  showRevenueDashboard?: boolean;
 }
 
-const PLACEMENT_META: Array<{
+const POSITION_OPTIONS: Array<{
   key: AdsterraPlacementKey;
   label: string;
   locationNote: string;
@@ -40,43 +59,89 @@ const PLACEMENT_META: Array<{
 }> = [
   {
     key: 'homepage_hero',
-    label: 'Home Hero Banner',
+    label: 'Home page',
     locationNote: 'Displays at the Hero Banner slot on the Home page.',
     defaultFormat: 'banner',
   },
   {
     key: 'music',
-    label: 'Music',
+    label: 'Music pages',
     locationNote: 'Displays in the Music section without blocking audio playback.',
     defaultFormat: 'banner',
   },
   {
     key: 'videos',
-    label: 'Videos',
+    label: 'Video pages',
     locationNote: 'Displays in the Videos feed without obstructing video playback.',
     defaultFormat: 'banner',
   },
   {
     key: 'podcasts',
-    label: 'Podcasts',
+    label: 'Podcast pages',
     locationNote: 'Displays on the Podcasts directory and show pages.',
     defaultFormat: 'banner',
   },
   {
+    key: 'feed',
+    label: 'Feed',
+    locationNote: 'Displays cleanly inside the Community Feed stream.',
+    defaultFormat: 'native_banner',
+  },
+  {
+    key: 'song_download',
+    label: 'Song download actions',
+    locationNote: 'Triggers strictly when a listener clicks the final Song Download button.',
+    defaultFormat: 'popunder',
+  },
+  {
+    key: 'video_download',
+    label: 'Video download actions',
+    locationNote: 'Triggers strictly when a listener clicks the final Video Download button.',
+    defaultFormat: 'popunder',
+  },
+  {
     key: 'between_listings',
-    label: 'Between Content Listings',
+    label: 'Between content listings',
     locationNote: 'Displays between sections, album rails, discovery grids, and feed listings.',
     defaultFormat: 'native_banner',
   },
 ];
 
+const QUICK_ZONE_KEYS: AdsterraPlacementKey[] = [
+  'homepage_hero',
+  'music',
+  'videos',
+  'podcasts',
+  'feed',
+  'between_listings',
+];
+
+const MANAGED_FORMATS: Array<{ value: AdsterraManagedFormat; label: string }> = [
+  { value: 'popunder', label: 'Popunder (Download Actions Only)' },
+  { value: 'social_bar', label: 'Social Bar' },
+  { value: 'native_banner', label: 'Native Banner' },
+  { value: 'display', label: 'Display Banner' },
+  { value: 'direct_link', label: 'Smartlink / Direct Link' },
+];
+
 const ADSTERRA_FORMATS: Array<{ value: AdvertisementFormat; label: string }> = [
-  { value: 'banner', label: 'Banner (728x90 / 320x50 / 300x250)' },
+  { value: 'banner', label: 'Display Banner (728x90 / 320x50 / 300x250)' },
   { value: 'native_banner', label: 'Native Banner (invoke.js + container)' },
   { value: 'display', label: 'Display Ad' },
   { value: 'responsive', label: 'Responsive Ad' },
-  { value: 'direct_link', label: 'Direct Link / Smartlink' },
+  { value: 'direct_link', label: 'Smartlink / Direct Link' },
   { value: 'custom_html', label: 'Custom HTML / JS' },
+];
+
+const PAGE_TARGET_OPTIONS = [
+  { id: 'all', label: 'All Pages' },
+  { id: 'homepage_hero', label: 'Home' },
+  { id: 'music', label: 'Music' },
+  { id: 'videos', label: 'Videos' },
+  { id: 'podcasts', label: 'Podcasts' },
+  { id: 'feed', label: 'Feed' },
+  { id: 'song_download', label: 'Song Download' },
+  { id: 'video_download', label: 'Video Download' },
 ];
 
 function buildInitialConfig(
@@ -85,6 +150,21 @@ function buildInitialConfig(
   legacyPopunderUrl?: string
 ): AdsterraConfig {
   const placements = cfg?.placements || {};
+  const builtPlacements: Partial<Record<AdsterraPlacementKey, AdsterraPlacementConfig>> = {};
+  for (const meta of POSITION_OPTIONS) {
+    builtPlacements[meta.key] = {
+      enabled: Boolean(placements[meta.key]?.enabled),
+      name: placements[meta.key]?.name || meta.label,
+      zoneId: placements[meta.key]?.zoneId || '',
+      domainId: placements[meta.key]?.domainId || '',
+      placementId: placements[meta.key]?.placementId || '',
+      format: placements[meta.key]?.format || meta.defaultFormat,
+      adCode: placements[meta.key]?.adCode || '',
+      deviceTargeting: placements[meta.key]?.deviceTargeting || 'all',
+      frequencySeconds: placements[meta.key]?.frequencySeconds ?? 60,
+      maxPerSession: placements[meta.key]?.maxPerSession ?? 0,
+    };
+  }
   return {
     enabled: Boolean(cfg?.enabled),
     publisherId: (cfg?.publisherId || legacyPubId || '3074779').trim(),
@@ -100,42 +180,21 @@ function buildInitialConfig(
       typeof cfg?.popunderFrequencySeconds === 'number' && Number.isFinite(cfg.popunderFrequencySeconds)
         ? Math.max(0, Math.min(3600, cfg.popunderFrequencySeconds))
         : 60,
-    placements: {
-      homepage_hero: {
-        enabled: Boolean(placements.homepage_hero?.enabled),
-        zoneId: placements.homepage_hero?.zoneId || '',
-        format: placements.homepage_hero?.format || 'banner',
-        adCode: placements.homepage_hero?.adCode || '',
-      },
-      music: {
-        enabled: Boolean(placements.music?.enabled),
-        zoneId: placements.music?.zoneId || '',
-        format: placements.music?.format || 'banner',
-        adCode: placements.music?.adCode || '',
-      },
-      videos: {
-        enabled: Boolean(placements.videos?.enabled),
-        zoneId: placements.videos?.zoneId || '',
-        format: placements.videos?.format || 'banner',
-        adCode: placements.videos?.adCode || '',
-      },
-      podcasts: {
-        enabled: Boolean(placements.podcasts?.enabled),
-        zoneId: placements.podcasts?.zoneId || '',
-        format: placements.podcasts?.format || 'banner',
-        adCode: placements.podcasts?.adCode || '',
-      },
-      between_listings: {
-        enabled: Boolean(placements.between_listings?.enabled),
-        zoneId: placements.between_listings?.zoneId || '',
-        format: placements.between_listings?.format || 'native_banner',
-        adCode: placements.between_listings?.adCode || '',
-      },
-    },
+    placements: builtPlacements,
+    managedPlacements: Array.isArray(cfg?.managedPlacements) ? cfg.managedPlacements : [],
+    lastSyncedAt: cfg?.lastSyncedAt,
   };
 }
 
-export const AdminAdsterraSection: React.FC<AdminAdsterraSectionProps> = ({ onSuccess, onError }) => {
+function makePlacementId(): string {
+  return `mp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export const AdminAdsterraSection: React.FC<AdminAdsterraSectionProps> = ({
+  onSuccess,
+  onError,
+  showRevenueDashboard = false,
+}) => {
   const { adminSettings, adminSaveSettings } = useZedvevo();
   const [config, setConfig] = useState<AdsterraConfig>(() =>
     buildInitialConfig(
@@ -146,12 +205,41 @@ export const AdminAdsterraSection: React.FC<AdminAdsterraSectionProps> = ({ onSu
   );
   const [googleAdSenseId, setGoogleAdSenseId] = useState(adminSettings.googleAdSenseClientId || '');
   const [adNetworks, setAdNetworks] = useState<AdNetworksConfig>(() => adminSettings.adNetworksConfig || {});
-  const [previewKey, setPreviewKey] = useState<AdsterraPlacementKey | null>(null);
+  const [previewKey, setPreviewKey] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
   const [apiStatus, setApiStatus] = useState<AdsterraLiveStatsPayload | null>(null);
+  const [serverConfig, setServerConfig] = useState<AdsterraServerConfigSummary | null>(null);
+  const [apiTokenInput, setApiTokenInput] = useState('');
+  const [showApiToken, setShowApiToken] = useState(false);
+  const [savingApiToken, setSavingApiToken] = useState(false);
+  const [revenueSyncTrigger, setRevenueSyncTrigger] = useState(0);
+  const [testResult, setTestResult] = useState<AdsterraConnectionTestResult | null>(null);
   const [checkingApi, setCheckingApi] = useState(false);
+  const [testingConn, setTestingConn] = useState(false);
   const [apiError, setApiError] = useState('');
   const [copiedVar, setCopiedVar] = useState<string | null>(null);
+
+  const [openPanels, setOpenPanels] = useState<Record<string, boolean>>({
+    api: true,
+    managed: true,
+    quickZones: false,
+    globalFormats: true,
+    otherNetworks: false,
+    revenue: showRevenueDashboard,
+  });
+
+  const togglePanel = (id: string) =>
+    setOpenPanels((prev) => ({ ...prev, [id]: !prev[id] }));
+
+  const loadServerApiConfig = useCallback(async () => {
+    try {
+      const cfg = await fetchAdminAdsterraConfig();
+      setServerConfig(cfg);
+    } catch {
+      // handled gracefully by stats status check
+    }
+  }, []);
 
   const checkAdsterraApiConnection = useCallback(async (forceRefresh = false) => {
     setCheckingApi(true);
@@ -167,33 +255,80 @@ export const AdminAdsterraSection: React.FC<AdminAdsterraSectionProps> = ({ onSu
     }
   }, []);
 
-  useEffect(() => {
-    void checkAdsterraApiConnection(false);
-  }, [checkAdsterraApiConnection]);
-
-  const handleCopyEnvVar = async (value: string, label: string) => {
+  const handleSaveApiToken = async (clearToken = false) => {
+    const trimmedToken = apiTokenInput.trim();
+    if (!clearToken && !trimmedToken && !serverConfig?.configured) {
+      setApiError('Enter your Adsterra Publisher API token before saving.');
+      return;
+    }
+    setSavingApiToken(true);
+    setApiError('');
     try {
-      await navigator.clipboard.writeText(value);
-      setCopiedVar(label);
-      window.setTimeout(() => setCopiedVar((prev) => (prev === label ? null : prev)), 1800);
-    } catch {
-      onError(new Error('Clipboard unavailable'), `Copy ${label} manually.`);
+      const res = await saveAdminAdsterraConfig({
+        apiToken: clearToken ? undefined : trimmedToken || undefined,
+        publisherId: (config.publisherId || '3074779').trim(),
+        clearApiToken: clearToken,
+        testConnection: !clearToken,
+      });
+      setServerConfig(res);
+      setApiTokenInput('');
+      setShowApiToken(false);
+      if (res.testResult) {
+        setTestResult(res.testResult);
+      } else if (clearToken) {
+        setTestResult(null);
+      }
+
+      if (clearToken) {
+        onSuccess('Saved Adsterra API token removed from server.');
+      } else if (res.testResult?.connected) {
+        onSuccess(
+          `${res.testResult.message}${res.persistenceWarning ? ` (${res.persistenceWarning})` : ''}`
+        );
+      } else if (res.testResult && !res.testResult.connected) {
+        setApiError(res.testResult.message);
+        onError(new Error(res.testResult.message), res.testResult.message);
+      } else {
+        onSuccess('Adsterra Publisher API settings updated.');
+      }
+
+      await checkAdsterraApiConnection(true);
+      setRevenueSyncTrigger((n) => n + 1);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to save Adsterra API token.';
+      setApiError(msg);
+      onError(err, msg);
+    } finally {
+      setSavingApiToken(false);
     }
   };
 
-  const updateNetwork = (
-    key: keyof AdNetworksConfig,
-    patch: Partial<SingleAdNetworkConfig>
-  ) => {
-    setAdNetworks((prev) => ({
-      ...prev,
-      [key]: {
-        enabled: false,
-        ...(prev[key] || {}),
-        ...patch,
-      },
-    }));
+  const handleTestConnection = async () => {
+    setTestingConn(true);
+    setApiError('');
+    try {
+      const result = await testAdminAdsterraConnection();
+      setTestResult(result);
+      if (result.connected) {
+        onSuccess(result.message);
+        await Promise.all([checkAdsterraApiConnection(true), loadServerApiConfig()]);
+        setRevenueSyncTrigger((n) => n + 1);
+      } else {
+        setApiError(result.message);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Connection test failed.';
+      setApiError(msg);
+      onError(err, msg);
+    } finally {
+      setTestingConn(false);
+    }
   };
+
+  useEffect(() => {
+    void loadServerApiConfig();
+    void checkAdsterraApiConnection(false);
+  }, [loadServerApiConfig, checkAdsterraApiConnection]);
 
   useEffect(() => {
     setConfig(
@@ -213,6 +348,23 @@ export const AdminAdsterraSection: React.FC<AdminAdsterraSectionProps> = ({ onSu
     adminSettings.adNetworksConfig,
   ]);
 
+  const handleCopyEnvVar = async (value: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedVar(label);
+      window.setTimeout(() => setCopiedVar((prev) => (prev === label ? null : prev)), 1800);
+    } catch {
+      onError(new Error('Clipboard unavailable'), `Copy ${label} manually.`);
+    }
+  };
+
+  const updateNetwork = (key: keyof AdNetworksConfig, patch: Partial<SingleAdNetworkConfig>) => {
+    setAdNetworks((prev) => ({
+      ...prev,
+      [key]: { enabled: false, ...(prev[key] || {}), ...patch },
+    }));
+  };
+
   const updatePlacement = (key: AdsterraPlacementKey, patch: Partial<AdsterraPlacementConfig>) => {
     setConfig((prev) => {
       const current = prev.placements?.[key] || { enabled: false, zoneId: '', format: 'banner', adCode: '' };
@@ -221,17 +373,90 @@ export const AdminAdsterraSection: React.FC<AdminAdsterraSectionProps> = ({ onSu
         enabled: patch.enabled ? true : prev.enabled,
         placements: {
           ...(prev.placements || {}),
-          [key]: {
-            ...current,
-            ...patch,
-          },
+          [key]: { ...current, ...patch },
         },
       };
     });
   };
 
-  const enabledPlacementsCount = PLACEMENT_META.filter(
-    (item) => config.placements?.[item.key]?.enabled && (config.placements?.[item.key]?.adCode?.trim() || config.placements?.[item.key]?.zoneId?.trim())
+  const addManagedPlacement = () => {
+    const firstDomain = availableDomains[0];
+    const next: AdsterraManagedPlacement = {
+      id: makePlacementId(),
+      name: `Placement ${(config.managedPlacements?.length || 0) + 1}`,
+      format: 'display',
+      domainId: firstDomain ? String(firstDomain.id) : '',
+      placementId: '',
+      adCode: '',
+      smartlinkUrl: '',
+      position: 'between_listings',
+      enabled: false,
+      deviceTargeting: 'all',
+      pageTargeting: ['all'],
+      frequencySeconds: 60,
+      maxPerSession: 0,
+      updatedAt: new Date().toISOString(),
+    };
+    setConfig((prev) => ({
+      ...prev,
+      managedPlacements: [...(prev.managedPlacements || []), next],
+    }));
+  };
+
+  const updateManagedPlacement = (id: string, patch: Partial<AdsterraManagedPlacement>) => {
+    setConfig((prev) => ({
+      ...prev,
+      enabled: patch.enabled ? true : prev.enabled,
+      managedPlacements: (prev.managedPlacements || []).map((mp) => {
+        if (mp.id !== id) return mp;
+        const next: AdsterraManagedPlacement = {
+          ...mp,
+          ...patch,
+          updatedAt: new Date().toISOString(),
+        };
+        // Lock popunder format strictly to download actions
+        if (next.format === 'popunder' && next.position !== 'song_download' && next.position !== 'video_download') {
+          next.position = 'song_download';
+        }
+        return next;
+      }),
+    }));
+  };
+
+  const removeManagedPlacement = (id: string) => {
+    setConfig((prev) => ({
+      ...prev,
+      managedPlacements: (prev.managedPlacements || []).filter((mp) => mp.id !== id),
+    }));
+  };
+
+  const toggleManagedPageTarget = (mp: AdsterraManagedPlacement, pageId: string) => {
+    if (pageId === 'all') {
+      updateManagedPlacement(mp.id, { pageTargeting: ['all'] });
+      return;
+    }
+    const base = (mp.pageTargeting || []).filter((p) => p !== 'all');
+    const exists = base.includes(pageId);
+    const updated = exists ? base.filter((p) => p !== pageId) : [...base, pageId];
+    updateManagedPlacement(mp.id, { pageTargeting: updated.length > 0 ? updated : ['all'] });
+  };
+
+  const availableDomains = testResult?.availableDomains?.length
+    ? testResult.availableDomains
+    : apiStatus?.availableDomains || [];
+
+  const availablePlacements = testResult?.availablePlacements?.length
+    ? testResult.availablePlacements
+    : apiStatus?.availablePlacements || [];
+
+  const connectionStatus =
+    testResult?.connectionStatus ||
+    apiStatus?.connectionStatus ||
+    (apiStatus?.connected ? 'connected' : apiStatus?.configured ? 'failed' : 'not_configured');
+
+  const activeManagedCount = (config.managedPlacements || []).filter((m) => m.enabled).length;
+  const activeQuickCount = QUICK_ZONE_KEYS.filter(
+    (k) => config.placements?.[k]?.enabled && (config.placements?.[k]?.adCode?.trim() || config.placements?.[k]?.zoneId?.trim())
   ).length;
 
   const handleSave = async (e: React.FormEvent) => {
@@ -239,15 +464,42 @@ export const AdminAdsterraSection: React.FC<AdminAdsterraSectionProps> = ({ onSu
     setSaving(true);
     try {
       const cleanedPlacements: Partial<Record<AdsterraPlacementKey, AdsterraPlacementConfig>> = {};
-      for (const item of PLACEMENT_META) {
+      for (const item of POSITION_OPTIONS) {
         const entry = config.placements?.[item.key];
         cleanedPlacements[item.key] = {
           enabled: Boolean(entry?.enabled),
+          name: (entry?.name || item.label).trim(),
           zoneId: (entry?.zoneId || '').trim(),
+          domainId: String(entry?.domainId || '').trim(),
+          placementId: String(entry?.placementId || '').trim(),
           format: entry?.format || item.defaultFormat,
           adCode: (entry?.adCode || '').trim(),
+          deviceTargeting: entry?.deviceTargeting || 'all',
+          frequencySeconds: Number.isFinite(Number(entry?.frequencySeconds))
+            ? Math.max(0, Math.min(3600, Math.round(Number(entry?.frequencySeconds))))
+            : 60,
+          maxPerSession: Number.isFinite(Number(entry?.maxPerSession))
+            ? Math.max(0, Math.min(100, Math.round(Number(entry?.maxPerSession))))
+            : 0,
         };
       }
+
+      const cleanedManaged: AdsterraManagedPlacement[] = (config.managedPlacements || []).map((mp) => ({
+        ...mp,
+        name: mp.name.trim() || 'Adsterra Placement',
+        domainId: (mp.domainId || '').trim(),
+        placementId: (mp.placementId || '').trim(),
+        adCode: (mp.adCode || '').trim(),
+        smartlinkUrl: (mp.smartlinkUrl || '').trim(),
+        position:
+          mp.format === 'popunder' && mp.position !== 'song_download' && mp.position !== 'video_download'
+            ? 'song_download'
+            : mp.position,
+        frequencySeconds: Math.max(0, Math.min(3600, Math.round(Number(mp.frequencySeconds) || 0))),
+        maxPerSession: Math.max(0, Math.min(100, Math.round(Number(mp.maxPerSession) || 0))),
+        pageTargeting: Array.isArray(mp.pageTargeting) && mp.pageTargeting.length > 0 ? mp.pageTargeting : ['all'],
+        updatedAt: new Date().toISOString(),
+      }));
 
       const payload: AdsterraConfig = {
         enabled: Boolean(config.enabled),
@@ -264,6 +516,8 @@ export const AdminAdsterraSection: React.FC<AdminAdsterraSectionProps> = ({ onSu
           ? Math.max(0, Math.min(3600, Math.round(Number(config.popunderFrequencySeconds))))
           : 60,
         placements: cleanedPlacements,
+        managedPlacements: cleanedManaged,
+        lastSyncedAt: testResult?.lastSyncedAt || apiStatus?.lastSyncedAt || config.lastSyncedAt,
       };
 
       await adminSaveSettings({
@@ -273,725 +527,1016 @@ export const AdminAdsterraSection: React.FC<AdminAdsterraSectionProps> = ({ onSu
         adNetworksConfig: adNetworks,
         googleAdSenseClientId: googleAdSenseId.trim(),
       });
-      onSuccess('Ad networks (Adsterra, AdMaven, HilltopAds, AdMob, Google Ads) saved to Firebase.');
+      onSuccess('Adsterra Monetisation settings and ad placements saved live.');
       triggerPostSaveRefresh({ delayMs: 900 });
     } catch (err) {
-      onError(err, 'Failed to save Adsterra integration settings.');
+      onError(err, 'Failed to save Adsterra Monetisation settings.');
     } finally {
       setSaving(false);
     }
   };
 
+  const statusBadge =
+    connectionStatus === 'connected'
+      ? { label: 'Connected', cls: 'bg-emerald-50 text-emerald-800 border-emerald-300', dot: 'bg-emerald-500 animate-pulse' }
+      : connectionStatus === 'failed'
+        ? { label: 'Failed', cls: 'bg-rose-50 text-rose-800 border-rose-300', dot: 'bg-rose-500' }
+        : { label: 'Not Configured', cls: 'bg-amber-50 text-amber-900 border-amber-300', dot: 'bg-amber-500' };
+
   return (
-    <form id="adsterra-integration-settings" onSubmit={handleSave} className="ios-card p-6 space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#DCE6F2] pb-4">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2 flex-wrap">
-            <Sparkles className="w-4 h-4 text-[#236BCE]" />
-            <h3 className="font-display font-extrabold text-base text-[#071B3A]">
-              Adsterra Integration Settings
-            </h3>
-            <span
-              className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
-                config.enabled
-                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                  : 'bg-[#F5F7FA] text-[#5A6B82] border border-[#DCE6F2]'
-              }`}
-            >
-              <CheckCircle2 className="w-3 h-3" />
-              {config.enabled ? `Enabled · ${enabledPlacementsCount}/5 Zones` : 'Disabled'}
-            </span>
-          </div>
-          <p className="text-xs text-[#5A6B82]">
-            Paste your Adsterra HTML/JavaScript ad codes, Publisher ID, and Ad Unit / Zone IDs for production delivery on{' '}
-            <span className="font-semibold text-[#071B3A]">zedvevo.xyz</span>. Scripts are deduplicated and never block video, music, or navigation.
-          </p>
-        </div>
-
-        <label className="inline-flex items-center gap-2.5 px-4 py-2 rounded-2xl border border-[#DCE6F2] bg-[#F5F7FA] cursor-pointer shrink-0">
-          <Power className={`w-4 h-4 ${config.enabled ? 'text-emerald-600' : 'text-[#5A6B82]'}`} />
-          <span className="text-xs font-bold text-[#071B3A]">
-            {config.enabled ? 'Adsterra Active' : 'Enable Adsterra'}
-          </span>
-          <input
-            type="checkbox"
-            checked={Boolean(config.enabled)}
-            onChange={(e) => setConfig((prev) => ({ ...prev, enabled: e.target.checked }))}
-            className="accent-[#236BCE] w-4 h-4"
-          />
-        </label>
-      </div>
-
-      {/* Real-Time Adsterra Publisher API Connection Setup (Server-Side Secret Only) */}
-      <div className="rounded-2xl border border-[#DCE6F2] bg-[#F5F7FA] p-4 md:p-5 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <KeyRound className="w-4 h-4 text-[#236BCE]" />
-              <h4 className="text-xs font-extrabold text-[#071B3A]">
-                Real-Time Adsterra API Connection Setup
-              </h4>
+    <div className="space-y-6">
+      <form id="adsterra-integration-settings" onSubmit={handleSave} className="ios-card p-5 md:p-6 space-y-5 border border-[#D4E1F0]">
+        {/* Header */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#DCE6F2] pb-4">
+          <div className="space-y-1 min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <Sparkles className="w-5 h-5 text-[#236BCE] shrink-0" />
+              <h3 className="font-display font-extrabold text-lg text-[#071B3A]">
+                Adsterra Monetisation Centre
+              </h3>
               <span
-                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
-                  apiStatus?.connected
-                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                    : apiStatus?.configured
-                      ? 'bg-rose-50 text-rose-700 border-rose-200'
-                      : 'bg-amber-50 text-amber-800 border-amber-200'
+                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+                  config.enabled
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                    : 'bg-[#F5F7FA] text-[#334155] border-[#C6D6EA]'
                 }`}
               >
-                <span
-                  className={`w-1.5 h-1.5 rounded-full ${
-                    apiStatus?.connected
-                      ? 'bg-emerald-500 animate-pulse'
-                      : apiStatus?.configured
-                        ? 'bg-rose-500'
-                        : 'bg-amber-500'
-                  }`}
-                />
-                {apiStatus?.connected
-                  ? `Connected Live · Pub #${apiStatus.publisherId}`
-                  : apiStatus?.configured
-                    ? 'Connection Error'
-                    : `Awaiting ADSTERRA_API_KEY · Pub #${apiStatus?.publisherId || config.publisherId || '3074779'}`}
+                <CheckCircle2 className="w-3 h-3" />
+                {config.enabled ? `Active · ${activeManagedCount} Managed · ${activeQuickCount} Slot Zones` : 'Disabled'}
               </span>
             </div>
-            <p className="text-[11px] text-[#5A6B82]">
-              Streams live revenue, monthly chart, domains, and placement metrics from{' '}
-              <span className="font-mono text-[#071B3A]">api3.adsterratools.com/publisher</span> using a protected server-side secret.
+            <p className="text-xs text-[#334155] leading-relaxed">
+              Manage your official Adsterra Publisher API v3 connection (<span className="font-mono font-semibold text-[#071B3A]">GET-only</span>), ad placements, targeting, frequency caps, and verified live revenue for{' '}
+              <span className="font-bold text-[#071B3A]">zedvevo.xyz</span>.
             </p>
           </div>
+
+          <label className="inline-flex items-center gap-2.5 px-4 py-2.5 rounded-2xl border border-[#C6D6EA] bg-[#F5F7FA] cursor-pointer shrink-0">
+            <Power className={`w-4 h-4 ${config.enabled ? 'text-emerald-700' : 'text-[#475569]'}`} />
+            <span className="text-xs font-extrabold text-[#071B3A]">
+              {config.enabled ? 'Monetisation ON' : 'Enable Adsterra'}
+            </span>
+            <input
+              type="checkbox"
+              checked={Boolean(config.enabled)}
+              onChange={(e) => setConfig((prev) => ({ ...prev, enabled: e.target.checked }))}
+              className="accent-[#236BCE] w-4 h-4"
+            />
+          </label>
+        </div>
+
+        {/* SECTION A: Publisher API Connection */}
+        <section className="rounded-2xl border border-[#C6D6EA] bg-[#F8FAFD] overflow-hidden">
           <button
             type="button"
-            disabled={checkingApi}
-            onClick={() => void checkAdsterraApiConnection(true)}
-            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white text-xs font-bold shrink-0 transition-colors"
+            onClick={() => togglePanel('api')}
+            className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-[#EDF3FC]/60 transition-colors"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${checkingApi ? 'animate-spin' : ''}`} />
-            {checkingApi ? 'Testing...' : 'Test & Sync Connection'}
-          </button>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-          <div className="rounded-xl bg-white border border-[#DCE6F2] p-3 space-y-1">
-            <p className="text-[10px] font-bold uppercase text-[#5A6B82]">Server Secret Status</p>
-            <p className={`font-extrabold ${apiStatus?.configured ? 'text-emerald-700' : 'text-amber-700'}`}>
-              {apiStatus?.configured ? 'ADSTERRA_API_KEY Set' : 'Missing in Settings → Secrets'}
-            </p>
-            <button
-              type="button"
-              onClick={() => void handleCopyEnvVar('ADSTERRA_API_KEY', 'ADSTERRA_API_KEY')}
-              className="inline-flex items-center gap-1 text-[10px] font-bold text-[#236BCE] hover:underline"
-            >
-              <Copy className="w-3 h-3" />
-              {copiedVar === 'ADSTERRA_API_KEY' ? 'Copied!' : 'Copy ADSTERRA_API_KEY'}
-            </button>
-          </div>
-
-          <div className="rounded-xl bg-white border border-[#DCE6F2] p-3 space-y-1">
-            <p className="text-[10px] font-bold uppercase text-[#5A6B82]">Publisher ID Env</p>
-            <p className="font-extrabold font-mono text-[#071B3A]">
-              #{apiStatus?.publisherId || config.publisherId || '3074779'}
-            </p>
-            <button
-              type="button"
-              onClick={() => void handleCopyEnvVar('ADSTERRA_PUBLISHER_ID', 'ADSTERRA_PUBLISHER_ID')}
-              className="inline-flex items-center gap-1 text-[10px] font-bold text-[#236BCE] hover:underline"
-            >
-              <Copy className="w-3 h-3" />
-              {copiedVar === 'ADSTERRA_PUBLISHER_ID' ? 'Copied!' : 'Copy ADSTERRA_PUBLISHER_ID'}
-            </button>
-          </div>
-
-          <div className="rounded-xl bg-white border border-[#DCE6F2] p-3 space-y-1">
-            <p className="text-[10px] font-bold uppercase text-[#5A6B82]">Live Account Snapshot</p>
-            <p className="font-extrabold text-[#071B3A] tabular-nums">
-              {apiStatus?.connected
-                ? `$${apiStatus.summary.thisMonthEarnings.toFixed(4)} this mo · ${apiStatus.availableDomains.length} domain(s)`
-                : 'Not synced yet'}
-            </p>
-            <p className="text-[10px] text-[#5A6B82]">
-              {apiStatus?.connected && apiStatus.dbLastUpdateTime
-                ? `Last update ${apiStatus.dbLastUpdateTime} UTC`
-                : 'Add secret then click Test & Sync'}
-            </p>
-          </div>
-        </div>
-
-        {!apiStatus?.configured && (
-          <div className="flex items-start gap-2.5 p-3 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900 leading-relaxed">
-            <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-            <div className="space-y-1">
-              <p className="font-bold">How to finish connecting your Adsterra account securely:</p>
-              <ol className="list-decimal list-inside space-y-0.5 text-amber-800/95">
-                <li>Open <strong>Settings &rarr; Secrets</strong> in the app environment.</li>
-                <li>Add <span className="font-mono font-bold">ADSTERRA_API_KEY</span> with your Adsterra Publisher API key value.</li>
-                <li>Optionally add <span className="font-mono font-bold">ADSTERRA_PUBLISHER_ID</span> set to <span className="font-mono font-bold">{config.publisherId || '3074779'}</span>.</li>
-                <li>Restart the server and click <strong>Test &amp; Sync Connection</strong> above.</li>
-              </ol>
-              <p className="text-[10px] text-amber-800/80">
-                For security, private API keys are never typed into or stored inside browser forms or public database records.
-              </p>
-            </div>
-          </div>
-        )}
-
-        {apiError && apiStatus?.configured && (
-          <div className="flex items-start gap-2 p-3 rounded-xl bg-rose-50 border border-rose-200 text-[11px] text-rose-800">
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-            <span>{apiError}</span>
-          </div>
-        )}
-
-        {apiStatus?.connected && apiStatus.availableDomains.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-            <span className="font-bold text-[#071B3A] mr-1">Verified Domains:</span>
-            {apiStatus.availableDomains.map((d) => (
-              <span
-                key={d.id}
-                className={`px-2 py-0.5 rounded-lg border font-mono text-[10px] ${
-                  d.title.toLowerCase().includes('zedvevo.xyz')
-                    ? 'bg-[#EDF3FC] text-[#236BCE] border-[#236BCE]/35 font-bold'
-                    : 'bg-white text-[#5A6B82] border-[#DCE6F2]'
-                }`}
-              >
-                {d.title}
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <KeyRound className="w-4 h-4 text-[#236BCE] shrink-0" />
+              <span className="text-sm font-extrabold text-[#071B3A]">A. Publisher API Connection</span>
+              <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${statusBadge.cls}`}>
+                <span className={`w-1.5 h-1.5 rounded-full ${statusBadge.dot}`} />
+                {statusBadge.label}
               </span>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* Publisher ID & Google AdSense */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-2xl p-4 space-y-1.5">
-          <label className="block text-[11px] font-bold text-[#071B3A]">
-            Adsterra Publisher ID
-          </label>
-          <input
-            type="text"
-            maxLength={64}
-            value={config.publisherId || ''}
-            onChange={(e) => setConfig((prev) => ({ ...prev, publisherId: e.target.value }))}
-            placeholder="e.g. 3074779"
-            className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238] font-mono"
-          />
-          <p className="text-[11px] text-[#5A6B82]">
-            Live revenue pulls via server-side <span className="font-mono">ADSTERRA_API_KEY</span> and appears in Overview &amp; Analytics.
-          </p>
-        </div>
-
-        <div className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-2xl p-4 space-y-1.5">
-          <label className="block text-[11px] font-bold text-[#071B3A]">
-            Google AdSense Client ID (Optional)
-          </label>
-          <input
-            type="text"
-            maxLength={64}
-            value={googleAdSenseId}
-            onChange={(e) => setGoogleAdSenseId(e.target.value)}
-            placeholder="ca-pub-xxxxxxxxxxxxxxxx"
-            className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238] font-mono"
-          />
-          <p className="text-[11px] text-[#5A6B82]">
-            Preserved alongside Adsterra for Google AdSense campaigns.
-          </p>
-        </div>
-      </div>
-
-      {/* Global Non-Blocking Formats: Social Bar & Popunder */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div className="border border-[#DCE6F2] rounded-2xl p-4 space-y-3 bg-white">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <h4 className="text-xs font-extrabold text-[#071B3A] flex items-center gap-1.5">
-                <Globe className="w-3.5 h-3.5 text-[#236BCE]" /> Social Bar Script (Global)
-              </h4>
-              <p className="text-[11px] text-[#5A6B82]">
-                Loaded once per session outside admin pages.
-              </p>
             </div>
-            <label className="inline-flex items-center gap-1.5 text-xs font-bold text-[#071B3A] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={Boolean(config.socialBarEnabled)}
-                onChange={(e) =>
-                  setConfig((prev) => ({
-                    ...prev,
-                    enabled: e.target.checked ? true : prev.enabled,
-                    socialBarEnabled: e.target.checked,
-                  }))
-                }
-                className="accent-[#236BCE]"
-              />
-              {config.socialBarEnabled ? 'Enabled' : 'Disabled'}
-            </label>
-          </div>
-          <input
-            type="text"
-            maxLength={128}
-            value={config.socialBarZoneId || ''}
-            onChange={(e) => setConfig((prev) => ({ ...prev, socialBarZoneId: e.target.value }))}
-            placeholder="Social Bar Ad Unit / Zone ID (optional)"
-            className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-mono text-[#142238]"
-          />
-          <textarea
-            rows={3}
-            value={config.socialBarCode || ''}
-            onChange={(e) => setConfig((prev) => ({ ...prev, socialBarCode: e.target.value }))}
-            placeholder={`Paste complete Adsterra Social Bar code (<script type="text/javascript" src="https://..."></script>)`}
-            className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-mono text-[#142238]"
-          />
-        </div>
+            {openPanels.api ? <ChevronUp className="w-4 h-4 text-[#334155] shrink-0" /> : <ChevronDown className="w-4 h-4 text-[#334155] shrink-0" />}
+          </button>
 
-        <div className="border border-[#DCE6F2] rounded-2xl p-4 space-y-3 bg-white">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <h4 className="text-xs font-extrabold text-[#071B3A] flex items-center gap-1.5">
-                <ShieldCheck className="w-3.5 h-3.5 text-[#236BCE]" /> Pop-under (Final Download Button Only)
-              </h4>
-              <p className="text-[11px] text-[#5A6B82]">
-                Triggered ONLY when a listener clicks the final Download button — never on Play, navigation, or format selection. Blocked pop-ups never stop downloading.
-              </p>
-            </div>
-            <label className="inline-flex items-center gap-1.5 text-xs font-bold text-[#071B3A] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={Boolean(config.popunderEnabled)}
-                onChange={(e) =>
-                  setConfig((prev) => ({
-                    ...prev,
-                    enabled: e.target.checked ? true : prev.enabled,
-                    popunderEnabled: e.target.checked,
-                  }))
-                }
-                className="accent-[#236BCE]"
-              />
-              {config.popunderEnabled ? 'Enabled' : 'Disabled'}
-            </label>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <input
-              type="text"
-              maxLength={128}
-              value={config.popunderZoneId || ''}
-              onChange={(e) => {
-                const val = e.target.value;
-                setConfig((prev) => {
-                  const hadAny = Boolean(
-                    prev.popunderUrl?.trim() || prev.popunderCode?.trim() || prev.popunderZoneId?.trim()
-                  );
-                  const shouldAutoEnable = !hadAny && Boolean(val.trim());
-                  return {
-                    ...prev,
-                    enabled: shouldAutoEnable ? true : prev.enabled,
-                    popunderEnabled: shouldAutoEnable ? true : prev.popunderEnabled,
-                    popunderZoneId: val,
-                  };
-                });
-              }}
-              placeholder="Popunder Zone / Unit ID"
-              className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-mono text-[#142238]"
-            />
-            <input
-              type="url"
-              value={config.popunderUrl || ''}
-              onChange={(e) => {
-                const val = e.target.value;
-                setConfig((prev) => {
-                  const hadAny = Boolean(
-                    prev.popunderUrl?.trim() || prev.popunderCode?.trim() || prev.popunderZoneId?.trim()
-                  );
-                  const shouldAutoEnable = !hadAny && Boolean(val.trim());
-                  return {
-                    ...prev,
-                    enabled: shouldAutoEnable ? true : prev.enabled,
-                    popunderEnabled: shouldAutoEnable ? true : prev.popunderEnabled,
-                    popunderUrl: val,
-                  };
-                });
-              }}
-              placeholder="Direct Link / Popunder URL (https://...)"
-              className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
-            />
-            <input
-              type="number"
-              min={0}
-              max={3600}
-              value={config.popunderFrequencySeconds ?? 60}
-              onChange={(e) => {
-                const parsed = Number(e.target.value);
-                setConfig((prev) => ({
-                  ...prev,
-                  popunderFrequencySeconds: Number.isFinite(parsed)
-                    ? Math.max(0, Math.min(3600, Math.round(parsed)))
-                    : 60,
-                }));
-              }}
-              placeholder="Cooldown (sec)"
-              title="Minimum seconds between pop-under triggers per session (0 = every download)"
-              className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
-            />
-          </div>
-          <textarea
-            rows={2}
-            value={config.popunderCode || ''}
-            onChange={(e) => {
-              const val = e.target.value;
-              setConfig((prev) => {
-                const hadAny = Boolean(
-                  prev.popunderUrl?.trim() || prev.popunderCode?.trim() || prev.popunderZoneId?.trim()
-                );
-                const shouldAutoEnable = !hadAny && Boolean(val.trim());
-                return {
-                  ...prev,
-                  enabled: shouldAutoEnable ? true : prev.enabled,
-                  popunderEnabled: shouldAutoEnable ? true : prev.popunderEnabled,
-                  popunderCode: val,
-                };
-              });
-            }}
-            placeholder="Optional Adsterra Popunder <script> URL or snippet (invoked strictly on final Download click)"
-            className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-mono text-[#142238]"
-          />
-          {!config.popunderEnabled &&
-            Boolean(config.popunderCode?.trim() || config.popunderUrl?.trim()) && (
-              <p className="text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
-                Pop-under code/URL is entered, but the Pop-under toggle above is currently Disabled. Enable it and save to run pop-unders on Download buttons.
-              </p>
-            )}
-        </div>
-      </div>
+          {openPanels.api && (
+            <div className="p-4 md:p-5 border-t border-[#DCE6F2] space-y-4">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <p className="text-xs text-[#334155] leading-relaxed">
+                  Authenticates strictly on the server with <span className="font-mono font-bold text-[#071B3A]">X-API-Key</span> against{' '}
+                  <span className="font-mono text-[#071B3A]">https://api3.adsterratools.com/publisher</span>. The Publisher API is <strong>GET-only</strong> — create or modify units in your Adsterra Publisher dashboard.
+                </p>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={testingConn}
+                    onClick={() => void handleTestConnection()}
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#236BCE] hover:bg-[#1D5EC2] disabled:opacity-60 text-white text-xs font-bold transition-colors"
+                  >
+                    {testingConn ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ShieldCheck className="w-3.5 h-3.5" />}
+                    {testingConn ? 'Testing...' : 'Test Connection'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={checkingApi}
+                    onClick={() => void checkAdsterraApiConnection(true)}
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white text-xs font-bold transition-colors"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${checkingApi ? 'animate-spin' : ''}`} />
+                    {checkingApi ? 'Syncing...' : 'Sync Stats'}
+                  </button>
+                </div>
+              </div>
 
-      {/* Placement Controls */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <h4 className="font-display font-extrabold text-sm text-[#071B3A] flex items-center gap-2">
-            <Layers className="w-4 h-4 text-[#236BCE]" />
-            Placement Controls &amp; Adsterra Unit Codes
-          </h4>
-          <span className="text-[11px] font-semibold text-[#5A6B82]">
-            Enable, edit, or pause each placement independently
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 gap-4">
-          {PLACEMENT_META.map((item) => {
-            const pCfg = config.placements?.[item.key] || {
-              enabled: false,
-              zoneId: '',
-              format: item.defaultFormat,
-              adCode: '',
-            };
-            const isPreviewOpen = previewKey === item.key;
-            const resolvedPreview = resolveAdsterraSnippet(
-              pCfg.adCode,
-              pCfg.zoneId,
-              pCfg.format || item.defaultFormat,
-              false
-            );
-            const hasPreviewSource = Boolean(resolvedPreview.code.trim() || resolvedPreview.directLinkUrl);
-            return (
-              <div
-                key={item.key}
-                className={`rounded-2xl border p-4 space-y-3 transition-colors ${
-                  pCfg.enabled
-                    ? 'border-[#236BCE]/40 bg-[#F9FBFF]'
-                    : 'border-[#DCE6F2] bg-[#F5F7FA]/60'
-                }`}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-extrabold text-[#071B3A]">{item.label}</span>
-                      <span
-                        className={`px-2 py-0.5 rounded-lg text-[10px] font-bold ${
-                          pCfg.enabled
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : 'bg-white text-[#5A6B82] border border-[#DCE6F2]'
-                        }`}
-                      >
-                        {pCfg.enabled ? 'Enabled' : 'Disabled'}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-[#5A6B82] mt-0.5">{item.locationNote}</p>
-                  </div>
-
-                  <div className="flex items-center gap-3">
-                    {hasPreviewSource && (
-                      <button
-                        type="button"
-                        onClick={() => setPreviewKey(isPreviewOpen ? null : item.key)}
-                        className="text-[11px] font-bold text-[#236BCE] hover:underline inline-flex items-center gap-1"
-                      >
-                        <Eye className="w-3.5 h-3.5" />
-                        {isPreviewOpen ? 'Hide Preview' : 'Live Preview'}
-                      </button>
-                    )}
-                    {(pCfg.adCode?.trim() || pCfg.zoneId?.trim()) && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (isPreviewOpen) setPreviewKey(null);
-                          updatePlacement(item.key, { enabled: false, zoneId: '', adCode: '' });
-                        }}
-                        className="text-[11px] font-bold text-[#5A6B82] hover:text-[#071B3A]"
-                      >
-                        Clear
-                      </button>
-                    )}
-                    <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white border border-[#DCE6F2] text-xs font-bold text-[#071B3A] cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={Boolean(pCfg.enabled)}
-                        onChange={(e) => updatePlacement(item.key, { enabled: e.target.checked })}
-                        className="accent-[#236BCE]"
-                      />
-                      {pCfg.enabled ? 'Active' : 'Enable'}
-                    </label>
-                  </div>
+              <div className="rounded-xl bg-white border border-[#C6D6EA] p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label htmlFor="adsterra-api-token-input" className="text-xs font-extrabold text-[#071B3A]">
+                    Adsterra Publisher API Token (Encrypted Server-Side Storage)
+                  </label>
+                  {serverConfig?.configured ? (
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                      <CheckCircle2 className="w-3 h-3" />
+                      {serverConfig.source === 'admin_settings'
+                        ? `Saved in Admin Settings (${serverConfig.maskedToken})`
+                        : `Active via Server Secret (${serverConfig.maskedToken})`}
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-900 border border-amber-200">
+                      Not Configured
+                    </span>
+                  )}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="block text-[10px] font-bold text-[#5A6B82] mb-1">
-                      Ad Format
-                    </label>
-                    <select
-                      value={pCfg.format || item.defaultFormat}
-                      onChange={(e) =>
-                        updatePlacement(item.key, { format: e.target.value as AdvertisementFormat })
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <div className="relative flex-1">
+                    <input
+                      id="adsterra-api-token-input"
+                      type={showApiToken ? 'text' : 'password'}
+                      value={apiTokenInput}
+                      onChange={(e) => setApiTokenInput(e.target.value)}
+                      autoComplete="off"
+                      spellCheck={false}
+                      placeholder={
+                        serverConfig?.configured
+                          ? `Enter new token to replace (${serverConfig.maskedToken})`
+                          : 'Paste your Adsterra Publisher API v3 X-API-Key token'
                       }
-                      className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-semibold text-[#142238]"
+                      className="w-full bg-[#F8FAFC] border border-[#94A3B8] rounded-xl pl-3.5 pr-11 py-2.5 text-xs font-mono text-[#071B3A] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowApiToken((v) => !v)}
+                      aria-label={showApiToken ? 'Hide API token' : 'Show API token'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-[#475569] hover:text-[#071B3A] hover:bg-[#E2E8F0]/60 cursor-pointer"
                     >
-                      {ADSTERRA_FORMATS.map((fmt) => (
-                        <option key={fmt.value} value={fmt.value}>
-                          {fmt.label}
-                        </option>
-                      ))}
-                    </select>
+                      {showApiToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
                   </div>
 
-                  <div>
-                    <label className="block text-[10px] font-bold text-[#5A6B82] mb-1">
-                      Ad Unit / Zone ID
+                  <button
+                    type="button"
+                    disabled={savingApiToken || (!apiTokenInput.trim() && !serverConfig?.configured)}
+                    onClick={() => void handleSaveApiToken(false)}
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-50 text-white text-xs font-extrabold shrink-0 cursor-pointer"
+                  >
+                    {savingApiToken ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                    {savingApiToken
+                      ? 'Connecting...'
+                      : serverConfig?.hasStoredToken
+                        ? apiTokenInput.trim()
+                          ? 'Update & Connect Token'
+                          : 'Save Publisher ID & Reconnect'
+                        : 'Save & Connect API Token'}
+                  </button>
+
+                  {serverConfig?.hasStoredToken && (
+                    <button
+                      type="button"
+                      disabled={savingApiToken}
+                      onClick={() => void handleSaveApiToken(true)}
+                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-800 text-xs font-bold shrink-0 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Remove Token
+                    </button>
+                  )}
+                </div>
+
+                <p className="text-[11px] text-[#475569] leading-relaxed">
+                  Tokens are encrypted (AES-256-GCM) on the server and synced to admin-only storage—never returned to browsers or stored in public database records. Connects live immediately upon saving.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                <div className="rounded-xl bg-white border border-[#C6D6EA] p-3.5 space-y-1.5">
+                  <p className="text-[11px] font-bold uppercase text-[#475569]">Server Token Status</p>
+                  <p className={`font-extrabold text-sm ${apiStatus?.configured || serverConfig?.configured ? 'text-emerald-700' : 'text-amber-800'}`}>
+                    {apiStatus?.configured || serverConfig?.configured ? 'Configured & Encrypted' : 'Not Configured'}
+                  </p>
+                  <p className="text-[11px] text-[#334155]">
+                    {serverConfig?.updatedAt
+                      ? `Updated ${new Date(serverConfig.updatedAt).toLocaleString()}`
+                      : 'Optional env fallback: ADSTERRA_API_KEY'}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyEnvVar('ADSTERRA_API_KEY', 'ADSTERRA_API_KEY')}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-[#1D5EC2] hover:underline"
+                  >
+                    <Copy className="w-3 h-3" />
+                    {copiedVar === 'ADSTERRA_API_KEY' ? 'Copied ADSTERRA_API_KEY' : 'Copy ADSTERRA_API_KEY env name'}
+                  </button>
+                </div>
+
+                <div className="rounded-xl bg-white border border-[#C6D6EA] p-3.5 space-y-1.5">
+                  <p className="text-[11px] font-bold uppercase text-[#475569]">Publisher Account ID</p>
+                  <p className="font-extrabold font-mono text-sm text-[#071B3A]">
+                    #{apiStatus?.publisherId || serverConfig?.publisherId || config.publisherId || '3074779'}
+                  </p>
+                  <input
+                    type="text"
+                    maxLength={64}
+                    value={config.publisherId || ''}
+                    onChange={(e) => setConfig((prev) => ({ ...prev, publisherId: e.target.value }))}
+                    placeholder="3074779"
+                    aria-label="Adsterra Publisher ID"
+                    className="w-full bg-[#F5F7FA] border border-[#C6D6EA] rounded-lg px-2.5 py-1.5 text-xs font-mono text-[#071B3A]"
+                  />
+                </div>
+
+                <div className="rounded-xl bg-white border border-[#C6D6EA] p-3.5 space-y-1.5">
+                  <p className="text-[11px] font-bold uppercase text-[#475569]">Last Successful Sync</p>
+                  <p className="font-extrabold text-sm text-[#071B3A] tabular-nums">
+                    {testResult?.lastSyncedAt || apiStatus?.lastSyncedAt || serverConfig?.lastSyncedAt
+                      ? new Date(testResult?.lastSyncedAt || apiStatus?.lastSyncedAt || serverConfig?.lastSyncedAt || '').toLocaleString()
+                      : 'Not synced yet'}
+                  </p>
+                  <p className="text-[11px] text-[#334155]">
+                    {availableDomains.length} domain(s) · {availablePlacements.length} placement(s)
+                  </p>
+                </div>
+              </div>
+
+              {apiError && (
+                <div className="flex items-start gap-2 p-3.5 rounded-xl bg-rose-50 border border-rose-300 text-xs font-semibold text-rose-900">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-700" />
+                  <span>{apiError}</span>
+                </div>
+              )}
+
+              {testResult?.connected && (
+                <div className="flex items-start gap-2 p-3.5 rounded-xl bg-emerald-50 border border-emerald-300 text-xs font-semibold text-emerald-900">
+                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-700" />
+                  <span>{testResult.message} ({testResult.latencyMs} ms)</span>
+                </div>
+              )}
+
+              {/* Retrieved Websites & Placements (Read-Only from GET API) */}
+              {(availableDomains.length > 0 || availablePlacements.length > 0) && (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                  <div className="rounded-xl bg-white border border-[#C6D6EA] p-3.5 space-y-2">
+                    <p className="text-xs font-extrabold text-[#071B3A]">
+                      Registered Websites &amp; Domain IDs ({availableDomains.length})
+                    </p>
+                    <div className="max-h-40 overflow-y-auto divide-y divide-[#EFF4FA]">
+                      {availableDomains.map((d) => (
+                        <div key={d.id} className="py-1.5 flex items-center justify-between gap-2 text-xs">
+                          <span className="font-semibold text-[#071B3A] truncate">{d.title}</span>
+                          <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-[#EDF3FC] text-[#1D5EC2] font-bold shrink-0">
+                            ID #{d.id}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl bg-white border border-[#C6D6EA] p-3.5 space-y-2">
+                    <p className="text-xs font-extrabold text-[#071B3A]">
+                      Retrieved Adsterra Placements ({availablePlacements.length})
+                    </p>
+                    <div className="max-h-40 overflow-y-auto divide-y divide-[#EFF4FA]">
+                      {availablePlacements.map((p) => (
+                        <div key={p.id} className="py-1.5 flex items-center justify-between gap-2 text-xs">
+                          <div className="min-w-0">
+                            <p className="font-semibold text-[#071B3A] truncate">{p.title}</p>
+                            <p className="text-[11px] text-[#475569] truncate">
+                              {p.domainTitle || `Domain #${p.domainId}`}
+                            </p>
+                          </div>
+                          <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-[#F5F7FA] border border-[#C6D6EA] text-[#071B3A] font-bold shrink-0">
+                            #{p.id}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+
+        {/* SECTION B: Multi-Placement Manager */}
+        <section className="rounded-2xl border border-[#C6D6EA] bg-[#F8FAFD] overflow-hidden">
+          <button
+            type="button"
+            onClick={() => togglePanel('managed')}
+            className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-[#EDF3FC]/60 transition-colors"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <Layers className="w-4 h-4 text-[#236BCE] shrink-0" />
+              <span className="text-sm font-extrabold text-[#071B3A]">
+                B. Ad Placement Management ({config.managedPlacements?.length || 0})
+              </span>
+              <span className="text-[11px] font-semibold text-[#334155]">
+                Popunder · Social Bar · Native · Display · Smartlink
+              </span>
+            </div>
+            {openPanels.managed ? <ChevronUp className="w-4 h-4 text-[#334155] shrink-0" /> : <ChevronDown className="w-4 h-4 text-[#334155] shrink-0" />}
+          </button>
+
+          {openPanels.managed && (
+            <div className="p-4 md:p-5 border-t border-[#DCE6F2] space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-xs text-[#334155] max-w-2xl">
+                  Configure multiple placements with website/domain ID, placement ID, actual Adsterra script or Smartlink, page &amp; device targeting, and frequency caps. Popunder placements are strictly restricted to Download actions.
+                </p>
+                <button
+                  type="button"
+                  onClick={addManagedPlacement}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#071B3A] hover:bg-[#102D52] text-white text-xs font-bold shrink-0 transition-colors"
+                >
+                  <Plus className="w-4 h-4" /> Add Placement
+                </button>
+              </div>
+
+              {(config.managedPlacements || []).length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-[#B9CADA] bg-white p-6 text-center space-y-2">
+                  <p className="text-xs font-bold text-[#071B3A]">No managed placements added yet</p>
+                  <p className="text-xs text-[#475569]">
+                    Click <strong>Add Placement</strong> to configure a Popunder, Social Bar, Native Banner, Display Banner, or Smartlink with device, page, and frequency targeting.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {(config.managedPlacements || []).map((mp) => {
+                    const isPreview = previewKey === mp.id;
+                    const resolved = resolveAdsterraSnippet(
+                      mp.adCode || (mp.format === 'direct_link' ? mp.smartlinkUrl : ''),
+                      mp.placementId || '',
+                      mp.format === 'social_bar' ? 'custom_html' : mp.format,
+                      false
+                    );
+                    const hasPreview = Boolean(resolved.code.trim() || resolved.directLinkUrl);
+                    return (
+                      <div
+                        key={mp.id}
+                        className={`rounded-2xl border p-4 space-y-3 bg-white ${
+                          mp.enabled ? 'border-[#236BCE]/50 shadow-sm' : 'border-[#C6D6EA]'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#EFF4FA]">
+                          <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
+                            <input
+                              type="text"
+                              value={mp.name}
+                              onChange={(e) => updateManagedPlacement(mp.id, { name: e.target.value })}
+                              placeholder="Placement name"
+                              className="bg-[#F5F7FA] border border-[#C6D6EA] rounded-xl px-3 py-1.5 text-xs font-extrabold text-[#071B3A] min-w-[160px] flex-1 max-w-xs"
+                            />
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                                mp.enabled
+                                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                                  : 'bg-[#F5F7FA] text-[#475569] border border-[#C6D6EA]'
+                              }`}
+                            >
+                              {mp.enabled ? 'Enabled' : 'Disabled'}
+                            </span>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            {hasPreview && mp.format !== 'popunder' && mp.format !== 'social_bar' && (
+                              <button
+                                type="button"
+                                onClick={() => setPreviewKey(isPreview ? null : mp.id)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#EDF3FC] text-[#1D5EC2] text-[11px] font-bold"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                                {isPreview ? 'Hide Test' : 'Test Preview'}
+                              </button>
+                            )}
+                            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#F5F7FA] border border-[#C6D6EA] text-xs font-bold text-[#071B3A] cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={mp.enabled}
+                                onChange={(e) => updateManagedPlacement(mp.id, { enabled: e.target.checked })}
+                                className="accent-[#236BCE]"
+                              />
+                              {mp.enabled ? 'On' : 'Off'}
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => removeManagedPlacement(mp.id)}
+                              title="Delete placement"
+                              className="p-1.5 rounded-xl text-rose-700 hover:bg-rose-50 border border-transparent hover:border-rose-200"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                          <div>
+                            <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Ad Format</label>
+                            <select
+                              value={mp.format}
+                              onChange={(e) =>
+                                updateManagedPlacement(mp.id, { format: e.target.value as AdsterraManagedFormat })
+                              }
+                              className="w-full bg-[#F5F7FA] border border-[#C6D6EA] rounded-xl px-3 py-2 text-xs font-semibold text-[#071B3A]"
+                            >
+                              {MANAGED_FORMATS.map((f) => (
+                                <option key={f.value} value={f.value}>
+                                  {f.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Position</label>
+                            <select
+                              value={mp.position}
+                              onChange={(e) =>
+                                updateManagedPlacement(mp.id, { position: e.target.value as AdsterraPlacementKey })
+                              }
+                              className="w-full bg-[#F5F7FA] border border-[#C6D6EA] rounded-xl px-3 py-2 text-xs font-semibold text-[#071B3A]"
+                            >
+                              {POSITION_OPTIONS.filter((pos) =>
+                                mp.format === 'popunder'
+                                  ? pos.key === 'song_download' || pos.key === 'video_download'
+                                  : true
+                              ).map((pos) => (
+                                <option key={pos.key} value={pos.key}>
+                                  {pos.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Website / Domain ID</label>
+                            {availableDomains.length > 0 ? (
+                              <select
+                                value={mp.domainId || ''}
+                                onChange={(e) => updateManagedPlacement(mp.id, { domainId: e.target.value })}
+                                className="w-full bg-[#F5F7FA] border border-[#C6D6EA] rounded-xl px-3 py-2 text-xs font-mono text-[#071B3A]"
+                              >
+                                <option value="">Select domain...</option>
+                                {availableDomains.map((d) => (
+                                  <option key={d.id} value={String(d.id)}>
+                                    {d.title} (#{d.id})
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              <input
+                                type="text"
+                                value={mp.domainId || ''}
+                                onChange={(e) => updateManagedPlacement(mp.id, { domainId: e.target.value })}
+                                placeholder="e.g. 123456"
+                                className="w-full bg-[#F5F7FA] border border-[#C6D6EA] rounded-xl px-3 py-2 text-xs font-mono text-[#071B3A]"
+                              />
+                            )}
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Placement ID</label>
+                            {availablePlacements.length > 0 ? (
+                              <select
+                                value={mp.placementId || ''}
+                                onChange={(e) => {
+                                  const selected = availablePlacements.find((p) => String(p.id) === e.target.value);
+                                  updateManagedPlacement(mp.id, {
+                                    placementId: e.target.value,
+                                    ...(selected?.directUrl && !mp.smartlinkUrl ? { smartlinkUrl: selected.directUrl } : {}),
+                                    ...(selected?.domainId ? { domainId: String(selected.domainId) } : {}),
+                                  });
+                                }}
+                                className="w-full bg-[#F5F7FA] border border-[#C6D6EA] rounded-xl px-3 py-2 text-xs font-mono text-[#071B3A]"
+                              >
+                                <option value="">Select or leave blank...</option>
+                                {availablePlacements
+                                  .filter((p) => !mp.domainId || String(p.domainId) === mp.domainId)
+                                  .map((p) => (
+                                    <option key={p.id} value={String(p.id)}>
+                                      {p.title} (#{p.id})
+                                    </option>
+                                  ))}
+                              </select>
+                            ) : (
+                              <input
+                                type="text"
+                                value={mp.placementId || ''}
+                                onChange={(e) => updateManagedPlacement(mp.id, { placementId: e.target.value })}
+                                placeholder="Placement / Zone ID"
+                                className="w-full bg-[#F5F7FA] border border-[#C6D6EA] rounded-xl px-3 py-2 text-xs font-mono text-[#071B3A]"
+                              />
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                          <div>
+                            <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Device Targeting</label>
+                            <select
+                              value={mp.deviceTargeting}
+                              onChange={(e) =>
+                                updateManagedPlacement(mp.id, { deviceTargeting: e.target.value as DeviceTargeting })
+                              }
+                              className="w-full bg-[#F5F7FA] border border-[#C6D6EA] rounded-xl px-3 py-2 text-xs font-semibold text-[#071B3A]"
+                            >
+                              <option value="all">All Devices (Mobile &amp; Desktop)</option>
+                              <option value="mobile">Mobile Only (Android / iPhone)</option>
+                              <option value="desktop">Desktop Only</option>
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Cooldown (Seconds)</label>
+                            <input
+                              type="number"
+                              min={0}
+                              max={3600}
+                              value={mp.frequencySeconds}
+                              onChange={(e) =>
+                                updateManagedPlacement(mp.id, { frequencySeconds: Number(e.target.value) || 0 })
+                              }
+                              className="w-full bg-[#F5F7FA] border border-[#C6D6EA] rounded-xl px-3 py-2 text-xs font-semibold text-[#071B3A]"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Max Per Session (0 = unlimited)</label>
+                            <input
+                              type="number"
+                              min={0}
+                              max={100}
+                              value={mp.maxPerSession}
+                              onChange={(e) =>
+                                updateManagedPlacement(mp.id, { maxPerSession: Number(e.target.value) || 0 })
+                              }
+                              className="w-full bg-[#F5F7FA] border border-[#C6D6EA] rounded-xl px-3 py-2 text-xs font-semibold text-[#071B3A]"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <label className="block text-[11px] font-bold text-[#071B3A]">Page Targeting</label>
+                          <div className="flex flex-wrap gap-1.5">
+                            {PAGE_TARGET_OPTIONS.map((pt) => {
+                              const active = (mp.pageTargeting || ['all']).includes(pt.id);
+                              return (
+                                <button
+                                  key={pt.id}
+                                  type="button"
+                                  onClick={() => toggleManagedPageTarget(mp, pt.id)}
+                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors ${
+                                    active
+                                      ? 'bg-[#071B3A] text-white border-[#071B3A]'
+                                      : 'bg-[#F5F7FA] text-[#334155] border-[#C6D6EA] hover:bg-[#EDF3FC]'
+                                  }`}
+                                >
+                                  {pt.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-[11px] font-bold text-[#071B3A] mb-1">
+                              Smartlink / Direct Link URL
+                            </label>
+                            <input
+                              type="url"
+                              value={mp.smartlinkUrl || ''}
+                              onChange={(e) => updateManagedPlacement(mp.id, { smartlinkUrl: e.target.value })}
+                              placeholder="https://..."
+                              className="w-full bg-[#F5F7FA] border border-[#C6D6EA] rounded-xl px-3 py-2 text-xs text-[#071B3A]"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-bold text-[#071B3A] mb-1">
+                              Actual Adsterra Script / HTML Code
+                            </label>
+                            <textarea
+                              rows={2}
+                              value={mp.adCode || ''}
+                              onChange={(e) => updateManagedPlacement(mp.id, { adCode: e.target.value })}
+                              placeholder="Paste Adsterra <script> snippet..."
+                              className="w-full bg-[#F5F7FA] border border-[#C6D6EA] rounded-xl px-3 py-2 text-xs font-mono text-[#071B3A]"
+                            />
+                          </div>
+                        </div>
+
+                        {isPreview && hasPreview && (
+                          <div className="border border-[#236BCE]/35 rounded-xl overflow-hidden bg-white">
+                            <div className="px-3 py-1.5 bg-[#EDF3FC] text-[11px] font-bold text-[#071B3A]">
+                              Live Test Preview — {mp.name} ({mp.format})
+                            </div>
+                            {resolved.code.trim() ? (
+                              <SandboxedAdCodeFrame
+                                adCode={resolved.code}
+                                title={`Preview ${mp.name}`}
+                                adFormat={mp.format}
+                              />
+                            ) : (
+                              <div className="p-3 bg-[#071B3A] text-white flex items-center justify-between gap-3">
+                                <span className="text-xs truncate text-blue-100">{resolved.directLinkUrl}</span>
+                                <a
+                                  href={resolved.directLinkUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="px-3 py-1 rounded-lg bg-[#236BCE] text-white text-xs font-bold shrink-0"
+                                >
+                                  Open Link
+                                </a>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+
+        {/* SECTION C: Global Social Bar & Download-Only Popunder */}
+        <section className="rounded-2xl border border-[#C6D6EA] bg-[#F8FAFD] overflow-hidden">
+          <button
+            type="button"
+            onClick={() => togglePanel('globalFormats')}
+            className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-[#EDF3FC]/60 transition-colors"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-[#236BCE] shrink-0" />
+              <span className="text-sm font-extrabold text-[#071B3A]">
+                C. Global Social Bar, Download Popunder &amp; AdSense ID
+              </span>
+            </div>
+            {openPanels.globalFormats ? <ChevronUp className="w-4 h-4 text-[#334155] shrink-0" /> : <ChevronDown className="w-4 h-4 text-[#334155] shrink-0" />}
+          </button>
+
+          {openPanels.globalFormats && (
+            <div className="p-4 md:p-5 border-t border-[#DCE6F2] space-y-4">
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className="border border-[#C6D6EA] rounded-2xl p-4 space-y-3 bg-white">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-xs font-extrabold text-[#071B3A] flex items-center gap-1.5">
+                        <Globe className="w-3.5 h-3.5 text-[#236BCE]" /> Social Bar Script
+                      </h4>
+                      <p className="text-[11px] text-[#475569]">Loaded once per session outside Admin and Profile pages.</p>
+                    </div>
+                    <label className="inline-flex items-center gap-1.5 text-xs font-bold text-[#071B3A] cursor-pointer shrink-0">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(config.socialBarEnabled)}
+                        onChange={(e) =>
+                          setConfig((prev) => ({
+                            ...prev,
+                            enabled: e.target.checked ? true : prev.enabled,
+                            socialBarEnabled: e.target.checked,
+                          }))
+                        }
+                        className="accent-[#236BCE]"
+                      />
+                      {config.socialBarEnabled ? 'Enabled' : 'Off'}
                     </label>
+                  </div>
+                  <input
+                    type="text"
+                    maxLength={128}
+                    value={config.socialBarZoneId || ''}
+                    onChange={(e) => setConfig((prev) => ({ ...prev, socialBarZoneId: e.target.value }))}
+                    placeholder="Social Bar Zone / Unit ID"
+                    className="w-full bg-[#F5F7FA] border border-[#C6D6EA] rounded-xl px-3 py-2 text-xs font-mono text-[#071B3A]"
+                  />
+                  <textarea
+                    rows={3}
+                    value={config.socialBarCode || ''}
+                    onChange={(e) => setConfig((prev) => ({ ...prev, socialBarCode: e.target.value }))}
+                    placeholder="Paste Adsterra Social Bar <script> snippet..."
+                    className="w-full bg-[#F5F7FA] border border-[#C6D6EA] rounded-xl px-3 py-2 text-xs font-mono text-[#071B3A]"
+                  />
+                </div>
+
+                <div className="border border-[#C6D6EA] rounded-2xl p-4 space-y-3 bg-white">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-xs font-extrabold text-[#071B3A] flex items-center gap-1.5">
+                        <ShieldCheck className="w-3.5 h-3.5 text-[#236BCE]" /> Popunder (Final Download Click Only)
+                      </h4>
+                      <p className="text-[11px] text-[#475569]">Never fires on page load, Play, navigation, or Profile.</p>
+                    </div>
+                    <label className="inline-flex items-center gap-1.5 text-xs font-bold text-[#071B3A] cursor-pointer shrink-0">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(config.popunderEnabled)}
+                        onChange={(e) =>
+                          setConfig((prev) => ({
+                            ...prev,
+                            enabled: e.target.checked ? true : prev.enabled,
+                            popunderEnabled: e.target.checked,
+                          }))
+                        }
+                        className="accent-[#236BCE]"
+                      />
+                      {config.popunderEnabled ? 'Enabled' : 'Off'}
+                    </label>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <input
                       type="text"
                       maxLength={128}
-                      value={pCfg.zoneId || ''}
-                      onChange={(e) => updatePlacement(item.key, { zoneId: e.target.value })}
-                      placeholder="e.g. a1b2c3d4e5f6... or Zone ID"
-                      className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-mono text-[#142238]"
+                      value={config.popunderZoneId || ''}
+                      onChange={(e) => setConfig((prev) => ({ ...prev, popunderZoneId: e.target.value }))}
+                      placeholder="Zone / Unit ID"
+                      className="w-full bg-[#F5F7FA] border border-[#C6D6EA] rounded-xl px-3 py-2 text-xs font-mono text-[#071B3A]"
+                    />
+                    <input
+                      type="url"
+                      value={config.popunderUrl || ''}
+                      onChange={(e) => setConfig((prev) => ({ ...prev, popunderUrl: e.target.value }))}
+                      placeholder="Smartlink / Direct URL"
+                      className="w-full bg-[#F5F7FA] border border-[#C6D6EA] rounded-xl px-3 py-2 text-xs text-[#071B3A]"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      max={3600}
+                      value={config.popunderFrequencySeconds ?? 60}
+                      onChange={(e) =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          popunderFrequencySeconds: Math.max(0, Math.min(3600, Math.round(Number(e.target.value) || 0))),
+                        }))
+                      }
+                      title="Cooldown in seconds"
+                      placeholder="Cooldown (s)"
+                      className="w-full bg-[#F5F7FA] border border-[#C6D6EA] rounded-xl px-3 py-2 text-xs text-[#071B3A]"
                     />
                   </div>
-                </div>
-
-                <div>
-                  <label className="block text-[10px] font-bold text-[#5A6B82] mb-1 flex items-center gap-1">
-                    <Code2 className="w-3 h-3 text-[#236BCE]" />
-                    Complete Adsterra Ad Code (HTML / JavaScript)
-                  </label>
                   <textarea
-                    rows={3}
-                    value={pCfg.adCode || ''}
-                    onChange={(e) => updatePlacement(item.key, { adCode: e.target.value })}
-                    placeholder={`Paste complete Adsterra ${item.label} HTML/JS snippet (atOptions + invoke.js, Native Banner container, or Direct Link)...`}
-                    className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-mono text-[#142238]"
+                    rows={2}
+                    value={config.popunderCode || ''}
+                    onChange={(e) => setConfig((prev) => ({ ...prev, popunderCode: e.target.value }))}
+                    placeholder="Optional Popunder <script> snippet (download click only)"
+                    className="w-full bg-[#F5F7FA] border border-[#C6D6EA] rounded-xl px-3 py-2 text-xs font-mono text-[#071B3A]"
                   />
                 </div>
+              </div>
 
-                {isPreviewOpen && hasPreviewSource && (
-                  <div className="border border-[#236BCE]/30 rounded-2xl overflow-hidden bg-white">
-                    <div className="px-3 py-1.5 bg-[#EDF3FC] text-[10px] font-bold text-[#071B3A]">
-                      Adsterra Preview — {item.label} ({pCfg.format || item.defaultFormat})
+              <div className="bg-white border border-[#C6D6EA] rounded-2xl p-4 space-y-1.5">
+                <label className="block text-xs font-bold text-[#071B3A]">Google AdSense Client ID (Optional)</label>
+                <input
+                  type="text"
+                  maxLength={64}
+                  value={googleAdSenseId}
+                  onChange={(e) => setGoogleAdSenseId(e.target.value)}
+                  placeholder="ca-pub-xxxxxxxxxxxxxxxx"
+                  className="w-full max-w-md bg-[#F5F7FA] border border-[#C6D6EA] rounded-xl px-3 py-2 text-xs font-mono text-[#071B3A]"
+                />
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* SECTION D: Quick Position Slots */}
+        <section className="rounded-2xl border border-[#C6D6EA] bg-[#F8FAFD] overflow-hidden">
+          <button
+            type="button"
+            onClick={() => togglePanel('quickZones')}
+            className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-[#EDF3FC]/60 transition-colors"
+          >
+            <span className="text-sm font-extrabold text-[#071B3A] flex items-center gap-2">
+              <Code2 className="w-4 h-4 text-[#236BCE]" />
+              D. Default Page Slot Overrides ({activeQuickCount}/{QUICK_ZONE_KEYS.length} Active)
+            </span>
+            {openPanels.quickZones ? <ChevronUp className="w-4 h-4 text-[#334155] shrink-0" /> : <ChevronDown className="w-4 h-4 text-[#334155] shrink-0" />}
+          </button>
+
+          {openPanels.quickZones && (
+            <div className="p-4 md:p-5 border-t border-[#DCE6F2] grid grid-cols-1 gap-4">
+              {POSITION_OPTIONS.filter((item) => QUICK_ZONE_KEYS.includes(item.key)).map((item) => {
+                const pCfg = config.placements?.[item.key] || {
+                  enabled: false,
+                  zoneId: '',
+                  format: item.defaultFormat,
+                  adCode: '',
+                  deviceTargeting: 'all' as DeviceTargeting,
+                };
+                const isPreviewOpen = previewKey === `quick_${item.key}`;
+                const resolvedPreview = resolveAdsterraSnippet(
+                  pCfg.adCode,
+                  pCfg.zoneId,
+                  pCfg.format || item.defaultFormat,
+                  false
+                );
+                const hasPreviewSource = Boolean(resolvedPreview.code.trim() || resolvedPreview.directLinkUrl);
+                return (
+                  <div key={item.key} className="rounded-2xl border border-[#C6D6EA] bg-white p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <p className="text-xs font-extrabold text-[#071B3A]">{item.label}</p>
+                        <p className="text-[11px] text-[#475569]">{item.locationNote}</p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {hasPreviewSource && (
+                          <button
+                            type="button"
+                            onClick={() => setPreviewKey(isPreviewOpen ? null : `quick_${item.key}`)}
+                            className="text-xs font-bold text-[#1D5EC2] hover:underline inline-flex items-center gap-1"
+                          >
+                            <Eye className="w-3.5 h-3.5" /> {isPreviewOpen ? 'Hide' : 'Preview'}
+                          </button>
+                        )}
+                        <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#F5F7FA] border border-[#C6D6EA] text-xs font-bold text-[#071B3A] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(pCfg.enabled)}
+                            onChange={(e) => updatePlacement(item.key, { enabled: e.target.checked })}
+                            className="accent-[#236BCE]"
+                          />
+                          {pCfg.enabled ? 'Active' : 'Off'}
+                        </label>
+                      </div>
                     </div>
-                    {resolvedPreview.code.trim() ? (
-                      <SandboxedAdCodeFrame
-                        adCode={resolvedPreview.code}
-                        title={`Adsterra ${item.label}`}
-                        adFormat={pCfg.format || item.defaultFormat}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <select
+                        value={pCfg.format || item.defaultFormat}
+                        onChange={(e) => updatePlacement(item.key, { format: e.target.value as AdvertisementFormat })}
+                        className="bg-[#F5F7FA] border border-[#C6D6EA] rounded-xl px-3 py-2 text-xs font-semibold text-[#071B3A]"
+                      >
+                        {ADSTERRA_FORMATS.map((fmt) => (
+                          <option key={fmt.value} value={fmt.value}>
+                            {fmt.label}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="text"
+                        value={pCfg.zoneId || ''}
+                        onChange={(e) => updatePlacement(item.key, { zoneId: e.target.value })}
+                        placeholder="Zone / Placement ID"
+                        className="bg-[#F5F7FA] border border-[#C6D6EA] rounded-xl px-3 py-2 text-xs font-mono text-[#071B3A]"
                       />
-                    ) : (
-                      <div className="p-4 bg-[#071B3A] text-white flex items-center justify-between gap-3">
-                        <div className="min-w-0">
-                          <p className="text-xs font-bold text-[#8FB8FF]">Adsterra Direct Link</p>
-                          <p className="text-xs truncate text-blue-100">{resolvedPreview.directLinkUrl}</p>
-                        </div>
-                        <a
-                          href={resolvedPreview.directLinkUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="px-3 py-1.5 rounded-xl bg-[#236BCE] text-white text-xs font-bold shrink-0"
-                        >
-                          Open Link
-                        </a>
+                      <select
+                        value={pCfg.deviceTargeting || 'all'}
+                        onChange={(e) => updatePlacement(item.key, { deviceTargeting: e.target.value as DeviceTargeting })}
+                        className="bg-[#F5F7FA] border border-[#C6D6EA] rounded-xl px-3 py-2 text-xs font-semibold text-[#071B3A]"
+                      >
+                        <option value="all">All Devices</option>
+                        <option value="mobile">Mobile Only</option>
+                        <option value="desktop">Desktop Only</option>
+                      </select>
+                    </div>
+
+                    <textarea
+                      rows={2}
+                      value={pCfg.adCode || ''}
+                      onChange={(e) => updatePlacement(item.key, { adCode: e.target.value })}
+                      placeholder={`Paste Adsterra ${item.label} HTML/JS snippet...`}
+                      className="w-full bg-[#F5F7FA] border border-[#C6D6EA] rounded-xl px-3 py-2 text-xs font-mono text-[#071B3A]"
+                    />
+
+                    {isPreviewOpen && hasPreviewSource && (
+                      <div className="border border-[#236BCE]/30 rounded-xl overflow-hidden">
+                        <SandboxedAdCodeFrame
+                          adCode={resolvedPreview.code}
+                          title={`Preview ${item.label}`}
+                          adFormat={pCfg.format || item.defaultFormat}
+                        />
                       </div>
                     )}
                   </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
 
-      {/* Multi-Network Configuration: AdMaven, HilltopAds, AdMob, Google Ads */}
-      <div className="space-y-3 pt-2 border-t border-[#DCE6F2]">
-        <div className="space-y-0.5">
-          <h4 className="font-display font-extrabold text-sm text-[#071B3A] flex items-center gap-2">
-            <Globe className="w-4 h-4 text-[#236BCE]" />
-            Additional Ad Networks (AdMaven, HilltopAds, AdMob &amp; Google Ads)
-          </h4>
-          <p className="text-[11px] text-[#5A6B82]">
-            All pop-under ads across every network trigger strictly under Music &amp; Video Download buttons only.
-          </p>
-        </div>
+        {/* SECTION E: Other Ad Networks */}
+        <section className="rounded-2xl border border-[#C6D6EA] bg-[#F8FAFD] overflow-hidden">
+          <button
+            type="button"
+            onClick={() => togglePanel('otherNetworks')}
+            className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-[#EDF3FC]/60 transition-colors"
+          >
+            <span className="text-sm font-extrabold text-[#071B3A] flex items-center gap-2">
+              <Globe className="w-4 h-4 text-[#236BCE]" />
+              E. Additional Ad Networks (AdMaven, HilltopAds, Google Ads &amp; AdMob)
+            </span>
+            {openPanels.otherNetworks ? <ChevronUp className="w-4 h-4 text-[#334155] shrink-0" /> : <ChevronDown className="w-4 h-4 text-[#334155] shrink-0" />}
+          </button>
 
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {(
-            [
-              {
-                key: 'admaven' as const,
-                name: 'AdMaven',
-                subtitle: 'Pop-under (Music & Video Download buttons only) + optional banner snippet',
-                idLabel: 'AdMaven Publisher ID / Tag ID',
-                supportsPopunder: true,
-              },
-              {
-                key: 'hilltopads' as const,
-                name: 'HilltopAds',
-                subtitle: 'Pop-under (Music & Video Download buttons only) + optional banner snippet',
-                idLabel: 'HilltopAds Zone / Source ID',
-                supportsPopunder: true,
-              },
-              {
-                key: 'googleAds' as const,
-                name: 'Google Ads',
-                subtitle: 'Display / Responsive script & optional download-only direct link',
-                idLabel: 'Google Ads / AdSense ID (ca-pub-... or AW-...)',
-                supportsPopunder: true,
-              },
-              {
-                key: 'admob' as const,
-                name: 'AdMob',
-                subtitle: 'Mobile App ID & Ad Unit IDs (used in native Android/iOS wrappers; web uses display networks above)',
-                idLabel: 'AdMob App ID (ca-app-pub-xxxxxxxxxxxxxxxx~yyyyyyyyyy)',
-                supportsPopunder: false,
-              },
-            ]
-          ).map((net) => {
-            const entry = adNetworks[net.key] || { enabled: false };
-            return (
-              <div
-                key={net.key}
-                className="border border-[#DCE6F2] rounded-2xl p-4 space-y-3 bg-[#F9FBFE]"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <h5 className="text-xs font-extrabold text-[#071B3A]">{net.name}</h5>
-                    <p className="text-[11px] text-[#5A6B82]">{net.subtitle}</p>
-                  </div>
-                  <label className="inline-flex items-center gap-1.5 text-xs font-bold text-[#071B3A] cursor-pointer shrink-0">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(entry.enabled)}
-                      onChange={(e) => updateNetwork(net.key, { enabled: e.target.checked })}
-                      className="accent-[#236BCE]"
-                    />
-                    {entry.enabled ? 'Active' : 'Off'}
-                  </label>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <input
-                    type="text"
-                    value={net.key === 'admob' ? entry.appId || '' : entry.publisherId || ''}
-                    onChange={(e) =>
-                      updateNetwork(
-                        net.key,
-                        net.key === 'admob' ? { appId: e.target.value } : { publisherId: e.target.value }
-                      )
-                    }
-                    placeholder={net.idLabel}
-                    className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-mono text-[#142238]"
-                  />
-                  <input
-                    type="text"
-                    value={entry.unitId || ''}
-                    onChange={(e) => updateNetwork(net.key, { unitId: e.target.value })}
-                    placeholder={net.key === 'admob' ? 'Ad Unit ID (ca-app-pub-.../...)' : 'Zone / Slot / Unit ID'}
-                    className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-mono text-[#142238]"
-                  />
-                </div>
-
-                {net.supportsPopunder && (
-                  <div className="space-y-2 bg-white border border-[#DCE6F2] rounded-xl p-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-bold text-[#071B3A]">
-                        Pop-under (Music &amp; Video Download Buttons Only)
-                      </span>
-                      <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#142238] cursor-pointer">
+          {openPanels.otherNetworks && (
+            <div className="p-4 md:p-5 border-t border-[#DCE6F2] grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {(
+                [
+                  { key: 'admaven' as const, name: 'AdMaven', subtitle: 'Pop-under (Download only) + banner', idLabel: 'Publisher / Tag ID', supportsPopunder: true },
+                  { key: 'hilltopads' as const, name: 'HilltopAds', subtitle: 'Pop-under (Download only) + banner', idLabel: 'Zone / Source ID', supportsPopunder: true },
+                  { key: 'googleAds' as const, name: 'Google Ads', subtitle: 'Display / Responsive script', idLabel: 'ca-pub-... or AW-...', supportsPopunder: true },
+                  { key: 'admob' as const, name: 'AdMob', subtitle: 'Mobile app IDs', idLabel: 'ca-app-pub-...', supportsPopunder: false },
+                ]
+              ).map((net) => {
+                const entry = adNetworks[net.key] || { enabled: false };
+                return (
+                  <div key={net.key} className="border border-[#C6D6EA] rounded-2xl p-4 space-y-3 bg-white">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <h5 className="text-xs font-extrabold text-[#071B3A]">{net.name}</h5>
+                        <p className="text-[11px] text-[#475569]">{net.subtitle}</p>
+                      </div>
+                      <label className="inline-flex items-center gap-1.5 text-xs font-bold text-[#071B3A] cursor-pointer">
                         <input
                           type="checkbox"
-                          checked={Boolean(entry.popunderEnabled)}
-                          onChange={(e) =>
-                            updateNetwork(net.key, {
-                              enabled: e.target.checked ? true : entry.enabled,
-                              popunderEnabled: e.target.checked,
-                            })
-                          }
+                          checked={Boolean(entry.enabled)}
+                          onChange={(e) => updateNetwork(net.key, { enabled: e.target.checked })}
                           className="accent-[#236BCE]"
                         />
-                        Enable
+                        {entry.enabled ? 'Active' : 'Off'}
                       </label>
                     </div>
-                    <input
-                      type="url"
-                      value={entry.popunderUrl || ''}
-                      onChange={(e) => updateNetwork(net.key, { popunderUrl: e.target.value })}
-                      placeholder={`${net.name} Pop-under / Direct Link URL (https://...)`}
-                      className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-1.5 text-xs text-[#142238]"
-                    />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        value={net.key === 'admob' ? entry.appId || '' : entry.publisherId || ''}
+                        onChange={(e) =>
+                          updateNetwork(net.key, net.key === 'admob' ? { appId: e.target.value } : { publisherId: e.target.value })
+                        }
+                        placeholder={net.idLabel}
+                        className="w-full bg-[#F5F7FA] border border-[#C6D6EA] rounded-xl px-3 py-2 text-xs font-mono text-[#071B3A]"
+                      />
+                      <input
+                        type="text"
+                        value={entry.unitId || ''}
+                        onChange={(e) => updateNetwork(net.key, { unitId: e.target.value })}
+                        placeholder="Unit / Zone ID"
+                        className="w-full bg-[#F5F7FA] border border-[#C6D6EA] rounded-xl px-3 py-2 text-xs font-mono text-[#071B3A]"
+                      />
+                    </div>
+                    {net.supportsPopunder && (
+                      <div className="space-y-2 bg-[#F8FAFD] border border-[#DCE6F2] rounded-xl p-3">
+                        <label className="inline-flex items-center gap-2 text-[11px] font-bold text-[#071B3A] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(entry.popunderEnabled)}
+                            onChange={(e) =>
+                              updateNetwork(net.key, { enabled: e.target.checked ? true : entry.enabled, popunderEnabled: e.target.checked })
+                            }
+                            className="accent-[#236BCE]"
+                          />
+                          Download-only Popunder
+                        </label>
+                        <input
+                          type="url"
+                          value={entry.popunderUrl || ''}
+                          onChange={(e) => updateNetwork(net.key, { popunderUrl: e.target.value })}
+                          placeholder={`${net.name} Popunder / Direct URL`}
+                          className="w-full bg-white border border-[#C6D6EA] rounded-xl px-3 py-1.5 text-xs text-[#071B3A]"
+                        />
+                        <textarea
+                          rows={2}
+                          value={entry.popunderCode || ''}
+                          onChange={(e) => updateNetwork(net.key, { popunderCode: e.target.value })}
+                          placeholder={`Optional ${net.name} popunder script`}
+                          className="w-full bg-white border border-[#C6D6EA] rounded-xl px-3 py-1.5 text-xs font-mono text-[#071B3A]"
+                        />
+                      </div>
+                    )}
                     <textarea
                       rows={2}
-                      value={entry.popunderCode || ''}
-                      onChange={(e) => updateNetwork(net.key, { popunderCode: e.target.value })}
-                      placeholder={`Optional ${net.name} pop-under <script> snippet (runs only on Music/Video Download click)`}
-                      className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-1.5 text-xs font-mono text-[#142238]"
+                      value={entry.bannerCode || ''}
+                      onChange={(e) => updateNetwork(net.key, { bannerCode: e.target.value })}
+                      placeholder={`Optional ${net.name} banner HTML/script`}
+                      className="w-full bg-[#F5F7FA] border border-[#C6D6EA] rounded-xl px-3 py-2 text-xs font-mono text-[#071B3A]"
                     />
                   </div>
-                )}
+                );
+              })}
+            </div>
+          )}
+        </section>
 
-                <textarea
-                  rows={2}
-                  value={entry.bannerCode || ''}
-                  onChange={(e) => updateNetwork(net.key, { bannerCode: e.target.value })}
-                  placeholder={
-                    net.key === 'admob'
-                      ? 'Optional web fallback AdSense / HTML code (optional)'
-                      : `Optional ${net.name} banner / display HTML or <script> snippet`
-                  }
-                  className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-mono text-[#142238]"
-                />
-              </div>
-            );
-          })}
+        {/* Save Bar */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-[#DCE6F2]">
+          <p className="text-xs text-[#334155]">
+            Changes apply immediately across Zedvevo. All pop-under ads run strictly on Download buttons only.
+          </p>
+          <button
+            type="submit"
+            disabled={saving}
+            className="inline-flex items-center justify-center gap-2 bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold px-6 py-3 rounded-xl text-xs shadow-md transition-colors shrink-0"
+          >
+            {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+            {saving ? 'Saving Settings...' : 'Save Adsterra Monetisation'}
+          </button>
         </div>
-      </div>
+      </form>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#DCE6F2]">
-        <p className="text-[11px] text-[#5A6B82]">
-          Changes apply immediately across Zedvevo. All pop-under ads run strictly under Music &amp; Video Download buttons only.
-        </p>
-        <button
-          type="submit"
-          disabled={saving}
-          className="bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold px-6 py-2.5 rounded-xl text-xs transition-colors"
-        >
-          {saving ? 'Saving Ad Network Settings...' : 'Save All Ad Network Settings'}
-        </button>
-      </div>
-    </form>
+      {showRevenueDashboard && <AdminAdsterraRevenueCard compact refreshTrigger={revenueSyncTrigger} />}
+    </div>
   );
 };

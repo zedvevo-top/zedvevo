@@ -354,9 +354,96 @@ export async function retryAdminMetaPublish(id: string): Promise<{ ok: boolean; 
 }
 
 // --- Real-Time Adsterra Publisher Earnings API (Admin Only) ---
+export interface AdsterraConnectionTestResult {
+  configured: boolean;
+  connected: boolean;
+  connectionStatus: 'connected' | 'failed' | 'not_configured';
+  publisherId: string;
+  domainsCount: number;
+  placementsCount: number;
+  availableDomains: Array<{ id: number; title: string }>;
+  availablePlacements: Array<{
+    id: number;
+    domainId: number;
+    domainTitle?: string;
+    title: string;
+    alias?: string;
+    directUrl?: string;
+  }>;
+  latencyMs: number;
+  checkedAt: string;
+  lastSyncedAt?: string;
+  message: string;
+}
+
+export interface AdsterraServerConfigSummary {
+  configured: boolean;
+  source: 'admin_settings' | 'env' | 'none';
+  hasStoredToken: boolean;
+  hasEnvFallback: boolean;
+  maskedToken: string;
+  publisherId: string;
+  updatedAt?: string;
+  updatedBy?: string;
+  lastSyncedAt?: string;
+  saved?: boolean;
+  persistedDurably?: boolean;
+  storageBackend?: string;
+  persistenceWarning?: string;
+  testResult?: AdsterraConnectionTestResult;
+}
+
+export async function fetchAdminAdsterraConfig(): Promise<AdsterraServerConfigSummary> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/admin/adsterra/config', { headers });
+  const data = (await res.json().catch(() => null)) as (AdsterraServerConfigSummary & { error?: string }) | null;
+  if (!res.ok || !data || typeof data !== 'object') {
+    throw new Error(data?.error || `Failed to load Adsterra API settings (HTTP ${res.status}).`);
+  }
+  return data;
+}
+
+export async function saveAdminAdsterraConfig(payload: {
+  apiToken?: string;
+  publisherId?: string;
+  clearApiToken?: boolean;
+  testConnection?: boolean;
+}): Promise<AdsterraServerConfigSummary> {
+  const headers = {
+    ...(await getAuthHeaders()),
+    'Content-Type': 'application/json',
+  };
+  const res = await fetch('/api/admin/adsterra/config', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json().catch(() => null)) as (AdsterraServerConfigSummary & { error?: string }) | null;
+  if (!res.ok || !data || typeof data !== 'object') {
+    throw new Error(data?.error || `Failed to save Adsterra API token (HTTP ${res.status}).`);
+  }
+  return data;
+}
+
+export async function testAdminAdsterraConnection(): Promise<AdsterraConnectionTestResult> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/admin/adsterra/test', {
+    method: 'POST',
+    headers,
+  });
+  const data = (await res.json().catch(() => null)) as AdsterraConnectionTestResult | null;
+  if (!data || typeof data !== 'object') {
+    throw new Error(`Adsterra connection test failed (HTTP ${res.status}).`);
+  }
+  return data;
+}
+
 export async function fetchAdminAdsterraStats(options?: {
   refresh?: boolean;
   domainId?: number | null;
+  placementId?: number | null;
+  startDate?: string;
+  finishDate?: string;
 }): Promise<AdsterraLiveStatsPayload> {
   const headers = await getAuthHeaders();
   const qs = new URLSearchParams();
@@ -364,6 +451,11 @@ export async function fetchAdminAdsterraStats(options?: {
   if (typeof options?.domainId === 'number' && options.domainId > 0) {
     qs.set('domainId', String(Math.trunc(options.domainId)));
   }
+  if (typeof options?.placementId === 'number' && options.placementId > 0) {
+    qs.set('placementId', String(Math.trunc(options.placementId)));
+  }
+  if (options?.startDate) qs.set('startDate', options.startDate);
+  if (options?.finishDate) qs.set('finishDate', options.finishDate);
   const suffix = qs.toString() ? `?${qs.toString()}` : '';
   const res = await fetch(`/api/admin/adsterra/stats${suffix}`, { headers });
   const data = (await res.json().catch(() => null)) as AdsterraLiveStatsPayload | null;

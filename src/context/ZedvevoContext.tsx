@@ -108,6 +108,7 @@ import {
   FacebookFeedPost,
   FacebookPostEngagement,
   MetaPublicConfig,
+  SocialLinks,
 } from '../types';
 import {
   computeFileSha256,
@@ -941,11 +942,15 @@ interface ZedvevoContextType {
       Pick<
         MusicTrack,
         | 'title'
+        | 'artistName'
         | 'featuring'
         | 'producer'
         | 'album'
         | 'albumId'
         | 'genre'
+        | 'duration'
+        | 'durationSec'
+        | 'releaseDate'
         | 'coverUrl'
         | 'ogImageUrl'
         | 'mobileThumbnailUrl'
@@ -954,9 +959,15 @@ interface ZedvevoContextType {
         | 'seoTitle'
         | 'seoDescription'
         | 'publicUrl'
+        | 'audioUrl'
+        | 'originalAudioUrl'
+        | 'brandedAudioUrl'
         | 'lyrics'
         | 'description'
         | 'downloadPermitted'
+        | 'featured'
+        | 'editorsPick'
+        | 'exclusive'
         | 'isPublished'
       >
     >
@@ -1265,6 +1276,25 @@ interface ZedvevoContextType {
   adminVerifyArtist: (uid: string, verified: boolean) => Promise<void>;
   adminSetProfileFeatured: (uid: string, featured: boolean) => Promise<void>;
   adminUpdateProfileMedia: (uid: string, media: { avatarUrl?: string; coverUrl?: string }) => Promise<void>;
+  adminUpdateArtistProfile: (
+    uid: string,
+    updates: {
+      displayName?: string;
+      username?: string;
+      avatarUrl?: string;
+      coverUrl?: string;
+      bio?: string;
+      genre?: string;
+      country?: string;
+      city?: string;
+      location?: string;
+      contactEmail?: string;
+      contactPhone?: string;
+      socialLinks?: SocialLinks;
+      verified?: boolean;
+      featured?: boolean;
+    }
+  ) => Promise<{ updatedTracks: number; updatedAlbums: number; updatedVideos: number }>;
   adminSetUserSuspended: (uid: string, suspended: boolean) => Promise<void>;
   adminSetUserRole: (uid: string, role: AccountRole) => Promise<void>;
   adminGrantAdminAccess: (uid: string, email: string) => Promise<void>;
@@ -4802,11 +4832,15 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       Pick<
         MusicTrack,
         | 'title'
+        | 'artistName'
         | 'featuring'
         | 'producer'
         | 'album'
         | 'albumId'
         | 'genre'
+        | 'duration'
+        | 'durationSec'
+        | 'releaseDate'
         | 'coverUrl'
         | 'ogImageUrl'
         | 'mobileThumbnailUrl'
@@ -4815,19 +4849,31 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         | 'seoTitle'
         | 'seoDescription'
         | 'publicUrl'
+        | 'audioUrl'
+        | 'originalAudioUrl'
+        | 'brandedAudioUrl'
         | 'lyrics'
         | 'description'
         | 'downloadPermitted'
+        | 'featured'
+        | 'editorsPick'
+        | 'exclusive'
         | 'isPublished'
       >
     >
   ) => {
     const existingTrack = [...allTracksAdmin, ...myTracks, ...tracks].find((t) => t.id === trackId);
-    const nextTitle = (updates.title ?? existingTrack?.title ?? 'Zedvevo Track').trim();
-    const nextArtist = existingTrack?.artistName || currentProfile?.displayName || 'Zedvevo Artist';
-    const nextGenre = (updates.genre ?? existingTrack?.genre ?? 'Music').trim();
+    const nextTitle = (updates.title ?? existingTrack?.title ?? 'Zedvevo Track').trim().slice(0, 160);
+    const nextArtist = (updates.artistName ?? existingTrack?.artistName ?? currentProfile?.displayName ?? 'Zedvevo Artist').trim().slice(0, 120);
+    const nextGenre = (updates.genre ?? existingTrack?.genre ?? 'Music').trim().slice(0, 60);
     const nextCover = (updates.coverUrl ?? existingTrack?.coverUrl ?? '').trim();
-    const nextDesc = (updates.description ?? existingTrack?.description ?? '').trim();
+    const nextDesc = (updates.description ?? existingTrack?.description ?? '').trim().slice(0, 2000);
+    const nextReleaseDate = (updates.releaseDate ?? existingTrack?.releaseDate ?? new Date().toISOString().slice(0, 10)).trim().slice(0, 40);
+    const nextDuration = updates.duration !== undefined ? updates.duration.trim().slice(0, 16) : existingTrack?.duration;
+    const nextDurationSec =
+      typeof updates.durationSec === 'number' && Number.isFinite(updates.durationSec)
+        ? Math.max(0, Math.min(86400, Math.round(updates.durationSec)))
+        : undefined;
     const slug = existingTrack?.slug || makeContentSlug(nextTitle, trackId);
     const metaFields = buildSongMetadataFields({
       id: trackId,
@@ -4843,16 +4889,26 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     });
 
     const coreUpdates = cleanObject({
-      title: updates.title,
-      featuring: updates.featuring,
-      producer: updates.producer,
-      album: updates.album,
-      albumId: updates.albumId,
-      genre: updates.genre,
-      coverUrl: updates.coverUrl,
-      lyrics: updates.lyrics,
-      description: updates.description,
+      title: updates.title !== undefined ? nextTitle : undefined,
+      artistName: updates.artistName !== undefined ? nextArtist : undefined,
+      featuring: updates.featuring !== undefined ? updates.featuring.trim().slice(0, 160) : undefined,
+      producer: updates.producer !== undefined ? updates.producer.trim().slice(0, 120) : undefined,
+      album: updates.album !== undefined ? updates.album.trim().slice(0, 120) : undefined,
+      albumId: updates.albumId !== undefined ? updates.albumId.trim().slice(0, 128) : undefined,
+      genre: updates.genre !== undefined ? nextGenre : undefined,
+      duration: updates.duration !== undefined ? nextDuration : undefined,
+      durationSec: nextDurationSec,
+      releaseDate: updates.releaseDate !== undefined ? nextReleaseDate : undefined,
+      coverUrl: updates.coverUrl !== undefined ? nextCover : undefined,
+      audioUrl: updates.audioUrl !== undefined ? updates.audioUrl.trim() : undefined,
+      originalAudioUrl: updates.originalAudioUrl !== undefined ? updates.originalAudioUrl.trim() : undefined,
+      brandedAudioUrl: updates.brandedAudioUrl !== undefined ? updates.brandedAudioUrl.trim() : undefined,
+      lyrics: updates.lyrics !== undefined ? updates.lyrics.slice(0, 8000) : undefined,
+      description: updates.description !== undefined ? nextDesc : undefined,
       downloadPermitted: updates.downloadPermitted,
+      featured: updates.featured,
+      editorsPick: updates.editorsPick,
+      exclusive: updates.exclusive,
       isPublished: updates.isPublished,
       slug,
       updatedAt: serverTimestamp(),
@@ -4865,7 +4921,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       imageAlt: updates.imageAlt || metaFields.imageAlt,
       seoTitle: updates.seoTitle || metaFields.seoTitle,
       seoDescription: updates.seoDescription || metaFields.seoDescription,
-      publicUrl: updates.publicUrl || metaFields.publicUrl,
+      publicUrl: updates.publicUrl || existingTrack?.publicUrl || metaFields.publicUrl,
       mediaType: 'song',
     });
 
@@ -4889,13 +4945,28 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         seoTitle: metaFields.seoTitle,
         seoDescription: metaFields.seoDescription,
         genre: nextGenre,
-        duration: existingTrack?.duration,
-        releaseDate: existingTrack?.releaseDate,
+        duration: nextDuration,
+        releaseDate: nextReleaseDate,
         plays: existingTrack?.plays,
         likes: existingTrack?.likes,
         authorName: nextArtist,
         isPublished: updates.isPublished ?? existingTrack?.isPublished ?? true,
       });
+      if (isAdmin) {
+        const changedKeys = Object.keys(updates).filter((k) => (updates as Record<string, unknown>)[k] !== undefined);
+        const beforeTitle = existingTrack?.title || '';
+        const beforeArtist = existingTrack?.artistName || '';
+        logAdminAction(
+          'Edited Song Details',
+          'musicTrack',
+          trackId,
+          JSON.stringify({
+            fields: changedKeys,
+            before: { title: beforeTitle, artistName: beforeArtist },
+            after: { title: nextTitle, artistName: nextArtist },
+          }).slice(0, 950)
+        );
+      }
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `musicTracks/${trackId}`);
     }
@@ -7311,14 +7382,15 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const logAdminAction = async (action: string, targetType: string, targetId?: string, details?: string) => {
     if (!firebaseUser || !isAdmin) return;
     const id = makeId('log');
+    const safeDetails = typeof details === 'string' ? details.slice(0, 990) : undefined;
     const payload = cleanObject({
       id,
       adminId: firebaseUser.uid,
       adminEmail: firebaseUser.email || 'admin',
-      action,
-      targetType,
-      targetId,
-      details,
+      action: action.slice(0, 120),
+      targetType: targetType.slice(0, 60),
+      targetId: typeof targetId === 'string' ? targetId.slice(0, 128) : undefined,
+      details: safeDetails,
       createdAt: serverTimestamp(),
     });
     setDoc(doc(db, 'adminLogs', id), payload).catch(() => {});
@@ -7716,6 +7788,203 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       logAdminAction('Updated Profile Photo/Cover', 'user', uid);
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `publicProfiles/${uid}`);
+    }
+  };
+
+  const adminUpdateArtistProfile = async (
+    uid: string,
+    updates: {
+      displayName?: string;
+      username?: string;
+      avatarUrl?: string;
+      coverUrl?: string;
+      bio?: string;
+      genre?: string;
+      country?: string;
+      city?: string;
+      location?: string;
+      contactEmail?: string;
+      contactPhone?: string;
+      socialLinks?: SocialLinks;
+      verified?: boolean;
+      featured?: boolean;
+    }
+  ): Promise<{ updatedTracks: number; updatedAlbums: number; updatedVideos: number }> => {
+    if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    const pubRec = profiles.find((p) => p.uid === uid);
+    const userRec = allUsers.find((u) => u.uid === uid);
+    const artRec = artistProfiles.find((a) => a.uid === uid);
+    const previousName = (pubRec?.displayName || artRec?.artistName || userRec?.displayName || 'Zedvevo Artist').trim();
+    const nextDisplayName = (updates.displayName ?? previousName).trim().slice(0, 120);
+    if (!nextDisplayName) throw new Error('Artist display name cannot be empty.');
+    const nameChanged = nextDisplayName !== previousName;
+
+    const cleanProfilePatch = cleanObject({
+      displayName: nextDisplayName,
+      username: updates.username !== undefined ? updates.username.trim().replace(/^@+/, '').slice(0, 60) : undefined,
+      avatarUrl: updates.avatarUrl !== undefined ? updates.avatarUrl.trim() : undefined,
+      coverUrl: updates.coverUrl !== undefined ? updates.coverUrl.trim() : undefined,
+      bio: updates.bio !== undefined ? updates.bio.trim().slice(0, 1000) : undefined,
+      genre: updates.genre !== undefined ? updates.genre.trim().slice(0, 80) : undefined,
+      country: updates.country !== undefined ? updates.country.trim().slice(0, 80) : undefined,
+      city: updates.city !== undefined ? updates.city.trim().slice(0, 80) : undefined,
+      location: updates.location !== undefined ? updates.location.trim().slice(0, 120) : undefined,
+      contactEmail: updates.contactEmail !== undefined ? updates.contactEmail.trim().slice(0, 254) : undefined,
+      contactPhone: updates.contactPhone !== undefined ? updates.contactPhone.trim().slice(0, 40) : undefined,
+      socialLinks: updates.socialLinks,
+      verified: updates.verified,
+      featured: updates.featured,
+      updatedAt: serverTimestamp(),
+    });
+
+    try {
+      if (pubRec) {
+        await updateDoc(doc(db, 'publicProfiles', uid), cleanProfilePatch);
+      } else {
+        await setDoc(
+          doc(db, 'publicProfiles', uid),
+          cleanObject({
+            uid,
+            role: userRec?.role || 'artist',
+            followersCount: artRec?.followersCount ?? 0,
+            followingCount: artRec?.followingCount ?? 0,
+            verified: updates.verified ?? artRec?.verified ?? false,
+            ...cleanProfilePatch,
+            createdAt: serverTimestamp(),
+          })
+        );
+      }
+
+      const artistPatch = cleanObject({
+        artistName: nextDisplayName,
+        genre: updates.genre !== undefined ? updates.genre.trim().slice(0, 80) : undefined,
+        country: updates.country !== undefined ? updates.country.trim().slice(0, 80) : undefined,
+        city: updates.city !== undefined ? updates.city.trim().slice(0, 80) : undefined,
+        bio: updates.bio !== undefined ? updates.bio.trim().slice(0, 1000) : undefined,
+        avatarUrl: updates.avatarUrl !== undefined ? updates.avatarUrl.trim() : undefined,
+        verified: updates.verified,
+        updatedAt: serverTimestamp(),
+      });
+      if (artRec) {
+        await updateDoc(doc(db, 'artist_profiles', uid), artistPatch).catch(() => {});
+      }
+
+      if (userRec && nameChanged) {
+        await updateDoc(doc(db, 'users', uid), {
+          displayName: nextDisplayName,
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+      }
+
+      let updatedTracks = 0;
+      let updatedAlbums = 0;
+      let updatedVideos = 0;
+
+      if (nameChanged) {
+        const ownedTracksMap = new Map<string, MusicTrack>();
+        for (const t of [...allTracksAdmin, ...tracks]) {
+          if (t.artistId === uid) ownedTracksMap.set(t.id, t);
+        }
+        const ownedTracks = Array.from(ownedTracksMap.values());
+        await Promise.all(
+          ownedTracks.map(async (track) => {
+            try {
+              const slug = track.slug || makeContentSlug(track.title, track.id);
+              const metaFields = buildSongMetadataFields({
+                id: track.id,
+                slug,
+                title: track.title,
+                artistName: nextDisplayName,
+                genre: track.genre,
+                description: track.description,
+                coverUrl: track.coverUrl,
+                ogImageUrl: track.ogImageUrl,
+                mobileThumbnailUrl: track.mobileThumbnailUrl,
+                thumbnailVariants: track.thumbnailVariants,
+              });
+              await updateDoc(doc(db, 'musicTracks', track.id), {
+                artistName: nextDisplayName,
+                seoTitle: metaFields.seoTitle,
+                seoDescription: metaFields.seoDescription,
+                imageAlt: metaFields.imageAlt,
+                updatedAt: serverTimestamp(),
+              });
+              void registerShareMetadata({
+                type: 'song',
+                id: track.id,
+                slug,
+                title: `${track.title} — ${nextDisplayName}`,
+                description: track.description || metaFields.seoDescription,
+                imageUrl: metaFields.ogImageUrl,
+                ogImageUrl: metaFields.ogImageUrl,
+                mobileThumbnailUrl: metaFields.mobileThumbnailUrl,
+                imageAlt: metaFields.imageAlt,
+                seoTitle: metaFields.seoTitle,
+                seoDescription: metaFields.seoDescription,
+                genre: track.genre,
+                duration: track.duration,
+                releaseDate: track.releaseDate,
+                plays: track.plays,
+                likes: track.likes,
+                authorName: nextDisplayName,
+                isPublished: track.isPublished,
+              });
+              updatedTracks += 1;
+            } catch {
+              // continue cascading remaining tracks
+            }
+          })
+        );
+
+        const ownedAlbums = albums.filter((a) => a.artistId === uid);
+        await Promise.all(
+          ownedAlbums.map(async (alb) => {
+            try {
+              await updateDoc(doc(db, 'albums', alb.id), {
+                artistName: nextDisplayName,
+                updatedAt: serverTimestamp(),
+              });
+              updatedAlbums += 1;
+            } catch {
+              // continue
+            }
+          })
+        );
+
+        const ownedVideos = videos.filter((v) => v.artistId === uid);
+        await Promise.all(
+          ownedVideos.map(async (vid) => {
+            try {
+              await updateDoc(doc(db, 'videos', vid.id), {
+                artistName: nextDisplayName,
+                updatedAt: serverTimestamp(),
+              });
+              updatedVideos += 1;
+            } catch {
+              // continue
+            }
+          })
+        );
+      }
+
+      logAdminAction(
+        'Edited Artist Profile',
+        'artist_profile',
+        uid,
+        JSON.stringify({
+          before: { displayName: previousName, verified: pubRec?.verified ?? artRec?.verified ?? false },
+          after: {
+            displayName: nextDisplayName,
+            verified: updates.verified ?? pubRec?.verified ?? artRec?.verified ?? false,
+          },
+          cascaded: { updatedTracks, updatedAlbums, updatedVideos },
+        }).slice(0, 950)
+      );
+
+      return { updatedTracks, updatedAlbums, updatedVideos };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `publicProfiles/${uid}`);
+      throw error;
     }
   };
 
@@ -9642,6 +9911,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         adminVerifyArtist,
         adminSetProfileFeatured,
         adminUpdateProfileMedia,
+        adminUpdateArtistProfile,
         adminSetUserSuspended,
         adminSetUserRole,
         adminGrantAdminAccess,

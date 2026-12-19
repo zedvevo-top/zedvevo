@@ -150,6 +150,7 @@ const YT_CONFIG_FILE = path.resolve(DATA_DIR, 'youtube-config.enc.json');
 const SHARE_META_FILE = path.resolve(DATA_DIR, 'share-meta.json');
 const SITE_METRICS_FILE = path.resolve(DATA_DIR, 'site-metrics.json');
 const JINGLE_SETTINGS_FILE = path.resolve(DATA_DIR, 'jingle-settings.json');
+const ADSTERRA_CONFIG_FILE = path.resolve(DATA_DIR, 'adsterra-config.enc.json');
 const PUBLIC_SHARE_BASE_URL = (process.env.PUBLIC_SHARE_BASE_URL || 'https://zedvevo.xyz').replace(/\/$/, '');
 
 const DEFAULT_LIPILA_API_KEY = 'lsk_01a25d62-702d-7c67-9727-abcce7a487b8';
@@ -359,6 +360,72 @@ function getEffectiveLipilaConfig(): EffectiveLipilaConfig {
     verificationMode: normalizeVerificationMode(stored.verificationMode),
     updatedAt: stored.updatedAt,
     updatedBy: stored.updatedBy,
+  };
+}
+
+interface StoredAdsterraAdminConfig {
+  apiKey?: string;
+  publisherId?: string;
+  updatedAt?: string;
+  updatedBy?: string;
+  lastSyncedAt?: string;
+}
+
+let inMemoryAdsterraConfig: StoredAdsterraAdminConfig | null = null;
+
+function readStoredAdsterraConfig(): StoredAdsterraAdminConfig {
+  try {
+    if (fs.existsSync(ADSTERRA_CONFIG_FILE)) {
+      const dec = decryptConfigJson<StoredAdsterraAdminConfig>(fs.readFileSync(ADSTERRA_CONFIG_FILE, 'utf8'));
+      if (dec && typeof dec === 'object') {
+        inMemoryAdsterraConfig = dec;
+        return dec;
+      }
+    }
+  } catch {
+    // Fall back to in-memory copy
+  }
+  return inMemoryAdsterraConfig ? { ...inMemoryAdsterraConfig } : {};
+}
+
+function writeStoredAdsterraConfig(cfg: StoredAdsterraAdminConfig) {
+  inMemoryAdsterraConfig = { ...cfg };
+  try {
+    ensureDataDir();
+    const tmpFile = `${ADSTERRA_CONFIG_FILE}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmpFile, encryptConfigJson(cfg), { mode: 0o600 });
+    fs.renameSync(tmpFile, ADSTERRA_CONFIG_FILE);
+  } catch (err) {
+    console.warn('Unable to persist Adsterra config to disk; using in-memory config:', err);
+  }
+}
+
+function getEffectiveAdsterraConfig(): {
+  apiKey: string;
+  publisherId: string;
+  source: 'admin_settings' | 'env' | 'none';
+  hasStoredToken: boolean;
+  hasEnvFallback: boolean;
+  updatedAt?: string;
+  updatedBy?: string;
+  lastSyncedAt?: string;
+} {
+  const stored = readStoredAdsterraConfig();
+  const storedKey = typeof stored.apiKey === 'string' ? sanitizeCredentialInput(stored.apiKey) : '';
+  const envKey = getEffectiveAdsterraApiKey();
+  const effectiveKey = storedKey || envKey;
+  const source: 'admin_settings' | 'env' | 'none' = storedKey ? 'admin_settings' : envKey ? 'env' : 'none';
+  const storedPub = typeof stored.publisherId === 'string' ? stored.publisherId.trim() : '';
+  const publisherId = storedPub || getEffectiveAdsterraPublisherId();
+  return {
+    apiKey: effectiveKey,
+    publisherId,
+    source,
+    hasStoredToken: Boolean(storedKey),
+    hasEnvFallback: Boolean(envKey),
+    updatedAt: stored.updatedAt,
+    updatedBy: stored.updatedBy,
+    lastSyncedAt: stored.lastSyncedAt,
   };
 }
 
@@ -1552,7 +1619,7 @@ function extractFirestoreBoolField(fields: Record<string, unknown> | undefined, 
 }
 
 async function readServerConfigFromFirestore<T>(
-  configId: 'youtube' | 'lipila' | 'youtube_session' | 'jingles' | 'meta' | 'downloads',
+  configId: 'youtube' | 'lipila' | 'youtube_session' | 'jingles' | 'meta' | 'downloads' | 'adsterra',
   authToken?: string
 ): Promise<T | null> {
   const preferAdminSdk = getAdminSdkStatus().credentialSource === 'service_account_env';
@@ -1603,7 +1670,7 @@ async function readServerConfigFromFirestore<T>(
 }
 
 async function writeServerConfigToFirestoreDetailed(
-  configId: 'youtube' | 'lipila' | 'youtube_session' | 'jingles' | 'meta' | 'downloads',
+  configId: 'youtube' | 'lipila' | 'youtube_session' | 'jingles' | 'meta' | 'downloads' | 'adsterra',
   payload: unknown,
   updatedBy: string,
   authToken?: string
@@ -1714,7 +1781,7 @@ async function writeServerConfigToFirestoreDetailed(
 }
 
 async function writeServerConfigToFirestore(
-  configId: 'youtube' | 'lipila' | 'youtube_session' | 'jingles' | 'meta' | 'downloads',
+  configId: 'youtube' | 'lipila' | 'youtube_session' | 'jingles' | 'meta' | 'downloads' | 'adsterra',
   payload: unknown,
   updatedBy: string,
   authToken?: string
@@ -2128,6 +2195,20 @@ async function hydrateLipilaConfigFromFirestore(authToken?: string): Promise<voi
     merged.apiUrl = normalizeLipilaApiUrl(merged.apiUrl);
   }
   writeStoredLipilaConfig(merged);
+}
+
+async function hydrateAdsterraConfigFromFirestore(authToken?: string): Promise<void> {
+  const remote = await readServerConfigFromFirestore<StoredAdsterraAdminConfig>('adsterra', authToken);
+  if (!remote || typeof remote !== 'object') return;
+  const current = readStoredAdsterraConfig();
+  const currentTs = current.updatedAt ? Date.parse(current.updatedAt) : 0;
+  const remoteTs = remote.updatedAt ? Date.parse(remote.updatedAt) : 0;
+  if (!current.updatedAt || remoteTs >= currentTs) {
+    writeStoredAdsterraConfig({
+      ...current,
+      ...remote,
+    });
+  }
 }
 
 interface DecodedFirebaseToken {
@@ -4980,48 +5061,211 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     res.json({ ok: true, ...result, tempStorage });
   }));
 
-  const adsterraService = createAdsterraService();
+  const adsterraService = createAdsterraService({
+    getApiKey: () => getEffectiveAdsterraConfig().apiKey,
+    getPublisherId: () => getEffectiveAdsterraConfig().publisherId,
+  });
+
+  function buildAdsterraConfigSummary(extra?: Record<string, unknown>) {
+    const eff = getEffectiveAdsterraConfig();
+    return {
+      configured: Boolean(eff.apiKey),
+      source: eff.source,
+      hasStoredToken: eff.hasStoredToken,
+      hasEnvFallback: eff.hasEnvFallback,
+      maskedToken: eff.apiKey ? maskSecretKey(eff.apiKey) : '',
+      publisherId: eff.publisherId,
+      updatedAt: eff.updatedAt || '',
+      updatedBy: eff.updatedBy || '',
+      lastSyncedAt: eff.lastSyncedAt || '',
+      ...(extra || {}),
+    };
+  }
+
+  app.get('/api/admin/adsterra/config', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Only verified administrators can view Adsterra API settings.' });
+      return;
+    }
+    await hydrateAdsterraConfigFromFirestore(req.authToken);
+    res.json(buildAdsterraConfigSummary());
+  }));
+
+  app.post('/api/admin/adsterra/config', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Only verified administrators can update the Adsterra API token.' });
+      return;
+    }
+    await hydrateAdsterraConfigFromFirestore(req.authToken);
+    const existing = readStoredAdsterraConfig();
+    const body = (req.body || {}) as {
+      apiToken?: unknown;
+      publisherId?: unknown;
+      clearApiToken?: unknown;
+      testConnection?: unknown;
+    };
+
+    const clearToken = body.clearApiToken === true;
+    let submittedToken = typeof body.apiToken === 'string' ? sanitizeCredentialInput(body.apiToken) : '';
+    if (/^x-api-key\s*:/i.test(submittedToken)) {
+      submittedToken = submittedToken.replace(/^x-api-key\s*:/i, '').trim();
+    }
+    if (submittedToken && (submittedToken.length < 8 || submittedToken.length > 256 || /\s/.test(submittedToken))) {
+      res.status(400).json({ error: 'Enter a valid Adsterra Publisher API token (8–256 characters, no spaces).' });
+      return;
+    }
+
+    const rawPubId = typeof body.publisherId === 'string' ? body.publisherId.trim() : '';
+    if (rawPubId && !/^[a-zA-Z0-9_-]{1,32}$/.test(rawPubId)) {
+      res.status(400).json({ error: 'Publisher ID must contain only letters, digits, hyphens, or underscores.' });
+      return;
+    }
+
+    const nextCfg: StoredAdsterraAdminConfig = {
+      apiKey: clearToken ? '' : submittedToken || existing.apiKey || '',
+      publisherId: rawPubId || existing.publisherId || getEffectiveAdsterraPublisherId(),
+      updatedAt: new Date().toISOString(),
+      updatedBy: req.userEmail || req.uid || 'admin',
+      lastSyncedAt: existing.lastSyncedAt,
+    };
+
+    writeStoredAdsterraConfig(nextCfg);
+    adsterraService.clearCache();
+
+    const persistResult = await writeServerConfigToFirestoreDetailed(
+      'adsterra',
+      nextCfg,
+      req.userEmail || req.uid || 'admin',
+      req.authToken
+    );
+
+    let testResult: Awaited<ReturnType<typeof adsterraService.testConnection>> | undefined;
+    if (!clearToken && body.testConnection !== false && getEffectiveAdsterraConfig().apiKey) {
+      testResult = await adsterraService.testConnection();
+      if (testResult.connected && testResult.lastSyncedAt) {
+        nextCfg.lastSyncedAt = testResult.lastSyncedAt;
+        writeStoredAdsterraConfig(nextCfg);
+        await writeServerConfigToFirestoreDetailed(
+          'adsterra',
+          nextCfg,
+          req.userEmail || req.uid || 'admin',
+          req.authToken
+        );
+      }
+    }
+
+    await writeAdminAuditLog({
+      adminId: req.uid || 'admin',
+      adminEmail: req.userEmail || 'admin',
+      action: clearToken ? 'Removed Adsterra API Token' : 'Updated Adsterra API Token',
+      targetType: 'adsterra_config',
+      targetId: 'adsterra',
+      details: `publisherId=${nextCfg.publisherId}, hasToken=${Boolean(nextCfg.apiKey)}, connected=${Boolean(testResult?.connected)}, durable=${persistResult.ok}`.slice(0, 950),
+    });
+
+    res.json(
+      buildAdsterraConfigSummary({
+        saved: true,
+        persistedDurably: persistResult.ok,
+        storageBackend: persistResult.backend || 'server_encrypted',
+        persistenceWarning: persistResult.ok
+          ? undefined
+          : 'Saved actively on server; ensure firestore.rules are deployed for multi-instance persistence.',
+        testResult,
+      })
+    );
+  }));
+
+  app.post('/api/admin/adsterra/test', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Only verified administrators can test the Adsterra connection.' });
+      return;
+    }
+    await hydrateAdsterraConfigFromFirestore(req.authToken);
+    const result = await adsterraService.testConnection();
+    if (result.connected && result.lastSyncedAt) {
+      const existing = readStoredAdsterraConfig();
+      const updated = { ...existing, lastSyncedAt: result.lastSyncedAt };
+      writeStoredAdsterraConfig(updated);
+      void writeServerConfigToFirestore('adsterra', updated, req.userEmail || req.uid || 'admin', req.authToken);
+    }
+    res.json(result);
+  }));
 
   app.get('/api/admin/adsterra/stats', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
     if (!isVerifiedAdminRequest(req)) {
       res.status(403).json({ error: 'Only verified administrators can view Adsterra earnings.' });
       return;
     }
+    await hydrateAdsterraConfigFromFirestore(req.authToken);
     const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
     const rawDomainId = typeof req.query.domainId === 'string' ? Number(req.query.domainId) : NaN;
     const domainId = Number.isFinite(rawDomainId) && rawDomainId > 0 ? Math.trunc(rawDomainId) : null;
+    const rawPlacementId = typeof req.query.placementId === 'string' ? Number(req.query.placementId) : NaN;
+    const placementId = Number.isFinite(rawPlacementId) && rawPlacementId > 0 ? Math.trunc(rawPlacementId) : null;
+    const startDate = typeof req.query.startDate === 'string' ? req.query.startDate.trim() : undefined;
+    const finishDate = typeof req.query.finishDate === 'string' ? req.query.finishDate.trim() : undefined;
 
     try {
-      const stats = await adsterraService.fetchLiveStats({ forceRefresh, domainId });
+      const stats = await adsterraService.fetchLiveStats({
+        forceRefresh,
+        domainId,
+        placementId,
+        startDate,
+        finishDate,
+      });
       res.json(stats);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unable to reach Adsterra Publisher API.';
+      const effCfg = getEffectiveAdsterraConfig();
+      const configured = Boolean(effCfg.apiKey);
       res.status(502).json({
-        configured: Boolean(getEffectiveAdsterraApiKey()),
+        configured,
         connected: false,
-        publisherId: getEffectiveAdsterraPublisherId(),
+        connectionStatus: configured ? 'failed' : 'not_configured',
+        publisherId: effCfg.publisherId,
         currency: 'USD',
-        balanceNote: 'Live Adsterra API fetch failed. Check ADSTERRA_API_KEY and network connectivity.',
+        balanceNote: 'Live Adsterra API fetch failed. Check your Adsterra Publisher API token and network connectivity.',
         error: message,
         fetchedAt: new Date().toISOString(),
         selectedDomainId: domainId,
+        selectedPlacementId: placementId,
+        countrySupported: false,
+        dailyBreakdown: [],
+        countryBreakdown: [],
+        availablePlacements: [],
         summary: {
           estimatedTotalEarnings: 0,
           previousYearEarnings: 0,
           last12MonthsEarnings: 0,
           last12MonthsImpressions: 0,
           last12MonthsClicks: 0,
+          last12MonthsCpm: 0,
+          last12MonthsCtr: 0,
           thisMonthEarnings: 0,
           thisMonthImpressions: 0,
           thisMonthClicks: 0,
           thisMonthCpm: 0,
           thisMonthCtr: 0,
           lastMonthEarnings: 0,
+          last7DaysEarnings: 0,
+          last7DaysImpressions: 0,
+          last7DaysClicks: 0,
+          last7DaysCpm: 0,
+          last7DaysCtr: 0,
+          last30DaysEarnings: 0,
+          last30DaysImpressions: 0,
+          last30DaysClicks: 0,
+          last30DaysCpm: 0,
+          last30DaysCtr: 0,
           todayEarnings: 0,
           todayImpressions: 0,
           todayClicks: 0,
           todayCpm: 0,
+          todayCtr: 0,
           yesterdayEarnings: 0,
+          yesterdayImpressions: 0,
+          yesterdayClicks: 0,
           zedvevoDomainEarnings12m: 0,
           zedvevoDomainImpressions12m: 0,
           zedvevoDomainClicks12m: 0,

@@ -297,6 +297,7 @@ export type AdvertisementPlacement =
   | 'search'
   | 'search_between_groups'
   | 'library'
+  | 'feed'
   | 'between_collections'
   | 'promotional_banner'
   | 'all_placements';
@@ -322,13 +323,48 @@ export type AdsterraPlacementKey =
   | 'music'
   | 'videos'
   | 'podcasts'
+  | 'feed'
+  | 'song_download'
+  | 'video_download'
   | 'between_listings';
+
+export type AdsterraManagedFormat =
+  | 'popunder'
+  | 'social_bar'
+  | 'native_banner'
+  | 'display'
+  | 'direct_link';
 
 export interface AdsterraPlacementConfig {
   enabled: boolean;
+  name?: string;
+  domainId?: number | string;
+  placementId?: number | string;
   zoneId?: string;
   format?: AdvertisementFormat;
   adCode?: string;
+  position?: AdsterraPlacementKey;
+  deviceTargeting?: DeviceTargeting;
+  pageTargeting?: string[];
+  frequencySeconds?: number;
+  maxPerSession?: number;
+}
+
+export interface AdsterraManagedPlacement {
+  id: string;
+  name: string;
+  format: AdsterraManagedFormat;
+  domainId?: string;
+  placementId?: string;
+  adCode?: string;
+  smartlinkUrl?: string;
+  position: AdsterraPlacementKey;
+  enabled: boolean;
+  deviceTargeting: DeviceTargeting;
+  pageTargeting: string[];
+  frequencySeconds: number;
+  maxPerSession: number;
+  updatedAt?: string;
 }
 
 export interface AdsterraConfig {
@@ -344,6 +380,8 @@ export interface AdsterraConfig {
   popunderDownloadOnly?: boolean;
   popunderFrequencySeconds?: number;
   placements?: Partial<Record<AdsterraPlacementKey, AdsterraPlacementConfig>>;
+  managedPlacements?: AdsterraManagedPlacement[];
+  lastSyncedAt?: string;
   updatedAtMs?: number;
 }
 
@@ -1278,6 +1316,25 @@ export interface AdsterraDomainItem {
   title: string;
 }
 
+export interface AdsterraAvailablePlacement {
+  id: number;
+  domainId: number;
+  domainTitle?: string;
+  title: string;
+  alias?: string;
+  directUrl?: string;
+}
+
+export interface AdsterraDailyStat {
+  date: string; // YYYY-MM-DD
+  label: string;
+  revenue: number;
+  impressions: number;
+  clicks: number;
+  cpm: number;
+  ctr: number;
+}
+
 export interface AdsterraMonthlyStat {
   month: string;
   label: string;
@@ -1311,43 +1368,99 @@ export interface AdsterraPlacementStat {
   ctr: number;
 }
 
+export interface AdsterraCountryStat {
+  country: string;
+  revenue: number;
+  impressions: number;
+  clicks: number;
+  cpm: number;
+  ctr: number;
+}
+
+export interface AdsterraRangeSummary {
+  startDate: string;
+  finishDate: string;
+  revenue: number;
+  impressions: number;
+  clicks: number;
+  cpm: number;
+  ctr: number;
+}
+
 export interface AdsterraLiveStatsPayload {
   configured: boolean;
   connected: boolean;
+  connectionStatus?: 'connected' | 'failed' | 'not_configured';
   publisherId: string;
   currency: 'USD';
   balanceNote: string;
   error?: string;
   fetchedAt: string;
+  lastSyncedAt?: string;
   dbLastUpdateTime?: string;
   dbDateTime?: string;
   selectedDomainId: number | null;
+  selectedPlacementId?: number | null;
+  countrySupported?: boolean;
+  countryNote?: string;
+  range?: AdsterraRangeSummary;
   summary: {
     estimatedTotalEarnings: number;
     previousYearEarnings: number;
     last12MonthsEarnings: number;
     last12MonthsImpressions: number;
     last12MonthsClicks: number;
+    last12MonthsCpm?: number;
+    last12MonthsCtr?: number;
     thisMonthEarnings: number;
     thisMonthImpressions: number;
     thisMonthClicks: number;
     thisMonthCpm: number;
     thisMonthCtr: number;
     lastMonthEarnings: number;
+    last7DaysEarnings?: number;
+    last7DaysImpressions?: number;
+    last7DaysClicks?: number;
+    last7DaysCpm?: number;
+    last7DaysCtr?: number;
+    last30DaysEarnings?: number;
+    last30DaysImpressions?: number;
+    last30DaysClicks?: number;
+    last30DaysCpm?: number;
+    last30DaysCtr?: number;
     todayEarnings: number;
     todayImpressions: number;
     todayClicks: number;
     todayCpm: number;
+    todayCtr?: number;
     yesterdayEarnings: number;
+    yesterdayImpressions?: number;
+    yesterdayClicks?: number;
     zedvevoDomainEarnings12m: number;
     zedvevoDomainImpressions12m: number;
     zedvevoDomainClicks12m: number;
     zedvevoDomainThisMonthEarnings: number;
   };
+  dailyBreakdown?: AdsterraDailyStat[];
   monthlyBreakdown: AdsterraMonthlyStat[];
   domains: AdsterraDomainStat[];
   placements: AdsterraPlacementStat[];
+  countryBreakdown?: AdsterraCountryStat[];
   availableDomains: AdsterraDomainItem[];
+  availablePlacements?: AdsterraAvailablePlacement[];
+}
+
+export interface ContentVersionSnapshot {
+  id: string;
+  entityType: 'song' | 'artist';
+  entityId: string;
+  entityLabel: string;
+  editedByEmail: string;
+  editedByUid: string;
+  savedAt: string;
+  changedFields: string[];
+  previous: Record<string, unknown>;
+  updated: Record<string, unknown>;
 }
 
 export interface YouTubeChannelVideo {
