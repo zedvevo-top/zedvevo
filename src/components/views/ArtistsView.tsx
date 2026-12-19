@@ -59,7 +59,7 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
     likeTrack,
     playTrack,
     openVideoInPlayer,
-    recordTrackDownload,
+    openDownloadCenter,
     firebaseUser,
     shareContent,
   } = useZedvevo();
@@ -472,16 +472,27 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={async () => {
+                        onClick={() => {
                           setDownloadNote('');
-                          try {
-                            await recordTrackDownload(track);
-                          } catch (err) {
-                            setDownloadNote(err instanceof Error ? err.message : 'Download unavailable.');
-                          }
+                          openDownloadCenter({
+                            mediaId: track.id,
+                            mediaType: 'song',
+                            title: track.title,
+                            artistName: track.artistName,
+                            thumbnailUrl: track.coverUrl,
+                            coverUrl: track.coverUrl,
+                            fileUrl: track.brandedAudioUrl || track.originalAudioUrl || track.audioUrl,
+                            fallbackFileUrls: [track.originalAudioUrl, track.audioUrl, track.brandedAudioUrl].filter(
+                              (u): u is string => Boolean(u)
+                            ),
+                            jingleUrl: track.jingleUrl,
+                            album: track.album,
+                            duration: track.duration,
+                            downloadPermitted: track.downloadPermitted,
+                          });
                         }}
                         className="p-2 rounded-xl text-[#071B3A] hover:bg-[#EDF3FC]"
-                        title="Download Branded MP3"
+                        title="Open Download Center"
                       >
                         <Download className="w-4 h-4" />
                       </button>

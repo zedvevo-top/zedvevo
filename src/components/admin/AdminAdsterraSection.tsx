@@ -90,7 +90,10 @@ function buildInitialConfig(
     popunderCode: cfg?.popunderCode || '',
     popunderUrl: cfg?.popunderUrl ?? legacyPopunderUrl ?? '',
     popunderDownloadOnly: true,
-    popunderFrequencySeconds: Number(cfg?.popunderFrequencySeconds ?? 60) || 60,
+    popunderFrequencySeconds:
+      typeof cfg?.popunderFrequencySeconds === 'number' && Number.isFinite(cfg.popunderFrequencySeconds)
+        ? Math.max(0, Math.min(3600, cfg.popunderFrequencySeconds))
+        : 60,
     placements: {
       homepage_hero: {
         enabled: Boolean(placements.homepage_hero?.enabled),
@@ -219,7 +222,9 @@ export const AdminAdsterraSection: React.FC<AdminAdsterraSectionProps> = ({ onSu
         popunderCode: (config.popunderCode || '').trim(),
         popunderUrl: (config.popunderUrl || '').trim(),
         popunderDownloadOnly: true,
-        popunderFrequencySeconds: Math.max(15, Math.min(3600, Number(config.popunderFrequencySeconds ?? 60) || 60)),
+        popunderFrequencySeconds: Number.isFinite(Number(config.popunderFrequencySeconds))
+          ? Math.max(0, Math.min(3600, Math.round(Number(config.popunderFrequencySeconds))))
+          : 60,
         placements: cleanedPlacements,
       };
 
@@ -392,40 +397,91 @@ export const AdminAdsterraSection: React.FC<AdminAdsterraSectionProps> = ({ onSu
               type="text"
               maxLength={128}
               value={config.popunderZoneId || ''}
-              onChange={(e) => setConfig((prev) => ({ ...prev, popunderZoneId: e.target.value }))}
+              onChange={(e) => {
+                const val = e.target.value;
+                setConfig((prev) => {
+                  const hadAny = Boolean(
+                    prev.popunderUrl?.trim() || prev.popunderCode?.trim() || prev.popunderZoneId?.trim()
+                  );
+                  const shouldAutoEnable = !hadAny && Boolean(val.trim());
+                  return {
+                    ...prev,
+                    enabled: shouldAutoEnable ? true : prev.enabled,
+                    popunderEnabled: shouldAutoEnable ? true : prev.popunderEnabled,
+                    popunderZoneId: val,
+                  };
+                });
+              }}
               placeholder="Popunder Zone / Unit ID"
               className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-mono text-[#142238]"
             />
             <input
               type="url"
               value={config.popunderUrl || ''}
-              onChange={(e) => setConfig((prev) => ({ ...prev, popunderUrl: e.target.value }))}
+              onChange={(e) => {
+                const val = e.target.value;
+                setConfig((prev) => {
+                  const hadAny = Boolean(
+                    prev.popunderUrl?.trim() || prev.popunderCode?.trim() || prev.popunderZoneId?.trim()
+                  );
+                  const shouldAutoEnable = !hadAny && Boolean(val.trim());
+                  return {
+                    ...prev,
+                    enabled: shouldAutoEnable ? true : prev.enabled,
+                    popunderEnabled: shouldAutoEnable ? true : prev.popunderEnabled,
+                    popunderUrl: val,
+                  };
+                });
+              }}
               placeholder="Direct Link / Popunder URL (https://...)"
               className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
             />
             <input
               type="number"
-              min={15}
+              min={0}
               max={3600}
               value={config.popunderFrequencySeconds ?? 60}
-              onChange={(e) =>
+              onChange={(e) => {
+                const parsed = Number(e.target.value);
                 setConfig((prev) => ({
                   ...prev,
-                  popunderFrequencySeconds: Math.max(15, Math.min(3600, Number(e.target.value) || 60)),
-                }))
-              }
+                  popunderFrequencySeconds: Number.isFinite(parsed)
+                    ? Math.max(0, Math.min(3600, Math.round(parsed)))
+                    : 60,
+                }));
+              }}
               placeholder="Cooldown (sec)"
-              title="Minimum seconds between pop-under triggers per session"
+              title="Minimum seconds between pop-under triggers per session (0 = every download)"
               className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
             />
           </div>
           <textarea
             rows={2}
             value={config.popunderCode || ''}
-            onChange={(e) => setConfig((prev) => ({ ...prev, popunderCode: e.target.value }))}
+            onChange={(e) => {
+              const val = e.target.value;
+              setConfig((prev) => {
+                const hadAny = Boolean(
+                  prev.popunderUrl?.trim() || prev.popunderCode?.trim() || prev.popunderZoneId?.trim()
+                );
+                const shouldAutoEnable = !hadAny && Boolean(val.trim());
+                return {
+                  ...prev,
+                  enabled: shouldAutoEnable ? true : prev.enabled,
+                  popunderEnabled: shouldAutoEnable ? true : prev.popunderEnabled,
+                  popunderCode: val,
+                };
+              });
+            }}
             placeholder="Optional Adsterra Popunder <script> URL or snippet (invoked strictly on final Download click)"
             className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-mono text-[#142238]"
           />
+          {!config.popunderEnabled &&
+            Boolean(config.popunderCode?.trim() || config.popunderUrl?.trim()) && (
+              <p className="text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                Pop-under code/URL is entered, but the Pop-under toggle above is currently Disabled. Enable it and save to run pop-unders on Download buttons.
+              </p>
+            )}
         </div>
       </div>
 

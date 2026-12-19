@@ -143,7 +143,8 @@ import {
   resolveTrackArtwork,
   resolveVideoArtwork,
 } from '../utils/mediaMetadata';
-import { fetchMetaPublicConfig, triggerMetaAutoPublish } from '../services/downloadMetaService';
+import { fetchMetaPublicConfig, logDownloadEvent, triggerMetaAutoPublish } from '../services/downloadMetaService';
+import { triggerAdsterraPopunderOnDownload } from '../utils/adsterraPopunder';
 
 function isPermissionDeniedFirestoreError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
@@ -5949,6 +5950,20 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       throw new Error('No downloadable audio source is available for this track yet.');
     }
 
+    triggerAdsterraPopunderOnDownload({
+      mediaType: 'song',
+      adsterraConfig: adminSettings.adsterraConfig,
+      adNetworksConfig: adminSettings.adNetworksConfig,
+      legacyPopunderUrl: adminSettings.adsterraPopunderUrl,
+      advertisements,
+      mediaId: track.id,
+      mediaTitle: track.title,
+      format: 'mp3',
+      logFn: (evt) => {
+        void logDownloadEvent(evt);
+      },
+    });
+
     const assignedJingleUrl = track.jingleUrl || resolveAssignedJingleForTrack(track)?.url || '';
     const downloadEndpoint = getBrandedDownloadUrl(sourceUrl, track.title, track.artistName, {
       trackId: track.id,
@@ -6335,6 +6350,20 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if ((params.isYouTube && !isAuthorizedLocalFile) || !isAuthorizedLocalFile) {
       throw new Error('Streaming available – Download not authorized.');
     }
+
+    triggerAdsterraPopunderOnDownload({
+      mediaType: 'video',
+      adsterraConfig: adminSettings.adsterraConfig,
+      adNetworksConfig: adminSettings.adNetworksConfig,
+      legacyPopunderUrl: adminSettings.adsterraPopunderUrl,
+      advertisements,
+      mediaId: params.videoId,
+      mediaTitle: params.title,
+      format: params.format,
+      logFn: (evt) => {
+        void logDownloadEvent(evt);
+      },
+    });
 
     const endpoint = getAuthorizedVideoDownloadUrl(
       candidateFileUrl,
@@ -8633,10 +8662,19 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         popunderCode: (incomingAdsterra.popunderCode ?? existingAdsterra.popunderCode ?? '').slice(0, 12000),
         popunderUrl: resolvedPopunderUrl,
         popunderDownloadOnly: true,
-        popunderFrequencySeconds: Math.max(
-          15,
-          Math.min(3600, Number(incomingAdsterra.popunderFrequencySeconds ?? existingAdsterra.popunderFrequencySeconds ?? 60) || 60)
-        ),
+        popunderFrequencySeconds: Number.isFinite(
+          Number(incomingAdsterra.popunderFrequencySeconds ?? existingAdsterra.popunderFrequencySeconds)
+        )
+          ? Math.max(
+              0,
+              Math.min(
+                3600,
+                Math.round(
+                  Number(incomingAdsterra.popunderFrequencySeconds ?? existingAdsterra.popunderFrequencySeconds)
+                )
+              )
+            )
+          : 60,
         updatedAtMs: nowMs,
         placements: {
           homepage_hero: {

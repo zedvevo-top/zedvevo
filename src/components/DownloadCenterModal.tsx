@@ -29,7 +29,10 @@ import {
   retryDownloadJob,
   startDownloadConversionJob,
 } from '../services/downloadMetaService';
-import { triggerAdsterraPopunderOnDownload } from '../utils/adsterraPopunder';
+import {
+  preloadDownloadPopunderScripts,
+  triggerAdsterraPopunderOnDownload,
+} from '../utils/adsterraPopunder';
 import { getAudioFromVault } from '../utils/audioVault';
 import {
   processTrackJingle,
@@ -114,6 +117,18 @@ export const DownloadCenterModal: React.FC = () => {
     setSavedBlob(null);
     setVaultRecovery(null);
     setProbing(true);
+
+    if (
+      (downloadCenterTarget.mediaType === 'song' || downloadCenterTarget.mediaType === 'video') &&
+      downloadCenterTarget.downloadPermitted !== false
+    ) {
+      preloadDownloadPopunderScripts({
+        adsterraConfig: adminSettings.adsterraConfig,
+        adNetworksConfig: adminSettings.adNetworksConfig,
+        legacyPopunderUrl: adminSettings.adsterraPopunderUrl,
+        advertisements,
+      });
+    }
 
     const candidates = Array.from(
       new Set(
@@ -893,6 +908,7 @@ export const DownloadCenterModal: React.FC = () => {
               {/* Main CTA */}
               <button
                 type="button"
+                data-zedvevo-download-cta="true"
                 disabled={isBusy || !activeQuality}
                 onClick={() => void handleStartDownload()}
                 className="w-full min-h-[48px] rounded-2xl bg-gradient-to-r from-[#236BCE] to-[#3B82F6] hover:from-[#1D5EC2] hover:to-[#2563EB] disabled:opacity-50 text-white font-extrabold text-sm inline-flex items-center justify-center gap-2 shadow-[0_12px_28px_-8px_rgba(35,107,206,0.75)] transition-all active:scale-[0.98]"

@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { useZedvevo } from '../context/ZedvevoContext';
 import { AdvertisementItem } from '../types';
+import { preloadDownloadPopunderScripts } from '../utils/adsterraPopunder';
 
 const INJECTED_SCRIPT_KEYS = new Set<string>();
 const SCRIPT_ATTR = 'data-zedvevo-adsterra-key';
@@ -206,10 +207,20 @@ export const AdsterraGlobalScripts: React.FC<AdsterraGlobalScriptsProps> = ({ ac
       INJECTED_SCRIPT_KEYS.add(key);
       document.body.appendChild(scriptEl);
     });
+
+    // Preload click-gated pop-under scripts so they are armed before the listener clicks
+    // a Download CTA button (strictly gated to [data-zedvevo-download-cta="true"]).
+    preloadDownloadPopunderScripts({
+      adsterraConfig: cfg,
+      adNetworksConfig: adminSettings.adNetworksConfig,
+      legacyPopunderUrl: adminSettings.adsterraPopunderUrl,
+      advertisements,
+    });
   }, [
     activeTab,
     adminSettings.maintenanceMode,
     adminSettings.adsterraConfig,
+    adminSettings.adNetworksConfig,
     adminSettings.adsterraPopunderUrl,
     advertisements,
   ]);

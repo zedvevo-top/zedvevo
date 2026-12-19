@@ -933,6 +933,7 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab, onSelectAr
                           <>
                             <button
                               type="button"
+                              data-zedvevo-download-cta="true"
                               onClick={() => void handleTriggerDownload('mp4')}
                               className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl hover:bg-white/10 text-left transition-colors"
                             >
@@ -958,6 +959,7 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab, onSelectAr
 
                             <button
                               type="button"
+                              data-zedvevo-download-cta="true"
                               onClick={() => void handleTriggerDownload('mp3')}
                               className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl hover:bg-white/10 text-left transition-colors"
                             >
