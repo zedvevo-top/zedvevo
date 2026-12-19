@@ -22,7 +22,7 @@ import {
 import { useZedvevo } from '../../context/ZedvevoContext';
 import { uploadDeviceFile } from '../../services/uploadService';
 import { fetchPublicFacebookFeed } from '../../services/facebookPagesService';
-import { FacebookFeedPost, FacebookPagePublicItem, FeedComment, FeedPost, UserRole } from '../../types';
+import { FacebookFeedPost, FacebookPagePublicItem, FeedComment, FeedPost } from '../../types';
 import { FacebookPostCard } from '../FacebookPostCard';
 import { AdSlot } from '../AdSlot';
 import { SmartImage } from '../SmartImage';
@@ -38,15 +38,6 @@ interface FeedViewProps {
   highlightedPostId?: string | null;
   onClearHighlight?: () => void;
 }
-
-const ROLE_LABELS: Record<UserRole, string> = {
-  artist: 'Artist',
-  creator: 'Content Creator',
-  listener: 'Music Listener',
-  label: 'Record Label',
-  influencer: 'Influencer',
-  admin: 'Admin',
-};
 
 function formatClock(sec: number): string {
   if (!Number.isFinite(sec) || sec < 0) return '0:00';
@@ -127,6 +118,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
   const [fbLoadingMore, setFbLoadingMore] = useState(false);
   const [fbError, setFbError] = useState('');
   const [selectedFbPageId, setSelectedFbPageId] = useState<string>('all');
+  const [showFbEmbeds, setShowFbEmbeds] = useState(true);
   const [openCommentsPostId, setOpenCommentsPostId] = useState<string | null>(null);
   const [commentsByPost, setCommentsByPost] = useState<Record<string, FeedComment[]>>({});
   const [commentInput, setCommentInput] = useState('');
@@ -652,60 +644,128 @@ export const FeedView: React.FC<FeedViewProps> = ({
 
       <AdSlot placement="between_collections" sectionId="feed" />
 
+      {/* Force-show connected Facebook Page timelines via official Page Plugin embed framework */}
+      {fbPages.length > 0 &&
+        (feedFilter === 'facebook' || feedFilter === 'all') &&
+        (fbPosts.length === 0 || (feedFilter === 'facebook' && showFbEmbeds)) && (
+          <div className="space-y-4">
+            {fbPosts.length > 0 && feedFilter === 'facebook' && (
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-bold text-[#071B3A] flex items-center gap-1.5">
+                  <Globe className="w-3.5 h-3.5 text-[#236BCE]" /> Live Facebook Page View
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setShowFbEmbeds(false)}
+                  className="text-[11px] font-bold text-[#5A6B82] hover:text-[#071B3A]"
+                >
+                  Hide embed
+                </button>
+              </div>
+            )}
+            <div className={`grid grid-cols-1 ${fbPages.length > 1 && selectedFbPageId === 'all' ? 'md:grid-cols-2' : ''} gap-4`}>
+              {fbPages
+                .filter((pg) => selectedFbPageId === 'all' || pg.id === selectedFbPageId)
+                .map((pg) => {
+                  const safePageUrl = /^https?:\/\//i.test(pg.pageUrl) ? pg.pageUrl : '';
+                  const embedSrc = safePageUrl
+                    ? `https://www.facebook.com/plugins/page.php?href=${encodeURIComponent(safePageUrl)}&tabs=timeline&width=500&height=640&small_header=false&adapt_container_width=true&hide_cover=false&show_facepile=true`
+                    : '';
+                  return (
+                    <div key={pg.id} className="ios-card overflow-hidden border border-[#236BCE]/20">
+                      <div className="p-3.5 flex items-center justify-between gap-3 border-b border-[#DCE6F2] bg-[#F5F7FA]">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          {pg.pictureUrl ? (
+                            <img
+                              src={pg.pictureUrl}
+                              alt={pg.displayName}
+                              className="w-9 h-9 rounded-full object-cover shrink-0 border border-[#DCE6F2]"
+                            />
+                          ) : (
+                            <div className="w-9 h-9 rounded-full bg-[#071B3A] text-white font-bold flex items-center justify-center shrink-0 text-sm">
+                              {pg.displayName.charAt(0).toUpperCase()}
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-[#071B3A] truncate">{pg.displayName}</p>
+                            <p className="text-[11px] text-[#5A6B82] truncate">
+                              Facebook Page
+                              {typeof pg.followersCount === 'number'
+                                ? ` · ${pg.followersCount.toLocaleString()} followers`
+                                : ''}
+                            </p>
+                          </div>
+                        </div>
+                        {safePageUrl && (
+                          <a
+                            href={safePageUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="px-3 py-1.5 rounded-xl bg-[#071B3A] hover:bg-[#102D52] text-white text-[11px] font-bold shrink-0"
+                          >
+                            Open Page
+                          </a>
+                        )}
+                      </div>
+                      {embedSrc && (
+                        <div className="bg-white w-full flex justify-center min-h-[420px]">
+                          <iframe
+                            title={`${pg.displayName} Facebook Page Timeline`}
+                            src={embedSrc}
+                            width="500"
+                            height="640"
+                            style={{ border: 'none', overflow: 'hidden', width: '100%', maxWidth: '500px', height: '640px' }}
+                            scrolling="no"
+                            frameBorder={0}
+                            loading="lazy"
+                            allowFullScreen
+                            allow="autoplay; clipboard-write; encrypted-media; picture-in-picture; web-share"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+            </div>
+          </div>
+        )}
+
+      {fbPages.length > 0 && feedFilter === 'facebook' && fbPosts.length > 0 && !showFbEmbeds && (
+        <div className="flex justify-end">
+          <button
+            type="button"
+            onClick={() => setShowFbEmbeds(true)}
+            className="px-3.5 py-2 rounded-xl bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] text-xs font-bold inline-flex items-center gap-1.5 border border-[#236BCE]/20"
+          >
+            <Globe className="w-3.5 h-3.5 text-[#236BCE]" /> Show Live Page Embed
+          </button>
+        </div>
+      )}
+
       {/* Posts */}
       {combinedFeedItems.length === 0 ? (
-        <div className="ios-card p-8 text-center space-y-3">
-          <p className="text-sm font-bold text-[#071B3A]">
-            {feedFilter === 'saved'
-              ? 'No saved posts yet'
-              : feedFilter === 'following'
-                ? 'No posts from accounts you follow yet'
-                : feedFilter === 'facebook'
-                  ? fbLoading
-                    ? 'Loading Facebook Pages posts...'
-                    : fbPages.length > 0
-                      ? 'Facebook Page Connected — Awaiting Post Sync Permission'
+        fbPages.length > 0 && (feedFilter === 'facebook' || feedFilter === 'all') ? null : (
+          <div className="ios-card p-8 text-center space-y-3">
+            <p className="text-sm font-bold text-[#071B3A]">
+              {feedFilter === 'saved'
+                ? 'No saved posts yet'
+                : feedFilter === 'following'
+                  ? 'No posts from accounts you follow yet'
+                  : feedFilter === 'facebook'
+                    ? fbLoading
+                      ? 'Loading Facebook Pages posts...'
                       : 'No connected Facebook Page posts yet'
-                  : 'No community posts yet'}
-          </p>
-          <p className="text-xs text-[#5A6B82]">
-            {feedFilter === 'saved'
-              ? 'Tap Bookmark on any post to keep it in your Saved tab.'
-              : feedFilter === 'facebook'
-                ? fbPages.length > 0
-                  ? 'Connected Pages appear below. Add a Meta Page Access Token or approved App Token in Admin Dashboard → Facebook Pages to sync timeline posts.'
-                  : 'Administrators can connect Facebook Pages under Admin Dashboard → Facebook Pages.'
-                : 'Follow creators or share a post, photo, or song above.'}
-          </p>
-          {feedFilter === 'facebook' && fbPages.length > 0 && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 text-left max-w-2xl mx-auto">
-              {fbPages.map((pg) => (
-                <a
-                  key={pg.id}
-                  href={pg.pageUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="bg-[#F5F7FA] hover:bg-[#EDF3FC] border border-[#DCE6F2] rounded-2xl p-3.5 flex items-center gap-3 transition-colors"
-                >
-                  {pg.pictureUrl ? (
-                    <img src={pg.pictureUrl} alt={pg.displayName} className="w-11 h-11 rounded-full object-cover shrink-0 border border-[#DCE6F2]" />
-                  ) : (
-                    <div className="w-11 h-11 rounded-full bg-[#071B3A] text-white font-bold flex items-center justify-center shrink-0">
-                      {pg.displayName.charAt(0).toUpperCase()}
-                    </div>
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <p className="text-xs font-bold text-[#071B3A] truncate">{pg.displayName}</p>
-                    <p className="text-[11px] text-[#5A6B82] truncate">
-                      Facebook Page
-                      {typeof pg.followersCount === 'number' ? ` · ${pg.followersCount.toLocaleString()} followers` : ''}
-                    </p>
-                  </div>
-                </a>
-              ))}
-            </div>
-          )}
-        </div>
+                    : 'No community posts yet'}
+            </p>
+            <p className="text-xs text-[#5A6B82]">
+              {feedFilter === 'saved'
+                ? 'Tap Bookmark on any post to keep it in your Saved tab.'
+                : feedFilter === 'facebook'
+                  ? 'Administrators can connect Facebook Pages under Admin Dashboard → Facebook Pages.'
+                  : 'Follow creators or share a post, photo, or song above.'}
+            </p>
+          </div>
+        )
       ) : (
         <div className="space-y-4">
           {combinedFeedItems.map((entry) => {
@@ -784,10 +844,9 @@ export const FeedView: React.FC<FeedViewProps> = ({
                           <MetaVerifiedBadge className="w-3.5 h-3.5 shrink-0 inline-block" />
                         )}
                       </h4>
-                      <p className="text-[11px] text-[#5A6B82]">
-                        {ROLE_LABELS[post.userRole] || post.userRole}
-                        {post.isSponsored ? ' · Sponsored' : ''}
-                      </p>
+                      {post.isSponsored && (
+                        <p className="text-[11px] text-[#5A6B82]">Sponsored</p>
+                      )}
                     </div>
                   </button>
 

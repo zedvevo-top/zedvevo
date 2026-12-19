@@ -1916,36 +1916,48 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setIsAuthModalOpen(false);
   };
 
-  const bootstrapVerifiedUserDocs = async (user: User): Promise<boolean> => {
+  const bootstrapVerifiedUserDocs = async (
+    user: User,
+    explicitDraft?: PendingRegistrationDraft | null
+  ): Promise<boolean> => {
     const userDocRef = doc(db, 'users', user.uid);
     const pubDocRef = doc(db, 'publicProfiles', user.uid);
     const [userSnap, pubSnap] = await Promise.all([getDoc(userDocRef), getDoc(pubDocRef)]);
 
-    let draft: PendingRegistrationDraft | null = null;
-    try {
-      const raw = localStorage.getItem('zedvevo_pending_reg');
-      if (raw) {
-        const parsed = JSON.parse(raw) as PendingRegistrationDraft;
-        if (parsed && parsed.uid === user.uid) {
-          draft = parsed;
+    let draft: PendingRegistrationDraft | null = explicitDraft || null;
+    if (!draft) {
+      try {
+        const raw = localStorage.getItem('zedvevo_pending_reg');
+        if (raw) {
+          const parsed = JSON.parse(raw) as PendingRegistrationDraft;
+          if (parsed && parsed.uid === user.uid) {
+            draft = parsed;
+          }
         }
+      } catch {
+        draft = null;
       }
-    } catch {
-      draft = null;
     }
 
-    const displayName =
+    const normalizedEmail = (user.email || '').trim().toLowerCase();
+    const rawDisplayName =
       draft?.artistName ||
       draft?.fullName ||
       user.displayName ||
-      user.email?.split('@')[0] ||
+      normalizedEmail.split('@')[0] ||
       'Zedvevo Member';
+    const displayName = rawDisplayName.trim().slice(0, 120) || 'Zedvevo Member';
     const role: AccountRole = draft?.role || 'listener';
+    const safeGenre = (draft?.genre || '').trim().slice(0, 80);
+    const safeCountry = (draft?.country || '').trim().slice(0, 80);
+    const safeCity = (draft?.city || '').trim().slice(0, 80);
+    const safeBio = (draft?.bio || '').trim().slice(0, 1000);
+    const safeAvatarUrl = (draft?.avatarUrl || user.photoURL || '').trim().slice(0, 2048);
 
     if (!userSnap.exists()) {
       await setDoc(userDocRef, {
         uid: user.uid,
-        email: user.email || '',
+        email: normalizedEmail,
         displayName,
         role,
         isSubscribed: false,
@@ -1964,8 +1976,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (isLegacyShape) {
         await setDoc(userDocRef, {
           uid: user.uid,
-          email: user.email || existingData.email || '',
-          displayName: existingData.displayName || displayName,
+          email: normalizedEmail || existingData.email || '',
+          displayName: (existingData.displayName || displayName).slice(0, 120),
           role:
             existingData.role && ['listener', 'artist', 'creator', 'label', 'influencer'].includes(existingData.role)
               ? existingData.role
@@ -1975,9 +1987,16 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
-      } else if (user.email && existingData.email !== user.email) {
+      } else if (draft && existingData.role !== draft.role) {
         await updateDoc(userDocRef, {
-          email: user.email,
+          displayName,
+          role: draft.role,
+          email: normalizedEmail || existingData.email || '',
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+      } else if (normalizedEmail && existingData.email !== normalizedEmail) {
+        await updateDoc(userDocRef, {
+          email: normalizedEmail,
           updatedAt: serverTimestamp(),
         }).catch(() => {});
       }
@@ -1985,8 +2004,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     if (!pubSnap.exists()) {
       const locationStr =
-        draft && (draft.city || draft.country)
-          ? [draft.city, draft.country].filter(Boolean).join(', ')
+        draft && (safeCity || safeCountry)
+          ? [safeCity, safeCountry].filter(Boolean).join(', ').slice(0, 120)
           : undefined;
       await setDoc(
         pubDocRef,
@@ -1994,11 +2013,11 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           uid: user.uid,
           displayName,
           role,
-          avatarUrl: draft?.avatarUrl || user.photoURL || '',
-          bio: draft?.bio || '',
-          genre: draft?.genre || '',
-          country: draft?.country || '',
-          city: draft?.city || '',
+          avatarUrl: safeAvatarUrl,
+          bio: safeBio,
+          genre: safeGenre,
+          country: safeCountry,
+          city: safeCity,
           location: locationStr,
           verified: false,
           followersCount: 0,
@@ -2007,6 +2026,28 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           updatedAt: serverTimestamp(),
         })
       );
+    } else if (draft) {
+      const existingPub = pubSnap.data() as Partial<PublicProfile>;
+      if (existingPub.role !== draft.role || existingPub.displayName !== displayName) {
+        const locationStr =
+          safeCity || safeCountry
+            ? [safeCity, safeCountry].filter(Boolean).join(', ').slice(0, 120)
+            : undefined;
+        await updateDoc(
+          pubDocRef,
+          cleanObject({
+            displayName,
+            role: draft.role,
+            avatarUrl: safeAvatarUrl || undefined,
+            bio: safeBio || undefined,
+            genre: safeGenre || undefined,
+            country: safeCountry || undefined,
+            city: safeCity || undefined,
+            location: locationStr,
+            updatedAt: serverTimestamp(),
+          })
+        ).catch(() => {});
+      }
     }
 
     if (draft && (draft.role === 'artist' || draft.role === 'creator' || draft.role === 'label' || draft.role === 'influencer')) {
@@ -2017,12 +2058,12 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           artistDocRef,
           cleanObject({
             uid: user.uid,
-            artistName: draft.artistName || displayName,
-            genre: draft.genre || 'Music',
-            country: draft.country || 'Zambia',
-            city: draft.city || 'Lusaka',
-            bio: draft.bio || '',
-            avatarUrl: draft.avatarUrl || user.photoURL || '',
+            artistName: (draft.artistName || displayName).trim().slice(0, 120) || displayName,
+            genre: safeGenre || 'Music',
+            country: safeCountry || 'Zambia',
+            city: safeCity || 'Lusaka',
+            bio: safeBio,
+            avatarUrl: safeAvatarUrl,
             verified: false,
             followersCount: 0,
             followingCount: 0,
@@ -2085,6 +2126,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const lastYoutubeSyncVersionRef = useRef<number | undefined>(undefined);
+  const signupInProgressRef = useRef<boolean>(false);
 
   useEffect(() => {
     void refreshIntegrationsStatus();
@@ -2174,6 +2216,11 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
       // Mark auth ready immediately so login happens without waiting on Firestore bootstrap roundtrips
       setAuthReady(true);
+
+      // Avoid racing with signUpWithEmail which writes the pending registration draft explicitly
+      if (signupInProgressRef.current) {
+        return;
+      }
 
       void bootstrapVerifiedUserDocs(user).catch((error) => {
         reportFirestoreListenerError(error, OperationType.WRITE, `users/${user.uid}`);
@@ -3930,36 +3977,49 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (adminSettings.allowRegistrations === false) {
       throw new Error('New account registrations are temporarily paused by the administrator.');
     }
+    const cleanEmail = params.email.trim().toLowerCase();
+    signupInProgressRef.current = true;
+    let credUser: User | null = null;
     try {
-      const cred = await createUserWithEmailAndPassword(auth, params.email.trim(), params.password);
+      const cred = await createUserWithEmailAndPassword(auth, cleanEmail, params.password);
+      credUser = cred.user;
+    } catch (err) {
+      signupInProgressRef.current = false;
+      throw new Error(formatFirebaseAuthError(err));
+    }
+
+    // Account is created & user is now signed in by Firebase Auth — finalize profile cleanly without throwing bogus auth errors
+    try {
+      const isCreatorRole =
+        params.role === 'artist' ||
+        params.role === 'creator' ||
+        params.role === 'label' ||
+        params.role === 'influencer';
+      const chosenName = (
+        isCreatorRole ? params.artistName || params.fullName : params.fullName
+      )
+        .trim()
+        .slice(0, 120) || 'Zedvevo Member';
+
       let avatarUrl = '';
       if (params.photoFile) {
         try {
           const uploaded = await uploadDeviceFile(params.photoFile);
           avatarUrl = uploaded.url;
         } catch {
-          // Optional avatar upload failure should not block account creation
+          // Optional avatar upload failure should not block account creation or auto-login
         }
       }
-      const chosenName =
-        params.role === 'artist' || params.role === 'creator'
-          ? (params.artistName || params.fullName).trim()
-          : params.fullName.trim();
-
-      await updateProfile(cred.user, {
-        displayName: chosenName,
-        photoURL: avatarUrl || undefined,
-      }).catch(() => {});
 
       const draft: PendingRegistrationDraft = {
-        uid: cred.user.uid,
-        fullName: params.fullName.trim(),
+        uid: credUser.uid,
+        fullName: params.fullName.trim().slice(0, 120) || chosenName,
         role: params.role,
-        artistName: (params.artistName || params.fullName).trim(),
-        genre: (params.genre || '').trim(),
-        country: (params.country || '').trim(),
-        city: (params.city || '').trim(),
-        bio: (params.bio || '').trim(),
+        artistName: (params.artistName || params.fullName).trim().slice(0, 120) || chosenName,
+        genre: (params.genre || '').trim().slice(0, 80),
+        country: (params.country || '').trim().slice(0, 80),
+        city: (params.city || '').trim().slice(0, 80),
+        bio: (params.bio || '').trim().slice(0, 1000),
         avatarUrl,
       };
       try {
@@ -3968,10 +4028,44 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         // Ignore storage failure
       }
 
-      await bootstrapVerifiedUserDocs(cred.user);
+      // Immediately update UI session state so the newly created user sees themselves logged in right away
+      const immediateProfile: PublicProfile = {
+        uid: credUser.uid,
+        displayName: chosenName,
+        role: params.role,
+        avatarUrl: avatarUrl || credUser.photoURL || '',
+        bio: draft.bio,
+        genre: draft.genre,
+        country: draft.country,
+        city: draft.city,
+        location: [draft.city, draft.country].filter(Boolean).join(', ') || undefined,
+        verified: false,
+        followersCount: 0,
+        followingCount: 0,
+      };
+      setFirebaseUser(credUser);
+      setCurrentProfile(immediateProfile);
+      setCurrentPrivateUser({
+        uid: credUser.uid,
+        email: cleanEmail,
+        displayName: chosenName,
+        role: params.role,
+        isSubscribed: false,
+        suspended: false,
+      });
+      setAuthReady(true);
       setIsAuthModalOpen(false);
-    } catch (err) {
-      throw new Error(formatFirebaseAuthError(err));
+
+      await updateProfile(credUser, {
+        displayName: chosenName,
+        photoURL: avatarUrl || undefined,
+      }).catch(() => {});
+
+      await bootstrapVerifiedUserDocs(credUser, draft).catch((err) => {
+        reportFirestoreListenerError(err, OperationType.WRITE, `users/${credUser!.uid}`);
+      });
+    } finally {
+      signupInProgressRef.current = false;
     }
   };
 

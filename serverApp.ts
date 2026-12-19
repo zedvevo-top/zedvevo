@@ -5598,14 +5598,20 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
     }
     if (!firebaseProjectId || !firestoreDatabaseId) return [];
-    if ((collectionName === 'facebook_pages' || collectionName === 'facebook_page_secrets') && !authToken) {
+    if (collectionName === 'facebook_page_secrets' && !authToken) {
       return [];
     }
     try {
       const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/${encodeURIComponent(collectionName)}?pageSize=${Math.min(maxRows, 300)}`;
       const headers: Record<string, string> = authToken ? { Authorization: `Bearer ${authToken}` } : {};
       const res = await fetch(url, { headers, signal: AbortSignal.timeout(5_000) });
-      if (!res.ok) return [];
+      if (!res.ok) {
+        if ((res.status === 401 || res.status === 403) && collectionName !== 'facebook_page_secrets') {
+          const publicDocs = await queryPublicFirestoreCollectionRest(collectionName, maxRows);
+          if (publicDocs && publicDocs.length > 0) return publicDocs;
+        }
+        return [];
+      }
       const data = (await res.json()) as {
         documents?: Array<{ name?: string; fields?: Record<string, Record<string, unknown>> }>;
       };
@@ -5620,18 +5626,21 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   async function hydrateFacebookPagesFromFirestore(authToken?: string, force = false): Promise<void> {
     const now = Date.now();
     const shouldHydrateAdmin = Boolean(authToken) && (force || now - fbAdminPagesHydratedAtMs > 20_000);
+    const shouldHydratePublicPages = !authToken && (force || now - fbPostsHydratedAtMs > 30_000);
     const shouldHydratePosts = force || now - fbPostsHydratedAtMs > 30_000;
-    if (!shouldHydrateAdmin && !shouldHydratePosts) return;
+    if (!shouldHydrateAdmin && !shouldHydratePublicPages && !shouldHydratePosts) return;
 
     try {
       const [pageDocs, secretDocs, postDocs] = await Promise.all([
-        shouldHydrateAdmin ? listFacebookCollectionFromFirestore('facebook_pages', authToken, 200) : Promise.resolve([]),
+        shouldHydrateAdmin || shouldHydratePublicPages
+          ? listFacebookCollectionFromFirestore('facebook_pages', authToken, 200)
+          : Promise.resolve([]),
         shouldHydrateAdmin ? listFacebookCollectionFromFirestore('facebook_page_secrets', authToken, 200) : Promise.resolve([]),
         shouldHydratePosts ? listFacebookCollectionFromFirestore('facebook_posts', authToken, 250) : Promise.resolve([]),
       ]);
 
       if (shouldHydrateAdmin) fbAdminPagesHydratedAtMs = now;
-      if (shouldHydratePosts) fbPostsHydratedAtMs = now;
+      if (shouldHydratePosts || shouldHydratePublicPages) fbPostsHydratedAtMs = now;
 
       const secretMap = new Map<
         string,
@@ -9082,6 +9091,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           value: { booleanValue: true },
         },
       };
+    } else if (collectionName === 'facebook_pages') {
+      where = {
+        fieldFilter: {
+          field: { fieldPath: 'enabled' },
+          op: 'EQUAL',
+          value: { booleanValue: true },
+        },
+      };
     } else if (collectionName === 'facebook_posts') {
       where = {
         fieldFilter: {
@@ -10059,8 +10076,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         badge = 'PODCAST EPISODE';
       } else if (type === 'artist' || type === 'profile') {
         // Strictly public profile fields only — never include email/phone/private fields
-        title = String(fsDoc.stageName || fsDoc.displayName || fsDoc.name || 'Zedvevo Artist');
-        creatorName = fsDoc.role ? String(fsDoc.role).toUpperCase() : type === 'artist' ? 'ARTIST' : 'MEMBER';
+        title = String(fsDoc.artistName || fsDoc.stageName || fsDoc.displayName || fsDoc.name || 'Zedvevo Artist');
+        creatorName = sharingCfg.siteName || 'Zedvevo';
         rawImage = String(fsDoc.avatarUrl || fsDoc.photoUrl || fsDoc.coverUrl || fsDoc.bannerUrl || '');
         description = String(fsDoc.bio || `Follow ${title} and explore official music, videos, and updates on ${sharingCfg.siteName}.`).slice(0, 280);
         badge = type === 'artist' ? 'ARTIST PROFILE' : 'CREATOR PROFILE';
@@ -12833,22 +12850,31 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const artistWithFeat = meta.featuring
       ? `${meta.creatorName} ft. ${meta.featuring}`
       : meta.creatorName;
+    const siteName = sharingCfg.siteName || 'Zedvevo';
+    const hasSiteInTitle = meta.title.toLowerCase().includes(siteName.toLowerCase());
+    const creatorDiffersFromSite =
+      Boolean(meta.creatorName) && meta.creatorName.trim().toLowerCase() !== siteName.trim().toLowerCase();
     const fullTitle = options?.noindex
-      ? `Content Unavailable | ${sharingCfg.siteName || 'Zedvevo'}`
+      ? `Content Unavailable | ${siteName}`
       : meta.type === 'home'
-      ? sharingCfg.siteName || 'Zedvevo'
+      ? siteName
       : meta.type === 'song' || meta.type === 'video'
-      ? `${meta.title} — ${artistWithFeat} (${viewsLabel}) | ${sharingCfg.siteName}`
+      ? `${meta.title} — ${artistWithFeat} (${viewsLabel}) | ${siteName}`
       : meta.type === 'nominee'
       ? `${meta.title} — ${meta.categoryName || meta.creatorName} | Zedvevo Local Awards`
-      : meta.seoTitle || `${meta.title} · ${meta.creatorName} | ${sharingCfg.siteName}`;
+      : meta.seoTitle ||
+        (hasSiteInTitle
+          ? meta.title
+          : creatorDiffersFromSite
+          ? `${meta.title} · ${meta.creatorName} | ${siteName}`
+          : `${meta.title} | ${siteName}`);
     const fullDesc = (
       options?.noindex
-        ? `This item on ${sharingCfg.siteName || 'Zedvevo'} is unavailable or private.`
+        ? `This item on ${siteName} is unavailable or private.`
         : meta.type === 'home'
-        ? sharingCfg.defaultDescription || `${sharingCfg.siteName || 'Zedvevo'} — Music, Videos, Podcasts & Local Awards.`
+        ? sharingCfg.defaultDescription || `${siteName} — Music, Videos, Podcasts & Local Awards.`
         : meta.type === 'song' || meta.type === 'video'
-        ? `${artistWithFeat} • ${meta.title} • ${viewsLabel}${meta.type === 'song' ? ' • Stream & Download on ' : ' • Watch on '}${sharingCfg.siteName}.`
+        ? `${artistWithFeat} • ${meta.title} • ${viewsLabel}${meta.type === 'song' ? ' • Stream & Download on ' : ' • Watch on '}${siteName}.`
         : meta.type === 'nominee'
         ? `${meta.title} • Category: ${meta.categoryName || meta.creatorName} • Vote live on Zedvevo Local Awards.`
         : meta.seoDescription || meta.description || sharingCfg.defaultDescription
@@ -12857,7 +12883,11 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const versionTag = encodeURIComponent(
       `${sharingCfg.cacheVersion}-${String(meta.updatedAt || '').replace(/[^0-9]/g, '').slice(-6) || '1'}`
     );
-    const ogKey = encodeURIComponent(meta.slug || meta.id || meta.type);
+    const useRawIdKey =
+      (meta.type === 'artist' || meta.type === 'profile') &&
+      Boolean(meta.id) &&
+      (!meta.slug || meta.slug.toLowerCase() === meta.id.toLowerCase());
+    const ogKey = encodeURIComponent(useRawIdKey ? meta.id : meta.slug || meta.id || meta.type);
     const absImage = options?.noindex
       ? `${origin}/api/og/home/home.jpg?v=${versionTag}`
       : `${origin}/api/og/${encodeURIComponent(meta.type)}/${ogKey}.jpg?v=${versionTag}`;

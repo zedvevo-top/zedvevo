@@ -116,7 +116,7 @@ export const AuthModal: React.FC = () => {
     setBusy(true);
     try {
       await signUpWithEmail({
-        email: email.trim(),
+        email: email.trim().toLowerCase(),
         password,
         fullName: fullName.trim(),
         role,
@@ -127,7 +127,11 @@ export const AuthModal: React.FC = () => {
         bio: bio.trim(),
         photoFile,
       });
-      setInfoMsg('Welcome to Zedvevo! Your account is ready.');
+      setErrorMsg('');
+      setInfoMsg('');
+      setPassword('');
+      setConfirmPassword('');
+      setPhotoFile(null);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not create account.');
     } finally {

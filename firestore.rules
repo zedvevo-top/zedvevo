@@ -2461,7 +2461,8 @@ service cloud.firestore {
 
     // Multiple Facebook Pages Integration (Strictly Admin-Managed; Encrypted Tokens Isolated)
     match /facebook_pages/{pageDocId} {
-      allow get, list: if isAdmin();
+      allow get: if isValidId(pageDocId) && (isAdmin() || existing().enabled == true);
+      allow list: if isAdmin() || resource.data.enabled == true;
       allow create, update: if isValidId(pageDocId)
         && isAdmin()
         && isValidFacebookPage(incoming())
