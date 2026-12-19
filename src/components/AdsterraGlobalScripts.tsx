@@ -1,7 +1,10 @@
 import React, { useEffect } from 'react';
 import { useZedvevo } from '../context/ZedvevoContext';
 import { AdvertisementItem } from '../types';
-import { preloadDownloadPopunderScripts } from '../utils/adsterraPopunder';
+import {
+  collectPopunderCandidates,
+  disarmDownloadPopunderScripts,
+} from '../utils/adsterraPopunder';
 
 const INJECTED_SCRIPT_KEYS = new Set<string>();
 const SCRIPT_ATTR = 'data-zedvevo-adsterra-key';
@@ -121,8 +124,22 @@ export const AdsterraGlobalScripts: React.FC<AdsterraGlobalScriptsProps> = ({ ac
   useEffect(() => {
     if (typeof document === 'undefined' || typeof window === 'undefined') return;
 
-    // Never run global overlay/popunder scripts inside Admin Control Panel or Maintenance Mode
-    if (activeTab === 'admin_dashboard' || adminSettings.maintenanceMode) {
+    // Always disarm pop-under scripts when rendering any route outside Download Center.
+    // Pop-under scripts are NEVER loaded globally and run ONLY on Download buttons.
+    disarmDownloadPopunderScripts();
+
+    // Never run global overlay/Social Bar scripts inside Admin, Profile, or Maintenance Mode
+    if (
+      activeTab === 'admin_dashboard' ||
+      activeTab === 'profile' ||
+      adminSettings.maintenanceMode
+    ) {
+      const existingNodes = document.querySelectorAll<HTMLScriptElement>(`script[${SCRIPT_ATTR}]`);
+      existingNodes.forEach((node) => {
+        const k = node.getAttribute(SCRIPT_ATTR);
+        node.remove();
+        if (k) INJECTED_SCRIPT_KEYS.delete(k);
+      });
       return;
     }
 
@@ -130,17 +147,30 @@ export const AdsterraGlobalScripts: React.FC<AdsterraGlobalScriptsProps> = ({ ac
     const desiredScripts = new Map<string, ExtractedScript>();
     const cfg = adminSettings.adsterraConfig;
 
+    // Collect known pop-under script URLs so a pop-under tag can never accidentally run via Social Bar
+    const blockedPopunderUrls = new Set(
+      collectPopunderCandidates({
+        adsterraConfig: cfg,
+        adNetworksConfig: adminSettings.adNetworksConfig,
+        legacyPopunderUrl: adminSettings.adsterraPopunderUrl,
+        advertisements,
+      })
+        .map((c) => c.url?.toLowerCase())
+        .filter((u): u is string => Boolean(u))
+    );
+
     if (cfg?.enabled) {
       if (cfg.socialBarEnabled) {
         const socialSource = cfg.socialBarCode?.trim() || cfg.socialBarZoneId?.trim() || '';
         if (socialSource) {
           for (const s of extractScriptsFromSnippet(socialSource)) {
+            if (s.src && blockedPopunderUrls.has(s.src.toLowerCase())) continue;
             desiredScripts.set(s.key, s);
           }
         }
       }
-      // NOTE: Pop-under ads are intentionally NOT injected globally here.
-      // They are triggered strictly from the genuine user click on the final Download button.
+      // NOTE: Pop-under ads are NEVER injected globally here.
+      // They are armed strictly while DownloadCenterModal is open and fire ONLY on Download buttons.
     }
 
     // Load only explicitly active global Social Bar campaigns (pop-under is Download-button only)
@@ -150,6 +180,7 @@ export const AdsterraGlobalScripts: React.FC<AdsterraGlobalScriptsProps> = ({ ac
       const source = ad.adCode?.trim() || ad.targetUrl?.trim() || ad.zoneId?.trim() || '';
       if (!source) continue;
       for (const s of extractScriptsFromSnippet(source)) {
+        if (s.src && blockedPopunderUrls.has(s.src.toLowerCase())) continue;
         desiredScripts.set(s.key, s);
       }
     }
@@ -206,15 +237,6 @@ export const AdsterraGlobalScripts: React.FC<AdsterraGlobalScriptsProps> = ({ ac
 
       INJECTED_SCRIPT_KEYS.add(key);
       document.body.appendChild(scriptEl);
-    });
-
-    // Preload click-gated pop-under scripts so they are armed before the listener clicks
-    // a Download CTA button (strictly gated to [data-zedvevo-download-cta="true"]).
-    preloadDownloadPopunderScripts({
-      adsterraConfig: cfg,
-      adNetworksConfig: adminSettings.adNetworksConfig,
-      legacyPopunderUrl: adminSettings.adsterraPopunderUrl,
-      advertisements,
     });
   }, [
     activeTab,

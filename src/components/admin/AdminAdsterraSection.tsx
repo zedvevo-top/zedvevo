@@ -81,7 +81,7 @@ function buildInitialConfig(
   const placements = cfg?.placements || {};
   return {
     enabled: Boolean(cfg?.enabled),
-    publisherId: cfg?.publisherId ?? legacyPubId ?? '',
+    publisherId: (cfg?.publisherId || legacyPubId || '3074779').trim(),
     socialBarEnabled: Boolean(cfg?.socialBarEnabled),
     socialBarZoneId: cfg?.socialBarZoneId || '',
     socialBarCode: cfg?.socialBarCode || '',
@@ -213,7 +213,7 @@ export const AdminAdsterraSection: React.FC<AdminAdsterraSectionProps> = ({ onSu
 
       const payload: AdsterraConfig = {
         enabled: Boolean(config.enabled),
-        publisherId: (config.publisherId || '').trim(),
+        publisherId: (config.publisherId || '3074779').trim(),
         socialBarEnabled: Boolean(config.socialBarEnabled),
         socialBarZoneId: (config.socialBarZoneId || '').trim(),
         socialBarCode: (config.socialBarCode || '').trim(),
@@ -295,11 +295,11 @@ export const AdminAdsterraSection: React.FC<AdminAdsterraSectionProps> = ({ onSu
             maxLength={64}
             value={config.publisherId || ''}
             onChange={(e) => setConfig((prev) => ({ ...prev, publisherId: e.target.value }))}
-            placeholder="e.g. pub-1234567 or Adsterra Account ID"
+            placeholder="e.g. 3074779"
             className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238] font-mono"
           />
           <p className="text-[11px] text-[#5A6B82]">
-            Saved in persistent Firebase config and pre-filled in Create Ad / Code Placement.
+            Live revenue pulls via server-side <span className="font-mono">ADSTERRA_API_KEY</span> and appears in Overview &amp; Analytics.
           </p>
         </div>
 

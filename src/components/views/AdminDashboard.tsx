@@ -52,6 +52,7 @@ import { SmartImage } from '../SmartImage';
 import { AdminAwardsSection } from '../admin/AdminAwardsSection';
 import { AdminPlayerControlsSection } from '../admin/AdminPlayerControlsSection';
 import { AdminAdsterraSection } from '../admin/AdminAdsterraSection';
+import { AdminAdsterraRevenueCard } from '../admin/AdminAdsterraRevenueCard';
 import { AdminDownloadsSection } from '../admin/AdminDownloadsSection';
 import { AdminMetaSection } from '../admin/AdminMetaSection';
 import { AdminFacebookPagesSection } from '../admin/AdminFacebookPagesSection';
@@ -1752,6 +1753,9 @@ export const AdminDashboard: React.FC = () => {
               </h3>
             </button>
           </div>
+
+          {/* Live Adsterra Revenue & Monthly Earnings */}
+          <AdminAdsterraRevenueCard onOpenAdsTab={() => setTab('ads')} />
 
           {/* Most Viewed Videos & Most Played Songs */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

@@ -30,6 +30,7 @@ import {
   startDownloadConversionJob,
 } from '../services/downloadMetaService';
 import {
+  disarmDownloadPopunderScripts,
   preloadDownloadPopunderScripts,
   triggerAdsterraPopunderOnDownload,
 } from '../utils/adsterraPopunder';
@@ -95,6 +96,7 @@ export const DownloadCenterModal: React.FC = () => {
 
   useEffect(() => {
     if (!downloadCenterTarget) {
+      disarmDownloadPopunderScripts();
       if (pollRef.current) window.clearInterval(pollRef.current);
       setProbe(null);
       setResolvedFileUrl('');
@@ -128,6 +130,8 @@ export const DownloadCenterModal: React.FC = () => {
         legacyPopunderUrl: adminSettings.adsterraPopunderUrl,
         advertisements,
       });
+    } else {
+      disarmDownloadPopunderScripts();
     }
 
     const candidates = Array.from(
@@ -249,6 +253,7 @@ export const DownloadCenterModal: React.FC = () => {
 
     return () => {
       cancelled = true;
+      disarmDownloadPopunderScripts();
     };
   }, [downloadCenterTarget]);
 

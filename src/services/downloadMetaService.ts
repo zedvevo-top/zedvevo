@@ -1,5 +1,6 @@
 import { auth } from '../firebase';
 import type {
+  AdsterraLiveStatsPayload,
   DownloadFormatOption,
   DownloadJobInfo,
   DownloadSettingsConfig,
@@ -348,6 +349,29 @@ export async function retryAdminMetaPublish(id: string): Promise<{ ok: boolean; 
   const data = await res.json().catch(() => ({}));
   if (!res.ok && !data.record) {
     throw new Error(data.error || data.message || 'Retry failed.');
+  }
+  return data;
+}
+
+// --- Real-Time Adsterra Publisher Earnings API (Admin Only) ---
+export async function fetchAdminAdsterraStats(options?: {
+  refresh?: boolean;
+  domainId?: number | null;
+}): Promise<AdsterraLiveStatsPayload> {
+  const headers = await getAuthHeaders();
+  const qs = new URLSearchParams();
+  if (options?.refresh) qs.set('refresh', '1');
+  if (typeof options?.domainId === 'number' && options.domainId > 0) {
+    qs.set('domainId', String(Math.trunc(options.domainId)));
+  }
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  const res = await fetch(`/api/admin/adsterra/stats${suffix}`, { headers });
+  const data = (await res.json().catch(() => null)) as AdsterraLiveStatsPayload | null;
+  if (!data || typeof data !== 'object') {
+    throw new Error(`Failed to fetch Adsterra earnings (HTTP ${res.status}).`);
+  }
+  if (!res.ok && !data.error) {
+    throw new Error(`Failed to fetch Adsterra earnings (HTTP ${res.status}).`);
   }
   return data;
 }

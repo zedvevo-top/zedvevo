@@ -40,6 +40,11 @@ import {
   type StoredMetaConfig,
 } from './server/metaIntegration.ts';
 import {
+  createAdsterraService,
+  getEffectiveAdsterraApiKey,
+  getEffectiveAdsterraPublisherId,
+} from './server/adsterraService.ts';
+import {
   createFacebookPagesManager,
   type StoredFacebookPage,
   type StoredFacebookPost,
@@ -2836,7 +2841,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         configured: Boolean(process.env.BOOMPLAY_PARTNER_KEY),
       },
       adsterra: {
-        configured: Boolean(process.env.ADSTERRA_API_KEY),
+        configured: Boolean(getEffectiveAdsterraApiKey()),
+        publisherId: getEffectiveAdsterraPublisherId(),
       },
     });
   }));
@@ -4893,6 +4899,61 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const result = await downloadManager.cleanupExpiredArtifacts(forceAll);
     const tempStorage = await downloadManager.getTempStorageUsage();
     res.json({ ok: true, ...result, tempStorage });
+  }));
+
+  const adsterraService = createAdsterraService();
+
+  app.get('/api/admin/adsterra/stats', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Only verified administrators can view Adsterra earnings.' });
+      return;
+    }
+    const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+    const rawDomainId = typeof req.query.domainId === 'string' ? Number(req.query.domainId) : NaN;
+    const domainId = Number.isFinite(rawDomainId) && rawDomainId > 0 ? Math.trunc(rawDomainId) : null;
+
+    try {
+      const stats = await adsterraService.fetchLiveStats({ forceRefresh, domainId });
+      res.json(stats);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to reach Adsterra Publisher API.';
+      res.status(502).json({
+        configured: Boolean(getEffectiveAdsterraApiKey()),
+        connected: false,
+        publisherId: getEffectiveAdsterraPublisherId(),
+        currency: 'USD',
+        balanceNote: 'Live Adsterra API fetch failed. Check ADSTERRA_API_KEY and network connectivity.',
+        error: message,
+        fetchedAt: new Date().toISOString(),
+        selectedDomainId: domainId,
+        summary: {
+          estimatedTotalEarnings: 0,
+          previousYearEarnings: 0,
+          last12MonthsEarnings: 0,
+          last12MonthsImpressions: 0,
+          last12MonthsClicks: 0,
+          thisMonthEarnings: 0,
+          thisMonthImpressions: 0,
+          thisMonthClicks: 0,
+          thisMonthCpm: 0,
+          thisMonthCtr: 0,
+          lastMonthEarnings: 0,
+          todayEarnings: 0,
+          todayImpressions: 0,
+          todayClicks: 0,
+          todayCpm: 0,
+          yesterdayEarnings: 0,
+          zedvevoDomainEarnings12m: 0,
+          zedvevoDomainImpressions12m: 0,
+          zedvevoDomainClicks12m: 0,
+          zedvevoDomainThisMonthEarnings: 0,
+        },
+        monthlyBreakdown: [],
+        domains: [],
+        placements: [],
+        availableDomains: [],
+      });
+    }
   }));
 
   app.get('/api/downloads/probe', safeAsync(async (req: Request, res: Response) => {

@@ -1270,7 +1270,84 @@ export interface IntegrationStatus {
   tiktok: { configured: boolean };
   spotify: { configured: boolean; note?: string };
   boomplay: { configured: boolean };
-  adsterra: { configured: boolean };
+  adsterra: { configured: boolean; publisherId?: string };
+}
+
+export interface AdsterraDomainItem {
+  id: number;
+  title: string;
+}
+
+export interface AdsterraMonthlyStat {
+  month: string;
+  label: string;
+  revenue: number;
+  impressions: number;
+  clicks: number;
+  cpm: number;
+  ctr: number;
+}
+
+export interface AdsterraDomainStat {
+  domainId: number;
+  domainTitle: string;
+  revenue: number;
+  impressions: number;
+  clicks: number;
+  cpm: number;
+  ctr: number;
+  isPrimaryZedvevo: boolean;
+}
+
+export interface AdsterraPlacementStat {
+  placementId: number;
+  domainId?: number;
+  domainTitle?: string;
+  title: string;
+  revenue: number;
+  impressions: number;
+  clicks: number;
+  cpm: number;
+  ctr: number;
+}
+
+export interface AdsterraLiveStatsPayload {
+  configured: boolean;
+  connected: boolean;
+  publisherId: string;
+  currency: 'USD';
+  balanceNote: string;
+  error?: string;
+  fetchedAt: string;
+  dbLastUpdateTime?: string;
+  dbDateTime?: string;
+  selectedDomainId: number | null;
+  summary: {
+    estimatedTotalEarnings: number;
+    previousYearEarnings: number;
+    last12MonthsEarnings: number;
+    last12MonthsImpressions: number;
+    last12MonthsClicks: number;
+    thisMonthEarnings: number;
+    thisMonthImpressions: number;
+    thisMonthClicks: number;
+    thisMonthCpm: number;
+    thisMonthCtr: number;
+    lastMonthEarnings: number;
+    todayEarnings: number;
+    todayImpressions: number;
+    todayClicks: number;
+    todayCpm: number;
+    yesterdayEarnings: number;
+    zedvevoDomainEarnings12m: number;
+    zedvevoDomainImpressions12m: number;
+    zedvevoDomainClicks12m: number;
+    zedvevoDomainThisMonthEarnings: number;
+  };
+  monthlyBreakdown: AdsterraMonthlyStat[];
+  domains: AdsterraDomainStat[];
+  placements: AdsterraPlacementStat[];
+  availableDomains: AdsterraDomainItem[];
 }
 
 export interface YouTubeChannelVideo {
