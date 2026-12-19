@@ -177,7 +177,7 @@ function downloadReceiptPng(receipt: AwardReceipt) {
 }
 
 export const LocalAwardsView: React.FC = () => {
-  const { awardsCampaigns, awardCategories, awardNominees, awardSettings, shareContent, sharedRouteEntity } =
+  const { awardsCampaigns, awardCategories, awardNominees, awardSettings, isAdmin, shareContent, sharedRouteEntity } =
     useZedvevo();
 
   const [selectedCampaignId, setSelectedCampaignId] = useState<string>('');
@@ -228,8 +228,20 @@ export const LocalAwardsView: React.FC = () => {
   const [receiptLookupError, setReceiptLookupError] = useState('');
   const [copiedReceipt, setCopiedReceipt] = useState(false);
 
+  // Instant optimistic confirmation state (prevents lag before Firestore snapshot pushes)
+  const [optimisticVoteCredits, setOptimisticVoteCredits] = useState<
+    Record<string, { baseline: number; added: number }>
+  >({});
+  const [optimisticNominees, setOptimisticNominees] = useState<AwardNominee[]>([]);
+  const [instantConfirmBanner, setInstantConfirmBanner] = useState<{
+    message: string;
+    receipt: AwardReceipt | null;
+  } | null>(null);
+
   const votePollRef = useRef<number | null>(null);
   const regPollRef = useRef<number | null>(null);
+  const voteFinalizedRef = useRef<boolean>(false);
+  const regFinalizedRef = useRef<boolean>(false);
 
   // Pick initial campaign (active first, then paused/closed)
   useEffect(() => {
@@ -290,13 +302,30 @@ export const LocalAwardsView: React.FC = () => {
     }
   }, [campaignCategories, selectedCategoryId, regCategoryId]);
 
-  const approvedCampaignNominees = useMemo(
-    () =>
-      awardNominees
-        .filter((n) => n.campaignId === selectedCampaign?.id && n.status === 'approved')
-        .sort((a, b) => (b.voteCount ?? 0) - (a.voteCount ?? 0) || a.name.localeCompare(b.name)),
-    [awardNominees, selectedCampaign?.id]
-  );
+  const approvedCampaignNominees = useMemo(() => {
+    const mergedById = new Map<string, AwardNominee>();
+    awardNominees
+      .filter((n) => n.campaignId === selectedCampaign?.id && n.status === 'approved')
+      .forEach((n) => {
+        const credit = optimisticVoteCredits[n.id];
+        const effectiveVotes = credit
+          ? Math.max(n.voteCount || 0, credit.baseline + credit.added)
+          : n.voteCount || 0;
+        mergedById.set(n.id, effectiveVotes !== (n.voteCount || 0) ? { ...n, voteCount: effectiveVotes } : n);
+      });
+    optimisticNominees
+      .filter((n) => n.campaignId === selectedCampaign?.id && !mergedById.has(n.id))
+      .forEach((n) => {
+        const credit = optimisticVoteCredits[n.id];
+        const effectiveVotes = credit
+          ? Math.max(n.voteCount || 0, credit.baseline + credit.added)
+          : n.voteCount || 0;
+        mergedById.set(n.id, { ...n, voteCount: effectiveVotes });
+      });
+    return Array.from(mergedById.values()).sort(
+      (a, b) => (b.voteCount ?? 0) - (a.voteCount ?? 0) || a.name.localeCompare(b.name)
+    );
+  }, [awardNominees, optimisticNominees, optimisticVoteCredits, selectedCampaign?.id]);
 
   const categoryTotals = useMemo(() => {
     const map = new Map<string, number>();
@@ -374,19 +403,49 @@ export const LocalAwardsView: React.FC = () => {
   );
 
   const safeVoteQty = Math.max(1, Math.min(1000, Math.floor(Number(voteQuantity) || 1)));
-  const totalVoteAmountZmw = Number((unitVotePriceZmw * safeVoteQty).toFixed(2));
+  const totalVoteAmountZmw = isAdmin ? 0 : Number((unitVotePriceZmw * safeVoteQty).toFixed(2));
 
-  const checkVoteOnce = async (referenceId: string) => {
+  const finalizeVoteSuccess = (
+    targetNominee: AwardNominee,
+    qty: number,
+    receipt: AwardReceipt | null
+  ) => {
+    if (voteFinalizedRef.current) return;
+    voteFinalizedRef.current = true;
+    if (votePollRef.current) window.clearInterval(votePollRef.current);
+    setVoteSubmitting(false);
+    setVotePendingRef(null);
+    setVoteNominee(null);
+
+    setOptimisticVoteCredits((prev) => {
+      const existing = prev[targetNominee.id];
+      const currentLiveCount =
+        approvedCampaignNominees.find((n) => n.id === targetNominee.id)?.voteCount ??
+        targetNominee.voteCount ??
+        0;
+      const baseline = existing ? existing.baseline : currentLiveCount;
+      const added = (existing ? existing.added : 0) + Math.max(1, qty);
+      return {
+        ...prev,
+        [targetNominee.id]: { baseline, added },
+      };
+    });
+
+    setInstantConfirmBanner({
+      message: `${qty} vote${qty > 1 ? 's' : ''} counted immediately for ${targetNominee.name}!`,
+      receipt,
+    });
+  };
+
+  const checkVoteOnce = async (
+    referenceId: string,
+    targetNominee: AwardNominee,
+    qty: number
+  ) => {
     try {
       const res = await pollPublicAwardVoteStatus(referenceId);
       if (res.status === 'paid') {
-        if (votePollRef.current) window.clearInterval(votePollRef.current);
-        setVoteSubmitting(false);
-        setVotePendingRef(null);
-        setVoteNominee(null);
-        if (res.receipt) {
-          setActiveReceipt(res.receipt);
-        }
+        finalizeVoteSuccess(targetNominee, qty, res.receipt || null);
       } else if (['failed', 'insufficient_funds', 'declined', 'cancelled', 'timeout'].includes(res.status)) {
         if (votePollRef.current) window.clearInterval(votePollRef.current);
         setVoteSubmitting(false);
@@ -403,36 +462,38 @@ export const LocalAwardsView: React.FC = () => {
   const handleSubmitVote = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedCampaign || !voteNominee) return;
+    const targetNominee = voteNominee;
+    const qty = safeVoteQty;
     setVoteError('');
+    voteFinalizedRef.current = false;
 
-    if (totalVoteAmountZmw > 0 && votePhone.replace(/\D/g, '').length < 9) {
+    if (!isAdmin && totalVoteAmountZmw > 0 && votePhone.replace(/\D/g, '').length < 9) {
       setVoteError('Please enter a valid Zambian Mobile Money number (e.g. 0977123456).');
       return;
     }
 
     setVoteSubmitting(true);
     setVoteStatusMsg(
-      totalVoteAmountZmw === 0
-        ? 'Recording your free vote...'
-        : `Sending ${formatZmw(totalVoteAmountZmw)} Lipila prompt to ${votePhone}...`
+      isAdmin
+        ? 'Counting admin vote immediately (free access)...'
+        : totalVoteAmountZmw === 0
+          ? 'Recording your free vote...'
+          : `Sending ${formatZmw(totalVoteAmountZmw)} Lipila prompt to ${votePhone}...`
     );
 
     try {
       const res = await initiatePublicAwardVoteApi({
         campaignId: selectedCampaign.id,
-        categoryId: voteNominee.categoryId,
-        nomineeId: voteNominee.id,
-        voteQuantity: safeVoteQty,
+        categoryId: targetNominee.categoryId,
+        nomineeId: targetNominee.id,
+        voteQuantity: qty,
         phoneNumber: votePhone.trim() || undefined,
         paymentMethod: voteNetwork,
         voterName: voterName.trim() || undefined,
       });
 
-      if (res.status === 'paid' && res.receipt) {
-        setVoteSubmitting(false);
-        setVotePendingRef(null);
-        setVoteNominee(null);
-        setActiveReceipt(res.receipt);
+      if (res.status === 'paid') {
+        finalizeVoteSuccess(targetNominee, qty, res.receipt || null);
         return;
       }
 
@@ -441,16 +502,19 @@ export const LocalAwardsView: React.FC = () => {
 
       if (votePollRef.current) window.clearInterval(votePollRef.current);
       let attempts = 0;
+      window.setTimeout(() => {
+        if (!voteFinalizedRef.current) void checkVoteOnce(res.paymentReference, targetNominee, qty);
+      }, 500);
       votePollRef.current = window.setInterval(() => {
         attempts += 1;
-        if (attempts > 30) {
+        if (attempts > 60) {
           if (votePollRef.current) window.clearInterval(votePollRef.current);
           setVoteSubmitting(false);
           setVoteStatusMsg('Still waiting on network confirmation. Click "Check Status Now" after entering your PIN.');
           return;
         }
-        void checkVoteOnce(res.paymentReference);
-      }, 3000);
+        void checkVoteOnce(res.paymentReference, targetNominee, qty);
+      }, 1000);
     } catch (err) {
       setVoteSubmitting(false);
       setVoteError(err instanceof Error ? err.message : 'Unable to process vote payment.');
@@ -463,10 +527,11 @@ export const LocalAwardsView: React.FC = () => {
     [campaignCategories, regCategoryId]
   );
 
-  const effectiveRegFeeZmw = useMemo(
+  const rawRegFeeZmw = useMemo(
     () => getEffectiveNominationFee(selectedCampaign, regCategory, awardSettings.defaultNominationFeeZmw ?? 20),
     [selectedCampaign, regCategory, awardSettings.defaultNominationFeeZmw]
   );
+  const effectiveRegFeeZmw = isAdmin ? 0 : rawRegFeeZmw;
 
   const openRegistrationModal = () => {
     if (regPollRef.current) window.clearInterval(regPollRef.current);
@@ -474,6 +539,7 @@ export const LocalAwardsView: React.FC = () => {
     setRegStatusMsg('');
     setRegPendingRef(null);
     setRegSubmitting(false);
+    regFinalizedRef.current = false;
     if (!regCategoryId && campaignCategories[0]) {
       setRegCategoryId(campaignCategories[0].id);
     }
@@ -497,17 +563,51 @@ export const LocalAwardsView: React.FC = () => {
     }
   };
 
-  const checkRegistrationOnce = async (referenceId: string) => {
+  const finalizeRegistrationSuccess = (
+    draftNominee: AwardNominee,
+    receipt: AwardReceipt | null
+  ) => {
+    if (regFinalizedRef.current) return;
+    regFinalizedRef.current = true;
+    if (regPollRef.current) window.clearInterval(regPollRef.current);
+    setRegSubmitting(false);
+    setRegPendingRef(null);
+    setShowRegisterModal(false);
+
+    setOptimisticNominees((prev) => {
+      if (prev.some((n) => n.id === draftNominee.id)) return prev;
+      return [draftNominee, ...prev];
+    });
+    setSelectedCategoryId(draftNominee.categoryId);
+
+    const catName =
+      campaignCategories.find((c) => c.id === draftNominee.categoryId)?.name || 'their category';
+    setInstantConfirmBanner({
+      message: `${draftNominee.name} is now live in ${catName}!`,
+      receipt,
+    });
+
+    setRegName('');
+    setRegBio('');
+    setRegPhotoUrl('');
+    setRegPromoUrl('');
+  };
+
+  const checkRegistrationOnce = async (
+    referenceId: string,
+    draftTemplate: AwardNominee
+  ) => {
     try {
       const res = await pollAwardNomineeRegistrationStatus(referenceId);
       if (res.status === 'paid') {
-        if (regPollRef.current) window.clearInterval(regPollRef.current);
-        setRegSubmitting(false);
-        setRegPendingRef(null);
-        setShowRegisterModal(false);
-        if (res.receipt) {
-          setActiveReceipt(res.receipt);
-        }
+        const finalizedNominee: AwardNominee = {
+          ...draftTemplate,
+          id: res.receipt?.nomineeId || draftTemplate.id,
+          status: 'approved',
+          paymentStatus: 'paid',
+          registrationReference: referenceId,
+        };
+        finalizeRegistrationSuccess(finalizedNominee, res.receipt || null);
       } else if (['failed', 'insufficient_funds', 'declined', 'cancelled', 'timeout'].includes(res.status)) {
         if (regPollRef.current) window.clearInterval(regPollRef.current);
         setRegSubmitting(false);
@@ -531,7 +631,7 @@ export const LocalAwardsView: React.FC = () => {
       setRegError('Full name or stage name is required.');
       return;
     }
-    if (regPhone.replace(/\D/g, '').length < 9) {
+    if (!isAdmin && regPhone.replace(/\D/g, '').length < 9) {
       setRegError('Please enter a valid Zambian mobile phone number.');
       return;
     }
@@ -540,12 +640,37 @@ export const LocalAwardsView: React.FC = () => {
       return;
     }
 
+    const draftTemplate: AwardNominee = {
+      id: `nom_pending_${Date.now()}`,
+      campaignId: selectedCampaign.id,
+      categoryId: regCategoryId,
+      name: regName.trim(),
+      bio: regBio.trim(),
+      photoUrl: regPhotoUrl.trim() || undefined,
+      promoImageUrl: regPromoUrl.trim() || undefined,
+      location: regLocation.trim() || 'Zambia',
+      socialLinks: {
+        instagram: regInstagram.trim() || undefined,
+        facebook: regFacebook.trim() || undefined,
+        tiktok: regTiktok.trim() || undefined,
+        youtube: regYoutube.trim() || undefined,
+      },
+      status: 'approved',
+      paymentStatus: effectiveRegFeeZmw === 0 ? 'free' : 'paid',
+      voteCount: 0,
+      isWinner: false,
+      createdAt: new Date().toISOString(),
+    };
+
     setRegError('');
     setRegSubmitting(true);
+    regFinalizedRef.current = false;
     setRegStatusMsg(
-      effectiveRegFeeZmw === 0
-        ? 'Submitting free nomination & publishing profile...'
-        : `Sending ${formatZmw(effectiveRegFeeZmw)} Lipila prompt to ${regPhone}...`
+      isAdmin
+        ? 'Publishing nominee directly into category (free admin access)...'
+        : effectiveRegFeeZmw === 0
+          ? 'Submitting free nomination & publishing profile...'
+          : `Sending ${formatZmw(effectiveRegFeeZmw)} Lipila prompt to ${regPhone}...`
     );
 
     try {
@@ -553,48 +678,51 @@ export const LocalAwardsView: React.FC = () => {
         campaignId: selectedCampaign.id,
         categoryId: regCategoryId,
         fullName: regName.trim(),
-        phoneNumber: regPhone.trim(),
+        phoneNumber: regPhone.trim() || (isAdmin ? 'Admin' : ''),
         email: regEmail.trim() || undefined,
         bio: regBio.trim(),
         location: regLocation.trim() || undefined,
         photoUrl: regPhotoUrl.trim() || undefined,
         promoImageUrl: regPromoUrl.trim() || undefined,
-        socialLinks: {
-          instagram: regInstagram.trim() || undefined,
-          facebook: regFacebook.trim() || undefined,
-          tiktok: regTiktok.trim() || undefined,
-          youtube: regYoutube.trim() || undefined,
-        },
+        socialLinks: draftTemplate.socialLinks,
         paymentMethod: regNetwork,
       });
 
-      if (res.status === 'paid' && res.receipt) {
-        setRegSubmitting(false);
-        setRegPendingRef(null);
-        setShowRegisterModal(false);
-        setActiveReceipt(res.receipt);
-        setRegName('');
-        setRegBio('');
-        setRegPhotoUrl('');
-        setRegPromoUrl('');
+      if (res.status === 'paid') {
+        finalizeRegistrationSuccess(
+          {
+            ...draftTemplate,
+            id: res.nomineeId || res.receipt?.nomineeId || draftTemplate.id,
+            registrationReference: res.paymentReference,
+          },
+          res.receipt || null
+        );
         return;
       }
 
       setRegPendingRef(res.paymentReference);
       setRegStatusMsg(res.message || 'Approve the Mobile Money PIN prompt on your phone to publish your nomination.');
 
+      const pendingDraft: AwardNominee = {
+        ...draftTemplate,
+        id: res.nomineeId || draftTemplate.id,
+        registrationReference: res.paymentReference,
+      };
       if (regPollRef.current) window.clearInterval(regPollRef.current);
       let attempts = 0;
+      window.setTimeout(() => {
+        if (!regFinalizedRef.current) void checkRegistrationOnce(res.paymentReference, pendingDraft);
+      }, 500);
       regPollRef.current = window.setInterval(() => {
         attempts += 1;
-        if (attempts > 30) {
+        if (attempts > 60) {
           if (regPollRef.current) window.clearInterval(regPollRef.current);
           setRegSubmitting(false);
           setRegStatusMsg('Still awaiting Mobile Money confirmation. Click "Check Payment Status" once you approve.');
           return;
         }
-        void checkRegistrationOnce(res.paymentReference);
-      }, 3000);
+        void checkRegistrationOnce(res.paymentReference, pendingDraft);
+      }, 1000);
     } catch (err) {
       setRegSubmitting(false);
       setRegError(err instanceof Error ? err.message : 'Registration submission failed.');
@@ -809,9 +937,11 @@ export const LocalAwardsView: React.FC = () => {
                   <UserPlus className="w-4 h-4" />
                   {canRegisterNow
                     ? `Register as Nominee (${
-                        selectedCampaign?.freeNominations
-                          ? 'Free'
-                          : formatZmw(selectedCampaign?.nominationFeeZmw ?? awardSettings.defaultNominationFeeZmw ?? 20)
+                        isAdmin
+                          ? 'Free · Admin'
+                          : selectedCampaign?.freeNominations
+                            ? 'Free'
+                            : formatZmw(selectedCampaign?.nominationFeeZmw ?? awardSettings.defaultNominationFeeZmw ?? 20)
                       })`
                     : selectedCampaign?.status === 'closed'
                       ? 'Registrations Closed'
@@ -931,6 +1061,35 @@ export const LocalAwardsView: React.FC = () => {
             ))}
           </div>
         </section>
+      )}
+
+      {/* Instant Confirmation Banner (shown after payment card closes automatically) */}
+      {instantConfirmBanner && (
+        <div className="rounded-2xl bg-emerald-50 border border-emerald-200 px-4 py-3.5 flex flex-wrap items-center justify-between gap-3 shadow-sm">
+          <div className="flex items-center gap-2.5 text-emerald-900 text-xs sm:text-sm font-bold">
+            <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+            <span>{instantConfirmBanner.message}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            {instantConfirmBanner.receipt && (
+              <button
+                type="button"
+                onClick={() => setActiveReceipt(instantConfirmBanner.receipt)}
+                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5"
+              >
+                <Receipt className="w-3.5 h-3.5" /> View Receipt
+              </button>
+            )}
+            <button
+              type="button"
+              aria-label="Dismiss confirmation"
+              onClick={() => setInstantConfirmBanner(null)}
+              className="w-7 h-7 rounded-full bg-white text-emerald-700 border border-emerald-200 flex items-center justify-center"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
       )}
 
       {/* Categories, Search & Nominees Board */}
@@ -1335,7 +1494,7 @@ export const LocalAwardsView: React.FC = () => {
                 <div className="flex items-center justify-center gap-2 pt-1">
                   <button
                     type="button"
-                    onClick={() => void checkVoteOnce(votePendingRef)}
+                    onClick={() => void checkVoteOnce(votePendingRef, voteNominee, safeVoteQty)}
                     className="px-4 py-2.5 rounded-xl bg-[#071B3A] text-white text-xs font-bold inline-flex items-center gap-1.5"
                   >
                     <RefreshCw className="w-3.5 h-3.5" /> Check Status Now
@@ -1406,7 +1565,7 @@ export const LocalAwardsView: React.FC = () => {
                     </p>
                   </div>
                   <p className="font-display text-2xl font-extrabold tabular-nums">
-                    {totalVoteAmountZmw === 0 ? 'FREE' : formatZmw(totalVoteAmountZmw)}
+                    {totalVoteAmountZmw === 0 ? (isAdmin ? 'FREE (ADMIN)' : 'FREE') : formatZmw(totalVoteAmountZmw)}
                   </p>
                 </div>
 
@@ -1481,7 +1640,7 @@ export const LocalAwardsView: React.FC = () => {
                     </>
                   ) : totalVoteAmountZmw === 0 ? (
                     <>
-                      <Vote className="w-4 h-4" /> Submit Free Vote
+                      <Vote className="w-4 h-4" /> {isAdmin ? `Count ${safeVoteQty} Vote(s) Free (Admin)` : 'Submit Free Vote'}
                     </>
                   ) : (
                     <>
@@ -1537,7 +1696,23 @@ export const LocalAwardsView: React.FC = () => {
                 <div className="flex items-center justify-center gap-2 pt-2">
                   <button
                     type="button"
-                    onClick={() => void checkRegistrationOnce(regPendingRef)}
+                    onClick={() =>
+                      void checkRegistrationOnce(regPendingRef, {
+                        id: regPendingRef,
+                        campaignId: selectedCampaign.id,
+                        categoryId: regCategoryId,
+                        name: regName.trim() || 'Nominee',
+                        bio: regBio.trim(),
+                        photoUrl: regPhotoUrl.trim() || undefined,
+                        promoImageUrl: regPromoUrl.trim() || undefined,
+                        location: regLocation.trim() || 'Zambia',
+                        status: 'approved',
+                        paymentStatus: 'paid',
+                        voteCount: 0,
+                        isWinner: false,
+                        createdAt: new Date().toISOString(),
+                      })
+                    }
                     className="px-4 py-2.5 rounded-xl bg-[#071B3A] text-white text-xs font-bold inline-flex items-center gap-1.5"
                   >
                     <RefreshCw className="w-3.5 h-3.5" /> Check Payment Status
@@ -1595,12 +1770,14 @@ export const LocalAwardsView: React.FC = () => {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-1">
-                    <label className="text-xs font-bold text-[#071B3A] block">Phone Number *</label>
+                    <label className="text-xs font-bold text-[#071B3A] block">
+                      {isAdmin ? 'Phone Number (Optional for Admin)' : 'Phone Number *'}
+                    </label>
                     <div className="relative">
                       <Phone className="w-3.5 h-3.5 text-[#5A6B82] absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
                         type="tel"
-                        required
+                        required={!isAdmin}
                         value={regPhone}
                         onChange={(e) => setRegPhone(e.target.value)}
                         placeholder="0977123456"
@@ -1735,7 +1912,7 @@ export const LocalAwardsView: React.FC = () => {
                     <p className="text-xs text-blue-100">{regCategory?.name || 'Selected Category'}</p>
                   </div>
                   <p className="font-display text-2xl font-extrabold tabular-nums">
-                    {effectiveRegFeeZmw === 0 ? 'FREE' : formatZmw(effectiveRegFeeZmw)}
+                    {effectiveRegFeeZmw === 0 ? (isAdmin ? 'FREE (ADMIN)' : 'FREE') : formatZmw(effectiveRegFeeZmw)}
                   </p>
                 </div>
 
@@ -1780,7 +1957,8 @@ export const LocalAwardsView: React.FC = () => {
                     </>
                   ) : effectiveRegFeeZmw === 0 ? (
                     <>
-                      <Sparkles className="w-4 h-4" /> Submit &amp; Publish Free Nomination
+                      <Sparkles className="w-4 h-4" />{' '}
+                      {isAdmin ? 'Add Nominee to Category Free (Admin)' : 'Submit & Publish Free Nomination'}
                     </>
                   ) : (
                     <>

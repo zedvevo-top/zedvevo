@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { MetaVerifiedBadge } from '../MetaVerifiedBadge';
 import {
   CheckCircle2,
   Upload,
@@ -390,7 +391,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
             <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
               <h2 className="font-display text-2xl font-extrabold text-[#071B3A] flex items-center justify-center sm:justify-start gap-1.5">
                 {currentProfile.displayName}
-                {currentProfile.verified && <CheckCircle2 className="w-5 h-5 text-[#236BCE]" />}
+                {currentProfile.verified && <MetaVerifiedBadge className="w-5 h-5 shrink-0 inline-block" />}
               </h2>
               <button
                 type="button"

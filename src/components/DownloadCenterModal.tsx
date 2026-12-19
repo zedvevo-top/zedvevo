@@ -51,6 +51,7 @@ export const DownloadCenterModal: React.FC = () => {
     openFacebookShare,
     buildPublicShareLink,
     adminSettings,
+    advertisements,
     isAdmin,
     firebaseUser,
     tracks,
@@ -396,11 +397,14 @@ export const DownloadCenterModal: React.FC = () => {
     setSavedBlob(null);
     setDownloadPct(0);
 
-    // Trigger Adsterra pop-under strictly from this genuine user click on the final Download button.
+    // Trigger pop-under strictly from this genuine user click on the final Music/Video Download button.
     // Executed independently so a blocked popup NEVER delays, stops, or replaces the Zedvevo download.
     triggerAdsterraPopunderOnDownload({
+      mediaType: downloadCenterTarget.mediaType,
       adsterraConfig: adminSettings.adsterraConfig,
+      adNetworksConfig: adminSettings.adNetworksConfig,
       legacyPopunderUrl: adminSettings.adsterraPopunderUrl,
+      advertisements,
       mediaId: downloadCenterTarget.mediaId,
       mediaTitle: downloadCenterTarget.title,
       format: activeQuality.format,

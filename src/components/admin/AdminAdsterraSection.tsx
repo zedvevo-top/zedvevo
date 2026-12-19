@@ -12,9 +12,11 @@ import {
 import { useZedvevo } from '../../context/ZedvevoContext';
 import {
   AdvertisementFormat,
+  AdNetworksConfig,
   AdsterraConfig,
   AdsterraPlacementConfig,
   AdsterraPlacementKey,
+  SingleAdNetworkConfig,
 } from '../../types';
 import { resolveAdsterraSnippet, SandboxedAdCodeFrame } from '../AdSlot';
 
@@ -133,8 +135,23 @@ export const AdminAdsterraSection: React.FC<AdminAdsterraSectionProps> = ({ onSu
     )
   );
   const [googleAdSenseId, setGoogleAdSenseId] = useState(adminSettings.googleAdSenseClientId || '');
+  const [adNetworks, setAdNetworks] = useState<AdNetworksConfig>(() => adminSettings.adNetworksConfig || {});
   const [previewKey, setPreviewKey] = useState<AdsterraPlacementKey | null>(null);
   const [saving, setSaving] = useState(false);
+
+  const updateNetwork = (
+    key: keyof AdNetworksConfig,
+    patch: Partial<SingleAdNetworkConfig>
+  ) => {
+    setAdNetworks((prev) => ({
+      ...prev,
+      [key]: {
+        enabled: false,
+        ...(prev[key] || {}),
+        ...patch,
+      },
+    }));
+  };
 
   useEffect(() => {
     setConfig(
@@ -145,11 +162,13 @@ export const AdminAdsterraSection: React.FC<AdminAdsterraSectionProps> = ({ onSu
       )
     );
     setGoogleAdSenseId(adminSettings.googleAdSenseClientId || '');
+    setAdNetworks(adminSettings.adNetworksConfig || {});
   }, [
     adminSettings.adsterraConfig,
     adminSettings.adsterraPublisherId,
     adminSettings.adsterraPopunderUrl,
     adminSettings.googleAdSenseClientId,
+    adminSettings.adNetworksConfig,
   ]);
 
   const updatePlacement = (key: AdsterraPlacementKey, patch: Partial<AdsterraPlacementConfig>) => {
@@ -207,9 +226,10 @@ export const AdminAdsterraSection: React.FC<AdminAdsterraSectionProps> = ({ onSu
         adsterraPublisherId: payload.publisherId,
         adsterraPopunderUrl: payload.popunderUrl,
         adsterraConfig: payload,
+        adNetworksConfig: adNetworks,
         googleAdSenseClientId: googleAdSenseId.trim(),
       });
-      onSuccess('Adsterra integration settings and placement codes saved to Firebase.');
+      onSuccess('Ad networks (Adsterra, AdMaven, HilltopAds, AdMob, Google Ads) saved to Firebase.');
     } catch (err) {
       onError(err, 'Failed to save Adsterra integration settings.');
     } finally {
@@ -580,16 +600,160 @@ export const AdminAdsterraSection: React.FC<AdminAdsterraSectionProps> = ({ onSu
         </div>
       </div>
 
+      {/* Multi-Network Configuration: AdMaven, HilltopAds, AdMob, Google Ads */}
+      <div className="space-y-3 pt-2 border-t border-[#DCE6F2]">
+        <div className="space-y-0.5">
+          <h4 className="font-display font-extrabold text-sm text-[#071B3A] flex items-center gap-2">
+            <Globe className="w-4 h-4 text-[#236BCE]" />
+            Additional Ad Networks (AdMaven, HilltopAds, AdMob &amp; Google Ads)
+          </h4>
+          <p className="text-[11px] text-[#5A6B82]">
+            All pop-under ads across every network trigger strictly under Music &amp; Video Download buttons only.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {(
+            [
+              {
+                key: 'admaven' as const,
+                name: 'AdMaven',
+                subtitle: 'Pop-under (Music & Video Download buttons only) + optional banner snippet',
+                idLabel: 'AdMaven Publisher ID / Tag ID',
+                supportsPopunder: true,
+              },
+              {
+                key: 'hilltopads' as const,
+                name: 'HilltopAds',
+                subtitle: 'Pop-under (Music & Video Download buttons only) + optional banner snippet',
+                idLabel: 'HilltopAds Zone / Source ID',
+                supportsPopunder: true,
+              },
+              {
+                key: 'googleAds' as const,
+                name: 'Google Ads',
+                subtitle: 'Display / Responsive script & optional download-only direct link',
+                idLabel: 'Google Ads / AdSense ID (ca-pub-... or AW-...)',
+                supportsPopunder: true,
+              },
+              {
+                key: 'admob' as const,
+                name: 'AdMob',
+                subtitle: 'Mobile App ID & Ad Unit IDs (used in native Android/iOS wrappers; web uses display networks above)',
+                idLabel: 'AdMob App ID (ca-app-pub-xxxxxxxxxxxxxxxx~yyyyyyyyyy)',
+                supportsPopunder: false,
+              },
+            ]
+          ).map((net) => {
+            const entry = adNetworks[net.key] || { enabled: false };
+            return (
+              <div
+                key={net.key}
+                className="border border-[#DCE6F2] rounded-2xl p-4 space-y-3 bg-[#F9FBFE]"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h5 className="text-xs font-extrabold text-[#071B3A]">{net.name}</h5>
+                    <p className="text-[11px] text-[#5A6B82]">{net.subtitle}</p>
+                  </div>
+                  <label className="inline-flex items-center gap-1.5 text-xs font-bold text-[#071B3A] cursor-pointer shrink-0">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(entry.enabled)}
+                      onChange={(e) => updateNetwork(net.key, { enabled: e.target.checked })}
+                      className="accent-[#236BCE]"
+                    />
+                    {entry.enabled ? 'Active' : 'Off'}
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={net.key === 'admob' ? entry.appId || '' : entry.publisherId || ''}
+                    onChange={(e) =>
+                      updateNetwork(
+                        net.key,
+                        net.key === 'admob' ? { appId: e.target.value } : { publisherId: e.target.value }
+                      )
+                    }
+                    placeholder={net.idLabel}
+                    className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-mono text-[#142238]"
+                  />
+                  <input
+                    type="text"
+                    value={entry.unitId || ''}
+                    onChange={(e) => updateNetwork(net.key, { unitId: e.target.value })}
+                    placeholder={net.key === 'admob' ? 'Ad Unit ID (ca-app-pub-.../...)' : 'Zone / Slot / Unit ID'}
+                    className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-mono text-[#142238]"
+                  />
+                </div>
+
+                {net.supportsPopunder && (
+                  <div className="space-y-2 bg-white border border-[#DCE6F2] rounded-xl p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-[#071B3A]">
+                        Pop-under (Music &amp; Video Download Buttons Only)
+                      </span>
+                      <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#142238] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(entry.popunderEnabled)}
+                          onChange={(e) =>
+                            updateNetwork(net.key, {
+                              enabled: e.target.checked ? true : entry.enabled,
+                              popunderEnabled: e.target.checked,
+                            })
+                          }
+                          className="accent-[#236BCE]"
+                        />
+                        Enable
+                      </label>
+                    </div>
+                    <input
+                      type="url"
+                      value={entry.popunderUrl || ''}
+                      onChange={(e) => updateNetwork(net.key, { popunderUrl: e.target.value })}
+                      placeholder={`${net.name} Pop-under / Direct Link URL (https://...)`}
+                      className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-1.5 text-xs text-[#142238]"
+                    />
+                    <textarea
+                      rows={2}
+                      value={entry.popunderCode || ''}
+                      onChange={(e) => updateNetwork(net.key, { popunderCode: e.target.value })}
+                      placeholder={`Optional ${net.name} pop-under <script> snippet (runs only on Music/Video Download click)`}
+                      className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-1.5 text-xs font-mono text-[#142238]"
+                    />
+                  </div>
+                )}
+
+                <textarea
+                  rows={2}
+                  value={entry.bannerCode || ''}
+                  onChange={(e) => updateNetwork(net.key, { bannerCode: e.target.value })}
+                  placeholder={
+                    net.key === 'admob'
+                      ? 'Optional web fallback AdSense / HTML code (optional)'
+                      : `Optional ${net.name} banner / display HTML or <script> snippet`
+                  }
+                  className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-mono text-[#142238]"
+                />
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
       <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#DCE6F2]">
         <p className="text-[11px] text-[#5A6B82]">
-          Changes apply immediately across Zedvevo (Home Hero, Music, Videos, Podcasts, and Content Listings).
+          Changes apply immediately across Zedvevo. All pop-under ads run strictly under Music &amp; Video Download buttons only.
         </p>
         <button
           type="submit"
           disabled={saving}
           className="bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold px-6 py-2.5 rounded-xl text-xs transition-colors"
         >
-          {saving ? 'Saving Adsterra Integration...' : 'Save Adsterra Integration Settings'}
+          {saving ? 'Saving Ad Network Settings...' : 'Save All Ad Network Settings'}
         </button>
       </div>
     </form>

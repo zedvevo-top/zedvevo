@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { MetaVerifiedBadge } from './MetaVerifiedBadge';
 import {
   Search,
   Bell,
@@ -360,7 +361,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                     <div className="min-w-0 flex-1">
                       <p className="text-xs font-bold text-white truncate flex items-center gap-1">
                         <span>{artist.displayName}</span>
-                        {artist.verified && <CheckCircle2 className="w-3 h-3 text-[#4B92FF] shrink-0" />}
+                        {artist.verified && <MetaVerifiedBadge className="w-3.5 h-3.5 shrink-0 inline-block" />}
                       </p>
                       <p className="text-[11px] text-blue-200/75 truncate">Artist · {formatFollowersMetric(artist.followersCount)}</p>
                     </div>
@@ -485,7 +486,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                       <div className="px-4 py-2.5 border-b border-white/10">
                         <p className="font-bold text-sm text-white flex items-center gap-1.5 truncate">
                           {currentProfile.displayName}
-                          {currentProfile.verified && <CheckCircle2 className="w-3.5 h-3.5 text-[#4B92FF] shrink-0" />}
+                          {currentProfile.verified && <MetaVerifiedBadge className="w-3.5 h-3.5 shrink-0 inline-block" />}
                         </p>
                         {firebaseUser?.email && (
                           <p className="text-xs text-blue-200/75 truncate">{firebaseUser.email}</p>

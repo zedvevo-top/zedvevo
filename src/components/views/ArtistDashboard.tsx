@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { MetaVerifiedBadge } from '../MetaVerifiedBadge';
 import {
   Crown,
   Upload,
@@ -1355,7 +1356,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
             </span>
             <div className="flex items-center gap-2 mt-0.5">
               <h2 className="font-display text-xl md:text-2xl font-extrabold">{currentProfile.displayName}</h2>
-              {currentProfile.verified && <CheckCircle2 className="w-5 h-5 text-[#236BCE]" />}
+              {currentProfile.verified && <MetaVerifiedBadge className="w-5 h-5 shrink-0 inline-block" />}
             </div>
             <p className="text-xs text-blue-100/80 mt-0.5 capitalize">
               Role: {currentProfile.role} ·{' '}

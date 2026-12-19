@@ -372,7 +372,7 @@ service cloud.firestore {
         && isValidId(data.id)
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
         && (!('description' in data) || (data.description is string && data.description.size() <= 500))
-        && data.provider in ['Direct', 'Adsterra', 'Google AdSense', 'Custom Ad Network']
+        && data.provider in ['Direct', 'Adsterra', 'AdMaven', 'HilltopAds', 'AdMob', 'Google Ads', 'Google AdSense', 'Custom Ad Network']
         && data.mediaType in ['image', 'video', 'html', 'script']
         && (!('adFormat' in data) || data.adFormat in ['banner', 'native_banner', 'social_bar', 'popunder', 'direct_link', 'display', 'responsive', 'native', 'video', 'interstitial', 'promotional_banner', 'sponsored_content', 'custom_html', 'ad_network_script'])
         && (!('publisherId' in data) || (data.publisherId is string && data.publisherId.size() <= 64))
@@ -519,7 +519,7 @@ service cloud.firestore {
           'autoPublishYouTube', 'maintenanceMode', 'maintenanceMessage', 'allowRegistrations', 'allowSongUploads', 'allowVideoUploads',
           'allowFeedPosts', 'allowComments', 'requireUploadFee', 'enableYouTubeDiscovery', 'showSiteViewsCounter',
           'showHeroBanner', 'showMostViewedHome', 'defaultDownloadsEnabled', 'seoMetaTitle', 'seoMetaDescription',
-          'seoKeywords', 'socialLinks', 'googleAdSenseClientId', 'adsterraPublisherId', 'adsterraConfig',
+          'seoKeywords', 'socialLinks', 'googleAdSenseClientId', 'adsterraPublisherId', 'adsterraConfig', 'adNetworksConfig',
           'playerBrandName', 'playerLogoUrl', 'playerPrimaryColor', 'playerAccentColor',
           'playerAutoplayDefault', 'playerDefaultDownloadsEnabled', 'playerShowDownloadMenu',
           'playerShowHomeSection', 'playerRecommendationCategories',
@@ -558,6 +558,7 @@ service cloud.firestore {
         && (!('googleAdSenseClientId' in data) || (data.googleAdSenseClientId is string && data.googleAdSenseClientId.size() <= 64))
         && (!('adsterraPublisherId' in data) || (data.adsterraPublisherId is string && data.adsterraPublisherId.size() <= 64))
         && (!('adsterraConfig' in data) || data.adsterraConfig is map)
+        && (!('adNetworksConfig' in data) || data.adNetworksConfig is map)
         && (!('playerBrandName' in data) || (data.playerBrandName is string && data.playerBrandName.size() <= 80))
         && (!('playerLogoUrl' in data) || isValidUrlOrEmpty(data.playerLogoUrl))
         && (!('playerPrimaryColor' in data) || (data.playerPrimaryColor is string && data.playerPrimaryColor.size() <= 24))
@@ -910,7 +911,7 @@ service cloud.firestore {
           'maintenanceMode', 'maintenanceMessage', 'allowRegistrations', 'allowSongUploads', 'allowVideoUploads',
           'allowFeedPosts', 'allowComments', 'requireUploadFee', 'enableYouTubeDiscovery', 'showSiteViewsCounter',
           'showHeroBanner', 'showMostViewedHome', 'defaultDownloadsEnabled', 'seoMetaTitle', 'seoMetaDescription',
-          'seoKeywords', 'socialLinks', 'googleAdSenseClientId', 'adsterraPublisherId', 'adsterraConfig',
+          'seoKeywords', 'socialLinks', 'googleAdSenseClientId', 'adsterraPublisherId', 'adsterraConfig', 'adNetworksConfig',
           'playerBrandName', 'playerLogoUrl', 'playerPrimaryColor', 'playerAccentColor',
           'playerAutoplayDefault', 'playerDefaultDownloadsEnabled', 'playerShowDownloadMenu',
           'playerShowHomeSection', 'playerRecommendationCategories',
@@ -956,6 +957,7 @@ service cloud.firestore {
         && (!('googleAdSenseClientId' in data) || (data.googleAdSenseClientId is string && data.googleAdSenseClientId.size() <= 64))
         && (!('adsterraPublisherId' in data) || (data.adsterraPublisherId is string && data.adsterraPublisherId.size() <= 64))
         && (!('adsterraConfig' in data) || data.adsterraConfig is map)
+        && (!('adNetworksConfig' in data) || data.adNetworksConfig is map)
         && (!('playerBrandName' in data) || (data.playerBrandName is string && data.playerBrandName.size() <= 80))
         && (!('playerLogoUrl' in data) || isValidUrlOrEmpty(data.playerLogoUrl))
         && (!('playerPrimaryColor' in data) || (data.playerPrimaryColor is string && data.playerPrimaryColor.size() <= 24))

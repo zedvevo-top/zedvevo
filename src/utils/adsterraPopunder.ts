@@ -1,4 +1,4 @@
-import type { AdsterraConfig, DownloadEventLogItem } from '../types';
+import type { AdNetworksConfig, AdsterraConfig, AdvertisementItem, DownloadEventLogItem } from '../types';
 
 const POPUNDER_LAST_KEY = 'zedvevo_popunder_last_ts';
 
@@ -32,14 +32,62 @@ export interface PopunderTriggerResult {
   detail: string;
 }
 
+function collectPopunderCandidates(params: {
+  adsterraConfig?: AdsterraConfig;
+  adNetworksConfig?: AdNetworksConfig;
+  legacyPopunderUrl?: string;
+  advertisements?: AdvertisementItem[];
+}): Array<{ label: string; url: string }> {
+  const { adsterraConfig, adNetworksConfig, legacyPopunderUrl, advertisements } = params;
+  const candidates: Array<{ label: string; url: string }> = [];
+
+  const push = (label: string, raw?: string) => {
+    const safe = extractSafeHttpUrl(raw);
+    if (safe && !candidates.some((c) => c.url === safe)) {
+      candidates.push({ label, url: safe });
+    }
+  };
+
+  if (adsterraConfig?.enabled && adsterraConfig?.popunderEnabled) {
+    push('Adsterra', adsterraConfig.popunderUrl);
+    push('Adsterra', adsterraConfig.popunderCode);
+  }
+  if (adNetworksConfig?.admaven?.enabled && adNetworksConfig.admaven.popunderEnabled) {
+    push('AdMaven', adNetworksConfig.admaven.popunderUrl);
+    push('AdMaven', adNetworksConfig.admaven.popunderCode);
+  }
+  if (adNetworksConfig?.hilltopads?.enabled && adNetworksConfig.hilltopads.popunderEnabled) {
+    push('HilltopAds', adNetworksConfig.hilltopads.popunderUrl);
+    push('HilltopAds', adNetworksConfig.hilltopads.popunderCode);
+  }
+  if (adNetworksConfig?.googleAds?.enabled && adNetworksConfig.googleAds.popunderEnabled) {
+    push('Google Ads', adNetworksConfig.googleAds.popunderUrl);
+    push('Google Ads', adNetworksConfig.googleAds.popunderCode);
+  }
+  if (Array.isArray(advertisements)) {
+    for (const ad of advertisements) {
+      if (!ad.active || ad.adFormat !== 'popunder') continue;
+      push(ad.provider || 'Ad Campaign', ad.targetUrl);
+      push(ad.provider || 'Ad Campaign', ad.adCode);
+    }
+  }
+  if (legacyPopunderUrl && (!adsterraConfig || (adsterraConfig.enabled && adsterraConfig.popunderEnabled))) {
+    push('Adsterra', legacyPopunderUrl);
+  }
+  return candidates;
+}
+
 /**
- * Triggers the configured Adsterra pop-under strictly from a genuine user click
- * on the FINAL Download button. Never throws, never delays, and never cancels
- * the download even if the browser blocks the popup.
+ * Triggers a configured pop-under STRICTLY from a genuine user click on the
+ * final Download button for music (song) or video items ONLY.
+ * Never throws, never delays, and never cancels the download even if blocked.
  */
 export function triggerAdsterraPopunderOnDownload(params: {
+  mediaType?: 'song' | 'video' | string;
   adsterraConfig?: AdsterraConfig;
+  adNetworksConfig?: AdNetworksConfig;
   legacyPopunderUrl?: string;
+  advertisements?: AdvertisementItem[];
   mediaId?: string;
   mediaTitle?: string;
   format?: string;
@@ -51,7 +99,17 @@ export function triggerAdsterraPopunderOnDownload(params: {
     detail?: string;
   }) => void;
 }): PopunderTriggerResult {
-  const { adsterraConfig, legacyPopunderUrl, mediaId, mediaTitle, format, logFn } = params;
+  const {
+    mediaType,
+    adsterraConfig,
+    adNetworksConfig,
+    legacyPopunderUrl,
+    advertisements,
+    mediaId,
+    mediaTitle,
+    format,
+    logFn,
+  } = params;
 
   const report = (outcome: DownloadEventLogItem['eventType'], detail: string): PopunderTriggerResult => {
     try {
@@ -66,11 +124,20 @@ export function triggerAdsterraPopunderOnDownload(params: {
     return report('popunder_disabled', 'No browser window context');
   }
 
-  const enabled = Boolean(
-    adsterraConfig ? adsterraConfig.enabled && adsterraConfig.popunderEnabled : Boolean(legacyPopunderUrl)
-  );
-  if (!enabled) {
-    return report('popunder_disabled', 'Adsterra pop-under disabled in Admin settings');
+  // Strictly enforce: ALL pop-under ads run ONLY under download buttons for videos & music
+  if (mediaType !== 'song' && mediaType !== 'video') {
+    return report('popunder_disabled', 'Pop-under ads are restricted to Music and Video download buttons only');
+  }
+
+  const candidates = collectPopunderCandidates({
+    adsterraConfig,
+    adNetworksConfig,
+    legacyPopunderUrl,
+    advertisements,
+  });
+
+  if (candidates.length === 0) {
+    return report('popunder_disabled', 'No active download pop-under ad configured in Admin settings');
   }
 
   const cooldownSec = Math.max(
@@ -86,14 +153,10 @@ export function triggerAdsterraPopunderOnDownload(params: {
     // sessionStorage unavailable; proceed safely
   }
 
-  const targetUrl =
-    extractSafeHttpUrl(adsterraConfig?.popunderUrl) ||
-    extractSafeHttpUrl(adsterraConfig?.popunderCode) ||
-    extractSafeHttpUrl(legacyPopunderUrl);
-
-  if (!targetUrl) {
-    return report('popunder_disabled', 'No valid HTTPS pop-under URL configured');
-  }
+  // Rotate cleanly across enabled download pop-under networks
+  const idx = Math.floor(Date.now() / 1000) % candidates.length;
+  const chosen = candidates[idx];
+  const targetUrl = chosen.url;
 
   try {
     window.sessionStorage.setItem(POPUNDER_LAST_KEY, String(Date.now()));
@@ -101,11 +164,11 @@ export function triggerAdsterraPopunderOnDownload(params: {
     // ignore storage errors
   }
 
-  // If the configured URL is an external JS snippet (.js), inject only on this genuine click gesture.
-  // Otherwise open it as a background tab/pop-under via window.open while keeping the user on Zedvevo.
   try {
     if (/\.js(\?|$)/i.test(targetUrl)) {
-      const existing = document.querySelector(`script[data-zedvevo-download-popunder="${targetUrl}"]`);
+      const existing = Array.from(
+        document.querySelectorAll('script[data-zedvevo-download-popunder]')
+      ).find((el) => el.getAttribute('data-zedvevo-download-popunder') === targetUrl);
       if (!existing) {
         const script = document.createElement('script');
         script.setAttribute('data-zedvevo-download-popunder', targetUrl);
@@ -115,12 +178,12 @@ export function triggerAdsterraPopunderOnDownload(params: {
         script.src = targetUrl;
         document.body.appendChild(script);
       }
-      return report('popunder_triggered', 'Adsterra script invoked on final Download click');
+      return report('popunder_triggered', `${chosen.label} script invoked on ${mediaType} Download click`);
     }
 
     const win = window.open(targetUrl, '_blank', 'noopener,noreferrer');
     if (!win) {
-      return report('popunder_blocked', 'Browser popup blocker suppressed pop-under; download continued');
+      return report('popunder_blocked', `Browser popup blocker suppressed ${chosen.label} pop-under; download continued`);
     }
     try {
       win.blur();
@@ -128,8 +191,8 @@ export function triggerAdsterraPopunderOnDownload(params: {
     } catch {
       // Cross-origin browsers restrict blur/focus safely
     }
-    return report('popunder_triggered', 'Adsterra direct pop-under opened on final Download click');
+    return report('popunder_triggered', `${chosen.label} pop-under opened on ${mediaType} Download click`);
   } catch {
-    return report('popunder_blocked', 'Pop-under attempt blocked by browser policy; download continued');
+    return report('popunder_blocked', `${chosen.label} pop-under blocked by browser policy; download continued`);
   }
 }

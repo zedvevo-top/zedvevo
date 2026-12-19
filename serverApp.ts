@@ -749,6 +749,7 @@ interface UploadAuthTokenPayload {
   amount: number;
   currency: 'ZMW';
   verifiedAt: string;
+  adminFree?: boolean;
 }
 
 function mintUploadAuthToken(payload: UploadAuthTokenPayload): string {
@@ -1298,15 +1299,19 @@ function verifyUploadAuthToken(
   }
   try {
     const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as UploadAuthTokenPayload;
+    const isAdminFreeProof = parsed.adminFree === true && parsed.amount === 0;
     if (
       parsed.userId !== expectedUserId ||
       parsed.uploadType !== expectedUploadType ||
-      parsed.amount !== UPLOAD_FEE_ZMW ||
+      (!isAdminFreeProof && parsed.amount !== UPLOAD_FEE_ZMW) ||
       parsed.currency !== 'ZMW' ||
       !parsed.paymentReference ||
       !parsed.providerTransactionId
     ) {
       return { ok: false, error: 'Payment proof does not match this upload or K12 fee.' };
+    }
+    if (isAdminFreeProof) {
+      return { ok: true, payload: parsed };
     }
     const ledger = readLedger();
     const tx = ledger.transactions[parsed.paymentReference];
@@ -4210,12 +4215,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       mode,
     } = req.body || {};
 
-    const isAdminDirect =
-      (mode === 'admin_reprocess' ||
-        mode === 'admin_direct' ||
-        req.body?.adminDirect === true ||
-        req.body?.adminDirect === 'true') &&
-      isVerifiedAdminRequest(req);
+    const isAdminDirect = isVerifiedAdminRequest(req);
     let verifiedPaymentRef: string | null = null;
     if (!isAdminDirect) {
       const proofCheck = verifyUploadAuthToken(uploadAuthToken, req.uid || '', 'song');
@@ -5612,6 +5612,47 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   }
 
   app.post('/api/payments/lipila/initiate', requireFirebaseAuth, paymentRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const { uploadType, uploadId, phoneNumber, method, narration } = req.body || {};
+    if (uploadType !== 'song' && uploadType !== 'video') {
+      res.status(400).json({ error: 'Upload type must be song or video.' });
+      return;
+    }
+    if (typeof uploadId !== 'string' || !uploadId.trim()) {
+      res.status(400).json({ error: 'A valid upload session ID is required.' });
+      return;
+    }
+
+    // Verified administrators get free access to all upload payment features.
+    if (isVerifiedAdminRequest(req)) {
+      const nowIso = new Date().toISOString();
+      const paymentReference = `ZED-ADMIN-FREE-${uploadType.toUpperCase()}-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+      const uploadAuthToken = mintUploadAuthToken({
+        paymentReference,
+        uploadId: uploadId.trim(),
+        uploadType,
+        userId: req.uid || '',
+        providerTransactionId: `ADMIN-FREE-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
+        amount: 0,
+        currency: 'ZMW',
+        verifiedAt: nowIso,
+        adminFree: true,
+      });
+      res.json({
+        configured: true,
+        free: true,
+        adminBypass: true,
+        status: 'paid',
+        amount: 0,
+        currency: 'ZMW',
+        paymentReference,
+        providerTransactionId: 'ADMIN-FREE',
+        method: 'Admin Free Access',
+        uploadAuthToken,
+        message: 'Admin free upload access verified. Publishing now.',
+      });
+      return;
+    }
+
     const lipilaCfg = getEffectiveLipilaConfig();
     if (!lipilaCfg.enabled) {
       res.status(503).json({
@@ -5625,15 +5666,6 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const apiSecret = lipilaCfg.apiSecret;
     const baseUrl = lipilaCfg.apiUrl;
 
-    const { uploadType, uploadId, phoneNumber, method, narration } = req.body || {};
-    if (uploadType !== 'song' && uploadType !== 'video') {
-      res.status(400).json({ error: 'Upload type must be song or video.' });
-      return;
-    }
-    if (typeof uploadId !== 'string' || !uploadId.trim()) {
-      res.status(400).json({ error: 'A valid upload session ID is required.' });
-      return;
-    }
     if (!ALLOWED_MOBILE_MONEY_METHODS.includes(method)) {
       res.status(400).json({
         error: 'Only Mobile Money networks (MTN Mobile Money, Airtel Money, or Zamtel Money) are accepted.',
@@ -6049,6 +6081,10 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   }));
 
   app.post('/api/payments/lipila/consume-video-proof', requireFirebaseAuth, (req: AuthenticatedRequest, res: Response) => {
+    if (isVerifiedAdminRequest(req)) {
+      res.json({ ok: true, adminBypass: true, paymentReference: 'ADMIN-FREE' });
+      return;
+    }
     const { uploadAuthToken } = req.body || {};
     const check = verifyUploadAuthToken(uploadAuthToken, req.uid || '', 'video');
     if (!check.ok || !check.payload) {
@@ -7813,8 +7849,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           }
         }
         const ytFlags = readYouTubePublishingFlags();
-        const isAdminDirect =
-          (req.body?.adminDirect === true || req.body?.adminDirect === 'true') && isVerifiedAdminRequest(req);
+        const isAdminDirect = isVerifiedAdminRequest(req);
         if (!isAdminDirect) {
           const proofCheck = verifyUploadAuthToken(req.body?.uploadAuthToken, req.uid || '', 'video');
           if (!proofCheck.ok || !proofCheck.payload) {
@@ -8217,6 +8252,126 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     return { stringValue: String(val) };
   }
 
+  async function queryPublicFirestoreCollectionRest(
+    collectionName: string,
+    maxRows = 200
+  ): Promise<Array<Record<string, unknown>> | null> {
+    if (!firebaseProjectId || !firestoreDatabaseId) return [];
+    let where: Record<string, unknown> | null = null;
+    if (
+      collectionName === 'musicTracks' ||
+      collectionName === 'videos' ||
+      collectionName === 'podcasts' ||
+      collectionName === 'podcast_episodes' ||
+      collectionName === 'albums'
+    ) {
+      where = {
+        fieldFilter: {
+          field: { fieldPath: 'isPublished' },
+          op: 'EQUAL',
+          value: { booleanValue: true },
+        },
+      };
+    } else if (collectionName === 'awards_campaigns') {
+      where = {
+        fieldFilter: {
+          field: { fieldPath: 'status' },
+          op: 'IN',
+          value: {
+            arrayValue: {
+              values: [
+                { stringValue: 'active' },
+                { stringValue: 'paused' },
+                { stringValue: 'closed' },
+              ],
+            },
+          },
+        },
+      };
+    } else if (collectionName === 'award_categories') {
+      where = {
+        fieldFilter: {
+          field: { fieldPath: 'campaignId' },
+          op: 'GREATER_THAN',
+          value: { stringValue: '' },
+        },
+      };
+    } else if (collectionName === 'award_nominees') {
+      where = {
+        fieldFilter: {
+          field: { fieldPath: 'status' },
+          op: 'EQUAL',
+          value: { stringValue: 'approved' },
+        },
+      };
+    } else if (collectionName === 'publicProfiles') {
+      where = {
+        fieldFilter: {
+          field: { fieldPath: 'role' },
+          op: 'IN',
+          value: {
+            arrayValue: {
+              values: [
+                { stringValue: 'artist' },
+                { stringValue: 'creator' },
+                { stringValue: 'listener' },
+                { stringValue: 'label' },
+                { stringValue: 'influencer' },
+              ],
+            },
+          },
+        },
+      };
+    } else if (collectionName === 'feedPosts') {
+      where = {
+        fieldFilter: {
+          field: { fieldPath: 'isSponsored' },
+          op: 'IN',
+          value: {
+            arrayValue: {
+              values: [{ booleanValue: true }, { booleanValue: false }],
+            },
+          },
+        },
+      };
+    } else if (collectionName === 'advertisements') {
+      where = {
+        fieldFilter: {
+          field: { fieldPath: 'active' },
+          op: 'EQUAL',
+          value: { booleanValue: true },
+        },
+      };
+    }
+
+    if (!where) return null;
+
+    try {
+      const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents:runQuery`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId: collectionName }],
+            where,
+            limit: Math.min(Math.max(1, maxRows), 300),
+          },
+        }),
+        signal: AbortSignal.timeout(8_000),
+      });
+      if (!res.ok) return [];
+      const rows = (await res.json()) as Array<{
+        document?: { name?: string; fields?: Record<string, unknown> };
+      }>;
+      return rows
+        .map((r) => (r.document ? decodeFirestoreDocument(r.document) : null))
+        .filter((d): d is Record<string, unknown> => Boolean(d));
+    } catch {
+      return [];
+    }
+  }
+
   async function listFirestoreCollectionDocs(collectionName: string, authToken?: string): Promise<Array<Record<string, unknown>>> {
     const adminDb = getAdminFirestore();
     if (adminDb) {
@@ -8238,7 +8393,13 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined,
         signal: AbortSignal.timeout(10_000),
       });
-      if (!res.ok) break;
+      if (!res.ok) {
+        if (page === 0 && (res.status === 401 || res.status === 403)) {
+          const publicDocs = await queryPublicFirestoreCollectionRest(collectionName, 250);
+          if (publicDocs) return publicDocs;
+        }
+        break;
+      }
       const data = (await res.json()) as {
         documents?: Array<{ name?: string; fields?: Record<string, unknown> }>;
         nextPageToken?: string;
@@ -9616,6 +9777,10 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
     }
     if (!firebaseProjectId || !firestoreDatabaseId) return [];
+    const filteredPublic = await queryPublicFirestoreCollectionRest(collectionName, maxRows);
+    if (filteredPublic !== null) {
+      return filteredPublic;
+    }
     try {
       const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/${encodeURIComponent(collectionName)}?pageSize=${Math.min(maxRows, 300)}`;
       const res = await fetch(url, { signal: AbortSignal.timeout(5_000) });
@@ -10306,7 +10471,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
 
     // Authoritative server-side fee calculation (client price inputs are ignored)
+    const isAdminReq = isVerifiedAdminRequest(req);
     const isFree =
+      isAdminReq ||
       campaign.freeNominations === true ||
       category.freeNomination === true;
     const rawCatFee = typeof category.nominationFeeZmw === 'number' ? category.nominationFeeZmw : undefined;
@@ -10326,11 +10493,15 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const nowIso = new Date().toISOString();
 
     if (authoritativeFee === 0) {
-      const cleanPhone = normalizeZambianMobile(phoneRaw) || phoneRaw.slice(0, 30);
-      if (!cleanPhone || cleanPhone.length < 7) {
+      const cleanPhone = normalizeZambianMobile(phoneRaw) || phoneRaw.slice(0, 30) || (isAdminReq ? 'Admin' : '');
+      if (!isAdminReq && (!cleanPhone || cleanPhone.length < 7)) {
         res.status(400).json({ error: 'A valid contact phone number is required.' });
         return;
       }
+      const freeMethodLabel = isAdminReq ? 'Admin Free Access' : 'Free Nomination';
+      const freeStatusMsg = isAdminReq
+        ? 'Admin nomination published immediately at no cost.'
+        : 'Free nomination approved automatically.';
 
       await adminDb.runTransaction(async (txn) => {
         txn.set(adminDb.collection('award_nominees').doc(nomineeId), {
@@ -10374,7 +10545,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           socialLinks,
           amount: 0,
           currency: 'ZMW',
-          paymentMethod: 'Free Nomination',
+          paymentMethod: freeMethodLabel,
           status: 'approved',
           paymentStatus: 'free',
           fulfilled: true,
@@ -10396,12 +10567,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           nomineeName: fullName,
           amount: 0,
           currency: 'ZMW',
-          paymentMethod: 'Free Nomination',
+          paymentMethod: freeMethodLabel,
           phoneNumber: cleanPhone,
           status: 'paid',
           fulfilled: true,
           verifiedAt: nowIso,
-          statusMessage: 'Free nomination approved automatically.',
+          statusMessage: freeStatusMsg,
           createdAt: FieldValue.serverTimestamp(),
           updatedAt: FieldValue.serverTimestamp(),
         });
@@ -10428,6 +10599,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.json({
         ok: true,
         free: true,
+        adminBypass: isAdminReq || undefined,
         approved: true,
         status: 'paid',
         paymentReference,
@@ -10445,12 +10617,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           nomineeName: fullName,
           amount: 0,
           currency: 'ZMW',
-          paymentMethod: 'Free Nomination',
+          paymentMethod: freeMethodLabel,
           maskedPhone: formatMaskedPhone(cleanPhone),
           status: 'paid',
           verifiedAt: nowIso,
         },
-        message: 'Free nomination submitted and approved immediately!',
+        message: isAdminReq
+          ? 'Admin nomination added directly to the category for free!'
+          : 'Free nomination submitted and approved immediately!',
       });
       return;
     }
@@ -10695,7 +10869,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
 
     // Authoritative server-side pricing
-    const isFreeVoting = campaign.freeVoting === true || category.freeVoting === true;
+    const isAdminReq = isVerifiedAdminRequest(req);
+    const isFreeVoting = isAdminReq || campaign.freeVoting === true || category.freeVoting === true;
     const rawCatPrice = typeof category.votePriceZmw === 'number' ? category.votePriceZmw : undefined;
     const rawCampPrice = typeof campaign.votePriceZmw === 'number' ? campaign.votePriceZmw : 5;
     const unitPriceZmw = isFreeVoting ? 0 : Math.max(0, Number(rawCatPrice ?? rawCampPrice));
@@ -10713,7 +10888,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const nowIso = new Date().toISOString();
 
     if (totalAmountZmw === 0) {
-      const cleanPhone = normalizeZambianMobile(phoneRaw) || phoneRaw.slice(0, 30) || 'Free Vote';
+      const cleanPhone = normalizeZambianMobile(phoneRaw) || phoneRaw.slice(0, 30) || (isAdminReq ? 'Admin' : 'Free Vote');
+      const freeVoteMethod = isAdminReq ? 'Admin Free Access' : 'Free Vote';
       await adminDb.runTransaction(async (txn) => {
         txn.set(adminDb.collection('award_votes').doc(paymentReference), {
           id: paymentReference,
@@ -10728,7 +10904,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           unitPriceZmw: 0,
           amountPaidZmw: 0,
           currency: 'ZMW',
-          paymentMethod: 'Free Vote',
+          paymentMethod: freeVoteMethod,
           maskedPhone: formatMaskedPhone(cleanPhone),
           voterName,
           status: 'confirmed',
@@ -10750,12 +10926,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           unitPriceZmw: 0,
           amount: 0,
           currency: 'ZMW',
-          paymentMethod: 'Free Vote',
+          paymentMethod: freeVoteMethod,
           phoneNumber: cleanPhone,
           status: 'paid',
           fulfilled: true,
           verifiedAt: nowIso,
-          statusMessage: 'Free vote recorded.',
+          statusMessage: isAdminReq ? 'Admin vote counted immediately at no cost.' : 'Free vote recorded.',
           createdAt: FieldValue.serverTimestamp(),
           updatedAt: FieldValue.serverTimestamp(),
         });
@@ -10780,6 +10956,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.json({
         ok: true,
         free: true,
+        adminBypass: isAdminReq || undefined,
         verified: true,
         status: 'paid',
         paymentReference,
@@ -10799,12 +10976,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           voteQuantity,
           amount: 0,
           currency: 'ZMW',
-          paymentMethod: 'Free Vote',
+          paymentMethod: freeVoteMethod,
           maskedPhone: formatMaskedPhone(cleanPhone),
           status: 'paid',
           verifiedAt: nowIso,
         },
-        message: `${voteQuantity} free vote${voteQuantity > 1 ? 's' : ''} recorded for ${String(nominee.name || 'nominee')}!`,
+        message: isAdminReq
+          ? `${voteQuantity} admin vote${voteQuantity > 1 ? 's' : ''} counted immediately for ${String(nominee.name || 'nominee')}!`
+          : `${voteQuantity} free vote${voteQuantity > 1 ? 's' : ''} recorded for ${String(nominee.name || 'nominee')}!`,
       });
       return;
     }
@@ -11432,21 +11611,27 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       next(err);
       return;
     }
-    const errObj = err as { status?: number; statusCode?: number; type?: string; message?: string } | null;
-    const status =
-      typeof errObj?.status === 'number'
-        ? errObj.status
-        : typeof errObj?.statusCode === 'number'
-        ? errObj.statusCode
-        : 500;
-    const message =
-      errObj?.type === 'entity.parse.failed'
-        ? 'Invalid JSON request payload.'
-        : errObj?.type === 'entity.too.large'
-        ? 'Request payload is too large.'
-        : err instanceof Error && err.message
-        ? err.message
-        : 'Internal server error.';
+    const errObj = err as { code?: number | string; status?: number; statusCode?: number; type?: string; message?: string } | null;
+    const isAdminIamDenied =
+      errObj?.code === 7 ||
+      errObj?.code === 'permission-denied' ||
+      (typeof errObj?.message === 'string' && /7 PERMISSION_DENIED/i.test(errObj.message));
+    const status = isAdminIamDenied
+      ? 503
+      : typeof errObj?.status === 'number'
+      ? errObj.status
+      : typeof errObj?.statusCode === 'number'
+      ? errObj.statusCode
+      : 500;
+    const message = isAdminIamDenied
+      ? 'Server-side Firestore access is not authorized for this project yet. Confirm project ownership and grant datastore access (or upgrade from Starter Tier) to enable server-side transactions.'
+      : errObj?.type === 'entity.parse.failed'
+      ? 'Invalid JSON request payload.'
+      : errObj?.type === 'entity.too.large'
+      ? 'Request payload is too large.'
+      : err instanceof Error && err.message
+      ? err.message
+      : 'Internal server error.';
     if (status >= 500) {
       console.error('[api-error]', req.method, req.originalUrl, err);
     }

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { MetaVerifiedBadge } from './MetaVerifiedBadge';
 import {
   Search,
   Play,
@@ -336,7 +337,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                       <div className="min-w-0">
                         <p className="font-bold text-sm text-[#071B3A] truncate flex items-center gap-1">
                           <span className="truncate">{artist.displayName}</span>
-                          {artist.verified && <CheckCircle2 className="w-3.5 h-3.5 text-[#236BCE] shrink-0" />}
+                          {artist.verified && <MetaVerifiedBadge className="w-3.5 h-3.5 shrink-0 inline-block" />}
                         </p>
                         <p className="text-xs text-[#5A6B82] truncate">
                           {artist.genre || 'Artist'} · {formatFollowersMetric(artist.followersCount)}
@@ -393,7 +394,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
                       <div className="min-w-0">
                         <p className="font-bold text-sm text-[#071B3A] truncate flex items-center gap-1">
                           <span className="truncate">{creator.displayName}</span>
-                          {creator.verified && <CheckCircle2 className="w-3.5 h-3.5 text-[#236BCE] shrink-0" />}
+                          {creator.verified && <MetaVerifiedBadge className="w-3.5 h-3.5 shrink-0 inline-block" />}
                         </p>
                         <p className="text-xs text-[#5A6B82] truncate">
                           Creator · {formatFollowersMetric(creator.followersCount)}

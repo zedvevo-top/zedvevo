@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { MetaVerifiedBadge } from '../MetaVerifiedBadge';
 import {
   Shield,
   Trash2,
@@ -46,6 +47,7 @@ import {
   Globe,
 } from 'lucide-react';
 import { useZedvevo, DEFAULT_HOMEPAGE_SECTIONS, SUPER_ADMIN_EMAILS, toMillis } from '../../context/ZedvevoContext';
+import type { AdProvider } from '../../types';
 import { SmartImage } from '../SmartImage';
 import { AdminAwardsSection } from '../admin/AdminAwardsSection';
 import { AdminPlayerControlsSection } from '../admin/AdminPlayerControlsSection';
@@ -388,7 +390,7 @@ export const AdminDashboard: React.FC = () => {
   const [editingAdId, setEditingAdId] = useState<string | null>(null);
   const [adTitle, setAdTitle] = useState('');
   const [adDescription, setAdDescription] = useState('');
-  const [adProvider, setAdProvider] = useState<'Direct' | 'Adsterra' | 'Google AdSense' | 'Custom Ad Network'>('Direct');
+  const [adProvider, setAdProvider] = useState<AdProvider>('Direct');
   const [adPlacement, setAdPlacement] = useState<AdvertisementPlacement>('homepage_hero');
   const [adMediaType, setAdMediaType] = useState<'image' | 'video' | 'html' | 'script'>('image');
   const [adFormat, setAdFormat] = useState<AdvertisementFormat>('banner');
@@ -1838,7 +1840,7 @@ export const AdminDashboard: React.FC = () => {
                         <p className="font-bold text-[#071B3A] truncate flex items-center gap-1">
                           <span className="text-[#236BCE] mr-1">#{idx + 1}</span>
                           {row.profile.displayName}
-                          {row.profile.verified && <CheckCircle2 className="w-3 h-3 text-[#236BCE] shrink-0" />}
+                          {row.profile.verified && <MetaVerifiedBadge className="w-3.5 h-3.5 shrink-0 inline-block" />}
                         </p>
                         <p className="text-[11px] text-[#5A6B82] truncate capitalize">
                           {row.profile.role} · {row.songsCount} songs · {row.videosCount} videos
@@ -3244,7 +3246,7 @@ export const AdminDashboard: React.FC = () => {
                   <select
                     value={adProvider}
                     onChange={(e) => {
-                      const next = e.target.value as 'Direct' | 'Adsterra' | 'Google AdSense' | 'Custom Ad Network';
+                      const next = e.target.value as AdProvider;
                       setAdProvider(next);
                       if (next === 'Adsterra' && !adPublisherId && adminSettings.adsterraPublisherId) {
                         setAdPublisherId(adminSettings.adsterraPublisherId);
@@ -3254,6 +3256,10 @@ export const AdminDashboard: React.FC = () => {
                   >
                     <option value="Direct">Direct Sponsor</option>
                     <option value="Adsterra">Adsterra</option>
+                    <option value="AdMaven">AdMaven</option>
+                    <option value="HilltopAds">HilltopAds</option>
+                    <option value="AdMob">AdMob</option>
+                    <option value="Google Ads">Google Ads</option>
                     <option value="Google AdSense">Google AdSense</option>
                     <option value="Custom Ad Network">Custom Ad Network</option>
                   </select>
@@ -3283,7 +3289,7 @@ export const AdminDashboard: React.FC = () => {
                     <option value="banner">Banner Ad</option>
                     <option value="native_banner">Adsterra Native Banner</option>
                     <option value="social_bar">Adsterra Social Bar</option>
-                    <option value="popunder">Adsterra Popunder</option>
+                    <option value="popunder">Popunder (Music &amp; Video Download Buttons Only)</option>
                     <option value="direct_link">Adsterra Direct Link</option>
                     <option value="display">Display Ad</option>
                     <option value="responsive">Responsive Ad</option>
@@ -3299,6 +3305,11 @@ export const AdminDashboard: React.FC = () => {
               </div>
 
               {(adProvider === 'Adsterra' ||
+                adProvider === 'AdMaven' ||
+                adProvider === 'HilltopAds' ||
+                adProvider === 'AdMob' ||
+                adProvider === 'Google Ads' ||
+                adProvider === 'Google AdSense' ||
                 adProvider === 'Custom Ad Network' ||
                 adMediaType === 'script' ||
                 adMediaType === 'html' ||
@@ -5214,7 +5225,7 @@ export const AdminDashboard: React.FC = () => {
                       <div className="min-w-0">
                         <p className="text-sm font-bold text-[#071B3A] flex items-center gap-1.5 truncate">
                           <span className="truncate">{p.displayName}</span>
-                          {p.verified && <CheckCircle2 className="w-3.5 h-3.5 text-[#236BCE] shrink-0" />}
+                          {p.verified && <MetaVerifiedBadge className="w-3.5 h-3.5 shrink-0 inline-block" />}
                           {p.featured && (
                             <span className="px-1.5 py-0.5 rounded bg-[#EDF3FC] text-[#236BCE] text-[10px] font-bold">
                               Featured

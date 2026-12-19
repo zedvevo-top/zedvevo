@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { MetaVerifiedBadge } from '../MetaVerifiedBadge';
 import {
   Library,
   ListMusic,
@@ -209,7 +210,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   </div>
                   <h4 className="font-bold text-sm text-[#071B3A] truncate flex items-center gap-1">
                     {person.displayName}
-                    {person.verified && <CheckCircle2 className="w-3.5 h-3.5 text-[#236BCE] shrink-0" />}
+                    {person.verified && <MetaVerifiedBadge className="w-3.5 h-3.5 shrink-0 inline-block" />}
                   </h4>
                   <p className="text-xs text-[#5A6B82] tabular-nums">{formatFollowersMetric(person.followersCount)}</p>
                 </button>

@@ -349,11 +349,39 @@ export interface AdsterraConfig {
 
 export type DeviceTargeting = 'all' | 'mobile' | 'desktop';
 
+export type AdProvider =
+  | 'Direct'
+  | 'Adsterra'
+  | 'AdMaven'
+  | 'HilltopAds'
+  | 'AdMob'
+  | 'Google Ads'
+  | 'Google AdSense'
+  | 'Custom Ad Network';
+
+export interface SingleAdNetworkConfig {
+  enabled: boolean;
+  publisherId?: string;
+  appId?: string;
+  unitId?: string;
+  bannerCode?: string;
+  popunderEnabled?: boolean;
+  popunderUrl?: string;
+  popunderCode?: string;
+}
+
+export interface AdNetworksConfig {
+  admaven?: SingleAdNetworkConfig;
+  hilltopads?: SingleAdNetworkConfig;
+  admob?: SingleAdNetworkConfig;
+  googleAds?: SingleAdNetworkConfig;
+}
+
 export interface AdvertisementItem {
   id: string;
   title: string;
   description?: string;
-  provider: 'Direct' | 'Adsterra' | 'Google AdSense' | 'Custom Ad Network';
+  provider: AdProvider;
   mediaType: 'image' | 'video' | 'html' | 'script';
   adFormat?: AdvertisementFormat;
   publisherId?: string;
@@ -1080,6 +1108,7 @@ export interface AdminSettings {
   googleAdSenseClientId?: string;
   adsterraPublisherId?: string;
   adsterraConfig?: AdsterraConfig;
+  adNetworksConfig?: AdNetworksConfig;
   youtubeSyncVersion?: number;
   playerBrandName?: string;
   playerLogoUrl?: string;

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { MetaVerifiedBadge } from '../MetaVerifiedBadge';
 import {
   Play,
   Pause,
@@ -426,7 +427,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         </div>
                         <h4 className="font-bold text-sm text-[#071B3A] flex items-center gap-1 truncate">
                           <span className="truncate">{artist.displayName}</span>
-                          {artist.verified && <CheckCircle2 className="w-3.5 h-3.5 text-[#236BCE] shrink-0" />}
+                          {artist.verified && <MetaVerifiedBadge className="w-3.5 h-3.5 shrink-0 inline-block" />}
                         </h4>
                         <p className="text-xs text-[#5A6B82] tabular-nums mt-0.5 truncate">
                           {artist.genre || 'Artist'} · {formatFollowersMetric(artist.followersCount)}
@@ -972,7 +973,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         </div>
                         <h4 className="font-bold text-sm text-[#071B3A] truncate flex items-center gap-1">
                           <span className="truncate">{creator.displayName}</span>
-                          {creator.verified && <CheckCircle2 className="w-3.5 h-3.5 text-[#236BCE] shrink-0" />}
+                          {creator.verified && <MetaVerifiedBadge className="w-3.5 h-3.5 shrink-0 inline-block" />}
                         </h4>
                         <p className="text-xs text-[#5A6B82] tabular-nums mt-0.5">
                           {creator.role === 'label'

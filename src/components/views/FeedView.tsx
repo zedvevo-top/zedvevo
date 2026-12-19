@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { MetaVerifiedBadge } from '../MetaVerifiedBadge';
 import {
   MessageSquare,
   Heart,
@@ -530,7 +531,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
                       <h4 className="font-bold text-sm text-[#071B3A] hover:text-[#236BCE] flex items-center gap-1 truncate">
                         <span className="truncate">{post.userName}</span>
                         {(['artist', 'creator', 'label', 'influencer'].includes(post.userRole)) && (
-                          <CheckCircle2 className="w-3.5 h-3.5 text-[#236BCE] shrink-0" />
+                          <MetaVerifiedBadge className="w-3.5 h-3.5 shrink-0 inline-block" />
                         )}
                       </h4>
                       <p className="text-[11px] text-[#5A6B82]">

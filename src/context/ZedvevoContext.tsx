@@ -57,6 +57,7 @@ import {
   UnifiedLike,
   LikeTargetType,
   AdvertisementItem,
+  AdProvider,
   AdvertisementAnalyticEvent,
   AdvertisementPlacement,
   AdvertisementFormat,
@@ -1282,7 +1283,7 @@ interface ZedvevoContextType {
   adminCreateAdvertisement: (data: {
     title: string;
     description?: string;
-    provider: 'Direct' | 'Adsterra' | 'Google AdSense' | 'Custom Ad Network';
+    provider: AdProvider;
     mediaType: 'image' | 'video' | 'html' | 'script';
     adFormat?: AdvertisementFormat;
     publisherId?: string;
@@ -1654,6 +1655,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             adsterraPublisherId: adminSettings.adsterraPublisherId,
             adsterraPopunderUrl: adminSettings.adsterraPopunderUrl,
             adsterraConfig: adminSettings.adsterraConfig,
+            adNetworksConfig: adminSettings.adNetworksConfig,
           },
           profiles: profiles.slice(0, 60),
           artistProfiles: artistProfiles.slice(0, 60),
@@ -7824,7 +7826,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const adminCreateAdvertisement = async (data: {
     title: string;
     description?: string;
-    provider: 'Direct' | 'Adsterra' | 'Google AdSense' | 'Custom Ad Network';
+    provider: AdProvider;
     mediaType: 'image' | 'video' | 'html' | 'script';
     adFormat?: AdvertisementFormat;
     publisherId?: string;
@@ -8289,6 +8291,11 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         popunderZoneId: (incomingAdsterra.popunderZoneId ?? existingAdsterra.popunderZoneId ?? '').trim().slice(0, 128),
         popunderCode: (incomingAdsterra.popunderCode ?? existingAdsterra.popunderCode ?? '').slice(0, 12000),
         popunderUrl: resolvedPopunderUrl,
+        popunderDownloadOnly: true,
+        popunderFrequencySeconds: Math.max(
+          15,
+          Math.min(3600, Number(incomingAdsterra.popunderFrequencySeconds ?? existingAdsterra.popunderFrequencySeconds ?? 60) || 60)
+        ),
         updatedAtMs: nowMs,
         placements: {
           homepage_hero: {
@@ -8364,6 +8371,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           googleAdSenseClientId: (settings.googleAdSenseClientId ?? baseSettings.googleAdSenseClientId ?? '').slice(0, 64),
           adsterraPublisherId: resolvedAdsterraPubId,
           adsterraConfig: mergedAdsterraConfig,
+          adNetworksConfig: settings.adNetworksConfig ?? baseSettings.adNetworksConfig ?? {},
           playerBrandName: (settings.playerBrandName ?? baseSettings.playerBrandName ?? 'Zedvevo').trim().slice(0, 80) || 'Zedvevo',
           playerLogoUrl: (settings.playerLogoUrl ?? baseSettings.playerLogoUrl ?? '').slice(0, 2048),
           playerPrimaryColor: (settings.playerPrimaryColor ?? baseSettings.playerPrimaryColor ?? '#071B3A').slice(0, 24),
@@ -8417,6 +8425,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           googleAdSenseClientId: mergedData.googleAdSenseClientId,
           adsterraPublisherId: mergedData.adsterraPublisherId,
           adsterraConfig: mergedData.adsterraConfig,
+          adNetworksConfig: mergedData.adNetworksConfig,
           playerBrandName: mergedData.playerBrandName,
           playerLogoUrl: mergedData.playerLogoUrl,
           playerPrimaryColor: mergedData.playerPrimaryColor,
@@ -8443,9 +8452,11 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         usedLegacyFallback = true;
 
         const stripTiers: readonly (readonly string[])[] = [
-          ['adsterraConfig'],
-          ['adsterraConfig', 'adsterraPublisherId', 'youtubeSyncVersion'],
+          ['adNetworksConfig'],
+          ['adNetworksConfig', 'adsterraConfig'],
+          ['adNetworksConfig', 'adsterraConfig', 'adsterraPublisherId', 'youtubeSyncVersion'],
           [
+            'adNetworksConfig',
             'adsterraConfig',
             'adsterraPublisherId',
             'youtubeSyncVersion',

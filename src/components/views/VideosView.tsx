@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { MetaVerifiedBadge } from '../MetaVerifiedBadge';
 import {
   Play,
   Video as VideoIcon,
@@ -797,7 +798,7 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab, onSelectAr
                       className="font-bold text-white hover:text-[#6BA8FF] inline-flex items-center gap-1 transition-colors"
                     >
                       <span>{currentArtistName}</span>
-                      {currentVerified && <CheckCircle2 className="w-3.5 h-3.5 text-[#4B92FF] shrink-0" />}
+                      {currentVerified && <MetaVerifiedBadge className="w-3.5 h-3.5 shrink-0 inline-block" />}
                     </button>
                     {currentViews > 0 && (
                       <>

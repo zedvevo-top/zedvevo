@@ -53,6 +53,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   const {
     firebaseUser,
     currentProfile,
+    isAdmin,
     openAuthModal,
     integrationsStatus,
     createUploadRecord,
@@ -208,7 +209,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     }
 
     const cleanPhone = phoneNumber.trim();
-    if (!cleanPhone) {
+    if (!isAdmin && !cleanPhone) {
       setErrorDetail('Enter your Mobile Money phone number (e.g. 097xxxxxxx).');
       return;
     }
@@ -226,7 +227,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         uploadId,
         uploadType,
         method: network,
-        phoneNumber: cleanPhone,
+        phoneNumber: cleanPhone || 'Admin',
         narration: `Zedvevo ${uploadType === 'song' ? 'Song' : 'Video'}: ${title || 'Upload'} (K12)`,
       });
 
@@ -274,8 +275,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           providerTransactionId: txId,
           uploadId,
           network,
-          phoneNumber: cleanPhone,
-          amount: 12,
+          phoneNumber: cleanPhone || 'Admin',
+          amount: isAdmin ? 0 : 12,
         });
         return;
       }
@@ -340,7 +341,15 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           </h3>
           <p className="text-xs text-[#5A6B82] truncate mt-0.5">{title}</p>
           <p className="text-3xl font-extrabold text-[#071B3A] mt-2 tabular-nums">
-            K12 <span className="text-xs text-[#5A6B82] font-bold">ZMW</span>
+            {isAdmin ? (
+              <>
+                FREE <span className="text-xs text-emerald-600 font-bold">ADMIN ACCESS</span>
+              </>
+            ) : (
+              <>
+                K12 <span className="text-xs text-[#5A6B82] font-bold">ZMW</span>
+              </>
+            )}
           </p>
         </div>
 
@@ -356,45 +365,58 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         {/* Phase: Select Network & Phone */}
         {(phase === 'select' || phase === 'initiating') && (
           <form onSubmit={handleInitiatePayment} className="space-y-4">
-            <div>
-              <label className="block text-xs font-bold text-[#071B3A] mb-2">
-                Select Zambian Mobile Money Network
-              </label>
-              <div className="space-y-2">
-                {MOBILE_NETWORKS.map((net) => (
-                  <button
-                    key={net.name}
-                    type="button"
-                    onClick={() => setNetwork(net.name)}
-                    className={`w-full p-3 rounded-2xl border text-left flex items-center justify-between transition-all ${
-                      network === net.name
-                        ? 'border-[#236BCE] bg-[#EDF3FC] text-[#071B3A]'
-                        : 'border-[#DCE6F2] bg-white text-[#142238] hover:bg-[#F5F7FA]'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <Smartphone className="w-4 h-4 text-[#236BCE]" />
-                      <span className="text-xs font-extrabold">{net.name}</span>
-                    </div>
-                    <span className="text-[11px] font-semibold text-[#5A6B82]">{net.hint}</span>
-                  </button>
-                ))}
+            {isAdmin ? (
+              <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 text-xs text-emerald-900 space-y-1">
+                <p className="font-extrabold flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 text-emerald-600" /> Admin Free Access Enabled
+                </p>
+                <p className="text-[11px] leading-relaxed">
+                  Verified administrator accounts publish songs and videos immediately with zero upload fee.
+                </p>
               </div>
-            </div>
+            ) : (
+              <>
+                <div>
+                  <label className="block text-xs font-bold text-[#071B3A] mb-2">
+                    Select Zambian Mobile Money Network
+                  </label>
+                  <div className="space-y-2">
+                    {MOBILE_NETWORKS.map((net) => (
+                      <button
+                        key={net.name}
+                        type="button"
+                        onClick={() => setNetwork(net.name)}
+                        className={`w-full p-3 rounded-2xl border text-left flex items-center justify-between transition-all ${
+                          network === net.name
+                            ? 'border-[#236BCE] bg-[#EDF3FC] text-[#071B3A]'
+                            : 'border-[#DCE6F2] bg-white text-[#142238] hover:bg-[#F5F7FA]'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <Smartphone className="w-4 h-4 text-[#236BCE]" />
+                          <span className="text-xs font-extrabold">{net.name}</span>
+                        </div>
+                        <span className="text-[11px] font-semibold text-[#5A6B82]">{net.hint}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
 
-            <div>
-              <label className="block text-xs font-bold text-[#071B3A] mb-1">
-                Mobile Money Number
-              </label>
-              <input
-                type="tel"
-                required
-                value={phoneNumber}
-                onChange={(e) => setPhoneNumber(e.target.value)}
-                placeholder="e.g. 0977123456 or +260977123456"
-                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm font-semibold text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
-              />
-            </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#071B3A] mb-1">
+                    Mobile Money Number
+                  </label>
+                  <input
+                    type="tel"
+                    required
+                    value={phoneNumber}
+                    onChange={(e) => setPhoneNumber(e.target.value)}
+                    placeholder="e.g. 0977123456 or +260977123456"
+                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm font-semibold text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                  />
+                </div>
+              </>
+            )}
 
             {errorDetail && (
               <p className="text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
@@ -407,8 +429,14 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
               disabled={phase === 'initiating'}
               className="w-full bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold py-3 rounded-2xl text-xs flex items-center justify-center gap-1.5"
             >
-              <Lock className="w-3.5 h-3.5" />
-              {phase === 'initiating' ? 'Requesting Mobile Money Prompt...' : 'Pay K12 via Mobile Money'}
+              {isAdmin ? <ShieldCheck className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+              {phase === 'initiating'
+                ? isAdmin
+                  ? 'Activating Free Admin Upload...'
+                  : 'Requesting Mobile Money Prompt...'
+                : isAdmin
+                  ? 'Continue Free & Upload Now (Admin)'
+                  : 'Pay K12 via Mobile Money'}
             </button>
 
             <button
