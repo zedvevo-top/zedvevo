@@ -671,6 +671,114 @@ export interface MetaPublishHistoryItem {
   updatedAt: string;
 }
 
+export type FacebookConnectionStatus = 'connected' | 'error' | 'untested' | 'disabled';
+
+export interface FacebookPageAdminItem {
+  id: string;
+  pageId: string;
+  pageInput: string;
+  pageUrl: string;
+  customDisplayName: string;
+  pageName: string;
+  username?: string;
+  about?: string;
+  pictureUrl?: string;
+  followersCount?: number;
+  hasAccessToken: boolean;
+  accessTokenMasked: string;
+  tokenExpiresAt?: string;
+  scopes?: string[];
+  enabled: boolean;
+  autoSyncEnabled: boolean;
+  syncIntervalMinutes: number;
+  connectionStatus: FacebookConnectionStatus;
+  lastTestedAt?: string;
+  lastTestMessage?: string;
+  lastSyncedAt?: string;
+  lastSyncAttemptAt?: string;
+  lastSyncError?: string;
+  hasMoreOlder?: boolean;
+  postsCount: number;
+  createdAt: string;
+  updatedAt: string;
+  updatedBy?: string;
+}
+
+export interface FacebookPagePublicItem {
+  id: string;
+  pageId: string;
+  displayName: string;
+  pageName: string;
+  pageUrl: string;
+  pictureUrl?: string;
+  about?: string;
+  followersCount?: number;
+  postsCount: number;
+  lastSyncedAt?: string;
+}
+
+export interface FacebookPostAttachment {
+  type: 'photo' | 'video' | 'link' | 'album';
+  title?: string;
+  description?: string;
+  imageUrl?: string;
+  videoUrl?: string;
+  targetUrl?: string;
+  width?: number;
+  height?: number;
+}
+
+export interface FacebookFeedPost {
+  id: string;
+  fbPostId: string;
+  pageDocId: string;
+  pageId: string;
+  pageName: string;
+  customDisplayName: string;
+  pagePictureUrl?: string;
+  pageUrl: string;
+  message: string;
+  story?: string;
+  mediaType: 'text' | 'photo' | 'gallery' | 'video' | 'link';
+  thumbnailUrl?: string;
+  videoUrl?: string;
+  attachments: FacebookPostAttachment[];
+  permalinkUrl: string;
+  likesCount?: number | null;
+  reactionsCount?: number | null;
+  commentsCount?: number | null;
+  sharesCount?: number | null;
+  publishedAt: string;
+  publishedAtMs: number;
+  syncedAt: string;
+  updatedAt: string;
+}
+
+export interface FacebookSyncLogItem {
+  id: string;
+  pageDocId: string;
+  pageName: string;
+  action: 'connect' | 'test' | 'sync' | 'sync_older' | 'token_refresh' | 'update' | 'remove';
+  status: 'success' | 'error';
+  fetchedCount?: number;
+  newCount?: number;
+  updatedCount?: number;
+  errorMessage?: string;
+  createdAt: string;
+}
+
+export interface DiscoveredFacebookPageItem {
+  pageId: string;
+  pageName: string;
+  username?: string;
+  about?: string;
+  pageUrl: string;
+  pictureUrl?: string;
+  followersCount?: number;
+  alreadyConnected: boolean;
+  selectionToken: string;
+}
+
 export interface StreamingHistoryEntry {
   id: string;
   userId: string;

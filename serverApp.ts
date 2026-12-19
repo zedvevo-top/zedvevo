@@ -40,6 +40,12 @@ import {
   type StoredMetaConfig,
 } from './server/metaIntegration.ts';
 import {
+  createFacebookPagesManager,
+  type StoredFacebookPage,
+  type StoredFacebookPost,
+  type FacebookSyncLog,
+} from './server/facebookPagesManager.ts';
+import {
   getObjectFromCloudStorage,
   getObjectStorageStatus,
   putObjectToCloudStorage,
@@ -4681,6 +4687,35 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     decryptJson: decryptConfigJson,
   });
 
+  const facebookPagesManager = createFacebookPagesManager({
+    dataDir: DATA_DIR,
+    encryptJson: encryptConfigJson,
+    decryptJson: decryptConfigJson,
+    getGlobalMetaAppCredentials: () => {
+      const cfg = metaManager.getEffectiveConfig();
+      return { appId: cfg.appId || '', appSecret: cfg.appSecret || '' };
+    },
+  });
+
+  // Short-lived server-side discovery cache so Page Access Tokens never touch frontend JS
+  const discoveredFbPagesCache = new Map<
+    string,
+    {
+      adminUid: string;
+      expiresAt: number;
+      page: {
+        pageId: string;
+        pageName: string;
+        username?: string;
+        about?: string;
+        pageUrl: string;
+        pictureUrl?: string;
+        followersCount?: number;
+        pageAccessToken: string;
+      };
+    }
+  >();
+
   const downloadJobRateLimiter = createRateLimiter({ windowMs: 60_000, max: 25, label: 'download job' });
 
   async function hydrateDownloadSettings(authToken?: string): Promise<DownloadSettingsConfig> {
@@ -5523,6 +5558,462 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       publishedBy: req.userEmail || req.uid || 'admin',
       retryId: existing.id,
     });
+    res.status(result.ok ? 200 : 400).json(result);
+  }));
+
+  // === MULTIPLE FACEBOOK PAGES INTEGRATION (OFFICIAL META GRAPH API) ===
+  function mirrorFacebookPageToFirestore(
+    page: StoredFacebookPage | null,
+    authToken?: string,
+    updatedBy?: string
+  ): void {
+    if (!page || !authToken || !firebaseProjectId || !firestoreDatabaseId) return;
+    const dbPath = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents`;
+    const commitUrl = `https://firestore.googleapis.com/v1/${dbPath}:commit`;
+    const fields: Record<string, Record<string, unknown>> = {
+      id: { stringValue: page.id },
+      pageId: { stringValue: page.pageId },
+      pageInput: { stringValue: (page.pageInput || '').slice(0, 300) },
+      pageUrl: { stringValue: (page.pageUrl || '').slice(0, 2048) },
+      customDisplayName: { stringValue: (page.customDisplayName || '').slice(0, 120) },
+      pageName: { stringValue: (page.pageName || page.pageId).slice(0, 160) },
+      enabled: { booleanValue: Boolean(page.enabled) },
+      autoSyncEnabled: { booleanValue: Boolean(page.autoSyncEnabled) },
+      syncIntervalMinutes: { integerValue: String(Math.max(5, Math.min(1440, Math.round(page.syncIntervalMinutes || 15)))) },
+      connectionStatus: { stringValue: page.enabled ? page.connectionStatus : 'disabled' },
+      postsCount: { integerValue: String(Math.max(0, Math.round(page.postsCount || 0))) },
+    };
+    if (page.username) fields.username = { stringValue: page.username.slice(0, 120) };
+    if (page.about) fields.about = { stringValue: page.about.slice(0, 600) };
+    if (page.pictureUrl) fields.pictureUrl = { stringValue: page.pictureUrl.slice(0, 2048) };
+    if (typeof page.followersCount === 'number') fields.followersCount = { integerValue: String(Math.max(0, Math.round(page.followersCount))) };
+    if (page.lastTestedAt) fields.lastTestedAt = { stringValue: page.lastTestedAt.slice(0, 48) };
+    if (page.lastTestMessage) fields.lastTestMessage = { stringValue: page.lastTestMessage.slice(0, 400) };
+    if (page.lastSyncedAt) fields.lastSyncedAt = { stringValue: page.lastSyncedAt.slice(0, 48) };
+    if (page.lastSyncError) fields.lastSyncError = { stringValue: page.lastSyncError.slice(0, 400) };
+
+    const encryptedSecret = encryptConfigJson({
+      id: page.id,
+      pageId: page.pageId,
+      pageAccessToken: page.pageAccessToken,
+      tokenExpiresAt: page.tokenExpiresAt || '',
+      scopes: page.scopes || [],
+      oldestCursor: page.oldestCursor || '',
+      hasMoreOlder: Boolean(page.hasMoreOlder),
+    });
+
+    const writes: Array<Record<string, unknown>> = [
+      {
+        update: {
+          name: `${dbPath}/facebook_pages/${page.id}`,
+          fields,
+        },
+        updateTransforms: [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }],
+      },
+    ];
+    if (encryptedSecret.length <= 16_000) {
+      writes.push({
+        update: {
+          name: `${dbPath}/facebook_page_secrets/${page.id}`,
+          fields: {
+            id: { stringValue: page.id },
+            encryptedPayload: { stringValue: encryptedSecret },
+            updatedBy: { stringValue: (updatedBy || 'admin').slice(0, 128) },
+          },
+        },
+        updateTransforms: [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }],
+      });
+    }
+
+    void fetch(commitUrl, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${authToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ writes }),
+      signal: AbortSignal.timeout(8_000),
+    }).catch(() => {});
+  }
+
+  function mirrorFacebookPostsToFirestore(
+    posts: StoredFacebookPost[],
+    authToken?: string
+  ): void {
+    if (!posts.length || !authToken || !firebaseProjectId || !firestoreDatabaseId) return;
+    const dbPath = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents`;
+    const commitUrl = `https://firestore.googleapis.com/v1/${dbPath}:commit`;
+    const batch = posts.slice(0, 40);
+    const writes = batch.map((post) => {
+      const fields: Record<string, Record<string, unknown>> = {
+        id: { stringValue: post.id },
+        fbPostId: { stringValue: post.fbPostId.slice(0, 160) },
+        pageDocId: { stringValue: post.pageDocId },
+        pageId: { stringValue: post.pageId.slice(0, 128) },
+        pageName: { stringValue: post.pageName.slice(0, 160) },
+        customDisplayName: { stringValue: (post.customDisplayName || '').slice(0, 120) },
+        message: { stringValue: (post.message || '').slice(0, 5000) },
+        mediaType: { stringValue: post.mediaType },
+        permalinkUrl: { stringValue: (post.permalinkUrl || '').slice(0, 2048) },
+        publishedAt: { stringValue: post.publishedAt.slice(0, 48) },
+        publishedAtMs: { integerValue: String(Math.max(0, Math.round(post.publishedAtMs || 0))) },
+        attachments: {
+          arrayValue: {
+            values: (post.attachments || []).slice(0, 12).map((att) => {
+              const mapFields: Record<string, Record<string, unknown>> = {
+                type: { stringValue: att.type },
+              };
+              if (att.title) mapFields.title = { stringValue: att.title.slice(0, 240) };
+              if (att.description) mapFields.description = { stringValue: att.description.slice(0, 500) };
+              if (att.imageUrl) mapFields.imageUrl = { stringValue: att.imageUrl.slice(0, 2048) };
+              if (att.videoUrl) mapFields.videoUrl = { stringValue: att.videoUrl.slice(0, 2048) };
+              if (att.targetUrl) mapFields.targetUrl = { stringValue: att.targetUrl.slice(0, 2048) };
+              return { mapValue: { fields: mapFields } };
+            }),
+          },
+        },
+      };
+      if (post.pagePictureUrl) fields.pagePictureUrl = { stringValue: post.pagePictureUrl.slice(0, 2048) };
+      if (post.pageUrl) fields.pageUrl = { stringValue: post.pageUrl.slice(0, 2048) };
+      if (post.story) fields.story = { stringValue: post.story.slice(0, 600) };
+      if (post.thumbnailUrl) fields.thumbnailUrl = { stringValue: post.thumbnailUrl.slice(0, 2048) };
+      if (post.videoUrl) fields.videoUrl = { stringValue: post.videoUrl.slice(0, 2048) };
+      if (typeof post.likesCount === 'number') fields.likesCount = { integerValue: String(Math.max(0, Math.round(post.likesCount))) };
+      if (typeof post.reactionsCount === 'number') fields.reactionsCount = { integerValue: String(Math.max(0, Math.round(post.reactionsCount))) };
+      if (typeof post.commentsCount === 'number') fields.commentsCount = { integerValue: String(Math.max(0, Math.round(post.commentsCount))) };
+      if (typeof post.sharesCount === 'number') fields.sharesCount = { integerValue: String(Math.max(0, Math.round(post.sharesCount))) };
+
+      return {
+        update: {
+          name: `${dbPath}/facebook_posts/${post.id}`,
+          fields,
+        },
+        updateTransforms: [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }],
+      };
+    });
+
+    void fetch(commitUrl, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${authToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ writes }),
+      signal: AbortSignal.timeout(10_000),
+    }).catch(() => {});
+  }
+
+  function mirrorFacebookLogToFirestore(log: FacebookSyncLog | undefined, authToken?: string): void {
+    if (!log || !authToken || !firebaseProjectId || !firestoreDatabaseId) return;
+    const dbPath = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents`;
+    const commitUrl = `https://firestore.googleapis.com/v1/${dbPath}:commit`;
+    const fields: Record<string, Record<string, unknown>> = {
+      id: { stringValue: log.id },
+      pageDocId: { stringValue: log.pageDocId },
+      pageName: { stringValue: (log.pageName || '').slice(0, 160) },
+      action: { stringValue: log.action },
+      status: { stringValue: log.status },
+    };
+    if (typeof log.fetchedCount === 'number') fields.fetchedCount = { integerValue: String(Math.max(0, log.fetchedCount)) };
+    if (typeof log.newCount === 'number') fields.newCount = { integerValue: String(Math.max(0, log.newCount)) };
+    if (typeof log.updatedCount === 'number') fields.updatedCount = { integerValue: String(Math.max(0, log.updatedCount)) };
+    if (log.errorMessage) fields.errorMessage = { stringValue: log.errorMessage.slice(0, 500) };
+
+    void fetch(commitUrl, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${authToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        writes: [
+          {
+            update: { name: `${dbPath}/facebook_sync_logs/${log.id}`, fields },
+            updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }],
+          },
+        ],
+      }),
+      signal: AbortSignal.timeout(8_000),
+    }).catch(() => {});
+  }
+
+  // Public Endpoints (ZERO tokens or secrets exposed)
+  app.get('/api/facebook-pages/public', safeAsync(async (_req: Request, res: Response) => {
+    res.json({ pages: facebookPagesManager.listPublicPages() });
+  }));
+
+  app.get('/api/facebook-pages/feed', safeAsync(async (req: Request, res: Response) => {
+    const pageDocId = typeof req.query.pageId === 'string' ? req.query.pageId.trim() : undefined;
+    const mediaType = typeof req.query.mediaType === 'string' ? req.query.mediaType.trim() : undefined;
+    const cursor = Number(req.query.cursor || 0);
+    const limit = Number(req.query.limit || 15);
+    const feed = facebookPagesManager.getPublicFeed({
+      pageDocId,
+      mediaType,
+      cursor: Number.isFinite(cursor) ? cursor : 0,
+      limit: Number.isFinite(limit) ? limit : 15,
+    });
+    res.set('Cache-Control', 'no-store');
+    res.json(feed);
+  }));
+
+  // Admin-Only Multi-Page Management Endpoints
+  app.get('/api/admin/facebook-pages', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Only verified administrators can manage Facebook Pages.' });
+      return;
+    }
+    res.json({
+      pages: facebookPagesManager.listAdminPages(),
+      logs: facebookPagesManager.getLogs(undefined, 80),
+      totalPosts: facebookPagesManager.readPostsRaw().length,
+    });
+  }));
+
+  app.get('/api/admin/facebook-pages/logs', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Only verified administrators can view Facebook sync logs.' });
+      return;
+    }
+    const pageDocId = typeof req.query.pageDocId === 'string' ? req.query.pageDocId.trim() : undefined;
+    res.json({ logs: facebookPagesManager.getLogs(pageDocId, 120) });
+  }));
+
+  app.post('/api/admin/facebook-pages/discover', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Only verified administrators can discover Facebook Pages.' });
+      return;
+    }
+    const body = (req.body || {}) as { userAccessToken?: string };
+    const result = await facebookPagesManager.discoverPagesFromUserToken(String(body.userAccessToken || ''));
+    const nowMs = Date.now();
+    // Clean expired entries
+    for (const [k, v] of discoveredFbPagesCache.entries()) {
+      if (v.expiresAt < nowMs) discoveredFbPagesCache.delete(k);
+    }
+
+    const safePages = result.pages.map((p) => {
+      const selectionToken = crypto.randomBytes(16).toString('hex');
+      discoveredFbPagesCache.set(selectionToken, {
+        adminUid: req.uid || '',
+        expiresAt: nowMs + 15 * 60_000,
+        page: {
+          pageId: p.pageId,
+          pageName: p.pageName,
+          username: p.username,
+          about: p.about,
+          pageUrl: p.pageUrl,
+          pictureUrl: p.pictureUrl,
+          followersCount: p.followersCount,
+          pageAccessToken: p.pageAccessToken,
+        },
+      });
+      return {
+        pageId: p.pageId,
+        pageName: p.pageName,
+        username: p.username,
+        about: p.about,
+        pageUrl: p.pageUrl,
+        pictureUrl: p.pictureUrl,
+        followersCount: p.followersCount,
+        alreadyConnected: p.alreadyConnected,
+        selectionToken,
+      };
+    });
+
+    res.status(result.ok ? 200 : 400).json({
+      ok: result.ok,
+      pages: safePages,
+      message: result.message,
+    });
+  }));
+
+  app.post('/api/admin/facebook-pages/connect-discovered', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Only verified administrators can connect Facebook Pages.' });
+      return;
+    }
+    const body = (req.body || {}) as {
+      selectionTokens?: string[];
+      autoSyncEnabled?: boolean;
+      syncIntervalMinutes?: number;
+    };
+    const tokens = Array.isArray(body.selectionTokens) ? body.selectionTokens.filter((t) => typeof t === 'string') : [];
+    if (tokens.length === 0) {
+      res.status(400).json({ error: 'Select at least one Facebook Page to connect.' });
+      return;
+    }
+
+    let connected = 0;
+    let failed = 0;
+    const results: Array<{ pageId: string; pageName: string; ok: boolean; message: string }> = [];
+
+    for (const selToken of tokens) {
+      const entry = discoveredFbPagesCache.get(selToken);
+      if (!entry || entry.expiresAt < Date.now() || entry.adminUid !== (req.uid || '')) {
+        failed += 1;
+        results.push({
+          pageId: '',
+          pageName: 'Expired Selection',
+          ok: false,
+          message: 'Selection expired. Please run Discover Pages again.',
+        });
+        continue;
+      }
+      discoveredFbPagesCache.delete(selToken);
+      const connectRes = await facebookPagesManager.connectPage({
+        pageInput: entry.page.pageId,
+        pageAccessToken: entry.page.pageAccessToken,
+        autoSyncEnabled: body.autoSyncEnabled !== false,
+        syncIntervalMinutes: Number(body.syncIntervalMinutes || 15),
+        updatedBy: req.userEmail || req.uid || 'admin',
+      });
+      if (connectRes.ok && connectRes.page) {
+        connected += 1;
+        const stored = facebookPagesManager.getPageById(connectRes.page.id);
+        mirrorFacebookPageToFirestore(stored, req.authToken, req.userEmail || req.uid);
+        mirrorFacebookPostsToFirestore(
+          facebookPagesManager.readPostsRaw().filter((p) => p.pageDocId === connectRes.page!.id),
+          req.authToken
+        );
+      } else {
+        failed += 1;
+      }
+      results.push({
+        pageId: entry.page.pageId,
+        pageName: entry.page.pageName,
+        ok: connectRes.ok,
+        message: connectRes.message,
+      });
+    }
+
+    res.json({ ok: connected > 0 || failed === 0, connected, failed, results });
+  }));
+
+  app.post('/api/admin/facebook-pages', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Only verified administrators can connect Facebook Pages.' });
+      return;
+    }
+    const body = (req.body || {}) as {
+      pageInput?: string;
+      pageAccessToken?: string;
+      customDisplayName?: string;
+      autoSyncEnabled?: boolean;
+      syncIntervalMinutes?: number;
+    };
+    const result = await facebookPagesManager.connectPage({
+      pageInput: String(body.pageInput || ''),
+      pageAccessToken: String(body.pageAccessToken || ''),
+      customDisplayName: typeof body.customDisplayName === 'string' ? body.customDisplayName : '',
+      autoSyncEnabled: body.autoSyncEnabled !== false,
+      syncIntervalMinutes: Number(body.syncIntervalMinutes || 15),
+      updatedBy: req.userEmail || req.uid || 'admin',
+    });
+
+    if (result.ok && result.page) {
+      const stored = facebookPagesManager.getPageById(result.page.id);
+      mirrorFacebookPageToFirestore(stored, req.authToken, req.userEmail || req.uid);
+      mirrorFacebookPostsToFirestore(
+        facebookPagesManager.readPostsRaw().filter((p) => p.pageDocId === result.page!.id),
+        req.authToken
+      );
+      mirrorFacebookLogToFirestore(facebookPagesManager.getLogs(result.page.id, 1)[0], req.authToken);
+    }
+
+    res.status(result.ok ? 200 : 400).json(result);
+  }));
+
+  app.post('/api/admin/facebook-pages/sync-all', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Only verified administrators can synchronize Facebook Pages.' });
+      return;
+    }
+    const summary = await facebookPagesManager.syncAllActivePages();
+    for (const item of summary.results) {
+      const stored = facebookPagesManager.getPageById(item.pageDocId);
+      mirrorFacebookPageToFirestore(stored, req.authToken, req.userEmail || req.uid);
+      if (item.ok) {
+        mirrorFacebookPostsToFirestore(
+          facebookPagesManager.readPostsRaw().filter((p) => p.pageDocId === item.pageDocId),
+          req.authToken
+        );
+      }
+    }
+    res.json(summary);
+  }));
+
+  app.patch('/api/admin/facebook-pages/:id', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Only verified administrators can update Facebook Pages.' });
+      return;
+    }
+    const pageDocId = String(req.params.id || '');
+    const body = (req.body || {}) as {
+      customDisplayName?: string;
+      enabled?: boolean;
+      autoSyncEnabled?: boolean;
+      syncIntervalMinutes?: number;
+      pageAccessToken?: string;
+    };
+    const result = await facebookPagesManager.updatePage(pageDocId, {
+      ...body,
+      updatedBy: req.userEmail || req.uid || 'admin',
+    });
+    if (result.ok && result.page) {
+      mirrorFacebookPageToFirestore(facebookPagesManager.getPageById(pageDocId), req.authToken, req.userEmail || req.uid);
+    }
+    res.status(result.ok ? 200 : 400).json(result);
+  }));
+
+  app.delete('/api/admin/facebook-pages/:id', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Only verified administrators can remove Facebook Pages.' });
+      return;
+    }
+    const pageDocId = String(req.params.id || '');
+    const deletePosts = req.query.deletePosts !== 'false';
+    const result = facebookPagesManager.removePage(pageDocId, deletePosts);
+    if (result.ok && req.authToken && firebaseProjectId && firestoreDatabaseId) {
+      const dbPath = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents`;
+      const commitUrl = `https://firestore.googleapis.com/v1/${dbPath}:commit`;
+      void fetch(commitUrl, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${req.authToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          writes: [
+            { delete: `${dbPath}/facebook_pages/${pageDocId}` },
+            { delete: `${dbPath}/facebook_page_secrets/${pageDocId}` },
+          ],
+        }),
+        signal: AbortSignal.timeout(8_000),
+      }).catch(() => {});
+    }
+    res.status(result.ok ? 200 : 404).json(result);
+  }));
+
+  app.post('/api/admin/facebook-pages/:id/test', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Only verified administrators can test Facebook Page connections.' });
+      return;
+    }
+    const pageDocId = String(req.params.id || '');
+    const result = await facebookPagesManager.testPageConnection(pageDocId);
+    mirrorFacebookPageToFirestore(facebookPagesManager.getPageById(pageDocId), req.authToken, req.userEmail || req.uid);
+    mirrorFacebookLogToFirestore(facebookPagesManager.getLogs(pageDocId, 1)[0], req.authToken);
+    res.status(result.ok ? 200 : 400).json(result);
+  }));
+
+  app.post('/api/admin/facebook-pages/:id/sync', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Only verified administrators can synchronize Facebook Pages.' });
+      return;
+    }
+    const pageDocId = String(req.params.id || '');
+    const body = (req.body || {}) as { loadOlder?: boolean; limit?: number };
+    const result = await facebookPagesManager.syncPagePosts(pageDocId, {
+      loadOlder: Boolean(body.loadOlder),
+      limit: Number(body.limit || 25),
+    });
+    mirrorFacebookPageToFirestore(facebookPagesManager.getPageById(pageDocId), req.authToken, req.userEmail || req.uid);
+    if (result.ok) {
+      mirrorFacebookPostsToFirestore(
+        facebookPagesManager.readPostsRaw().filter((p) => p.pageDocId === pageDocId),
+        req.authToken
+      );
+    }
+    mirrorFacebookLogToFirestore(facebookPagesManager.getLogs(pageDocId, 1)[0], req.authToken);
     res.status(result.ok ? 200 : 400).json(result);
   }));
 

@@ -1,0 +1,848 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Globe,
+  Plus,
+  RefreshCw,
+  Wifi,
+  Trash2,
+  Edit3,
+  Power,
+  ExternalLink,
+  CheckCircle2,
+  AlertCircle,
+  Loader2,
+  Info,
+  KeyRound,
+  History,
+  Layers,
+  Save,
+  X,
+  ArrowDownCircle,
+} from 'lucide-react';
+import {
+  connectAdminFacebookPage,
+  connectDiscoveredFacebookPages,
+  deleteAdminFacebookPage,
+  discoverAdminFacebookPages,
+  fetchAdminFacebookPages,
+  syncAdminFacebookPage,
+  syncAllAdminFacebookPages,
+  testAdminFacebookPage,
+  updateAdminFacebookPage,
+} from '../../services/facebookPagesService';
+import type {
+  DiscoveredFacebookPageItem,
+  FacebookPageAdminItem,
+  FacebookSyncLogItem,
+} from '../../types';
+import { SmartImage } from '../SmartImage';
+
+function formatRelativeOrDate(iso?: string): string {
+  if (!iso) return 'Never';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString();
+}
+
+export const AdminFacebookPagesSection: React.FC = () => {
+  const [pages, setPages] = useState<FacebookPageAdminItem[]>([]);
+  const [logs, setLogs] = useState<FacebookSyncLogItem[]>([]);
+  const [totalPosts, setTotalPosts] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [showLogs, setShowLogs] = useState(false);
+
+  // Connect single page form
+  const [pageInput, setPageInput] = useState('');
+  const [customDisplayName, setCustomDisplayName] = useState('');
+  const [pageAccessToken, setPageAccessToken] = useState('');
+  const [autoSyncEnabled, setAutoSyncEnabled] = useState(true);
+  const [syncIntervalMinutes, setSyncIntervalMinutes] = useState(15);
+  const [connecting, setConnecting] = useState(false);
+
+  // Bulk discovery via Meta User Access Token
+  const [showDiscover, setShowDiscover] = useState(false);
+  const [discoverUserToken, setDiscoverUserToken] = useState('');
+  const [discovering, setDiscovering] = useState(false);
+  const [discoveredPages, setDiscoveredPages] = useState<DiscoveredFacebookPageItem[]>([]);
+  const [selectedDiscoverTokens, setSelectedDiscoverTokens] = useState<Set<string>>(new Set());
+  const [bulkConnecting, setBulkConnecting] = useState(false);
+
+  // Edit inline state
+  const [editingPageId, setEditingPageId] = useState<string | null>(null);
+  const [editDisplayName, setEditDisplayName] = useState('');
+  const [editAutoSync, setEditAutoSync] = useState(true);
+  const [editInterval, setEditInterval] = useState(15);
+  const [editToken, setEditToken] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  // Per-page action spinners
+  const [busyPageId, setBusyPageId] = useState<string | null>(null);
+  const [syncingAll, setSyncingAll] = useState(false);
+
+  const [msg, setMsg] = useState('');
+  const [err, setErr] = useState('');
+
+  const loadAll = async () => {
+    setLoading(true);
+    setErr('');
+    try {
+      const data = await fetchAdminFacebookPages();
+      setPages(data.pages);
+      setLogs(data.logs);
+      setTotalPosts(data.totalPosts);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Unable to load connected Facebook Pages.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadAll();
+  }, []);
+
+  const handleConnect = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setMsg('');
+    setErr('');
+    if (!pageInput.trim()) {
+      setErr('Enter a Facebook Page URL, username, or numeric Page ID.');
+      return;
+    }
+    if (!pageAccessToken.trim()) {
+      setErr('Enter a valid Meta Page Access Token. A URL alone does not authorize reading page content.');
+      return;
+    }
+    setConnecting(true);
+    try {
+      const res = await connectAdminFacebookPage({
+        pageInput: pageInput.trim(),
+        pageAccessToken: pageAccessToken.trim(),
+        customDisplayName: customDisplayName.trim() || undefined,
+        autoSyncEnabled,
+        syncIntervalMinutes,
+      });
+      if (res.ok) {
+        setMsg(res.message);
+        setPageInput('');
+        setCustomDisplayName('');
+        setPageAccessToken('');
+        await loadAll();
+      } else {
+        setErr(res.message);
+        await loadAll();
+      }
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Failed to connect Facebook Page.');
+    } finally {
+      setConnecting(false);
+    }
+  };
+
+  const handleDiscover = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setMsg('');
+    setErr('');
+    if (!discoverUserToken.trim()) {
+      setErr('Paste a Meta User Access Token with pages_show_list and pages_read_engagement permissions.');
+      return;
+    }
+    setDiscovering(true);
+    try {
+      const res = await discoverAdminFacebookPages(discoverUserToken.trim());
+      setDiscoverUserToken('');
+      if (res.ok) {
+        setDiscoveredPages(res.pages);
+        setSelectedDiscoverTokens(
+          new Set(res.pages.filter((p) => !p.alreadyConnected).map((p) => p.selectionToken))
+        );
+        setMsg(res.message);
+      } else {
+        setErr(res.message);
+      }
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Failed to discover Facebook Pages.');
+    } finally {
+      setDiscovering(false);
+    }
+  };
+
+  const handleBulkConnect = async () => {
+    if (selectedDiscoverTokens.size === 0) return;
+    setBulkConnecting(true);
+    setMsg('');
+    setErr('');
+    try {
+      const res = await connectDiscoveredFacebookPages({
+        selectionTokens: Array.from(selectedDiscoverTokens),
+        autoSyncEnabled: true,
+        syncIntervalMinutes,
+      });
+      const failedMsgs = res.results.filter((r) => !r.ok).map((r) => `${r.pageName}: ${r.message}`);
+      if (res.connected > 0) {
+        setMsg(`Connected ${res.connected} Facebook Page${res.connected === 1 ? '' : 's'} and started synchronization.`);
+      }
+      if (failedMsgs.length > 0) {
+        setErr(failedMsgs.join(' · '));
+      }
+      setDiscoveredPages([]);
+      setSelectedDiscoverTokens(new Set());
+      setShowDiscover(false);
+      await loadAll();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Failed to connect selected pages.');
+    } finally {
+      setBulkConnecting(false);
+    }
+  };
+
+  const handleTest = async (id: string) => {
+    setBusyPageId(id);
+    setMsg('');
+    setErr('');
+    try {
+      const res = await testAdminFacebookPage(id);
+      if (res.ok) setMsg(res.message);
+      else setErr(res.message);
+      await loadAll();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Connection test failed.');
+    } finally {
+      setBusyPageId(null);
+    }
+  };
+
+  const handleSyncOne = async (id: string, loadOlder = false) => {
+    setBusyPageId(id);
+    setMsg('');
+    setErr('');
+    try {
+      const res = await syncAdminFacebookPage(id, { loadOlder });
+      if (res.ok) setMsg(res.message);
+      else setErr(res.message);
+      await loadAll();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Sync failed.');
+    } finally {
+      setBusyPageId(null);
+    }
+  };
+
+  const handleSyncAll = async () => {
+    setSyncingAll(true);
+    setMsg('');
+    setErr('');
+    try {
+      const summary = await syncAllAdminFacebookPages();
+      if (summary.failed === 0) {
+        setMsg(`Synchronized ${summary.succeeded} active page${summary.succeeded === 1 ? '' : 's'} (${summary.newPosts} new post${summary.newPosts === 1 ? '' : 's'}).`);
+      } else {
+        setErr(
+          `Synced ${summary.succeeded}/${summary.totalPages} pages (${summary.failed} failed). Check logs for details.`
+        );
+      }
+      await loadAll();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Bulk sync failed.');
+    } finally {
+      setSyncingAll(false);
+    }
+  };
+
+  const handleToggleEnabled = async (page: FacebookPageAdminItem) => {
+    setBusyPageId(page.id);
+    setMsg('');
+    setErr('');
+    try {
+      const res = await updateAdminFacebookPage(page.id, { enabled: !page.enabled });
+      setMsg(res.message);
+      await loadAll();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Failed to update page status.');
+    } finally {
+      setBusyPageId(null);
+    }
+  };
+
+  const startEdit = (page: FacebookPageAdminItem) => {
+    setEditingPageId(page.id);
+    setEditDisplayName(page.customDisplayName || '');
+    setEditAutoSync(page.autoSyncEnabled);
+    setEditInterval(page.syncIntervalMinutes || 15);
+    setEditToken('');
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingPageId) return;
+    setSavingEdit(true);
+    setMsg('');
+    setErr('');
+    try {
+      const res = await updateAdminFacebookPage(editingPageId, {
+        customDisplayName: editDisplayName.trim(),
+        autoSyncEnabled: editAutoSync,
+        syncIntervalMinutes: editInterval,
+        ...(editToken.trim() ? { pageAccessToken: editToken.trim() } : {}),
+      });
+      setMsg(res.message);
+      setEditingPageId(null);
+      setEditToken('');
+      await loadAll();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Failed to update Facebook Page.');
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleDelete = async (page: FacebookPageAdminItem) => {
+    setBusyPageId(page.id);
+    setMsg('');
+    setErr('');
+    try {
+      const res = await deleteAdminFacebookPage(page.id, true);
+      setMsg(res.message);
+      await loadAll();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Failed to remove Facebook Page.');
+    } finally {
+      setBusyPageId(null);
+    }
+  };
+
+  const activeCount = pages.filter((p) => p.enabled).length;
+
+  return (
+    <div className="space-y-6">
+      {/* Header Banner */}
+      <div className="bg-gradient-to-br from-[#071B3A] via-[#102D52] to-[#0A2245] rounded-3xl p-6 text-white shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="space-y-1.5">
+          <p className="text-xs font-bold text-[#93C5FD] flex items-center gap-1.5">
+            <Globe className="w-4 h-4" /> Official Meta Graph API Integration
+          </p>
+          <h3 className="font-display text-xl md:text-2xl font-extrabold">
+            Connected Facebook Pages Feed
+          </h3>
+          <p className="text-xs text-blue-100/85 max-w-2xl">
+            Connect unlimited Facebook Pages authorized with Meta API permissions. Posts, photos, galleries, and videos sync into the Zedvevo Community Feed using Zedvevo&apos;s native blue/navy interface — never embeds or fake data.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="bg-white/10 border border-white/15 rounded-2xl px-4 py-2 text-center">
+            <p className="text-lg font-extrabold tabular-nums">{activeCount}/{pages.length}</p>
+            <p className="text-[10px] text-blue-200 font-semibold">Active Pages</p>
+          </div>
+          <div className="bg-white/10 border border-white/15 rounded-2xl px-4 py-2 text-center">
+            <p className="text-lg font-extrabold tabular-nums">{totalPosts}</p>
+            <p className="text-[10px] text-blue-200 font-semibold">Synced Posts</p>
+          </div>
+          <button
+            type="button"
+            disabled={syncingAll || activeCount === 0}
+            onClick={() => void handleSyncAll()}
+            className="bg-[#236BCE] hover:bg-[#1D5BB0] disabled:opacity-50 text-white font-bold text-xs px-4 py-3 rounded-2xl flex items-center gap-2 min-h-[44px]"
+          >
+            {syncingAll ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
+            Sync All Pages
+          </button>
+        </div>
+      </div>
+
+      {/* Honest Meta Authorization Notice */}
+      <div className="bg-[#EDF3FC] border border-[#236BCE]/25 rounded-2xl p-4 flex items-start gap-3 text-xs text-[#142238]">
+        <Info className="w-4 h-4 text-[#236BCE] shrink-0 mt-0.5" />
+        <div className="space-y-1">
+          <p className="font-bold text-[#071B3A]">Meta API Permissions &amp; Security</p>
+          <p className="leading-relaxed">
+            A Facebook Page URL alone does not grant permission to read posts. Connect each page with a real Meta <strong>Page Access Token</strong> carrying <code className="bg-white px-1.5 py-0.5 rounded font-mono text-[11px]">pages_read_engagement</code> (and <code className="bg-white px-1.5 py-0.5 rounded font-mono text-[11px]">pages_show_list</code> for bulk discovery). Tokens are encrypted server-side and never sent to browsers.
+          </p>
+        </div>
+      </div>
+
+      {msg && (
+        <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-2xl px-4 py-3 text-xs font-semibold flex items-center justify-between gap-2">
+          <span className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" /> {msg}
+          </span>
+          <button type="button" onClick={() => setMsg('')} className="font-bold text-emerald-700">Dismiss</button>
+        </div>
+      )}
+
+      {err && (
+        <div className="bg-red-50 border border-red-200 text-red-800 rounded-2xl px-4 py-3 text-xs font-semibold flex items-center justify-between gap-2">
+          <span className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-red-600 shrink-0" /> {err}
+          </span>
+          <button type="button" onClick={() => setErr('')} className="font-bold text-red-700">Dismiss</button>
+        </div>
+      )}
+
+      {/* Connect Single Facebook Page */}
+      <div className="ios-card p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h4 className="font-bold text-base text-[#071B3A] flex items-center gap-2">
+            <Plus className="w-4 h-4 text-[#236BCE]" /> Connect a Facebook Page
+          </h4>
+          <button
+            type="button"
+            onClick={() => setShowDiscover((v) => !v)}
+            className="text-xs font-bold text-[#236BCE] hover:text-[#071B3A] bg-[#EDF3FC] px-3 py-2 rounded-xl flex items-center gap-1.5"
+          >
+            <Layers className="w-3.5 h-3.5" />
+            {showDiscover ? 'Hide Bulk Import' : 'Bulk Import from Meta Account'}
+          </button>
+        </div>
+
+        {showDiscover && (
+          <div className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-2xl p-4 space-y-3">
+            <p className="text-xs text-[#5A6B82]">
+              Paste a Meta <strong>User Access Token</strong> with <code className="font-mono">pages_show_list</code> to discover every Page your Meta account manages and connect multiple pages at once. The user token is discarded after discovery and never saved.
+            </p>
+            <form onSubmit={handleDiscover} className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="password"
+                value={discoverUserToken}
+                onChange={(e) => setDiscoverUserToken(e.target.value)}
+                placeholder="Meta User Access Token (EAA...)"
+                className="flex-1 bg-white border border-[#DCE6F2] rounded-xl px-3.5 py-2.5 text-xs text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+              />
+              <button
+                type="submit"
+                disabled={discovering}
+                className="bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold text-xs px-4 py-2.5 rounded-xl flex items-center justify-center gap-1.5 shrink-0"
+              >
+                {discovering ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Globe className="w-3.5 h-3.5" />}
+                Discover Pages
+              </button>
+            </form>
+
+            {discoveredPages.length > 0 && (
+              <div className="space-y-2.5 pt-2">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  {discoveredPages.map((dp) => {
+                    const checked = selectedDiscoverTokens.has(dp.selectionToken);
+                    return (
+                      <label
+                        key={dp.pageId}
+                        className={`flex items-center gap-3 p-3 rounded-xl border cursor-pointer transition-colors ${
+                          checked ? 'bg-[#EDF3FC] border-[#236BCE]' : 'bg-white border-[#DCE6F2]'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => {
+                            setSelectedDiscoverTokens((prev) => {
+                              const next = new Set(prev);
+                              if (next.has(dp.selectionToken)) next.delete(dp.selectionToken);
+                              else next.add(dp.selectionToken);
+                              return next;
+                            });
+                          }}
+                          className="accent-[#236BCE]"
+                        />
+                        {dp.pictureUrl ? (
+                          <img src={dp.pictureUrl} alt={dp.pageName} className="w-9 h-9 rounded-full object-cover shrink-0" />
+                        ) : (
+                          <div className="w-9 h-9 rounded-full bg-[#071B3A] text-white text-xs font-bold flex items-center justify-center shrink-0">
+                            {dp.pageName.charAt(0).toUpperCase()}
+                          </div>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-bold text-[#071B3A] truncate">{dp.pageName}</p>
+                          <p className="text-[10px] text-[#5A6B82] truncate">
+                            ID: {dp.pageId}
+                            {typeof dp.followersCount === 'number' ? ` · ${dp.followersCount.toLocaleString()} followers` : ''}
+                            {dp.alreadyConnected ? ' · Already connected' : ''}
+                          </p>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+                <button
+                  type="button"
+                  disabled={bulkConnecting || selectedDiscoverTokens.size === 0}
+                  onClick={() => void handleBulkConnect()}
+                  className="bg-[#236BCE] hover:bg-[#1D5BB0] disabled:opacity-60 text-white font-bold text-xs px-4 py-2.5 rounded-xl flex items-center gap-2"
+                >
+                  {bulkConnecting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
+                  Connect Selected ({selectedDiscoverTokens.size})
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        <form onSubmit={handleConnect} className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <label className="block text-xs font-bold text-[#071B3A] mb-1">
+              Facebook Page Link, Username, or Page ID *
+            </label>
+            <input
+              type="text"
+              value={pageInput}
+              onChange={(e) => setPageInput(e.target.value)}
+              placeholder="https://www.facebook.com/YourPage or numeric ID"
+              className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3.5 py-2.5 text-sm text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+              required
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-[#071B3A] mb-1">
+              Custom Display Name (optional)
+            </label>
+            <input
+              type="text"
+              value={customDisplayName}
+              onChange={(e) => setCustomDisplayName(e.target.value)}
+              placeholder="Leave blank to use real Facebook Page name"
+              className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3.5 py-2.5 text-sm text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+            />
+          </div>
+
+          <div className="md:col-span-2">
+            <label className="block text-xs font-bold text-[#071B3A] mb-1 flex items-center gap-1.5">
+              <KeyRound className="w-3.5 h-3.5 text-[#236BCE]" /> Meta Page Access Token *
+            </label>
+            <input
+              type="password"
+              value={pageAccessToken}
+              onChange={(e) => setPageAccessToken(e.target.value)}
+              placeholder="Paste long-lived Page Access Token (encrypted server-side)"
+              className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3.5 py-2.5 text-sm text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+              required
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4">
+            <label className="flex items-center gap-2 text-xs font-bold text-[#071B3A] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={autoSyncEnabled}
+                onChange={(e) => setAutoSyncEnabled(e.target.checked)}
+                className="accent-[#236BCE] w-4 h-4"
+              />
+              Auto-sync new posts
+            </label>
+            <div className="flex items-center gap-2 text-xs">
+              <span className="font-semibold text-[#5A6B82]">Every</span>
+              <input
+                type="number"
+                min={5}
+                max={1440}
+                value={syncIntervalMinutes}
+                onChange={(e) => setSyncIntervalMinutes(Math.max(5, Math.min(1440, Number(e.target.value) || 15)))}
+                className="w-16 bg-[#F5F7FA] border border-[#DCE6F2] rounded-lg px-2 py-1 text-xs font-bold text-[#071B3A] text-center"
+              />
+              <span className="font-semibold text-[#5A6B82]">min</span>
+            </div>
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              disabled={connecting}
+              className="w-full sm:w-auto bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold text-xs px-6 py-3 rounded-xl flex items-center justify-center gap-2 min-h-[44px]"
+            >
+              {connecting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+              {connecting ? 'Verifying & Syncing...' : 'Verify, Connect & Sync Page'}
+            </button>
+          </div>
+        </form>
+      </div>
+
+      {/* Connected Pages List */}
+      <div className="ios-card p-6 space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <h4 className="font-bold text-base text-[#071B3A]">
+            Connected Facebook Pages ({pages.length})
+          </h4>
+          <button
+            type="button"
+            onClick={() => void loadAll()}
+            className="text-xs font-bold text-[#236BCE] hover:text-[#071B3A] flex items-center gap-1"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
+          </button>
+        </div>
+
+        {loading && pages.length === 0 ? (
+          <div className="py-10 flex items-center justify-center gap-2 text-xs text-[#5A6B82]">
+            <Loader2 className="w-4 h-4 animate-spin text-[#236BCE]" /> Loading connected pages...
+          </div>
+        ) : pages.length === 0 ? (
+          <div className="bg-[#F5F7FA] border border-dashed border-[#CBD5E1] rounded-2xl p-8 text-center space-y-1.5">
+            <Globe className="w-8 h-8 text-[#94A3B8] mx-auto" />
+            <p className="text-sm font-bold text-[#071B3A]">No Facebook Pages connected yet</p>
+            <p className="text-xs text-[#5A6B82] max-w-md mx-auto">
+              Add a Facebook Page link with its Meta Page Access Token above to retrieve real posts into the Zedvevo Community Feed.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {pages.map((page) => {
+              const isBusy = busyPageId === page.id;
+              const isEditing = editingPageId === page.id;
+              const statusBadge =
+                !page.enabled
+                  ? { label: 'Disabled', cls: 'bg-slate-100 text-slate-600' }
+                  : page.connectionStatus === 'connected'
+                    ? { label: 'Connected', cls: 'bg-emerald-50 text-emerald-700 border border-emerald-200' }
+                    : page.connectionStatus === 'error'
+                      ? { label: 'Error', cls: 'bg-red-50 text-red-700 border border-red-200' }
+                      : { label: 'Untested', cls: 'bg-amber-50 text-amber-700 border border-amber-200' };
+
+              return (
+                <div
+                  key={page.id}
+                  className="bg-[#F8FAFC] border border-[#DCE6F2] rounded-2xl p-4 space-y-3"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      {page.pictureUrl ? (
+                        <SmartImage
+                          src={page.pictureUrl}
+                          alt={page.pageName}
+                          fallbackType="avatar"
+                          fallbackLabel={page.pageName}
+                          className="w-12 h-12 rounded-full object-cover shrink-0 border border-[#DCE6F2]"
+                        />
+                      ) : (
+                        <div className="w-12 h-12 rounded-full bg-[#071B3A] text-white font-bold flex items-center justify-center shrink-0">
+                          {(page.customDisplayName || page.pageName).charAt(0).toUpperCase()}
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="font-bold text-sm text-[#071B3A] truncate">
+                            {page.customDisplayName || page.pageName}
+                          </p>
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${statusBadge.cls}`}>
+                            {statusBadge.label}
+                          </span>
+                        </div>
+                        {page.customDisplayName && page.customDisplayName !== page.pageName && (
+                          <p className="text-[11px] text-[#5A6B82] truncate">Meta Page: {page.pageName}</p>
+                        )}
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-[#5A6B82] mt-0.5">
+                          <a
+                            href={page.pageUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-[#236BCE] hover:underline inline-flex items-center gap-0.5"
+                          >
+                            View Page <ExternalLink className="w-3 h-3" />
+                          </a>
+                          <span>ID: {page.pageId}</span>
+                          {typeof page.followersCount === 'number' && (
+                            <span>{page.followersCount.toLocaleString()} followers</span>
+                          )}
+                          <span className="font-semibold text-[#071B3A]">{page.postsCount} synced posts</span>
+                          <span>Token: {page.accessTokenMasked || 'Missing'}</span>
+                        </div>
+                        <p className="text-[10px] text-[#64748B] mt-0.5">
+                          Last synced: {formatRelativeOrDate(page.lastSyncedAt)}
+                          {page.autoSyncEnabled ? ` · Auto-sync every ${page.syncIntervalMinutes}m` : ' · Auto-sync off'}
+                          {page.tokenExpiresAt ? ` · Token expiry: ${page.tokenExpiresAt}` : ''}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleTest(page.id)}
+                        className="px-2.5 py-1.5 rounded-xl text-[11px] font-bold bg-white border border-[#DCE6F2] text-[#071B3A] hover:bg-[#EDF3FC] flex items-center gap-1"
+                      >
+                        <Wifi className="w-3.5 h-3.5 text-[#236BCE]" /> Test
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy || !page.enabled}
+                        onClick={() => void handleSyncOne(page.id, false)}
+                        className="px-2.5 py-1.5 rounded-xl text-[11px] font-bold bg-[#071B3A] text-white hover:bg-[#102D52] disabled:opacity-50 flex items-center gap-1"
+                      >
+                        {isBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                        Sync
+                      </button>
+                      {page.hasMoreOlder && page.enabled && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleSyncOne(page.id, true)}
+                          className="px-2.5 py-1.5 rounded-xl text-[11px] font-bold bg-white border border-[#DCE6F2] text-[#236BCE] hover:bg-[#EDF3FC] flex items-center gap-1"
+                        >
+                          <ArrowDownCircle className="w-3.5 h-3.5" /> Older
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => startEdit(page)}
+                        className="p-1.5 rounded-xl bg-white border border-[#DCE6F2] text-[#071B3A] hover:bg-[#EDF3FC]"
+                        title="Edit page settings"
+                        aria-label="Edit page settings"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleToggleEnabled(page)}
+                        className={`p-1.5 rounded-xl border ${
+                          page.enabled
+                            ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                            : 'bg-slate-100 border-slate-200 text-slate-600'
+                        }`}
+                        title={page.enabled ? 'Disable page' : 'Enable page'}
+                        aria-label={page.enabled ? 'Disable page' : 'Enable page'}
+                      >
+                        <Power className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleDelete(page)}
+                        className="p-1.5 rounded-xl bg-red-50 border border-red-200 text-red-700 hover:bg-red-100"
+                        title="Remove page and synced posts"
+                        aria-label="Remove page"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {page.lastSyncError && (
+                    <div className="bg-red-50 border border-red-200 rounded-xl px-3 py-2 text-[11px] text-red-800">
+                      <strong>Last sync error:</strong> {page.lastSyncError}
+                    </div>
+                  )}
+
+                  {isEditing && (
+                    <form onSubmit={handleSaveEdit} className="bg-white border border-[#DCE6F2] rounded-xl p-4 space-y-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Custom Display Name</label>
+                          <input
+                            type="text"
+                            value={editDisplayName}
+                            onChange={(e) => setEditDisplayName(e.target.value)}
+                            placeholder={page.pageName}
+                            className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-lg px-3 py-2 text-xs text-[#142238]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Replace Page Access Token (optional)</label>
+                          <input
+                            type="password"
+                            value={editToken}
+                            onChange={(e) => setEditToken(e.target.value)}
+                            placeholder="Leave blank to keep existing token"
+                            className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-lg px-3 py-2 text-xs text-[#142238]"
+                          />
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-center gap-4">
+                          <label className="flex items-center gap-1.5 text-xs font-bold text-[#071B3A]">
+                            <input
+                              type="checkbox"
+                              checked={editAutoSync}
+                              onChange={(e) => setEditAutoSync(e.target.checked)}
+                              className="accent-[#236BCE]"
+                            />
+                            Auto-sync
+                          </label>
+                          <div className="flex items-center gap-1.5 text-xs">
+                            <span className="text-[#5A6B82]">Interval (min):</span>
+                            <input
+                              type="number"
+                              min={5}
+                              max={1440}
+                              value={editInterval}
+                              onChange={(e) => setEditInterval(Math.max(5, Math.min(1440, Number(e.target.value) || 15)))}
+                              className="w-16 bg-[#F5F7FA] border border-[#DCE6F2] rounded-lg px-2 py-1 text-xs font-bold text-[#071B3A] text-center"
+                            />
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setEditingPageId(null)}
+                            className="px-3 py-1.5 rounded-lg text-xs font-bold text-[#5A6B82] hover:bg-[#F5F7FA] flex items-center gap-1"
+                          >
+                            <X className="w-3.5 h-3.5" /> Cancel
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={savingEdit}
+                            className="px-4 py-1.5 rounded-lg text-xs font-bold bg-[#236BCE] text-white hover:bg-[#1D5BB0] flex items-center gap-1"
+                          >
+                            {savingEdit ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                            Save
+                          </button>
+                        </div>
+                      </div>
+                    </form>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Sync & Error Logs */}
+      <div className="ios-card p-5 space-y-3">
+        <button
+          type="button"
+          onClick={() => setShowLogs((v) => !v)}
+          className="w-full flex items-center justify-between text-left"
+        >
+          <span className="font-bold text-sm text-[#071B3A] flex items-center gap-2">
+            <History className="w-4 h-4 text-[#236BCE]" /> Synchronization &amp; Error Logs ({logs.length})
+          </span>
+          <span className="text-xs font-bold text-[#236BCE]">{showLogs ? 'Hide' : 'Show'}</span>
+        </button>
+
+        {showLogs && (
+          logs.length === 0 ? (
+            <p className="text-xs text-[#5A6B82]">No sync events logged yet.</p>
+          ) : (
+            <div className="divide-y divide-[#DCE6F2] max-h-80 overflow-y-auto">
+              {logs.map((log) => (
+                <div key={log.id} className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-xs">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${
+                          log.status === 'success' ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700'
+                        }`}
+                      >
+                        {log.status}
+                      </span>
+                      <span className="font-bold text-[#071B3A]">{log.pageName}</span>
+                      <span className="text-[#5A6B82]">· {log.action.replace('_', ' ')}</span>
+                      {typeof log.fetchedCount === 'number' && (
+                        <span className="text-[#5A6B82]">
+                          ({log.fetchedCount} fetched, {log.newCount || 0} new, {log.updatedCount || 0} updated)
+                        </span>
+                      )}
+                    </div>
+                    {log.errorMessage && (
+                      <p className="text-[11px] text-red-700 mt-0.5">{log.errorMessage}</p>
+                    )}
+                  </div>
+                  <span className="text-[10px] text-[#64748B] shrink-0">{formatRelativeOrDate(log.createdAt)}</span>
+                </div>
+              ))}
+            </div>
+          )
+        )}
+      </div>
+    </div>
+  );
+};

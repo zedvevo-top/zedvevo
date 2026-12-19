@@ -981,6 +981,94 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidFacebookPage(data) {
+      return data.keys().hasAll(['id', 'pageId', 'pageName', 'enabled', 'autoSyncEnabled', 'connectionStatus', 'postsCount', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'pageId', 'pageInput', 'pageUrl', 'customDisplayName', 'pageName',
+          'username', 'about', 'pictureUrl', 'followersCount', 'enabled',
+          'autoSyncEnabled', 'syncIntervalMinutes', 'connectionStatus',
+          'lastTestedAt', 'lastTestMessage', 'lastSyncedAt', 'lastSyncError',
+          'postsCount', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.pageId is string && data.pageId.size() >= 1 && data.pageId.size() <= 128
+        && (!('pageInput' in data) || (data.pageInput is string && data.pageInput.size() <= 300))
+        && (!('pageUrl' in data) || isValidUrlOrEmpty(data.pageUrl))
+        && (!('customDisplayName' in data) || (data.customDisplayName is string && data.customDisplayName.size() <= 120))
+        && data.pageName is string && data.pageName.size() >= 1 && data.pageName.size() <= 160
+        && (!('username' in data) || (data.username is string && data.username.size() <= 120))
+        && (!('about' in data) || (data.about is string && data.about.size() <= 600))
+        && (!('pictureUrl' in data) || isValidUrlOrEmpty(data.pictureUrl))
+        && (!('followersCount' in data) || (data.followersCount is int && data.followersCount >= 0))
+        && data.enabled is bool
+        && data.autoSyncEnabled is bool
+        && (!('syncIntervalMinutes' in data) || (data.syncIntervalMinutes is int && data.syncIntervalMinutes >= 5 && data.syncIntervalMinutes <= 1440))
+        && data.connectionStatus in ['connected', 'error', 'untested', 'disabled']
+        && (!('lastTestedAt' in data) || (data.lastTestedAt is string && data.lastTestedAt.size() <= 48))
+        && (!('lastTestMessage' in data) || (data.lastTestMessage is string && data.lastTestMessage.size() <= 400))
+        && (!('lastSyncedAt' in data) || (data.lastSyncedAt is string && data.lastSyncedAt.size() <= 48))
+        && (!('lastSyncError' in data) || (data.lastSyncError is string && data.lastSyncError.size() <= 400))
+        && data.postsCount is int && data.postsCount >= 0
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFacebookPageSecret(data) {
+      return data.keys().hasAll(['id', 'encryptedPayload', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'encryptedPayload', 'updatedBy', 'updatedAt'])
+        && isValidId(data.id)
+        && data.encryptedPayload is string && data.encryptedPayload.size() >= 1 && data.encryptedPayload.size() <= 16384
+        && (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 128))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFacebookPost(data) {
+      return data.keys().hasAll(['id', 'fbPostId', 'pageDocId', 'pageId', 'pageName', 'mediaType', 'permalinkUrl', 'publishedAt', 'publishedAtMs', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'fbPostId', 'pageDocId', 'pageId', 'pageName', 'customDisplayName',
+          'pagePictureUrl', 'pageUrl', 'message', 'story', 'mediaType',
+          'thumbnailUrl', 'videoUrl', 'attachments', 'permalinkUrl',
+          'likesCount', 'reactionsCount', 'commentsCount', 'sharesCount',
+          'publishedAt', 'publishedAtMs', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.fbPostId is string && data.fbPostId.size() >= 1 && data.fbPostId.size() <= 160
+        && isValidId(data.pageDocId)
+        && data.pageId is string && data.pageId.size() >= 1 && data.pageId.size() <= 128
+        && data.pageName is string && data.pageName.size() >= 1 && data.pageName.size() <= 160
+        && (!('customDisplayName' in data) || (data.customDisplayName is string && data.customDisplayName.size() <= 120))
+        && (!('pagePictureUrl' in data) || isValidUrlOrEmpty(data.pagePictureUrl))
+        && (!('pageUrl' in data) || isValidUrlOrEmpty(data.pageUrl))
+        && (!('message' in data) || (data.message is string && data.message.size() <= 5000))
+        && (!('story' in data) || (data.story is string && data.story.size() <= 600))
+        && data.mediaType in ['text', 'photo', 'gallery', 'video', 'link']
+        && (!('thumbnailUrl' in data) || isValidUrlOrEmpty(data.thumbnailUrl))
+        && (!('videoUrl' in data) || isValidUrlOrEmpty(data.videoUrl))
+        && (!('attachments' in data) || (data.attachments is list && data.attachments.size() <= 20))
+        && isValidUrlOrEmpty(data.permalinkUrl)
+        && (!('likesCount' in data) || (data.likesCount is int && data.likesCount >= 0))
+        && (!('reactionsCount' in data) || (data.reactionsCount is int && data.reactionsCount >= 0))
+        && (!('commentsCount' in data) || (data.commentsCount is int && data.commentsCount >= 0))
+        && (!('sharesCount' in data) || (data.sharesCount is int && data.sharesCount >= 0))
+        && data.publishedAt is string && data.publishedAt.size() <= 48
+        && data.publishedAtMs is int && data.publishedAtMs >= 0
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFacebookSyncLog(data) {
+      return data.keys().hasAll(['id', 'pageDocId', 'action', 'status', 'createdAt'])
+        && data.keys().hasOnly(['id', 'pageDocId', 'pageName', 'action', 'status', 'fetchedCount', 'newCount', 'updatedCount', 'errorMessage', 'createdAt'])
+        && isValidId(data.id)
+        && data.pageDocId is string && data.pageDocId.size() >= 1 && data.pageDocId.size() <= 160
+        && (!('pageName' in data) || (data.pageName is string && data.pageName.size() <= 160))
+        && data.action in ['connect', 'test', 'sync', 'sync_older', 'token_refresh', 'update', 'remove']
+        && data.status in ['success', 'error']
+        && (!('fetchedCount' in data) || (data.fetchedCount is int && data.fetchedCount >= 0))
+        && (!('newCount' in data) || (data.newCount is int && data.newCount >= 0))
+        && (!('updatedCount' in data) || (data.updatedCount is int && data.updatedCount >= 0))
+        && (!('errorMessage' in data) || (data.errorMessage is string && data.errorMessage.size() <= 500))
+        && data.createdAt is timestamp;
+    }
+
     function isValidSocialConnection(data) {
       return data.keys().hasAll(['userId', 'platform', 'status', 'publishingSupported', 'updatedAt'])
         && data.keys().hasOnly(['userId', 'platform', 'accountName', 'status', 'publishingSupported', 'updatedAt'])
@@ -2359,6 +2447,48 @@ service cloud.firestore {
         && incoming().uploadedBy == request.auth.uid
         && incoming().createdAt == request.time;
       allow update, delete: if isValidId(blobId) && isAdmin();
+    }
+
+    // Multiple Facebook Pages Integration (Strictly Admin-Managed; Encrypted Tokens Isolated)
+    match /facebook_pages/{pageDocId} {
+      allow get, list: if isAdmin();
+      allow create, update: if isValidId(pageDocId)
+        && isAdmin()
+        && isValidFacebookPage(incoming())
+        && incoming().id == pageDocId
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(pageDocId) && isAdmin();
+    }
+
+    match /facebook_page_secrets/{pageDocId} {
+      allow get, list: if isAdmin();
+      allow create, update: if isValidId(pageDocId)
+        && isAdmin()
+        && isValidFacebookPageSecret(incoming())
+        && incoming().id == pageDocId
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(pageDocId) && isAdmin();
+    }
+
+    match /facebook_posts/{postDocId} {
+      allow get: if isValidId(postDocId);
+      allow list: if resource.data.publishedAtMs >= 0 || isAdmin();
+      allow create, update: if isValidId(postDocId)
+        && isAdmin()
+        && isValidFacebookPost(incoming())
+        && incoming().id == postDocId
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(postDocId) && isAdmin();
+    }
+
+    match /facebook_sync_logs/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(logId)
+        && isAdmin()
+        && isValidFacebookSyncLog(incoming())
+        && incoming().id == logId
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
     }
   }
 }

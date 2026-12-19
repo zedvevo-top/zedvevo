@@ -54,6 +54,7 @@ import { AdminPlayerControlsSection } from '../admin/AdminPlayerControlsSection'
 import { AdminAdsterraSection } from '../admin/AdminAdsterraSection';
 import { AdminDownloadsSection } from '../admin/AdminDownloadsSection';
 import { AdminMetaSection } from '../admin/AdminMetaSection';
+import { AdminFacebookPagesSection } from '../admin/AdminFacebookPagesSection';
 import { AdminSharingSection } from '../admin/AdminSharingSection';
 import heroStageImg from '../../assets/images/hero_zedvevo_stage_1797167434927.jpg';
 import {
@@ -199,6 +200,7 @@ export const AdminDashboard: React.FC = () => {
     | 'jingle'
     | 'downloads'
     | 'meta_facebook'
+    | 'facebook_pages'
     | 'sharing'
     | 'content'
     | 'reports'
@@ -1562,6 +1564,7 @@ export const AdminDashboard: React.FC = () => {
     { id: 'jingle', label: 'Jingle & Audio Mixer', icon: Volume2 },
     { id: 'downloads', label: 'Downloads & FFmpeg', icon: Download },
     { id: 'meta_facebook', label: 'Meta Facebook', icon: Share2 },
+    { id: 'facebook_pages', label: 'Facebook Pages', icon: Globe },
     { id: 'sharing', label: 'WhatsApp & Previews', icon: Globe },
     { id: 'content', label: 'Music, Videos & Feed', icon: Music },
     { id: 'finance', label: 'Payments & Lipila', icon: DollarSign },
@@ -5993,6 +5996,8 @@ export const AdminDashboard: React.FC = () => {
       {tab === 'downloads' && <AdminDownloadsSection />}
 
       {tab === 'meta_facebook' && <AdminMetaSection />}
+
+      {tab === 'facebook_pages' && <AdminFacebookPagesSection />}
 
       {tab === 'sharing' && <AdminSharingSection onSuccess={showSuccess} onError={(msg) => showError(msg, msg)} />}
 

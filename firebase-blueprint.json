@@ -1043,6 +1043,94 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "autoplay", "playbackRate", "preferredQuality", "captionsEnabled", "muted", "volume", "notificationsChannelIds", "updatedAt"]
+    },
+    "FacebookPage": {
+      "title": "FacebookPage",
+      "description": "Administrator-connected Facebook Page metadata (no access tokens stored in this collection).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "pageId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "pageInput": { "type": "string", "maxLength": 300 },
+        "pageUrl": { "type": "string", "maxLength": 2048 },
+        "customDisplayName": { "type": "string", "maxLength": 120 },
+        "pageName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "username": { "type": "string", "maxLength": 120 },
+        "about": { "type": "string", "maxLength": 600 },
+        "pictureUrl": { "type": "string", "maxLength": 2048 },
+        "followersCount": { "type": "integer", "minimum": 0 },
+        "enabled": { "type": "boolean" },
+        "autoSyncEnabled": { "type": "boolean" },
+        "syncIntervalMinutes": { "type": "integer", "minimum": 5, "maximum": 1440 },
+        "connectionStatus": { "type": "string", "enum": ["connected", "error", "untested", "disabled"] },
+        "lastTestedAt": { "type": "string", "maxLength": 48 },
+        "lastTestMessage": { "type": "string", "maxLength": 400 },
+        "lastSyncedAt": { "type": "string", "maxLength": 48 },
+        "lastSyncError": { "type": "string", "maxLength": 400 },
+        "postsCount": { "type": "integer", "minimum": 0 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "pageId", "pageName", "enabled", "autoSyncEnabled", "connectionStatus", "postsCount", "updatedAt"]
+    },
+    "FacebookPageSecret": {
+      "title": "FacebookPageSecret",
+      "description": "AES-256-GCM encrypted Meta Page Access Token payload keyed per connected Facebook Page (strictly admin-only).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "encryptedPayload": { "type": "string", "minLength": 1, "maxLength": 16384 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "encryptedPayload", "updatedAt"]
+    },
+    "FacebookPost": {
+      "title": "FacebookPost",
+      "description": "Synchronized public post from an administrator-connected Facebook Page.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "fbPostId": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "pageDocId": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "pageId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "pageName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "customDisplayName": { "type": "string", "maxLength": 120 },
+        "pagePictureUrl": { "type": "string", "maxLength": 2048 },
+        "pageUrl": { "type": "string", "maxLength": 2048 },
+        "message": { "type": "string", "maxLength": 5000 },
+        "story": { "type": "string", "maxLength": 600 },
+        "mediaType": { "type": "string", "enum": ["text", "photo", "gallery", "video", "link"] },
+        "thumbnailUrl": { "type": "string", "maxLength": 2048 },
+        "videoUrl": { "type": "string", "maxLength": 2048 },
+        "attachments": { "type": "array", "maxItems": 20 },
+        "permalinkUrl": { "type": "string", "maxLength": 2048 },
+        "likesCount": { "type": "integer", "minimum": 0 },
+        "reactionsCount": { "type": "integer", "minimum": 0 },
+        "commentsCount": { "type": "integer", "minimum": 0 },
+        "sharesCount": { "type": "integer", "minimum": 0 },
+        "publishedAt": { "type": "string", "maxLength": 48 },
+        "publishedAtMs": { "type": "integer", "minimum": 0 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "fbPostId", "pageDocId", "pageId", "pageName", "mediaType", "permalinkUrl", "publishedAt", "publishedAtMs", "updatedAt"]
+    },
+    "FacebookSyncLog": {
+      "title": "FacebookSyncLog",
+      "description": "Immutable synchronization and error logs for connected Facebook Pages.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "pageDocId": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "pageName": { "type": "string", "maxLength": 160 },
+        "action": { "type": "string", "enum": ["connect", "test", "sync", "sync_older", "token_refresh", "update", "remove"] },
+        "status": { "type": "string", "enum": ["success", "error"] },
+        "fetchedCount": { "type": "integer", "minimum": 0 },
+        "newCount": { "type": "integer", "minimum": 0 },
+        "updatedCount": { "type": "integer", "minimum": 0 },
+        "errorMessage": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "pageDocId", "action", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -1289,6 +1377,22 @@
     "/media_blobs/{blobId}": {
       "schema": { "$ref": "#/entities/MediaBlob" },
       "description": "Chunked media persistence records for serverless /uploads image/audio hydration."
+    },
+    "/facebook_pages/{pageDocId}": {
+      "schema": { "$ref": "#/entities/FacebookPage" },
+      "description": "Non-secret metadata and sync status for administrator-connected Facebook Pages."
+    },
+    "/facebook_page_secrets/{pageDocId}": {
+      "schema": { "$ref": "#/entities/FacebookPageSecret" },
+      "description": "Encrypted per-page Meta Page Access Tokens (strictly admin-only)."
+    },
+    "/facebook_posts/{postDocId}": {
+      "schema": { "$ref": "#/entities/FacebookPost" },
+      "description": "Synchronized public posts from administrator-connected Facebook Pages."
+    },
+    "/facebook_sync_logs/{logId}": {
+      "schema": { "$ref": "#/entities/FacebookSyncLog" },
+      "description": "Immutable synchronization and error logs for Facebook Pages."
     }
   }
 }
