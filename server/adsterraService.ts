@@ -35,6 +35,42 @@ export interface AdsterraMonthlyStat {
   ctr: number;
 }
 
+export interface AdsterraWeeklyStat {
+  weekStart: string; // YYYY-MM-DD (Monday)
+  weekEnd: string;   // YYYY-MM-DD (Sunday)
+  label: string;     // e.g. Dec 14 – Dec 20
+  revenue: number;
+  impressions: number;
+  clicks: number;
+  cpm: number;
+  ctr: number;
+}
+
+export interface AdsterraAccountFinancials {
+  balanceSupported: boolean;
+  paymentHistorySupported: boolean;
+  portalSnapshotConfigured?: boolean;
+  confirmedBalanceUsd?: number | null;
+  balanceAsOfDate?: string;
+  accruedSinceSnapshotUsd?: number | null;
+  balanceUpdatedAt?: string;
+  currentBalance: number | null;
+  pendingPayments: number | null;
+  paidWithdrawalsTotal: number | null;
+  remainingPayableBalance: number | null;
+  portalUrl: string;
+  note: string;
+}
+
+export interface AdsterraWalletSnapshot {
+  confirmedBalanceUsd?: number | null;
+  pendingPaymentsUsd?: number | null;
+  paidWithdrawalsTotalUsd?: number | null;
+  balanceAsOfDate?: string;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
 export interface AdsterraDomainStat {
   domainId: number;
   domainTitle: string;
@@ -99,6 +135,7 @@ export interface AdsterraLiveStatsPayload {
   publisherId: string;
   currency: 'USD';
   balanceNote: string;
+  accountFinancials: AdsterraAccountFinancials;
   error?: string;
   fetchedAt: string;
   lastSyncedAt?: string;
@@ -111,6 +148,9 @@ export interface AdsterraLiveStatsPayload {
   range: AdsterraRangeSummary;
   summary: {
     estimatedTotalEarnings: number;
+    lifetimeImpressions: number;
+    lifetimeClicks: number;
+    lifetimeRangeStart: string;
     previousYearEarnings: number;
     last12MonthsEarnings: number;
     last12MonthsImpressions: number;
@@ -123,6 +163,10 @@ export interface AdsterraLiveStatsPayload {
     thisMonthCpm: number;
     thisMonthCtr: number;
     lastMonthEarnings: number;
+    lastMonthImpressions: number;
+    lastMonthClicks: number;
+    lastMonthCpm: number;
+    lastMonthCtr: number;
     last7DaysEarnings: number;
     last7DaysImpressions: number;
     last7DaysClicks: number;
@@ -147,6 +191,7 @@ export interface AdsterraLiveStatsPayload {
     zedvevoDomainThisMonthEarnings: number;
   };
   dailyBreakdown: AdsterraDailyStat[];
+  weeklyBreakdown: AdsterraWeeklyStat[];
   monthlyBreakdown: AdsterraMonthlyStat[];
   domains: AdsterraDomainStat[];
   placements: AdsterraPlacementStat[];
@@ -213,6 +258,34 @@ function formatShortDayLabel(ymd: string): string {
   return ymd;
 }
 
+function getWeekBounds(ymd: string): { weekStart: string; weekEnd: string } {
+  const ms = Date.parse(`${ymd}T00:00:00Z`);
+  if (Number.isNaN(ms)) return { weekStart: ymd, weekEnd: ymd };
+  const dt = new Date(ms);
+  const day = dt.getUTCDay(); // 0=Sun, 1=Mon
+  const diffToMon = day === 0 ? -6 : 1 - day;
+  const mon = new Date(dt);
+  mon.setUTCDate(dt.getUTCDate() + diffToMon);
+  const sun = new Date(mon);
+  sun.setUTCDate(mon.getUTCDate() + 6);
+  return { weekStart: formatDateIso(mon), weekEnd: formatDateIso(sun) };
+}
+
+const UNAVAILABLE_WALLET_FINANCIALS: AdsterraAccountFinancials = {
+  balanceSupported: false,
+  paymentHistorySupported: false,
+  portalSnapshotConfigured: false,
+  confirmedBalanceUsd: null,
+  accruedSinceSnapshotUsd: null,
+  currentBalance: null,
+  pendingPayments: null,
+  paidWithdrawalsTotal: null,
+  remainingPayableBalance: null,
+  portalUrl: 'https://publishers.adsterra.com/',
+  note:
+    'Adsterra Publisher API v3 provides verified reporting metrics (impressions, clicks, CTR, CPM, and revenue) via GET stats/domains/placements, and does not expose payout wallet endpoints directly. Save your current Adsterra portal balance below to track your live current account balance automatically as new API earnings accrue.',
+};
+
 function safeNum(val: unknown): number {
   const n = Number(val);
   return Number.isFinite(n) ? n : 0;
@@ -270,12 +343,61 @@ export function getEffectiveAdsterraApiKey(): string {
 export interface AdsterraServiceOptions {
   getApiKey?: () => string;
   getPublisherId?: () => string;
+  getWalletSnapshot?: () => AdsterraWalletSnapshot | null;
 }
 
 export function createAdsterraService(serviceOptions?: AdsterraServiceOptions) {
   const cache = new Map<string, { expiresAt: number; payload: AdsterraLiveStatsPayload }>();
   const CACHE_TTL_MS = 60_000;
   let lastSuccessfulSyncIso: string | undefined;
+
+  function resolveWalletFinancials(
+    accruedSinceSnapshotUsd: number,
+    todayIso: string,
+    apiConnected: boolean
+  ): AdsterraAccountFinancials {
+    const snap = serviceOptions?.getWalletSnapshot?.();
+    const hasConfirmed =
+      typeof snap?.confirmedBalanceUsd === 'number' &&
+      Number.isFinite(snap.confirmedBalanceUsd) &&
+      snap.confirmedBalanceUsd >= 0;
+    if (!hasConfirmed) {
+      return UNAVAILABLE_WALLET_FINANCIALS;
+    }
+    const baseUsd = roundUsd(Number(snap!.confirmedBalanceUsd));
+    const asOfDate = isValidIsoDate(snap?.balanceAsOfDate) ? snap!.balanceAsOfDate!.trim() : todayIso;
+    const accruedUsd = apiConnected ? roundUsd(Math.max(0, accruedSinceSnapshotUsd)) : 0;
+    const liveBalance = roundUsd(baseUsd + accruedUsd);
+    const pendingUsd =
+      typeof snap?.pendingPaymentsUsd === 'number' && Number.isFinite(snap.pendingPaymentsUsd) && snap.pendingPaymentsUsd >= 0
+        ? roundUsd(snap.pendingPaymentsUsd)
+        : null;
+    const paidUsd =
+      typeof snap?.paidWithdrawalsTotalUsd === 'number' &&
+      Number.isFinite(snap.paidWithdrawalsTotalUsd) &&
+      snap.paidWithdrawalsTotalUsd >= 0
+        ? roundUsd(snap.paidWithdrawalsTotalUsd)
+        : null;
+    const remainingUsd = roundUsd(Math.max(0, liveBalance - (pendingUsd ?? 0)));
+
+    return {
+      balanceSupported: true,
+      paymentHistorySupported: paidUsd !== null || pendingUsd !== null,
+      portalSnapshotConfigured: true,
+      confirmedBalanceUsd: baseUsd,
+      balanceAsOfDate: asOfDate,
+      accruedSinceSnapshotUsd: accruedUsd,
+      balanceUpdatedAt: snap?.updatedAt,
+      currentBalance: liveBalance,
+      pendingPayments: pendingUsd,
+      paidWithdrawalsTotal: paidUsd,
+      remainingPayableBalance: remainingUsd,
+      portalUrl: 'https://publishers.adsterra.com/',
+      note: apiConnected
+        ? `Current Account Money = Saved Adsterra portal balance ($${baseUsd.toFixed(2)} as of ${asOfDate}) + $${accruedUsd.toFixed(4)} live API earnings accrued since ${asOfDate}.`
+        : `Showing saved Adsterra portal balance ($${baseUsd.toFixed(2)} as of ${asOfDate}). Connect Adsterra API to add live accrued earnings.`,
+    };
+  }
 
   function resolveApiKey(): string {
     const custom = serviceOptions?.getApiKey?.();
@@ -355,7 +477,8 @@ export function createAdsterraService(serviceOptions?: AdsterraServiceOptions) {
       publisherId,
       currency: 'USD',
       balanceNote:
-        'Enter your Adsterra Publisher API token above (or set ADSTERRA_API_KEY on the server) to stream real-time Adsterra statistics from api3.adsterratools.com/publisher (GET-only).',
+        'Enter your Adsterra Publisher API token under Settings → Adsterra Integration (or set ADSTERRA_API_KEY on the server) to stream real-time Adsterra statistics from api3.adsterratools.com/publisher.',
+      accountFinancials: resolveWalletFinancials(0, formatDateIso(new Date()), false),
       error: errorMsg,
       fetchedAt: new Date().toISOString(),
       lastSyncedAt: lastSuccessfulSyncIso,
@@ -374,6 +497,9 @@ export function createAdsterraService(serviceOptions?: AdsterraServiceOptions) {
       },
       summary: {
         estimatedTotalEarnings: 0,
+        lifetimeImpressions: 0,
+        lifetimeClicks: 0,
+        lifetimeRangeStart: `${new Date().getUTCFullYear() - 4}-01-01`,
         previousYearEarnings: 0,
         last12MonthsEarnings: 0,
         last12MonthsImpressions: 0,
@@ -386,6 +512,10 @@ export function createAdsterraService(serviceOptions?: AdsterraServiceOptions) {
         thisMonthCpm: 0,
         thisMonthCtr: 0,
         lastMonthEarnings: 0,
+        lastMonthImpressions: 0,
+        lastMonthClicks: 0,
+        lastMonthCpm: 0,
+        lastMonthCtr: 0,
         last7DaysEarnings: 0,
         last7DaysImpressions: 0,
         last7DaysClicks: 0,
@@ -410,6 +540,7 @@ export function createAdsterraService(serviceOptions?: AdsterraServiceOptions) {
         zedvevoDomainThisMonthEarnings: 0,
       },
       dailyBreakdown: [],
+      weeklyBreakdown: [],
       monthlyBreakdown: [],
       domains: [],
       placements: [],
@@ -573,6 +704,12 @@ export function createAdsterraService(serviceOptions?: AdsterraServiceOptions) {
 
     const prevYearStartIso = `${currentYear - 1}-01-01`;
     const prevYearEndIso = `${currentYear - 1}-12-31`;
+    const priorYears: number[] = [];
+    for (let yr = currentYear - 2; yr >= 2018; yr -= 1) {
+      priorYears.push(yr);
+    }
+    const lifetimeRangeStart =
+      priorYears.length > 0 ? `${priorYears[priorYears.length - 1]}-01-01` : prevYearStartIso;
 
     const domainFilterParam = selectedDomainId ? String(selectedDomainId) : undefined;
     const placementFilterParam = selectedPlacementId ? String(selectedPlacementId) : undefined;
@@ -582,6 +719,7 @@ export function createAdsterraService(serviceOptions?: AdsterraServiceOptions) {
       placementsRes,
       daily12mRes,
       prevYearRes,
+      priorYearsResList,
       byDomain12mRes,
       byPlacementRangeRes,
       byCountryRangeRes,
@@ -603,6 +741,17 @@ export function createAdsterraService(serviceOptions?: AdsterraServiceOptions) {
         domain: domainFilterParam,
         placement: placementFilterParam,
       }).catch(() => ({ items: [] as RawAdsterraStatRow[] })),
+      Promise.all(
+        priorYears.map((yr) =>
+          adsterraGet<RawAdsterraStatsResponse>(apiKey, 'stats.json', {
+            start_date: `${yr}-01-01`,
+            finish_date: `${yr}-12-31`,
+            'group_by[]': 'date',
+            domain: domainFilterParam,
+            placement: placementFilterParam,
+          }).catch(() => ({ items: [] as RawAdsterraStatRow[] }))
+        )
+      ),
       adsterraGet<RawAdsterraStatsResponse>(apiKey, 'stats.json', {
         start_date: rollingStartIso,
         finish_date: todayIso,
@@ -727,6 +876,10 @@ export function createAdsterraService(serviceOptions?: AdsterraServiceOptions) {
       }
     }
 
+    const weeklyMap = new Map<
+      string,
+      { weekStart: string; weekEnd: string; revenue: number; impressions: number; clicks: number }
+    >();
     let rangeRevenue = 0;
     let rangeImpressions = 0;
     let rangeClicks = 0;
@@ -739,6 +892,22 @@ export function createAdsterraService(serviceOptions?: AdsterraServiceOptions) {
         rangeRevenue += rev;
         rangeImpressions += imp;
         rangeClicks += clicks;
+
+        if (dateStr) {
+          const { weekStart, weekEnd } = getWeekBounds(dateStr);
+          const wb = weeklyMap.get(weekStart) || {
+            weekStart,
+            weekEnd,
+            revenue: 0,
+            impressions: 0,
+            clicks: 0,
+          };
+          wb.revenue += rev;
+          wb.impressions += imp;
+          wb.clicks += clicks;
+          weeklyMap.set(weekStart, wb);
+        }
+
         return {
           date: dateStr,
           label: formatShortDayLabel(dateStr),
@@ -750,6 +919,19 @@ export function createAdsterraService(serviceOptions?: AdsterraServiceOptions) {
         };
       })
       .sort((a, b) => a.date.localeCompare(b.date));
+
+    const weeklyBreakdown: AdsterraWeeklyStat[] = Array.from(weeklyMap.values())
+      .sort((a, b) => a.weekStart.localeCompare(b.weekStart))
+      .map((w) => ({
+        weekStart: w.weekStart,
+        weekEnd: w.weekEnd,
+        label: `${formatShortDayLabel(w.weekStart)}–${formatShortDayLabel(w.weekEnd)}`,
+        revenue: roundUsd(w.revenue),
+        impressions: w.impressions,
+        clicks: w.clicks,
+        cpm: computeCpm(w.revenue, w.impressions),
+        ctr: computeCtr(w.clicks, w.impressions),
+      }));
 
     const monthlyBreakdown: AdsterraMonthlyStat[] = Array.from(monthlyMap.entries())
       .sort(([a], [b]) => b.localeCompare(a))
@@ -767,10 +949,25 @@ export function createAdsterraService(serviceOptions?: AdsterraServiceOptions) {
     const lastMonthAgg = monthlyMap.get(lastMonthKey) || { revenue: 0, impressions: 0, clicks: 0 };
 
     let previousYearEarnings = 0;
+    let olderHistoryEarnings = 0;
+    let olderHistoryImpressions = 0;
+    let olderHistoryClicks = 0;
     for (const row of prevYearRes.items || []) {
       const dateStr = String(row.date || '').slice(0, 10);
       if (dateStr && dateStr < rollingStartIso) {
         previousYearEarnings += safeNum(row.revenue);
+        olderHistoryImpressions += Math.round(safeNum(row.impression));
+        olderHistoryClicks += Math.round(safeNum(row.clicks));
+      }
+    }
+    for (const yrRes of priorYearsResList) {
+      for (const row of yrRes.items || []) {
+        const dateStr = String(row.date || '').slice(0, 10);
+        if (dateStr && dateStr < rollingStartIso) {
+          olderHistoryEarnings += safeNum(row.revenue);
+          olderHistoryImpressions += Math.round(safeNum(row.impression));
+          olderHistoryClicks += Math.round(safeNum(row.clicks));
+        }
       }
     }
 
@@ -851,8 +1048,40 @@ export function createAdsterraService(serviceOptions?: AdsterraServiceOptions) {
       .sort((a, b) => b.revenue - a.revenue || b.impressions - a.impressions)
       .slice(0, 50);
 
+    const walletSnap = serviceOptions?.getWalletSnapshot?.();
+    let accruedSinceSnapshotUsd = 0;
+    if (
+      typeof walletSnap?.confirmedBalanceUsd === 'number' &&
+      Number.isFinite(walletSnap.confirmedBalanceUsd) &&
+      walletSnap.confirmedBalanceUsd >= 0
+    ) {
+      const asOfIso = isValidIsoDate(walletSnap.balanceAsOfDate) ? walletSnap.balanceAsOfDate.trim() : todayIso;
+      if (asOfIso < todayIso) {
+        if (!domainFilterParam && !placementFilterParam && asOfIso >= rollingStartIso) {
+          for (const row of daily12mRes.items || []) {
+            const dateStr = String(row.date || '').slice(0, 10);
+            if (dateStr > asOfIso && dateStr <= todayIso) {
+              accruedSinceSnapshotUsd += safeNum(row.revenue);
+            }
+          }
+        } else {
+          const nextDayDt = new Date(Date.parse(`${asOfIso}T00:00:00Z`) + 86400 * 1000);
+          const nextDayIso = formatDateIso(nextDayDt);
+          const clamped = clampDaysRange(nextDayIso, todayIso);
+          const sinceRes = await adsterraGet<RawAdsterraStatsResponse>(apiKey, 'stats.json', {
+            start_date: clamped.startDate,
+            finish_date: clamped.finishDate,
+            'group_by[]': 'date',
+          }).catch(() => ({ items: [] as RawAdsterraStatRow[] }));
+          accruedSinceSnapshotUsd = (sinceRes.items || []).reduce((s, r) => s + safeNum(r.revenue), 0);
+        }
+      }
+    }
+
     const syncedAt = new Date().toISOString();
     lastSuccessfulSyncIso = syncedAt;
+
+    const accountFinancials = resolveWalletFinancials(accruedSinceSnapshotUsd, todayIso, true);
 
     const payload: AdsterraLiveStatsPayload = {
       configured: true,
@@ -860,8 +1089,8 @@ export function createAdsterraService(serviceOptions?: AdsterraServiceOptions) {
       connectionStatus: 'connected',
       publisherId,
       currency: 'USD',
-      balanceNote:
-        'Adsterra Publisher API v3 is GET-only and reports verified live statistics. Create or alter ad units inside your Adsterra Publisher dashboard.',
+      balanceNote: accountFinancials.note,
+      accountFinancials,
       fetchedAt: syncedAt,
       lastSyncedAt: syncedAt,
       dbLastUpdateTime: daily12mRes.dbLastUpdateTime,
@@ -882,7 +1111,10 @@ export function createAdsterraService(serviceOptions?: AdsterraServiceOptions) {
         ctr: computeCtr(rangeClicks, rangeImpressions),
       },
       summary: {
-        estimatedTotalEarnings: roundUsd(previousYearEarnings + last12MonthsEarnings),
+        estimatedTotalEarnings: roundUsd(previousYearEarnings + olderHistoryEarnings + last12MonthsEarnings),
+        lifetimeImpressions: last12MonthsImpressions + olderHistoryImpressions,
+        lifetimeClicks: last12MonthsClicks + olderHistoryClicks,
+        lifetimeRangeStart,
         previousYearEarnings: roundUsd(previousYearEarnings),
         last12MonthsEarnings: roundUsd(last12MonthsEarnings),
         last12MonthsImpressions,
@@ -895,6 +1127,10 @@ export function createAdsterraService(serviceOptions?: AdsterraServiceOptions) {
         thisMonthCpm: computeCpm(thisMonthAgg.revenue, thisMonthAgg.impressions),
         thisMonthCtr: computeCtr(thisMonthAgg.clicks, thisMonthAgg.impressions),
         lastMonthEarnings: roundUsd(lastMonthAgg.revenue),
+        lastMonthImpressions: lastMonthAgg.impressions,
+        lastMonthClicks: lastMonthAgg.clicks,
+        lastMonthCpm: computeCpm(lastMonthAgg.revenue, lastMonthAgg.impressions),
+        lastMonthCtr: computeCtr(lastMonthAgg.clicks, lastMonthAgg.impressions),
         last7DaysEarnings: roundUsd(last7DaysEarnings),
         last7DaysImpressions,
         last7DaysClicks,
@@ -919,6 +1155,7 @@ export function createAdsterraService(serviceOptions?: AdsterraServiceOptions) {
         zedvevoDomainThisMonthEarnings: roundUsd(zedvevoDomainThisMonthEarnings),
       },
       dailyBreakdown,
+      weeklyBreakdown,
       monthlyBreakdown,
       domains,
       placements,

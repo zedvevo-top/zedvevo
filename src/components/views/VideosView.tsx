@@ -48,9 +48,20 @@ import {
   formatViewsMetric,
 } from '../../utils/formatMetrics';
 
+export interface VideoDownloadNavParams {
+  url?: string;
+  id?: string;
+  youtubeId?: string;
+  title?: string;
+  artistName?: string;
+  thumbnailUrl?: string;
+  fileUrl?: string;
+}
+
 interface VideosViewProps {
   setActiveTab: (tab: string) => void;
   onSelectArtist?: (uid: string) => void;
+  onOpenVideoDownloadPage?: (params: VideoDownloadNavParams) => void;
 }
 
 const VIDEO_TOPICS = [
@@ -79,7 +90,11 @@ interface UnifiedCarouselItem {
 }
 
 
-export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab, onSelectArtist }) => {
+export const VideosView: React.FC<VideosViewProps> = ({
+  setActiveTab,
+  onSelectArtist,
+  onOpenVideoDownloadPage,
+}) => {
   const {
     videos,
     profiles,
@@ -904,18 +919,35 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab, onSelectAr
                         setDownloadMenuOpen(false);
                         setDownloadErrorMsg('');
                         setMoreMenuOpen(false);
-                        openDownloadCenter({
-                          mediaId: activeVideo?.id || currentVidBookmarkId,
-                          mediaType: 'video',
+                        const navParams: VideoDownloadNavParams = {
+                          id: activeVideo?.id || currentVidBookmarkId,
+                          youtubeId: currentYoutubeId,
                           title: currentTitle,
                           artistName: currentArtistName,
                           thumbnailUrl: currentThumbnail,
                           fileUrl: activeVideo ? (activeVideo.allowedDownloadUrl || activeVideo.videoUrl) : undefined,
-                          duration: activeVideo?.duration,
-                          downloadPermitted: canDownloadCurrent,
-                          isYouTube: !activeVideo || activeVideo.sourceType !== 'device',
-                          youtubeId: currentYoutubeId,
-                        });
+                          url: currentYoutubeId
+                            ? `https://www.youtube.com/watch?v=${currentYoutubeId}`
+                            : activeVideo
+                              ? buildPublicShareUrl('video', activeVideo.slug || activeVideo.id)
+                              : undefined,
+                        };
+                        if (onOpenVideoDownloadPage) {
+                          onOpenVideoDownloadPage(navParams);
+                        } else {
+                          openDownloadCenter({
+                            mediaId: activeVideo?.id || currentVidBookmarkId,
+                            mediaType: 'video',
+                            title: currentTitle,
+                            artistName: currentArtistName,
+                            thumbnailUrl: currentThumbnail,
+                            fileUrl: navParams.fileUrl,
+                            duration: activeVideo?.duration,
+                            downloadPermitted: canDownloadCurrent,
+                            isYouTube: !activeVideo || activeVideo.sourceType !== 'device',
+                            youtubeId: currentYoutubeId,
+                          });
+                        }
                       }}
                       style={{
                         background: `linear-gradient(135deg, ${accentPlayerColor}, #3B82F6)`,
@@ -1503,46 +1535,69 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab, onSelectAr
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {watchHistory.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    if (item.youtubeId && !videos.some((v) => v.id === item.videoId)) {
-                      handleSelectEmbedVideo({
-                        youtubeId: item.youtubeId,
-                        title: item.title,
-                        description: '',
-                        thumbnailUrl: item.thumbnailUrl,
-                        channelTitle: item.artistName,
-                        publishedAt: '',
-                        duration: item.duration || '',
-                        viewCount: item.views || 0,
-                        likeCount: 0,
-                        privacyStatus: 'public',
-                      });
-                    } else {
-                      setSelectedCinemaVideo(null);
-                      setSelectedVideoId(item.videoId);
-                      playerSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                    }
-                  }}
-                  className="text-left ios-card overflow-hidden card-3d"
-                >
-                  <div className="relative aspect-video bg-[#071B3A]">
-                    <SmartImage
-                      src={item.thumbnailUrl}
-                      alt={item.title}
-                      youtubeId={item.youtubeId}
-                      fallbackType="video"
-                      className="w-full h-full object-cover"
-                    />
-                    <ZedvevoWatermark position="top-left" size="xs" />
-                  </div>
-                  <div className="p-3.5">
-                    <h4 className="font-bold text-sm text-[#071B3A] line-clamp-1">{item.title}</h4>
-                    <p className="text-xs text-[#5A6B82] mt-0.5 truncate">{item.artistName}</p>
-                  </div>
-                </button>
+                <div key={item.id} className="ios-card overflow-hidden card-3d flex flex-col justify-between">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (item.youtubeId && !videos.some((v) => v.id === item.videoId)) {
+                        handleSelectEmbedVideo({
+                          youtubeId: item.youtubeId,
+                          title: item.title,
+                          description: '',
+                          thumbnailUrl: item.thumbnailUrl,
+                          channelTitle: item.artistName,
+                          publishedAt: '',
+                          duration: item.duration || '',
+                          viewCount: item.views || 0,
+                          likeCount: 0,
+                          privacyStatus: 'public',
+                        });
+                      } else {
+                        setSelectedCinemaVideo(null);
+                        setSelectedVideoId(item.videoId);
+                        playerSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      }
+                    }}
+                    className="text-left block w-full"
+                  >
+                    <div className="relative aspect-video bg-[#071B3A]">
+                      <SmartImage
+                        src={item.thumbnailUrl}
+                        alt={item.title}
+                        youtubeId={item.youtubeId}
+                        fallbackType="video"
+                        className="w-full h-full object-cover"
+                      />
+                      <ZedvevoWatermark position="top-left" size="xs" />
+                    </div>
+                    <div className="p-3.5 pb-2">
+                      <h4 className="font-bold text-sm text-[#071B3A] line-clamp-1">{item.title}</h4>
+                      <p className="text-xs text-[#5A6B82] mt-0.5 truncate">{item.artistName}</p>
+                    </div>
+                  </button>
+                  {adminSettings.playerShowDownloadMenu !== false && onOpenVideoDownloadPage && (
+                    <div className="px-3.5 pb-3 flex items-center justify-end">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenVideoDownloadPage({
+                            id: item.videoId,
+                            youtubeId: item.youtubeId,
+                            title: item.title,
+                            artistName: item.artistName,
+                            thumbnailUrl: item.thumbnailUrl,
+                            url: item.youtubeId
+                              ? `https://www.youtube.com/watch?v=${item.youtubeId}`
+                              : buildPublicShareUrl('video', item.videoId),
+                          })
+                        }
+                        className="text-[11px] font-bold text-[#1D5EC2] hover:underline inline-flex items-center gap-1"
+                      >
+                        <Download className="w-3 h-3" /> Download
+                      </button>
+                    </div>
+                  )}
+                </div>
               ))}
             </div>
           )}
@@ -1561,46 +1616,69 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab, onSelectAr
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {(videoFeedTab === 'liked' ? likedVideoBookmarks : savedVideoBookmarks).map((bm) => (
-                <button
-                  key={bm.videoId}
-                  type="button"
-                  onClick={() => {
-                    if (bm.youtubeId && !videos.some((v) => v.id === bm.videoId)) {
-                      handleSelectEmbedVideo({
-                        youtubeId: bm.youtubeId,
-                        title: bm.title || 'Zedvevo Video',
-                        description: '',
-                        thumbnailUrl: bm.thumbnailUrl || '',
-                        channelTitle: bm.artistName || 'Creator',
-                        publishedAt: '',
-                        duration: '',
-                        viewCount: 0,
-                        likeCount: 0,
-                        privacyStatus: 'public',
-                      });
-                    } else {
-                      setSelectedCinemaVideo(null);
-                      setSelectedVideoId(bm.videoId);
-                      playerSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                    }
-                  }}
-                  className="text-left ios-card overflow-hidden card-3d"
-                >
-                  <div className="relative aspect-video bg-[#071B3A]">
-                    <SmartImage
-                      src={bm.thumbnailUrl}
-                      alt={bm.title || 'Video'}
-                      youtubeId={bm.youtubeId}
-                      fallbackType="video"
-                      className="w-full h-full object-cover"
-                    />
-                    <ZedvevoWatermark position="top-left" size="xs" />
-                  </div>
-                  <div className="p-3.5">
-                    <h4 className="font-bold text-sm text-[#071B3A] line-clamp-1">{bm.title}</h4>
-                    <p className="text-xs text-[#5A6B82] mt-0.5 truncate">{bm.artistName}</p>
-                  </div>
-                </button>
+                <div key={bm.videoId} className="ios-card overflow-hidden card-3d flex flex-col justify-between">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (bm.youtubeId && !videos.some((v) => v.id === bm.videoId)) {
+                        handleSelectEmbedVideo({
+                          youtubeId: bm.youtubeId,
+                          title: bm.title || 'Zedvevo Video',
+                          description: '',
+                          thumbnailUrl: bm.thumbnailUrl || '',
+                          channelTitle: bm.artistName || 'Creator',
+                          publishedAt: '',
+                          duration: '',
+                          viewCount: 0,
+                          likeCount: 0,
+                          privacyStatus: 'public',
+                        });
+                      } else {
+                        setSelectedCinemaVideo(null);
+                        setSelectedVideoId(bm.videoId);
+                        playerSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      }
+                    }}
+                    className="text-left block w-full"
+                  >
+                    <div className="relative aspect-video bg-[#071B3A]">
+                      <SmartImage
+                        src={bm.thumbnailUrl}
+                        alt={bm.title || 'Video'}
+                        youtubeId={bm.youtubeId}
+                        fallbackType="video"
+                        className="w-full h-full object-cover"
+                      />
+                      <ZedvevoWatermark position="top-left" size="xs" />
+                    </div>
+                    <div className="p-3.5 pb-2">
+                      <h4 className="font-bold text-sm text-[#071B3A] line-clamp-1">{bm.title}</h4>
+                      <p className="text-xs text-[#5A6B82] mt-0.5 truncate">{bm.artistName}</p>
+                    </div>
+                  </button>
+                  {adminSettings.playerShowDownloadMenu !== false && onOpenVideoDownloadPage && (
+                    <div className="px-3.5 pb-3 flex items-center justify-end">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenVideoDownloadPage({
+                            id: bm.videoId,
+                            youtubeId: bm.youtubeId,
+                            title: bm.title,
+                            artistName: bm.artistName,
+                            thumbnailUrl: bm.thumbnailUrl,
+                            url: bm.youtubeId
+                              ? `https://www.youtube.com/watch?v=${bm.youtubeId}`
+                              : buildPublicShareUrl('video', bm.videoId),
+                          })
+                        }
+                        className="text-[11px] font-bold text-[#1D5EC2] hover:underline inline-flex items-center gap-1"
+                      >
+                        <Download className="w-3 h-3" /> Download
+                      </button>
+                    </div>
+                  )}
+                </div>
               ))}
             </div>
           )}
@@ -1680,27 +1758,50 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab, onSelectAr
                     </p>
                   </div>
                 </button>
-                <div className="px-4 pb-3 flex items-center justify-between text-[11px] font-bold text-[#5A6B82]">
+                <div className="px-4 pb-3 flex items-center justify-between gap-2 text-[11px] font-bold text-[#5A6B82]">
                   <span>{formatLikesMetric(video.likes)}</span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void openShareModal({
-                        id: video.id,
-                        slug: video.slug,
-                        title: video.title,
-                        artist: video.artistName,
-                        youtubeId: video.youtubeId,
-                        thumbnailUrl: video.thumbnailUrl,
-                        ogImageUrl: video.ogImageUrl,
-                        imageAlt: video.imageAlt,
-                        description: video.description,
-                      })
-                    }
-                    className="text-[#236BCE] hover:underline inline-flex items-center gap-1"
-                  >
-                    <Share2 className="w-3 h-3" /> Share
-                  </button>
+                  <div className="flex items-center gap-3">
+                    {adminSettings.playerShowDownloadMenu !== false && onOpenVideoDownloadPage && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenVideoDownloadPage({
+                            id: video.id,
+                            youtubeId: video.youtubeId,
+                            title: video.title,
+                            artistName: video.artistName,
+                            thumbnailUrl: video.thumbnailUrl,
+                            fileUrl: video.allowedDownloadUrl || video.videoUrl,
+                            url: video.youtubeId
+                              ? `https://www.youtube.com/watch?v=${video.youtubeId}`
+                              : buildPublicShareUrl('video', video.slug || video.id),
+                          })
+                        }
+                        className="text-[#071B3A] hover:text-[#236BCE] inline-flex items-center gap-1"
+                      >
+                        <Download className="w-3 h-3 text-[#236BCE]" /> Download
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void openShareModal({
+                          id: video.id,
+                          slug: video.slug,
+                          title: video.title,
+                          artist: video.artistName,
+                          youtubeId: video.youtubeId,
+                          thumbnailUrl: video.thumbnailUrl,
+                          ogImageUrl: video.ogImageUrl,
+                          imageAlt: video.imageAlt,
+                          description: video.description,
+                        })
+                      }
+                      className="text-[#236BCE] hover:underline inline-flex items-center gap-1"
+                    >
+                      <Share2 className="w-3 h-3" /> Share
+                    </button>
+                  </div>
                 </div>
               </div>
             ))}
@@ -1815,6 +1916,24 @@ export const VideosView: React.FC<VideosViewProps> = ({ setActiveTab, onSelectAr
                         )}
 
                         <div className="flex items-center gap-3">
+                          {adminSettings.playerShowDownloadMenu !== false && onOpenVideoDownloadPage && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onOpenVideoDownloadPage({
+                                  id: `yt_${vid.youtubeId}`,
+                                  youtubeId: vid.youtubeId,
+                                  title: vid.title,
+                                  artistName: vid.channelTitle || 'Zedvevo Videos',
+                                  thumbnailUrl: vid.thumbnailUrl,
+                                  url: `https://www.youtube.com/watch?v=${vid.youtubeId}`,
+                                })
+                              }
+                              className="text-[11px] font-bold text-[#1D5EC2] hover:underline inline-flex items-center gap-1"
+                            >
+                              <Download className="w-3 h-3" /> Download
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() =>

@@ -8,7 +8,8 @@ import { MusicPlayer } from './components/MusicPlayer';
 import { AuthModal } from './components/AuthModal';
 import { HomeView } from './components/views/HomeView';
 import { MusicView } from './components/views/MusicView';
-import { VideosView } from './components/views/VideosView';
+import { VideosView, type VideoDownloadNavParams } from './components/views/VideosView';
+import { VideoDownloadView } from './components/views/VideoDownloadView';
 import { PodcastsView } from './components/views/PodcastsView';
 import { ArtistsView } from './components/views/ArtistsView';
 import { LibraryView } from './components/views/LibraryView';
@@ -33,6 +34,19 @@ function scrollWindowToTop() {
   if (document.body) document.body.scrollTop = 0;
 }
 
+function getInitialVideoDownloadRoute(): { isDownloadRoute: boolean; url: string; id: string } {
+  if (typeof window === 'undefined') return { isDownloadRoute: false, url: '', id: '' };
+  const qs = new URLSearchParams(window.location.search);
+  const tab = qs.get('tab');
+  const page = qs.get('page');
+  const isDownloadRoute = tab === 'video_download' || page === 'download';
+  return {
+    isDownloadRoute,
+    url: (qs.get('url') || '').trim(),
+    id: (qs.get('id') || '').trim(),
+  };
+}
+
 function ZedvevoAppContent() {
   const {
     adminSettings,
@@ -43,8 +57,14 @@ function ZedvevoAppContent() {
     sharedRouteEntity,
     clearSharedRoute,
     selectedPlayVideo,
+    openVideoInPlayer,
   } = useZedvevo();
-  const [activeTab, setActiveTabState] = useState<string>('home');
+  const initialDlRoute = getInitialVideoDownloadRoute();
+  const [activeTab, setActiveTabState] = useState<string>(
+    initialDlRoute.isDownloadRoute ? 'video_download' : 'home'
+  );
+  const [videoDownloadUrl, setVideoDownloadUrl] = useState<string>(initialDlRoute.url);
+  const [videoDownloadId, setVideoDownloadId] = useState<string>(initialDlRoute.id);
   const [selectedArtistId, setSelectedArtistId] = useState<string | null>(null);
   const [selectedAlbumId, setSelectedAlbumId] = useState<string | null>(null);
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
@@ -54,6 +74,68 @@ function ZedvevoAppContent() {
 
   const setActiveTab = (nextTab: string) => {
     setActiveTabState(nextTab);
+    if (typeof window !== 'undefined' && nextTab !== 'video_download') {
+      const qs = new URLSearchParams(window.location.search);
+      if (qs.get('tab') === 'video_download' || qs.get('page') === 'download') {
+        qs.delete('tab');
+        qs.delete('page');
+        qs.delete('url');
+        qs.delete('id');
+        qs.delete('title');
+        qs.delete('artist');
+        qs.delete('thumb');
+        const cleaned = qs.toString();
+        window.history.replaceState(null, '', cleaned ? `/?${cleaned}` : '/');
+      }
+    }
+    scrollWindowToTop();
+  };
+
+  useEffect(() => {
+    const onPopState = () => {
+      const route = getInitialVideoDownloadRoute();
+      if (route.isDownloadRoute) {
+        setVideoDownloadUrl(route.url);
+        setVideoDownloadId(route.id);
+        setActiveTabState('video_download');
+      } else {
+        setActiveTabState((prev) => (prev === 'video_download' ? 'videos' : prev));
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const handleOpenVideoDownloadPage = (params: VideoDownloadNavParams) => {
+    const autoUrl =
+      (params.youtubeId
+        ? `https://www.youtube.com/watch?v=${params.youtubeId}`
+        : params.url ||
+          params.fileUrl ||
+          (params.id ? `${window.location.origin}/?shareVideo=${encodeURIComponent(params.id)}` : '')) || '';
+    const cleanId = (params.id || '').trim();
+    const qs = new URLSearchParams();
+    qs.set('tab', 'video_download');
+    if (autoUrl) qs.set('url', autoUrl);
+    if (cleanId) qs.set('id', cleanId);
+    if (params.title) qs.set('title', params.title);
+    if (params.artistName) qs.set('artist', params.artistName);
+    if (params.thumbnailUrl) qs.set('thumb', params.thumbnailUrl);
+
+    if (typeof window !== 'undefined') {
+      window.history.pushState({ tab: 'video_download', url: autoUrl, id: cleanId }, '', `/?${qs.toString()}`);
+    }
+    setVideoDownloadUrl(autoUrl);
+    setVideoDownloadId(cleanId);
+    setActiveTabState('video_download');
+    scrollWindowToTop();
+  };
+
+  const handleBackFromVideoDownload = () => {
+    if (typeof window !== 'undefined') {
+      window.history.pushState({ tab: 'videos' }, '', '/?tab=videos');
+    }
+    setActiveTabState('videos');
     scrollWindowToTop();
   };
 
@@ -187,7 +269,42 @@ function ZedvevoAppContent() {
             onSelectArtist={handleSelectArtist}
           />
         )}
-        {activeTab === 'videos' && <VideosView setActiveTab={setActiveTab} onSelectArtist={handleSelectArtist} />}
+        {activeTab === 'videos' && (
+          <VideosView
+            setActiveTab={setActiveTab}
+            onSelectArtist={handleSelectArtist}
+            onOpenVideoDownloadPage={handleOpenVideoDownloadPage}
+          />
+        )}
+        {activeTab === 'video_download' && (
+          <VideoDownloadView
+            initialUrl={videoDownloadUrl}
+            initialVideoId={videoDownloadId}
+            onBack={handleBackFromVideoDownload}
+            onWatchInPlayer={(target) => {
+              if (target.videoId) {
+                openVideoInPlayer({ kind: 'zedvevo', id: target.videoId });
+              } else if (target.youtubeId) {
+                openVideoInPlayer({
+                  kind: 'youtube',
+                  video: {
+                    youtubeId: target.youtubeId,
+                    title: target.title || 'Zedvevo Video',
+                    description: '',
+                    thumbnailUrl: target.thumbnailUrl || `https://i.ytimg.com/vi/${target.youtubeId}/hqdefault.jpg`,
+                    channelTitle: target.artistName || 'Zedvevo Videos',
+                    publishedAt: '',
+                    duration: '',
+                    viewCount: 0,
+                    likeCount: 0,
+                    privacyStatus: 'public',
+                  },
+                });
+              }
+              handleBackFromVideoDownload();
+            }}
+          />
+        )}
         {activeTab === 'podcasts' && (
           <PodcastsView
             selectedPodcastId={selectedPodcastId}

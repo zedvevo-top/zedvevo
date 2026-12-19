@@ -464,6 +464,41 @@ export function markLedgerVoteSynced(paymentReference: string): void {
   }
 }
 
+export function getAdminLedgerSnapshot(): {
+  nominees: Array<Record<string, unknown>>;
+  registrations: LedgerRegistration[];
+  transactions: LedgerTransaction[];
+  votes: LedgerVote[];
+  pendingNomineesCount: number;
+  pendingVotesCount: number;
+} {
+  const ledger = readLedger();
+  const pendingNominees = Object.values(ledger.nominees).filter((n) => !n.syncedToFirestore);
+  const pendingVotes = Object.values(ledger.votes).filter((v) => !v.syncedToFirestore);
+  return {
+    nominees: pendingNominees.map(stripPrivateNomineeFields),
+    registrations: Object.values(ledger.registrations),
+    transactions: Object.values(ledger.transactions),
+    votes: Object.values(ledger.votes),
+    pendingNomineesCount: pendingNominees.filter((n) => n.status === 'approved').length,
+    pendingVotesCount: pendingVotes.filter((v) => v.status === 'confirmed').length,
+  };
+}
+
+export function incrementLedgerNomineeVoteIfPresent(
+  nomineeId: string,
+  voteQuantity: number,
+  nowIso: string
+): boolean {
+  const ledger = readLedger();
+  const nom = ledger.nominees[nomineeId];
+  if (!nom || nom.syncedToFirestore) return false;
+  nom.voteCount = Math.max(0, Number(nom.voteCount || 0) + Math.max(1, Math.round(voteQuantity)));
+  nom.updatedAt = nowIso;
+  writeLedger(ledger);
+  return true;
+}
+
 export function isPermissionDeniedError(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
   const code = (err as { code?: unknown }).code;

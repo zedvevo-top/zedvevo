@@ -219,6 +219,11 @@ export const AdminAdsterraSection: React.FC<AdminAdsterraSectionProps> = ({
   const [testingConn, setTestingConn] = useState(false);
   const [apiError, setApiError] = useState('');
   const [copiedVar, setCopiedVar] = useState<string | null>(null);
+  const [portalBalanceInput, setPortalBalanceInput] = useState('');
+  const [portalPendingInput, setPortalPendingInput] = useState('');
+  const [portalPaidInput, setPortalPaidInput] = useState('');
+  const [portalAsOfDate, setPortalAsOfDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [savingPortalBalance, setSavingPortalBalance] = useState(false);
 
   const [openPanels, setOpenPanels] = useState<Record<string, boolean>>({
     api: true,
@@ -236,6 +241,22 @@ export const AdminAdsterraSection: React.FC<AdminAdsterraSectionProps> = ({
     try {
       const cfg = await fetchAdminAdsterraConfig();
       setServerConfig(cfg);
+      if (typeof cfg.confirmedBalanceUsd === 'number') {
+        setPortalBalanceInput(String(cfg.confirmedBalanceUsd));
+      } else {
+        setPortalBalanceInput('');
+      }
+      if (typeof cfg.pendingPaymentsUsd === 'number') {
+        setPortalPendingInput(String(cfg.pendingPaymentsUsd));
+      } else {
+        setPortalPendingInput('');
+      }
+      if (typeof cfg.paidWithdrawalsTotalUsd === 'number') {
+        setPortalPaidInput(String(cfg.paidWithdrawalsTotalUsd));
+      } else {
+        setPortalPaidInput('');
+      }
+      setPortalAsOfDate(cfg.balanceAsOfDate || new Date().toISOString().slice(0, 10));
     } catch {
       // handled gracefully by stats status check
     }
@@ -322,6 +343,62 @@ export const AdminAdsterraSection: React.FC<AdminAdsterraSectionProps> = ({
       onError(err, msg);
     } finally {
       setTestingConn(false);
+    }
+  };
+
+  const handleSavePortalSnapshot = async (clearSnapshot = false) => {
+    setSavingPortalBalance(true);
+    setApiError('');
+    try {
+      if (clearSnapshot) {
+        const res = await saveAdminAdsterraConfig({
+          clearBalanceSnapshot: true,
+          testConnection: false,
+        });
+        setServerConfig(res);
+        setPortalBalanceInput('');
+        setPortalPendingInput('');
+        setPortalPaidInput('');
+        setPortalAsOfDate(new Date().toISOString().slice(0, 10));
+        onSuccess('Cleared saved Adsterra portal balance snapshot.');
+      } else {
+        const parsedBal = portalBalanceInput.trim() === '' ? NaN : Number(portalBalanceInput.trim());
+        if (!Number.isFinite(parsedBal) || parsedBal < 0) {
+          const msg = 'Enter the current USD account balance from your Adsterra Portal.';
+          setApiError(msg);
+          setSavingPortalBalance(false);
+          return;
+        }
+        const parsedPending = portalPendingInput.trim() === '' ? null : Number(portalPendingInput.trim());
+        if (parsedPending !== null && (!Number.isFinite(parsedPending) || parsedPending < 0)) {
+          setApiError('Pending payments must be a valid non-negative USD number or blank.');
+          setSavingPortalBalance(false);
+          return;
+        }
+        const parsedPaid = portalPaidInput.trim() === '' ? null : Number(portalPaidInput.trim());
+        if (parsedPaid !== null && (!Number.isFinite(parsedPaid) || parsedPaid < 0)) {
+          setApiError('Paid withdrawals must be a valid non-negative USD number or blank.');
+          setSavingPortalBalance(false);
+          return;
+        }
+        const res = await saveAdminAdsterraConfig({
+          confirmedBalanceUsd: parsedBal,
+          pendingPaymentsUsd: parsedPending,
+          paidWithdrawalsTotalUsd: parsedPaid,
+          balanceAsOfDate: portalAsOfDate || new Date().toISOString().slice(0, 10),
+          testConnection: false,
+        });
+        setServerConfig(res);
+        onSuccess('Actual Adsterra account balance snapshot saved & synced.');
+      }
+      await checkAdsterraApiConnection(true);
+      setRevenueSyncTrigger((n) => n + 1);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to save Adsterra account balance.';
+      setApiError(msg);
+      onError(err, msg);
+    } finally {
+      setSavingPortalBalance(false);
     }
   };
 
@@ -758,6 +835,104 @@ export const AdminAdsterraSection: React.FC<AdminAdsterraSectionProps> = ({
                   <p className="text-[11px] text-[#334155]">
                     {availableDomains.length} domain(s) · {availablePlacements.length} placement(s)
                   </p>
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-white border border-[#C6D6EA] p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-extrabold text-[#071B3A]">
+                      Actual Adsterra Account Money &amp; Payout Snapshot
+                    </p>
+                    <p className="text-[11px] text-[#475569]">
+                      Adsterra&apos;s GET-only Publisher API reports ad impressions &amp; revenue but not wallet withdrawals. Enter your portal balance once to combine it with live API revenue accrued since that date.
+                    </p>
+                  </div>
+                  {typeof apiStatus?.accountFinancials?.currentBalance === 'number' && (
+                    <span className="inline-flex items-center px-3 py-1 rounded-xl bg-[#071B3A] text-white text-xs font-mono font-extrabold">
+                      Current: ${apiStatus.accountFinancials.currentBalance.toFixed(4)}
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold text-[#071B3A]">
+                      Current Portal Balance (USD)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.0001"
+                      value={portalBalanceInput}
+                      onChange={(e) => setPortalBalanceInput(e.target.value)}
+                      placeholder="e.g. 124.50"
+                      className="w-full bg-[#F8FAFC] border border-[#94A3B8] rounded-lg px-3 py-2 text-xs font-mono text-[#071B3A]"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold text-[#071B3A]">
+                      As-Of Date
+                    </label>
+                    <input
+                      type="date"
+                      value={portalAsOfDate}
+                      max={new Date().toISOString().slice(0, 10)}
+                      onChange={(e) => setPortalAsOfDate(e.target.value)}
+                      className="w-full bg-[#F8FAFC] border border-[#94A3B8] rounded-lg px-3 py-2 text-xs font-semibold text-[#071B3A]"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold text-[#071B3A]">
+                      Pending Payouts (USD, Opt.)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.0001"
+                      value={portalPendingInput}
+                      onChange={(e) => setPortalPendingInput(e.target.value)}
+                      placeholder="e.g. 0.00"
+                      className="w-full bg-[#F8FAFC] border border-[#94A3B8] rounded-lg px-3 py-2 text-xs font-mono text-[#071B3A]"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold text-[#071B3A]">
+                      Paid Withdrawals Total (Opt.)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.0001"
+                      value={portalPaidInput}
+                      onChange={(e) => setPortalPaidInput(e.target.value)}
+                      placeholder="e.g. 250.00"
+                      className="w-full bg-[#F8FAFC] border border-[#94A3B8] rounded-lg px-3 py-2 text-xs font-mono text-[#071B3A]"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={savingPortalBalance}
+                    onClick={() => void handleSavePortalSnapshot(false)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#236BCE] hover:bg-[#1D5EC2] disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    {savingPortalBalance ? 'Saving Balance...' : 'Save Actual Balance Snapshot'}
+                  </button>
+                  {typeof serverConfig?.confirmedBalanceUsd === 'number' && (
+                    <button
+                      type="button"
+                      disabled={savingPortalBalance}
+                      onClick={() => void handleSavePortalSnapshot(true)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-800 text-xs font-bold cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Clear Snapshot
+                    </button>
+                  )}
                 </div>
               </div>
 

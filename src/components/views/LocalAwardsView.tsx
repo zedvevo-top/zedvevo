@@ -392,40 +392,97 @@ export const LocalAwardsView: React.FC = () => {
   }, [campaignCategories, selectedCategoryId, regCategoryId]);
 
   const approvedCampaignNominees = useMemo(() => {
-    const mergedById = new Map<string, AwardNominee>();
-    const applyNominee = (n: AwardNominee) => {
-      const credit = optimisticVoteCredits[n.id];
-      const existing = mergedById.get(n.id);
-      const baseVotes = Math.max(existing?.voteCount || 0, n.voteCount || 0);
-      const effectiveVotes = credit
-        ? Math.max(baseVotes, credit.baseline + credit.added)
-        : baseVotes;
-      mergedById.set(
-        n.id,
-        existing
-          ? { ...existing, ...n, voteCount: effectiveVotes }
-          : effectiveVotes !== (n.voteCount || 0)
-            ? { ...n, voteCount: effectiveVotes }
-            : n
-      );
-    };
-
+    const firestoreById = new Map<string, AwardNominee>();
     awardNominees
       .filter((n) => n.campaignId === selectedCampaign?.id && n.status === 'approved')
-      .forEach(applyNominee);
+      .forEach((n) => firestoreById.set(n.id, n));
+
+    const publicById = new Map<string, AwardNominee>();
     publicAwardsData.nominees
       .filter((n) => n.campaignId === selectedCampaign?.id && n.status === 'approved')
-      .forEach(applyNominee);
-    optimisticNominees
-      .filter((n) => n.campaignId === selectedCampaign?.id)
-      .forEach((n) => {
-        if (!mergedById.has(n.id)) applyNominee(n);
-      });
+      .forEach((n) => publicById.set(n.id, n));
 
-    return Array.from(mergedById.values()).sort(
+    const allIds = new Set<string>([
+      ...firestoreById.keys(),
+      ...publicById.keys(),
+      ...optimisticNominees.filter((n) => n.campaignId === selectedCampaign?.id).map((n) => n.id),
+    ]);
+
+    const result: AwardNominee[] = [];
+    for (const id of allIds) {
+      const fsDoc = firestoreById.get(id);
+      const pubDoc = publicById.get(id);
+      const optDoc = optimisticNominees.find((n) => n.id === id && n.campaignId === selectedCampaign?.id);
+      const baseDoc = fsDoc ? { ...pubDoc, ...fsDoc } : pubDoc || optDoc;
+      if (!baseDoc) continue;
+
+      const backendVotes = fsDoc
+        ? Math.max(0, Number(fsDoc.voteCount || 0) + Number(pubDoc?.ledgerBonusVotes || 0))
+        : Math.max(0, Number(baseDoc.voteCount || 0));
+
+      const credit = optimisticVoteCredits[id];
+      const effectiveVotes = credit
+        ? Math.max(backendVotes, credit.baseline + credit.added)
+        : backendVotes;
+
+      result.push(
+        effectiveVotes !== (baseDoc.voteCount || 0)
+          ? { ...baseDoc, voteCount: effectiveVotes }
+          : baseDoc
+      );
+    }
+
+    return result.sort(
       (a, b) => (b.voteCount ?? 0) - (a.voteCount ?? 0) || a.name.localeCompare(b.name)
     );
   }, [awardNominees, publicAwardsData.nominees, optimisticNominees, optimisticVoteCredits, selectedCampaign?.id]);
+
+  // Clear optimistic vote credits & draft nominees as soon as live backend data reflects them
+  useEffect(() => {
+    const creditEntries = Object.entries(optimisticVoteCredits);
+    if (creditEntries.length > 0) {
+      const confirmedIds: string[] = [];
+      for (const [id, credit] of creditEntries) {
+        const fsDoc = awardNominees.find((n) => n.id === id);
+        const pubDoc = publicAwardsData.nominees.find((n) => n.id === id);
+        const backendVotes = fsDoc
+          ? Number(fsDoc.voteCount || 0) + Number(pubDoc?.ledgerBonusVotes || 0)
+          : Number(pubDoc?.voteCount || 0);
+        if (backendVotes >= credit.baseline + credit.added) {
+          confirmedIds.push(id);
+        }
+      }
+      if (confirmedIds.length > 0) {
+        setOptimisticVoteCredits((prev) => {
+          const next = { ...prev };
+          confirmedIds.forEach((id) => delete next[id]);
+          return next;
+        });
+      }
+    }
+    if (optimisticNominees.length > 0) {
+      const knownIds = new Set([
+        ...awardNominees.map((n) => n.id),
+        ...publicAwardsData.nominees.map((n) => n.id),
+      ]);
+      const knownRefs = new Set(
+        [...awardNominees, ...publicAwardsData.nominees]
+          .map((n) => n.registrationReference)
+          .filter(Boolean)
+      );
+      if (
+        optimisticNominees.some(
+          (n) => knownIds.has(n.id) || (n.registrationReference && knownRefs.has(n.registrationReference))
+        )
+      ) {
+        setOptimisticNominees((prev) =>
+          prev.filter(
+            (n) => !knownIds.has(n.id) && !(n.registrationReference && knownRefs.has(n.registrationReference))
+          )
+        );
+      }
+    }
+  }, [awardNominees, publicAwardsData.nominees, optimisticVoteCredits, optimisticNominees]);
 
   const categoryTotals = useMemo(() => {
     const map = new Map<string, number>();
@@ -1998,21 +2055,35 @@ export const LocalAwardsView: React.FC = () => {
                     <div className="flex items-center gap-2">
                       <label className="flex-1 cursor-pointer px-3 py-2.5 rounded-xl bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] text-xs font-bold inline-flex items-center justify-center gap-1.5 border border-[#236BCE]/25">
                         {regUploadingPhoto ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-                        {regPhotoUrl ? 'Photo Uploaded' : 'Upload Photo'}
+                        {regPhotoUrl ? 'Change Photo' : 'Upload Photo'}
                         <input
                           type="file"
                           accept="image/jpeg,image/png,image/webp"
                           className="hidden"
-                          onChange={(e) => void handleUploadNomineePhoto(e.target.files?.[0], 'photo')}
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            e.target.value = '';
+                            void handleUploadNomineePhoto(f, 'photo');
+                          }}
                         />
                       </label>
                       {regPhotoUrl && (
-                        <SmartImage
-                          src={regPhotoUrl}
-                          alt="Preview"
-                          fallbackType="avatar"
-                          className="w-9 h-9 rounded-xl object-cover ring-1 ring-[#DCE6F2]"
-                        />
+                        <>
+                          <SmartImage
+                            src={regPhotoUrl}
+                            alt="Profile Photo Preview"
+                            fallbackType="avatar"
+                            className="w-9 h-9 rounded-xl object-cover ring-1 ring-[#DCE6F2]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setRegPhotoUrl('')}
+                            className="px-2 py-1.5 rounded-lg bg-[#F5F7FA] hover:bg-rose-50 text-[#475569] hover:text-rose-700 text-[11px] font-bold border border-[#DCE6F2]"
+                            title="Remove uploaded photo"
+                          >
+                            Remove
+                          </button>
+                        </>
                       )}
                     </div>
                   </div>
@@ -2030,29 +2101,41 @@ export const LocalAwardsView: React.FC = () => {
                   />
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="space-y-1">
-                    <label className="text-xs font-bold text-[#071B3A] block">Promotional Poster (Optional)</label>
-                    <label className="cursor-pointer px-3 py-2 rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] text-xs font-semibold text-[#071B3A] inline-flex items-center gap-1.5 w-full">
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-[#071B3A] block">Promotional Poster Photo (Optional)</label>
+                  <div className="flex items-center gap-2">
+                    <label className="flex-1 cursor-pointer px-3 py-2 rounded-xl bg-[#F5F7FA] hover:bg-[#EDF3FC] border border-[#DCE6F2] text-xs font-semibold text-[#071B3A] inline-flex items-center justify-center gap-1.5">
                       {regUploadingPromo ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-                      {regPromoUrl ? 'Poster Ready' : 'Upload Promo Image'}
+                      {regPromoUrl ? 'Change Poster Photo' : 'Upload Promo Photo'}
                       <input
                         type="file"
                         accept="image/jpeg,image/png,image/webp"
                         className="hidden"
-                        onChange={(e) => void handleUploadNomineePhoto(e.target.files?.[0], 'promo')}
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          e.target.value = '';
+                          void handleUploadNomineePhoto(f, 'promo');
+                        }}
                       />
                     </label>
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-xs font-bold text-[#071B3A] block">Photo URL (Optional)</label>
-                    <input
-                      type="url"
-                      value={regPhotoUrl}
-                      onChange={(e) => setRegPhotoUrl(e.target.value)}
-                      placeholder="https://..."
-                      className="w-full px-3 py-2 rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] text-xs font-medium text-[#071B3A]"
-                    />
+                    {regPromoUrl && (
+                      <>
+                        <SmartImage
+                          src={regPromoUrl}
+                          alt="Promo Poster Preview"
+                          fallbackType="banner"
+                          className="w-9 h-9 rounded-xl object-cover ring-1 ring-[#DCE6F2]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setRegPromoUrl('')}
+                          className="px-2 py-1.5 rounded-lg bg-[#F5F7FA] hover:bg-rose-50 text-[#475569] hover:text-rose-700 text-[11px] font-bold border border-[#DCE6F2]"
+                          title="Remove promo poster"
+                        >
+                          Remove
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
 

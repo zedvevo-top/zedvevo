@@ -1368,6 +1368,33 @@ export interface AdsterraPlacementStat {
   ctr: number;
 }
 
+export interface AdsterraWeeklyStat {
+  weekStart: string;
+  weekEnd: string;
+  label: string;
+  revenue: number;
+  impressions: number;
+  clicks: number;
+  cpm: number;
+  ctr: number;
+}
+
+export interface AdsterraAccountFinancials {
+  balanceSupported: boolean;
+  paymentHistorySupported: boolean;
+  portalSnapshotConfigured?: boolean;
+  confirmedBalanceUsd?: number | null;
+  balanceAsOfDate?: string;
+  accruedSinceSnapshotUsd?: number | null;
+  balanceUpdatedAt?: string;
+  currentBalance: number | null;
+  pendingPayments: number | null;
+  paidWithdrawalsTotal: number | null;
+  remainingPayableBalance: number | null;
+  portalUrl: string;
+  note: string;
+}
+
 export interface AdsterraCountryStat {
   country: string;
   revenue: number;
@@ -1394,6 +1421,7 @@ export interface AdsterraLiveStatsPayload {
   publisherId: string;
   currency: 'USD';
   balanceNote: string;
+  accountFinancials?: AdsterraAccountFinancials;
   error?: string;
   fetchedAt: string;
   lastSyncedAt?: string;
@@ -1406,6 +1434,9 @@ export interface AdsterraLiveStatsPayload {
   range?: AdsterraRangeSummary;
   summary: {
     estimatedTotalEarnings: number;
+    lifetimeImpressions?: number;
+    lifetimeClicks?: number;
+    lifetimeRangeStart?: string;
     previousYearEarnings: number;
     last12MonthsEarnings: number;
     last12MonthsImpressions: number;
@@ -1418,6 +1449,10 @@ export interface AdsterraLiveStatsPayload {
     thisMonthCpm: number;
     thisMonthCtr: number;
     lastMonthEarnings: number;
+    lastMonthImpressions?: number;
+    lastMonthClicks?: number;
+    lastMonthCpm?: number;
+    lastMonthCtr?: number;
     last7DaysEarnings?: number;
     last7DaysImpressions?: number;
     last7DaysClicks?: number;
@@ -1442,6 +1477,7 @@ export interface AdsterraLiveStatsPayload {
     zedvevoDomainThisMonthEarnings: number;
   };
   dailyBreakdown?: AdsterraDailyStat[];
+  weeklyBreakdown?: AdsterraWeeklyStat[];
   monthlyBreakdown: AdsterraMonthlyStat[];
   domains: AdsterraDomainStat[];
   placements: AdsterraPlacementStat[];
@@ -1543,6 +1579,8 @@ export interface AwardNominee {
   registrationReference?: string;
   amountPaidZmw?: number;
   voteCount: number;
+  ledgerBonusVotes?: number;
+  source?: string;
   isWinner?: boolean;
   submittedByUid?: string;
   createdAt?: unknown;

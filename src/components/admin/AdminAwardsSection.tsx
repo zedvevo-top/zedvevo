@@ -10,10 +10,11 @@ import {
   Download,
   Crown,
   Save,
+  RefreshCw,
 } from 'lucide-react';
 import { useZedvevo } from '../../context/ZedvevoContext';
 import { AwardCategory, AwardNominee, AwardsCampaign } from '../../types';
-import { uploadDeviceFile } from '../../services/uploadService';
+import { syncAwardsLedgerApi, uploadDeviceFile } from '../../services/uploadService';
 import { SmartImage } from '../SmartImage';
 import { triggerPostSaveRefresh } from '../../utils/refreshHelper';
 
@@ -97,14 +98,20 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
   const [nomBio, setNomBio] = useState('');
   const [nomPhotoUrl, setNomPhotoUrl] = useState('');
   const [nomVoteCount, setNomVoteCount] = useState('0');
+  const [nomOriginalVoteCount, setNomOriginalVoteCount] = useState<number>(0);
   const [nomStatus, setNomStatus] = useState<AwardNominee['status']>('approved');
   const [nomIsWinner, setNomIsWinner] = useState(false);
   const [nomSaving, setNomSaving] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [syncingLedger, setSyncingLedger] = useState(false);
 
   // Inline Vote Drafts Map
   const [voteDrafts, setVoteDrafts] = useState<Record<string, string>>({});
   const [savingVoteId, setSavingVoteId] = useState<string | null>(null);
+
+  useEffect(() => {
+    void syncAwardsLedgerApi().catch(() => {});
+  }, []);
 
   const campaignCategories = useMemo(
     () =>
@@ -230,6 +237,7 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
     setNomBio('');
     setNomPhotoUrl('');
     setNomVoteCount('0');
+    setNomOriginalVoteCount(0);
     setNomStatus('approved');
     setNomIsWinner(false);
   };
@@ -239,6 +247,8 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
     if (!selectedCampaignId || !nomCategoryId || !nomName.trim()) return;
     setNomSaving(true);
     try {
+      const parsedVotes = Math.max(0, Math.round(Number(nomVoteCount) || 0));
+      const shouldUpdateVotes = !editingNomineeId || parsedVotes !== nomOriginalVoteCount;
       await adminSaveAwardNominee({
         id: editingNomineeId || undefined,
         campaignId: selectedCampaignId,
@@ -247,7 +257,7 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
         location: nomLocation.trim(),
         bio: nomBio.trim(),
         photoUrl: nomPhotoUrl.trim(),
-        voteCount: Math.max(0, Math.round(Number(nomVoteCount) || 0)),
+        ...(shouldUpdateVotes ? { voteCount: parsedVotes } : {}),
         status: nomStatus,
         isWinner: nomIsWinner,
       });
@@ -271,6 +281,23 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
       onError(err, 'Failed to upload image.');
     } finally {
       setUploadingPhoto(false);
+    }
+  };
+
+  const handleSyncLedger = async () => {
+    setSyncingLedger(true);
+    try {
+      const res = await syncAwardsLedgerApi();
+      if (res.syncedNominees > 0 || res.syncedVotes > 0) {
+        onSuccess(`Synced ${res.syncedNominees} nominees and ${res.syncedVotes} vote entries to Firebase.`);
+        triggerPostSaveRefresh({ delayMs: 700 });
+      } else {
+        onSuccess('All nominees and votes are already synced in real time.');
+      }
+    } catch (err) {
+      onError(err, 'Failed to sync public awards ledger.');
+    } finally {
+      setSyncingLedger(false);
     }
   };
 
@@ -771,32 +798,52 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
                 className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold"
               >
                 <option value="approved">Approved</option>
-                <option value="pending">Pending</option>
+                <option value="pending_review">Pending Review</option>
                 <option value="rejected">Rejected</option>
                 <option value="suspended">Suspended</option>
               </select>
             </div>
 
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
-                value={nomPhotoUrl}
-                onChange={(e) => setNomPhotoUrl(e.target.value)}
-                placeholder="Nominee Photo URL (or upload)"
-                className="flex-1 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs"
-              />
-              <label className="px-3 py-2 rounded-xl bg-[#EDF3FC] text-[#071B3A] text-xs font-bold cursor-pointer inline-flex items-center gap-1 shrink-0">
-                <Upload className="w-3.5 h-3.5" /> {uploadingPhoto ? 'Uploading...' : 'Photo'}
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  className="hidden"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) void handleUploadImage(f, setNomPhotoUrl);
-                  }}
+            <div className="flex flex-wrap items-center gap-3 p-3 rounded-xl bg-[#F5F7FA] border border-[#DCE6F2]">
+              {nomPhotoUrl && (
+                <SmartImage
+                  src={nomPhotoUrl}
+                  alt={nomName || 'Nominee photo'}
+                  fallbackType="avatar"
+                  fallbackLabel={nomName}
+                  className="w-12 h-12 rounded-xl object-cover border border-[#DCE6F2] shrink-0"
                 />
-              </label>
+              )}
+              <div className="flex-1 min-w-[160px]">
+                <p className="text-xs font-bold text-[#071B3A]">Nominee Photo</p>
+                <p className="text-[11px] text-[#5A6B82]">
+                  {nomPhotoUrl ? 'Photo uploaded and ready.' : 'Upload JPG, PNG, or WEBP portrait from your device.'}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <label className="px-3 py-2 rounded-xl bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] text-xs font-bold cursor-pointer inline-flex items-center gap-1.5 border border-[#236BCE]/25">
+                  <Upload className="w-3.5 h-3.5" /> {uploadingPhoto ? 'Uploading...' : nomPhotoUrl ? 'Change Photo' : 'Upload Photo'}
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = '';
+                      if (f) void handleUploadImage(f, setNomPhotoUrl);
+                    }}
+                  />
+                </label>
+                {nomPhotoUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setNomPhotoUrl('')}
+                    className="px-2.5 py-2 rounded-xl bg-white hover:bg-rose-50 text-[#475569] hover:text-rose-700 text-xs font-bold border border-[#DCE6F2]"
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
             </div>
 
             <textarea
@@ -840,13 +887,24 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
               Adjust votes live (+1 / +10 / direct count), approve or suspend nominees, and sync totals in Firebase.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={exportAwardCsv}
-            className="px-3.5 py-2 rounded-xl bg-[#EDF3FC] text-[#071B3A] text-xs font-bold inline-flex items-center gap-1.5"
-          >
-            <Download className="w-3.5 h-3.5 text-[#236BCE]" /> Export CSV
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={syncingLedger}
+              onClick={() => void handleSyncLedger()}
+              className="px-3.5 py-2 rounded-xl bg-[#EDF3FC] hover:bg-[#DCEAFE] disabled:opacity-60 text-[#071B3A] text-xs font-bold inline-flex items-center gap-1.5"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 text-[#236BCE] ${syncingLedger ? 'animate-spin' : ''}`} />
+              {syncingLedger ? 'Syncing...' : 'Sync Pending'}
+            </button>
+            <button
+              type="button"
+              onClick={exportAwardCsv}
+              className="px-3.5 py-2 rounded-xl bg-[#EDF3FC] text-[#071B3A] text-xs font-bold inline-flex items-center gap-1.5"
+            >
+              <Download className="w-3.5 h-3.5 text-[#236BCE]" /> Export CSV
+            </button>
+          </div>
         </div>
 
         <div className="divide-y divide-[#DCE6F2] max-h-[520px] overflow-y-auto">
@@ -948,7 +1006,9 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
                         setNomLocation(nom.location || '');
                         setNomBio(nom.bio || '');
                         setNomPhotoUrl(nom.photoUrl || '');
-                        setNomVoteCount(String(nom.voteCount ?? 0));
+                        const curVotes = nom.voteCount ?? 0;
+                        setNomVoteCount(String(curVotes));
+                        setNomOriginalVoteCount(curVotes);
                         setNomStatus(nom.status);
                         setNomIsWinner(Boolean(nom.isWinner));
                       }}

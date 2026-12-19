@@ -135,6 +135,7 @@ import {
   ShareContentType,
   JingleProcessingResult,
   fetchAdminAwardsLedger,
+  syncAwardsLedgerApi,
 } from '../services/uploadService';
 import { getAudioFromVault } from '../utils/audioVault';
 import {
@@ -3465,8 +3466,9 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         );
         const loadAdminAwardsLedger = async () => {
           try {
+            await syncAwardsLedgerApi().catch(() => null);
             const res = await fetchAdminAwardsLedger();
-            if (res) {
+            if (res && !disposed) {
               if (res.registrations?.length) setAwardRegistrations(res.registrations);
               if (res.votes?.length) setAwardVotes(res.votes);
               if (res.transactions?.length) setAwardTransactions(res.transactions);
@@ -9474,7 +9476,14 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
     const isEdit = Boolean(data.id);
     const id = data.id || makeId('nom');
+    const prevNom = isEdit ? awardNominees.find((n) => n.id === id) : undefined;
     const socialLinksClean = cleanObjectDeep((data.socialLinks || {}) as Record<string, unknown>);
+    const nextStatus = data.status || 'approved';
+    const hasExplicitVoteCount = data.voteCount !== undefined && data.voteCount !== null;
+    const nextVoteCount = hasExplicitVoteCount
+      ? Math.max(0, Math.round(Number(data.voteCount) || 0))
+      : Math.max(0, Math.round(Number(prevNom?.voteCount ?? 0)));
+
     const raw: Record<string, unknown> = {
       id,
       campaignId: data.campaignId,
@@ -9487,13 +9496,13 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       phoneNumber: (data.phoneNumber ?? '').trim().slice(0, 40),
       email: (data.email ?? '').trim().slice(0, 254),
       socialLinks: socialLinksClean,
-      status: data.status || 'approved',
+      status: nextStatus,
       paymentStatus: data.paymentStatus || (isEdit ? undefined : 'admin_added'),
       registrationReference: data.registrationReference,
       amountPaidZmw: data.amountPaidZmw !== undefined ? Math.max(0, Number(data.amountPaidZmw)) : undefined,
-      voteCount: Math.max(0, Math.round(Number(data.voteCount ?? 0))),
+      ...(isEdit && !hasExplicitVoteCount ? {} : { voteCount: nextVoteCount }),
       isWinner: Boolean(data.isWinner),
-      submittedByUid: data.submittedByUid || firebaseUser.uid,
+      submittedByUid: data.submittedByUid || prevNom?.submittedByUid || firebaseUser.uid,
       updatedAt: serverTimestamp(),
     };
     const payload = cleanObjectDeep(raw, new Set(['bio', 'photoUrl', 'promoImageUrl', 'location', 'phoneNumber', 'email']));
@@ -9501,21 +9510,63 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (isEdit) {
         const updatePayload = { ...payload };
         delete updatePayload.id;
-        await updateDoc(doc(db, 'award_nominees', id), updatePayload);
+        const batch = writeBatch(db);
+        batch.update(doc(db, 'award_nominees', id), updatePayload);
+
+        if (prevNom) {
+          const wasApproved = prevNom.status === 'approved';
+          const nowApproved = nextStatus === 'approved';
+          if (wasApproved !== nowApproved) {
+            const deltaNom = nowApproved ? 1 : -1;
+            const prevCampCount = awardsCampaigns.find((c) => c.id === data.campaignId)?.totalNominees ?? 0;
+            const prevCatCount = awardCategories.find((c) => c.id === data.categoryId)?.nomineeCount ?? 0;
+            batch.update(doc(db, 'awards_campaigns', data.campaignId), {
+              totalNominees: Math.max(0, prevCampCount + deltaNom),
+              updatedAt: serverTimestamp(),
+            });
+            batch.update(doc(db, 'award_categories', data.categoryId), {
+              nomineeCount: Math.max(0, prevCatCount + deltaNom),
+              updatedAt: serverTimestamp(),
+            });
+          }
+          if (hasExplicitVoteCount && nextVoteCount !== (prevNom.voteCount ?? 0)) {
+            const updatedNoms = awardNominees.map((n) =>
+              n.id === id ? { ...n, voteCount: nextVoteCount } : n
+            );
+            const categoryTotal = updatedNoms
+              .filter((n) => n.categoryId === data.categoryId)
+              .reduce((sum, n) => sum + (Number(n.voteCount) || 0), 0);
+            const campaignTotal = updatedNoms
+              .filter((n) => n.campaignId === data.campaignId)
+              .reduce((sum, n) => sum + (Number(n.voteCount) || 0), 0);
+            batch.update(doc(db, 'award_categories', data.categoryId), {
+              totalVotes: categoryTotal,
+              updatedAt: serverTimestamp(),
+            });
+            batch.update(doc(db, 'awards_campaigns', data.campaignId), {
+              totalVotes: campaignTotal,
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+        await batch.commit();
         logAdminAction('Updated Award Nominee', 'award_nominee', id, data.name);
       } else {
         const batch = writeBatch(db);
         batch.set(doc(db, 'award_nominees', id), {
           ...payload,
+          voteCount: nextVoteCount,
           createdAt: serverTimestamp(),
         });
         if (payload.status === 'approved') {
           batch.update(doc(db, 'awards_campaigns', data.campaignId), {
             totalNominees: increment(1),
+            ...(nextVoteCount > 0 ? { totalVotes: increment(nextVoteCount) } : {}),
             updatedAt: serverTimestamp(),
           });
           batch.update(doc(db, 'award_categories', data.categoryId), {
             nomineeCount: increment(1),
+            ...(nextVoteCount > 0 ? { totalVotes: increment(nextVoteCount) } : {}),
             updatedAt: serverTimestamp(),
           });
         }
@@ -9531,11 +9582,31 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const adminSetAwardNomineeStatus = async (nomineeId: string, status: AwardNominee['status']) => {
     if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    const target = awardNominees.find((n) => n.id === nomineeId);
     try {
-      await updateDoc(doc(db, 'award_nominees', nomineeId), {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'award_nominees', nomineeId), {
         status,
         updatedAt: serverTimestamp(),
       });
+      if (target && target.status !== status) {
+        const wasApproved = target.status === 'approved';
+        const nowApproved = status === 'approved';
+        if (wasApproved !== nowApproved) {
+          const delta = nowApproved ? 1 : -1;
+          const prevCampCount = awardsCampaigns.find((c) => c.id === target.campaignId)?.totalNominees ?? 0;
+          const prevCatCount = awardCategories.find((c) => c.id === target.categoryId)?.nomineeCount ?? 0;
+          batch.update(doc(db, 'awards_campaigns', target.campaignId), {
+            totalNominees: Math.max(0, prevCampCount + delta),
+            updatedAt: serverTimestamp(),
+          });
+          batch.update(doc(db, 'award_categories', target.categoryId), {
+            nomineeCount: Math.max(0, prevCatCount + delta),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+      await batch.commit();
       logAdminAction(`Set Nominee Status: ${status}`, 'award_nominee', nomineeId);
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `award_nominees/${nomineeId}`);
@@ -9545,6 +9616,9 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const adminAdjustAwardNomineeVotes = async (nomineeId: string, voteCount: number) => {
     if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
     const target = awardNominees.find((n) => n.id === nomineeId);
+    if (target?.source === 'server_ledger') {
+      await syncAwardsLedgerApi().catch(() => null);
+    }
     const nextVotes = Math.max(0, Math.round(Number(voteCount) || 0));
     try {
       const batch = writeBatch(db);
@@ -9590,6 +9664,9 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
     const qty = Math.max(1, Math.min(1000, Math.round(Number(params.voteQuantity) || 1)));
     const target = awardNominees.find((n) => n.id === params.nomineeId);
+    if (!target || target.source === 'server_ledger') {
+      await syncAwardsLedgerApi().catch(() => null);
+    }
     const nextVoteCount = Math.max(0, Number(target?.voteCount ?? 0) + qty);
     const paymentReference = `ZED-ADMIN-VOTE-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
     try {
@@ -9617,8 +9694,33 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const adminDeleteAwardNominee = async (nomineeId: string) => {
     if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    const target = awardNominees.find((n) => n.id === nomineeId);
     try {
-      await deleteDoc(doc(db, 'award_nominees', nomineeId));
+      const batch = writeBatch(db);
+      batch.delete(doc(db, 'award_nominees', nomineeId));
+      if (target) {
+        const remaining = awardNominees.filter((n) => n.id !== nomineeId);
+        const categoryApproved = remaining.filter((n) => n.categoryId === target.categoryId && n.status === 'approved').length;
+        const campaignApproved = remaining.filter((n) => n.campaignId === target.campaignId && n.status === 'approved').length;
+        const categoryVotes = remaining
+          .filter((n) => n.categoryId === target.categoryId)
+          .reduce((sum, n) => sum + (Number(n.voteCount) || 0), 0);
+        const campaignVotes = remaining
+          .filter((n) => n.campaignId === target.campaignId)
+          .reduce((sum, n) => sum + (Number(n.voteCount) || 0), 0);
+
+        batch.update(doc(db, 'award_categories', target.categoryId), {
+          nomineeCount: categoryApproved,
+          totalVotes: categoryVotes,
+          updatedAt: serverTimestamp(),
+        });
+        batch.update(doc(db, 'awards_campaigns', target.campaignId), {
+          totalNominees: campaignApproved,
+          totalVotes: campaignVotes,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
       logAdminAction('Deleted Award Nominee', 'award_nominee', nomineeId);
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `award_nominees/${nomineeId}`);

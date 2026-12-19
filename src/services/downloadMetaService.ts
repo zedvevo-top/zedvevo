@@ -58,6 +58,45 @@ export async function probeDownloadMedia(params: {
   return data;
 }
 
+export interface ResolvedVideoDownloadPayload {
+  ok: boolean;
+  recognized: boolean;
+  authorized: boolean;
+  reason?: string;
+  error?: string;
+  canonicalUrl?: string;
+  video?: {
+    id: string;
+    slug?: string;
+    title: string;
+    artistName: string;
+    thumbnailUrl: string;
+    duration?: string;
+    description?: string;
+    youtubeId?: string;
+    sourceType: 'device' | 'youtube';
+    videoUrl?: string;
+    resolvedFileUrl?: string;
+    downloadPermitted?: boolean;
+  };
+  probe?: MediaProbeResponse | null;
+}
+
+export async function resolveVideoDownloadUrl(params: {
+  url?: string;
+  id?: string;
+}): Promise<ResolvedVideoDownloadPayload> {
+  const qs = new URLSearchParams();
+  if (params.url?.trim()) qs.set('url', params.url.trim());
+  if (params.id?.trim()) qs.set('id', params.id.trim());
+  const res = await fetch(`/api/downloads/resolve-video?${qs.toString()}`);
+  const data = (await res.json().catch(() => ({}))) as ResolvedVideoDownloadPayload;
+  if (!data || typeof data !== 'object') {
+    throw new Error('Unable to resolve video link.');
+  }
+  return data;
+}
+
 export async function fetchPublicDownloadSettings(): Promise<Partial<DownloadSettingsConfig>> {
   const res = await fetch('/api/downloads/settings');
   if (!res.ok) return {};
@@ -386,6 +425,11 @@ export interface AdsterraServerConfigSummary {
   updatedAt?: string;
   updatedBy?: string;
   lastSyncedAt?: string;
+  confirmedBalanceUsd?: number | null;
+  pendingPaymentsUsd?: number | null;
+  paidWithdrawalsTotalUsd?: number | null;
+  balanceAsOfDate?: string;
+  balanceUpdatedAt?: string;
   saved?: boolean;
   persistedDurably?: boolean;
   storageBackend?: string;
@@ -408,6 +452,11 @@ export async function saveAdminAdsterraConfig(payload: {
   publisherId?: string;
   clearApiToken?: boolean;
   testConnection?: boolean;
+  confirmedBalanceUsd?: number | null;
+  pendingPaymentsUsd?: number | null;
+  paidWithdrawalsTotalUsd?: number | null;
+  balanceAsOfDate?: string;
+  clearBalanceSnapshot?: boolean;
 }): Promise<AdsterraServerConfigSummary> {
   const headers = {
     ...(await getAuthHeaders()),
@@ -420,7 +469,7 @@ export async function saveAdminAdsterraConfig(payload: {
   });
   const data = (await res.json().catch(() => null)) as (AdsterraServerConfigSummary & { error?: string }) | null;
   if (!res.ok || !data || typeof data !== 'object') {
-    throw new Error(data?.error || `Failed to save Adsterra API token (HTTP ${res.status}).`);
+    throw new Error(data?.error || `Failed to save Adsterra API settings (HTTP ${res.status}).`);
   }
   return data;
 }

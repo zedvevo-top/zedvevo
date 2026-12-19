@@ -59,6 +59,7 @@ import {
 import {
   fulfillNominationInLedger,
   fulfillVoteInLedger,
+  getAdminLedgerSnapshot,
   getLedgerNomineeById,
   getLedgerRegistration,
   getLedgerSyncPendingItems,
@@ -66,6 +67,7 @@ import {
   getLedgerUnsyncedNomineeCounts,
   getLedgerUnsyncedVoteCredits,
   getPublicLedgerNominees,
+  incrementLedgerNomineeVoteIfPresent,
   isPermissionDeniedError,
   markLedgerNomineeSynced,
   markLedgerVoteSynced,
@@ -369,6 +371,12 @@ interface StoredAdsterraAdminConfig {
   updatedAt?: string;
   updatedBy?: string;
   lastSyncedAt?: string;
+  confirmedBalanceUsd?: number | null;
+  pendingPaymentsUsd?: number | null;
+  paidWithdrawalsTotalUsd?: number | null;
+  balanceAsOfDate?: string;
+  balanceUpdatedAt?: string;
+  balanceUpdatedBy?: string;
 }
 
 let inMemoryAdsterraConfig: StoredAdsterraAdminConfig | null = null;
@@ -409,6 +417,12 @@ function getEffectiveAdsterraConfig(): {
   updatedAt?: string;
   updatedBy?: string;
   lastSyncedAt?: string;
+  confirmedBalanceUsd?: number | null;
+  pendingPaymentsUsd?: number | null;
+  paidWithdrawalsTotalUsd?: number | null;
+  balanceAsOfDate?: string;
+  balanceUpdatedAt?: string;
+  balanceUpdatedBy?: string;
 } {
   const stored = readStoredAdsterraConfig();
   const storedKey = typeof stored.apiKey === 'string' ? sanitizeCredentialInput(stored.apiKey) : '';
@@ -426,6 +440,12 @@ function getEffectiveAdsterraConfig(): {
     updatedAt: stored.updatedAt,
     updatedBy: stored.updatedBy,
     lastSyncedAt: stored.lastSyncedAt,
+    confirmedBalanceUsd: typeof stored.confirmedBalanceUsd === 'number' ? stored.confirmedBalanceUsd : null,
+    pendingPaymentsUsd: typeof stored.pendingPaymentsUsd === 'number' ? stored.pendingPaymentsUsd : null,
+    paidWithdrawalsTotalUsd: typeof stored.paidWithdrawalsTotalUsd === 'number' ? stored.paidWithdrawalsTotalUsd : null,
+    balanceAsOfDate: typeof stored.balanceAsOfDate === 'string' ? stored.balanceAsOfDate : undefined,
+    balanceUpdatedAt: typeof stored.balanceUpdatedAt === 'string' ? stored.balanceUpdatedAt : undefined,
+    balanceUpdatedBy: typeof stored.balanceUpdatedBy === 'string' ? stored.balanceUpdatedBy : undefined,
   };
 }
 
@@ -5064,6 +5084,17 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   const adsterraService = createAdsterraService({
     getApiKey: () => getEffectiveAdsterraConfig().apiKey,
     getPublisherId: () => getEffectiveAdsterraConfig().publisherId,
+    getWalletSnapshot: () => {
+      const cfg = getEffectiveAdsterraConfig();
+      return {
+        confirmedBalanceUsd: cfg.confirmedBalanceUsd,
+        pendingPaymentsUsd: cfg.pendingPaymentsUsd,
+        paidWithdrawalsTotalUsd: cfg.paidWithdrawalsTotalUsd,
+        balanceAsOfDate: cfg.balanceAsOfDate,
+        updatedAt: cfg.balanceUpdatedAt,
+        updatedBy: cfg.balanceUpdatedBy,
+      };
+    },
   });
 
   function buildAdsterraConfigSummary(extra?: Record<string, unknown>) {
@@ -5078,6 +5109,11 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       updatedAt: eff.updatedAt || '',
       updatedBy: eff.updatedBy || '',
       lastSyncedAt: eff.lastSyncedAt || '',
+      confirmedBalanceUsd: eff.confirmedBalanceUsd ?? null,
+      pendingPaymentsUsd: eff.pendingPaymentsUsd ?? null,
+      paidWithdrawalsTotalUsd: eff.paidWithdrawalsTotalUsd ?? null,
+      balanceAsOfDate: eff.balanceAsOfDate || '',
+      balanceUpdatedAt: eff.balanceUpdatedAt || '',
       ...(extra || {}),
     };
   }
@@ -5103,6 +5139,11 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       publisherId?: unknown;
       clearApiToken?: unknown;
       testConnection?: unknown;
+      confirmedBalanceUsd?: unknown;
+      pendingPaymentsUsd?: unknown;
+      paidWithdrawalsTotalUsd?: unknown;
+      balanceAsOfDate?: unknown;
+      clearBalanceSnapshot?: unknown;
     };
 
     const clearToken = body.clearApiToken === true;
@@ -5121,12 +5162,82 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
 
+    const parseMoneyField = (val: unknown, label: string): number | null | undefined => {
+      if (val === undefined) return undefined;
+      if (val === null || val === '') return null;
+      const num = Number(val);
+      if (!Number.isFinite(num) || num < 0 || num > 10_000_000) {
+        throw new Error(`${label} must be a valid non-negative USD amount.`);
+      }
+      return Number(num.toFixed(4));
+    };
+
+    let nextConfirmedBalance = existing.confirmedBalanceUsd ?? null;
+    let nextPendingPayments = existing.pendingPaymentsUsd ?? null;
+    let nextPaidWithdrawals = existing.paidWithdrawalsTotalUsd ?? null;
+    let nextBalanceAsOfDate = existing.balanceAsOfDate || '';
+    let nextBalanceUpdatedAt = existing.balanceUpdatedAt || '';
+    let nextBalanceUpdatedBy = existing.balanceUpdatedBy || '';
+
+    const clearBalanceSnapshot = body.clearBalanceSnapshot === true;
+    if (clearBalanceSnapshot) {
+      nextConfirmedBalance = null;
+      nextPendingPayments = null;
+      nextPaidWithdrawals = null;
+      nextBalanceAsOfDate = '';
+      nextBalanceUpdatedAt = new Date().toISOString();
+      nextBalanceUpdatedBy = req.userEmail || req.uid || 'admin';
+    } else {
+      try {
+        const parsedBal = parseMoneyField(body.confirmedBalanceUsd, 'Current Adsterra balance');
+        const parsedPending = parseMoneyField(body.pendingPaymentsUsd, 'Pending payments');
+        const parsedPaid = parseMoneyField(body.paidWithdrawalsTotalUsd, 'Paid withdrawals');
+        let walletChanged = false;
+        if (parsedBal !== undefined) {
+          nextConfirmedBalance = parsedBal;
+          walletChanged = true;
+        }
+        if (parsedPending !== undefined) {
+          nextPendingPayments = parsedPending;
+          walletChanged = true;
+        }
+        if (parsedPaid !== undefined) {
+          nextPaidWithdrawals = parsedPaid;
+          walletChanged = true;
+        }
+        if (typeof body.balanceAsOfDate === 'string' && body.balanceAsOfDate.trim()) {
+          const cleanDate = body.balanceAsOfDate.trim();
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+            res.status(400).json({ error: 'Balance as-of date must use YYYY-MM-DD format.' });
+            return;
+          }
+          nextBalanceAsOfDate = cleanDate;
+          walletChanged = true;
+        } else if (walletChanged && !nextBalanceAsOfDate) {
+          nextBalanceAsOfDate = new Date().toISOString().slice(0, 10);
+        }
+        if (walletChanged) {
+          nextBalanceUpdatedAt = new Date().toISOString();
+          nextBalanceUpdatedBy = req.userEmail || req.uid || 'admin';
+        }
+      } catch (valErr) {
+        res.status(400).json({ error: valErr instanceof Error ? valErr.message : 'Invalid USD amount.' });
+        return;
+      }
+    }
+
     const nextCfg: StoredAdsterraAdminConfig = {
       apiKey: clearToken ? '' : submittedToken || existing.apiKey || '',
       publisherId: rawPubId || existing.publisherId || getEffectiveAdsterraPublisherId(),
       updatedAt: new Date().toISOString(),
       updatedBy: req.userEmail || req.uid || 'admin',
       lastSyncedAt: existing.lastSyncedAt,
+      confirmedBalanceUsd: nextConfirmedBalance,
+      pendingPaymentsUsd: nextPendingPayments,
+      paidWithdrawalsTotalUsd: nextPaidWithdrawals,
+      balanceAsOfDate: nextBalanceAsOfDate || undefined,
+      balanceUpdatedAt: nextBalanceUpdatedAt || undefined,
+      balanceUpdatedBy: nextBalanceUpdatedBy || undefined,
     };
 
     writeStoredAdsterraConfig(nextCfg);
@@ -5157,10 +5268,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     await writeAdminAuditLog({
       adminId: req.uid || 'admin',
       adminEmail: req.userEmail || 'admin',
-      action: clearToken ? 'Removed Adsterra API Token' : 'Updated Adsterra API Token',
+      action: clearToken
+        ? 'Removed Adsterra API Token'
+        : clearBalanceSnapshot
+          ? 'Cleared Adsterra Balance Snapshot'
+          : 'Updated Adsterra Config',
       targetType: 'adsterra_config',
       targetId: 'adsterra',
-      details: `publisherId=${nextCfg.publisherId}, hasToken=${Boolean(nextCfg.apiKey)}, connected=${Boolean(testResult?.connected)}, durable=${persistResult.ok}`.slice(0, 950),
+      details: `publisherId=${nextCfg.publisherId}, hasToken=${Boolean(nextCfg.apiKey)}, balance=${nextCfg.confirmedBalanceUsd ?? 'unset'}, durable=${persistResult.ok}`.slice(0, 950),
     });
 
     res.json(
@@ -5219,6 +5334,16 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       const message = err instanceof Error ? err.message : 'Unable to reach Adsterra Publisher API.';
       const effCfg = getEffectiveAdsterraConfig();
       const configured = Boolean(effCfg.apiKey);
+      const hasSnap = typeof effCfg.confirmedBalanceUsd === 'number' && Number.isFinite(effCfg.confirmedBalanceUsd);
+      const snapBal = hasSnap ? Number(effCfg.confirmedBalanceUsd) : null;
+      const snapPending =
+        typeof effCfg.pendingPaymentsUsd === 'number' && Number.isFinite(effCfg.pendingPaymentsUsd)
+          ? Number(effCfg.pendingPaymentsUsd)
+          : null;
+      const snapPaid =
+        typeof effCfg.paidWithdrawalsTotalUsd === 'number' && Number.isFinite(effCfg.paidWithdrawalsTotalUsd)
+          ? Number(effCfg.paidWithdrawalsTotalUsd)
+          : null;
       res.status(502).json({
         configured,
         connected: false,
@@ -5232,10 +5357,31 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         selectedPlacementId: placementId,
         countrySupported: false,
         dailyBreakdown: [],
+        weeklyBreakdown: [],
         countryBreakdown: [],
         availablePlacements: [],
+        accountFinancials: {
+          balanceSupported: hasSnap,
+          paymentHistorySupported: snapPaid !== null,
+          portalSnapshotConfigured: hasSnap,
+          confirmedBalanceUsd: snapBal,
+          balanceAsOfDate: effCfg.balanceAsOfDate || undefined,
+          accruedSinceSnapshotUsd: null,
+          balanceUpdatedAt: effCfg.balanceUpdatedAt || undefined,
+          currentBalance: snapBal,
+          pendingPayments: snapPending,
+          paidWithdrawalsTotal: snapPaid,
+          remainingPayableBalance: snapBal !== null ? Math.max(0, Number((snapBal - (snapPending ?? 0)).toFixed(4))) : null,
+          portalUrl: 'https://publishers.adsterra.com/',
+          note: hasSnap
+            ? `Live Adsterra API connection failed, so live accrued earnings could not be added. Showing your saved portal balance snapshot ($${snapBal!.toFixed(2)} as of ${effCfg.balanceAsOfDate || 'last update'}).`
+            : 'Wallet balance and payout history are unavailable when the API connection fails or is not exposed by Publisher API v3.',
+        },
         summary: {
           estimatedTotalEarnings: 0,
+          lifetimeImpressions: 0,
+          lifetimeClicks: 0,
+          lifetimeRangeStart: `${new Date().getUTCFullYear() - 4}-01-01`,
           previousYearEarnings: 0,
           last12MonthsEarnings: 0,
           last12MonthsImpressions: 0,
@@ -5248,6 +5394,10 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           thisMonthCpm: 0,
           thisMonthCtr: 0,
           lastMonthEarnings: 0,
+          lastMonthImpressions: 0,
+          lastMonthClicks: 0,
+          lastMonthCpm: 0,
+          lastMonthCtr: 0,
           last7DaysEarnings: 0,
           last7DaysImpressions: 0,
           last7DaysClicks: 0,
@@ -5279,22 +5429,267 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
   }));
 
-  app.get('/api/downloads/probe', safeAsync(async (req: Request, res: Response) => {
-    const fileUrl = typeof req.query.file === 'string' ? req.query.file.trim() : '';
-    const mediaType = req.query.type === 'video' ? 'video' : 'song';
-    const mediaId = typeof req.query.mediaId === 'string' ? req.query.mediaId.trim() : '';
+  app.get('/api/downloads/resolve-video', safeAsync(async (req: Request, res: Response) => {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim().slice(0, 600) : '';
+    const rawId = typeof req.query.id === 'string' ? req.query.id.trim().slice(0, 160) : '';
 
-    if (!fileUrl || !fileUrl.startsWith('/uploads/')) {
+    let detectedYoutubeId: string | null = extractYouTubeId(rawUrl);
+    if (!detectedYoutubeId && rawId && /^[a-zA-Z0-9_-]{11}$/.test(rawId.replace(/^yt_/, ''))) {
+      const stripped = rawId.replace(/^yt_/, '');
+      if (rawId.startsWith('yt_')) detectedYoutubeId = stripped;
+    }
+
+    let zedKeyOrSlug = rawId.replace(/^yt_/, '').trim();
+    let directUploadPath = rawUrl.startsWith('/uploads/') ? rawUrl : '';
+
+    if (!directUploadPath && rawUrl) {
+      try {
+        const parsed = new URL(rawUrl, 'https://zedvevo.xyz');
+        if (parsed.pathname.startsWith('/uploads/')) {
+          directUploadPath = parsed.pathname;
+        }
+        const shareVid = parsed.searchParams.get('shareVideo');
+        if (shareVid && !zedKeyOrSlug) {
+          zedKeyOrSlug = shareVid;
+        }
+        const pathMatch = parsed.pathname.match(/^\/(?:share\/)?video\/([^/?#]+)/);
+        if (pathMatch && !zedKeyOrSlug) {
+          zedKeyOrSlug = decodeURIComponent(pathMatch[1]);
+        }
+        const urlParam = parsed.searchParams.get('url');
+        if (urlParam && !detectedYoutubeId) {
+          detectedYoutubeId = extractYouTubeId(urlParam);
+        }
+      } catch {
+        // Ignore malformed relative URL
+      }
+    }
+
+    let matchedDoc: Record<string, unknown> | null = null;
+    if (zedKeyOrSlug) {
+      matchedDoc = await readFirestoreDocByKeyOrSlug('videos', zedKeyOrSlug).catch(() => null);
+    }
+
+    if (!matchedDoc && (detectedYoutubeId || directUploadPath || zedKeyOrSlug)) {
+      const allVideoDocs = await listFirestoreCollectionDocs('videos').catch(() => []);
+      matchedDoc =
+        allVideoDocs.find((v) => {
+          if (detectedYoutubeId && v.youtubeId === detectedYoutubeId) return true;
+          if (directUploadPath && (v.allowedDownloadUrl === directUploadPath || v.videoUrl === directUploadPath)) {
+            return true;
+          }
+          if (zedKeyOrSlug && (v.id === zedKeyOrSlug || v.slug === zedKeyOrSlug)) return true;
+          return false;
+        }) || null;
+    }
+
+    const ytId =
+      detectedYoutubeId ||
+      (typeof matchedDoc?.youtubeId === 'string' && /^[a-zA-Z0-9_-]{11}$/.test(matchedDoc.youtubeId)
+        ? matchedDoc.youtubeId
+        : null);
+
+    const candidateUrls = Array.from(
+      new Set(
+        [
+          typeof matchedDoc?.allowedDownloadUrl === 'string' ? matchedDoc.allowedDownloadUrl.trim() : '',
+          typeof matchedDoc?.videoUrl === 'string' ? matchedDoc.videoUrl.trim() : '',
+          directUploadPath,
+        ].filter((u) => u.startsWith('/uploads/'))
+      )
+    );
+
+    const downloadPermitted = matchedDoc ? matchedDoc.downloadPermitted !== false : Boolean(directUploadPath);
+    let resolvedFileUrl = '';
+    let diskPath: string | null = null;
+    if (downloadPermitted) {
+      for (const candidate of candidateUrls) {
+        const found = await ensureUploadFileOnDisk(candidate);
+        if (found) {
+          diskPath = found;
+          resolvedFileUrl = candidate;
+          break;
+        }
+      }
+    }
+
+    let ytMeta: {
+      title?: string;
+      channelTitle?: string;
+      thumbnailUrl?: string;
+      duration?: string;
+      description?: string;
+    } | null = null;
+
+    if (ytId && (!matchedDoc || !matchedDoc.title)) {
+      const officialToken = await refreshOfficialTokenIfNeeded().catch(() => null);
+      const ytApiKey = getEffectiveYouTubeConfig().apiKey || '';
+      if (officialToken || ytApiKey) {
+        try {
+          const lookupUrl = new URL('https://www.googleapis.com/youtube/v3/videos');
+          lookupUrl.searchParams.set('part', 'snippet,contentDetails');
+          lookupUrl.searchParams.set('id', ytId);
+          if (!officialToken && ytApiKey) lookupUrl.searchParams.set('key', ytApiKey);
+          const apiRes = await fetch(lookupUrl.toString(), {
+            headers: officialToken ? { Authorization: `Bearer ${officialToken}` } : {},
+            signal: AbortSignal.timeout(5_000),
+          });
+          const apiData = (await apiRes.json().catch(() => null)) as {
+            items?: Array<{
+              snippet?: {
+                title?: string;
+                channelTitle?: string;
+                description?: string;
+                thumbnails?: { maxres?: { url?: string }; high?: { url?: string }; medium?: { url?: string } };
+              };
+              contentDetails?: { duration?: string };
+            }>;
+          } | null;
+          const item = Array.isArray(apiData?.items) ? apiData.items[0] : null;
+          if (apiRes.ok && item) {
+            ytMeta = {
+              title: item.snippet?.title,
+              channelTitle: item.snippet?.channelTitle,
+              description: item.snippet?.description,
+              thumbnailUrl:
+                item.snippet?.thumbnails?.maxres?.url ||
+                item.snippet?.thumbnails?.high?.url ||
+                item.snippet?.thumbnails?.medium?.url ||
+                `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`,
+              duration: formatIsoDuration(item.contentDetails?.duration),
+            };
+          }
+        } catch {
+          // Fallback to oEmbed below
+        }
+      }
+      if (!ytMeta) {
+        try {
+          const oembedUrl = new URL('https://www.youtube.com/oembed');
+          oembedUrl.searchParams.set('url', `https://www.youtube.com/watch?v=${ytId}`);
+          oembedUrl.searchParams.set('format', 'json');
+          const oRes = await fetch(oembedUrl.toString(), { signal: AbortSignal.timeout(5_000) });
+          if (oRes.ok) {
+            const oJson = (await oRes.json().catch(() => null)) as {
+              title?: string;
+              author_name?: string;
+              thumbnail_url?: string;
+            } | null;
+            if (oJson) {
+              ytMeta = {
+                title: oJson.title,
+                channelTitle: oJson.author_name,
+                thumbnailUrl: oJson.thumbnail_url || `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`,
+              };
+            }
+          }
+        } catch {
+          // Final fallback still provides deterministic YouTube thumbnail
+        }
+      }
+    }
+
+    const recognized = Boolean(matchedDoc || ytId || directUploadPath);
+    if (!recognized) {
       res.json({
         ok: false,
+        recognized: false,
         authorized: false,
-        error: 'Streaming available — Download is only authorized for files uploaded directly to Zedvevo or explicitly cleared by the rights holder.',
-        qualities: [],
+        error: 'Could not recognize a valid YouTube or Zedvevo video link.',
       });
       return;
     }
 
-    let resolvedFileUrl = fileUrl;
+    const cfg = await hydrateDownloadSettings();
+    let probe: Record<string, unknown> | null = null;
+    if (diskPath && resolvedFileUrl) {
+      const rawProbe = await downloadManager.probeMediaFile(diskPath, cfg);
+      probe = {
+        ...rawProbe,
+        authorized: true,
+        resolvedFileUrl,
+        settings: {
+          mp3Enabled: cfg.mp3Enabled,
+          mp4Enabled: cfg.mp4Enabled,
+          originalEnabled: cfg.originalEnabled,
+          requireAuth: cfg.requireAuth,
+        },
+      };
+    }
+
+    const title =
+      (typeof matchedDoc?.title === 'string' && matchedDoc.title) ||
+      ytMeta?.title ||
+      (ytId ? `YouTube Video (${ytId})` : 'Zedvevo Video');
+    const artistName =
+      (typeof matchedDoc?.artistName === 'string' && matchedDoc.artistName) ||
+      (typeof matchedDoc?.channelName === 'string' && matchedDoc.channelName) ||
+      ytMeta?.channelTitle ||
+      'Zedvevo Creator';
+    const thumbnailUrl =
+      (typeof matchedDoc?.thumbnailUrl === 'string' && matchedDoc.thumbnailUrl) ||
+      ytMeta?.thumbnailUrl ||
+      (ytId ? `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg` : '');
+    const duration =
+      (typeof matchedDoc?.duration === 'string' && matchedDoc.duration) ||
+      ytMeta?.duration ||
+      (typeof probe?.durationFormatted === 'string' ? probe.durationFormatted : '') ||
+      '';
+
+    const authorized = Boolean(diskPath && resolvedFileUrl && downloadPermitted);
+    const canonicalUrl = ytId
+      ? `https://www.youtube.com/watch?v=${ytId}`
+      : resolvedFileUrl || rawUrl;
+
+    let reason = '';
+    if (!authorized) {
+      if (matchedDoc && matchedDoc.downloadPermitted === false) {
+        reason = 'Downloads have been disabled by the rights holder for this video.';
+      } else if (ytId && !resolvedFileUrl) {
+        reason =
+          'Streaming & preview are available. Direct MP4/MP3 file downloads are only permitted when the creator or rights holder uploads the authorized source video file on Zedvevo.';
+      } else if (candidateUrls.length > 0 && !diskPath) {
+        reason = 'The authorized video source file is missing from Zedvevo cloud storage.';
+      } else {
+        reason = 'No authorized downloadable source file is attached to this video yet.';
+      }
+    }
+
+    res.json({
+      ok: true,
+      recognized: true,
+      authorized,
+      reason: reason || undefined,
+      canonicalUrl,
+      video: {
+        id: (typeof matchedDoc?.id === 'string' && matchedDoc.id) || (ytId ? `yt_${ytId}` : rawId || 'video'),
+        slug: typeof matchedDoc?.slug === 'string' ? matchedDoc.slug : undefined,
+        title,
+        artistName,
+        thumbnailUrl,
+        duration,
+        description:
+          (typeof matchedDoc?.description === 'string' && matchedDoc.description) ||
+          ytMeta?.description ||
+          '',
+        youtubeId: ytId || undefined,
+        sourceType: diskPath ? 'device' : 'youtube',
+        videoUrl:
+          (typeof matchedDoc?.videoUrl === 'string' && matchedDoc.videoUrl) ||
+          resolvedFileUrl ||
+          undefined,
+        resolvedFileUrl: resolvedFileUrl || undefined,
+        downloadPermitted,
+      },
+      probe,
+    });
+  }));
+
+  app.get('/api/downloads/probe', safeAsync(async (req: Request, res: Response) => {
+    let fileUrl = typeof req.query.file === 'string' ? req.query.file.trim() : '';
+    const mediaType = req.query.type === 'video' ? 'video' : 'song';
+    const mediaId = typeof req.query.mediaId === 'string' ? req.query.mediaId.trim() : '';
+
     let fsDoc: Record<string, unknown> | null = null;
     if (mediaId) {
       const col = mediaType === 'video' ? 'videos' : 'musicTracks';
@@ -5308,7 +5703,32 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         });
         return;
       }
+      if ((!fileUrl || !fileUrl.startsWith('/uploads/')) && fsDoc) {
+        const candidate =
+          mediaType === 'video'
+            ? (typeof fsDoc.allowedDownloadUrl === 'string' && fsDoc.allowedDownloadUrl) ||
+              (typeof fsDoc.videoUrl === 'string' && fsDoc.videoUrl) ||
+              ''
+            : (typeof fsDoc.originalAudioUrl === 'string' && fsDoc.originalAudioUrl) ||
+              (typeof fsDoc.audioUrl === 'string' && fsDoc.audioUrl) ||
+              '';
+        if (candidate.startsWith('/uploads/')) {
+          fileUrl = candidate;
+        }
+      }
     }
+
+    if (!fileUrl || !fileUrl.startsWith('/uploads/')) {
+      res.json({
+        ok: false,
+        authorized: false,
+        error: 'Streaming available — Download is only authorized for files uploaded directly to Zedvevo or explicitly cleared by the rights holder.',
+        qualities: [],
+      });
+      return;
+    }
+
+    let resolvedFileUrl = fileUrl;
 
     let diskPath = await ensureUploadFileOnDisk(resolvedFileUrl);
     if (!diskPath && fsDoc) {
@@ -11025,7 +11445,11 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
   }
 
-  async function listAwardCollection(collectionName: string, maxRows = 300): Promise<Record<string, unknown>[]> {
+  async function listAwardCollection(
+    collectionName: string,
+    maxRows = 300,
+    authToken?: string
+  ): Promise<Record<string, unknown>[]> {
     const adminDb = getAdminFirestore();
     if (adminDb) {
       try {
@@ -11036,13 +11460,18 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
     }
     if (!firebaseProjectId || !firestoreDatabaseId) return [];
-    const filteredPublic = await queryPublicFirestoreCollectionRest(collectionName, maxRows);
-    if (filteredPublic !== null) {
-      return filteredPublic;
+    if (!authToken) {
+      const filteredPublic = await queryPublicFirestoreCollectionRest(collectionName, maxRows);
+      if (filteredPublic !== null) {
+        return filteredPublic;
+      }
     }
     try {
       const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/${encodeURIComponent(collectionName)}?pageSize=${Math.min(maxRows, 300)}`;
-      const res = await fetch(url, { signal: AbortSignal.timeout(5_000) });
+      const res = await fetch(url, {
+        headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined,
+        signal: AbortSignal.timeout(5_000),
+      });
       if (!res.ok) return [];
       const data = (await res.json()) as { documents?: Array<{ name?: string; fields?: Record<string, Record<string, unknown>> }> };
       return (data.documents || [])
@@ -11776,9 +12205,11 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     for (const n of nominees) {
       if (n.status !== 'approved') continue;
       const id = String(n.id || '');
+      const bonus = voteCredits.byNominee[id] || 0;
       mergedById.set(id, {
         ...n,
-        voteCount: Number(n.voteCount || 0) + (voteCredits.byNominee[id] || 0),
+        ledgerBonusVotes: bonus,
+        voteCount: Number(n.voteCount || 0) + bonus,
       });
     }
     for (const ln of ledgerNominees) {
@@ -12562,55 +12993,60 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
 
       if (!voteWroteDurably && isAdminVoteFallback && firebaseProjectId && firestoreDatabaseId) {
-        const dbPath = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents`;
-        const commitUrl = `https://firestore.googleapis.com/v1/${dbPath}:commit`;
-        const restRes = await fetch(commitUrl, {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${req.authToken}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            writes: [
-              {
-                transform: {
-                  document: `${dbPath}/award_nominees/${nomineeId}`,
-                  fieldTransforms: [
-                    { fieldPath: 'voteCount', increment: { integerValue: String(voteQuantity) } },
-                    { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
-                  ],
+        const isLedgerOnlyNom = Boolean(getLedgerNomineeById(nomineeId));
+        if (isLedgerOnlyNom) {
+          incrementLedgerNomineeVoteIfPresent(nomineeId, voteQuantity, nowIso);
+        } else {
+          const dbPath = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents`;
+          const commitUrl = `https://firestore.googleapis.com/v1/${dbPath}:commit`;
+          const restRes = await fetch(commitUrl, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${req.authToken}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              writes: [
+                {
+                  transform: {
+                    document: `${dbPath}/award_nominees/${nomineeId}`,
+                    fieldTransforms: [
+                      { fieldPath: 'voteCount', increment: { integerValue: String(voteQuantity) } },
+                      { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+                    ],
+                  },
                 },
-              },
-              {
-                transform: {
-                  document: `${dbPath}/award_categories/${categoryId}`,
-                  fieldTransforms: [
-                    { fieldPath: 'totalVotes', increment: { integerValue: String(voteQuantity) } },
-                    { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
-                  ],
+                {
+                  transform: {
+                    document: `${dbPath}/award_categories/${categoryId}`,
+                    fieldTransforms: [
+                      { fieldPath: 'totalVotes', increment: { integerValue: String(voteQuantity) } },
+                      { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+                    ],
+                  },
                 },
-              },
-              {
-                transform: {
-                  document: `${dbPath}/awards_campaigns/${campaignId}`,
-                  fieldTransforms: [
-                    { fieldPath: 'totalVotes', increment: { integerValue: String(voteQuantity) } },
-                    { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
-                  ],
+                {
+                  transform: {
+                    document: `${dbPath}/awards_campaigns/${campaignId}`,
+                    fieldTransforms: [
+                      { fieldPath: 'totalVotes', increment: { integerValue: String(voteQuantity) } },
+                      { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+                    ],
+                  },
                 },
-              },
-            ],
-          }),
-          signal: AbortSignal.timeout(8_000),
-        });
-        if (!restRes.ok) {
-          const txt = await restRes.text().catch(() => '');
-          res.status(restRes.status).json({
-            error: `Could not record admin vote in Firestore (HTTP ${restRes.status}): ${txt.slice(0, 180)}`,
+              ],
+            }),
+            signal: AbortSignal.timeout(8_000),
           });
-          return;
+          if (!restRes.ok) {
+            const txt = await restRes.text().catch(() => '');
+            res.status(restRes.status).json({
+              error: `Could not record admin vote in Firestore (HTTP ${restRes.status}): ${txt.slice(0, 180)}`,
+            });
+            return;
+          }
+          voteWroteDurably = true;
         }
-        voteWroteDurably = true;
       }
 
       if (!voteWroteDurably) {
@@ -13073,16 +13509,27 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
     const [campaigns, categories, nominees, transactions, payments, votes, registrations, webhooks, auditLogs] = await Promise.all([
-      listAwardCollection('awards_campaigns', 200),
-      listAwardCollection('award_categories', 300),
-      listAwardCollection('award_nominees', 1000),
-      listAwardCollection('award_transactions', 400),
-      listAwardCollection('award_payments', 400),
-      listAwardCollection('award_votes', 400),
-      listAwardCollection('award_registrations', 400),
-      listAwardCollection('award_webhook_events', 250),
-      listAwardCollection('admin_audit_logs', 200),
+      listAwardCollection('awards_campaigns', 200, req.authToken),
+      listAwardCollection('award_categories', 300, req.authToken),
+      listAwardCollection('award_nominees', 1000, req.authToken),
+      listAwardCollection('award_transactions', 400, req.authToken),
+      listAwardCollection('award_payments', 400, req.authToken),
+      listAwardCollection('award_votes', 400, req.authToken),
+      listAwardCollection('award_registrations', 400, req.authToken),
+      listAwardCollection('award_webhook_events', 250, req.authToken),
+      listAwardCollection('admin_audit_logs', 200, req.authToken),
     ]);
+    const ledgerSnap = getAdminLedgerSnapshot();
+    const mergeUniqueById = (primary: Record<string, unknown>[], fallback: Array<Record<string, unknown>>) => {
+      const byId = new Map<string, Record<string, unknown>>();
+      for (const row of fallback) {
+        if (row?.id) byId.set(String(row.id), row);
+      }
+      for (const row of primary) {
+        if (row?.id) byId.set(String(row.id), row);
+      }
+      return Array.from(byId.values());
+    };
     const normalizeList = (rows: Record<string, unknown>[]) =>
       rows
         .map((r) => ({
@@ -13093,16 +13540,22 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         }))
         .sort((a, b) => Date.parse(String(b.createdAt || '')) - Date.parse(String(a.createdAt || '')));
 
+    const mergedNominees = mergeUniqueById(nominees, ledgerSnap.nominees);
+    const mergedTransactions = mergeUniqueById(transactions, ledgerSnap.transactions as unknown as Record<string, unknown>[]);
+    const mergedVotes = mergeUniqueById(votes, ledgerSnap.votes as unknown as Record<string, unknown>[]);
+    const mergedRegistrations = mergeUniqueById(registrations, ledgerSnap.registrations as unknown as Record<string, unknown>[]);
+
     res.json({
       campaigns: normalizeList(campaigns),
       categories: normalizeList(categories),
-      nominees: normalizeList(nominees),
-      transactions: normalizeList(transactions),
+      nominees: normalizeList(mergedNominees),
+      transactions: normalizeList(mergedTransactions),
       payments: normalizeList(payments),
-      votes: normalizeList(votes),
-      registrations: normalizeList(registrations),
+      votes: normalizeList(mergedVotes),
+      registrations: normalizeList(mergedRegistrations),
       webhooks: normalizeList(webhooks),
       auditLogs: normalizeList(auditLogs),
+      pendingSyncCount: ledgerSnap.pendingNomineesCount + ledgerSnap.pendingVotesCount,
     });
   }));
 
