@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   BarChart3,
@@ -48,17 +48,20 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
   const [selectedDomainId, setSelectedDomainId] = useState<number | null>(null);
   const [detailTab, setDetailTab] = useState<'monthly' | 'domains' | 'placements'>('monthly');
 
+  const hasDataRef = useRef(false);
+
   const loadStats = useCallback(
     async (opts?: { forceRefresh?: boolean; domainId?: number | null }) => {
       const isManual = Boolean(opts?.forceRefresh);
       if (isManual) setRefreshing(true);
-      else setLoading((prev) => (data ? false : prev));
+      else if (!hasDataRef.current) setLoading(true);
       setError('');
       try {
         const res = await fetchAdminAdsterraStats({
           refresh: opts?.forceRefresh,
           domainId: opts?.domainId !== undefined ? opts.domainId : selectedDomainId,
         });
+        hasDataRef.current = true;
         setData(res);
         if (res.error) setError(res.error);
       } catch (err) {
@@ -68,7 +71,7 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
         setRefreshing(false);
       }
     },
-    [selectedDomainId, data]
+    [selectedDomainId]
   );
 
   useEffect(() => {
@@ -77,7 +80,7 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
       void loadStats({ domainId: selectedDomainId });
     }, 5 * 60_000);
     return () => window.clearInterval(timer);
-  }, [selectedDomainId]);
+  }, [selectedDomainId, loadStats]);
 
   const chartData = useMemo(() => {
     if (!data?.monthlyBreakdown?.length) return [];
@@ -169,7 +172,7 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
               onClick={onOpenAdsTab}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#EDF3FC] hover:bg-[#DCE8FA] text-[#236BCE] text-xs font-bold transition-colors"
             >
-              Ad Controls
+              API Setup &amp; Controls
             </button>
           )}
         </div>

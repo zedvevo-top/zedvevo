@@ -53,5 +53,19 @@ service firebase.storage {
       allow write: if isVerifiedAdmin() && (isValidImageFile() || isValidVideoFile());
       allow delete: if isVerifiedAdmin();
     }
+
+    // Platform audio, video, and artwork uploads stored via /uploads/*
+    function isValidPlatformUpload() {
+      return request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 262144000 // 250 MB max
+        && request.resource.contentType.matches('(audio|video|image)/.*');
+    }
+
+    match /uploads/{fileName} {
+      allow read: if true;
+      allow write: if isSignedIn() && isValidPlatformUpload();
+      allow delete: if isVerifiedAdmin();
+    }
   }
 }

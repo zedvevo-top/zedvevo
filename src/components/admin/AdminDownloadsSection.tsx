@@ -35,6 +35,8 @@ interface StorageHealthStatus {
   s3Configured: boolean;
   firebaseStorageReachable: boolean;
   firebaseStorageStatus: string;
+  firestoreQuotaExceeded?: boolean;
+  firestoreUpgradeUrl?: string;
   ephemeralDisk: boolean;
   firestoreFallbackLimitMb: number;
   s3Bucket?: string;
@@ -314,18 +316,45 @@ export const AdminDownloadsSection: React.FC = () => {
             </div>
           </div>
 
+          {storageStatus.firestoreQuotaExceeded && (
+            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-[11px] text-rose-900 leading-relaxed space-y-1">
+              <p className="font-bold">Firestore daily free-tier quota exceeded (HTTP 429)</p>
+              <p>
+                Audio fallback reads and writes are temporarily paused until quota resets at midnight Pacific.
+                {storageStatus.firestoreUpgradeUrl && (
+                  <>
+                    {' '}
+                    <a
+                      href={storageStatus.firestoreUpgradeUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-bold underline text-rose-800 hover:text-rose-950"
+                    >
+                      Open Firestore database upgrade options
+                    </a>
+                    .
+                  </>
+                )}
+              </p>
+            </div>
+          )}
+
           {!storageStatus.unlimitedConfigured && (
-            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900 leading-relaxed">
-              <strong>To enable true unlimited persistent audio storage:</strong> Activate{' '}
-              <strong>Storage</strong> in Firebase Console for bucket{' '}
-              <code className="px-1 py-0.5 rounded bg-amber-100 font-mono text-[10px]">
-                {storageStatus.firebaseStorageBucket || 'your project bucket'}
-              </code>
-              , <em>or</em> configure <code className="px-1 py-0.5 rounded bg-amber-100 font-mono text-[10px]">S3_ENDPOINT</code>,{' '}
-              <code className="px-1 py-0.5 rounded bg-amber-100 font-mono text-[10px]">S3_BUCKET</code>,{' '}
-              <code className="px-1 py-0.5 rounded bg-amber-100 font-mono text-[10px]">S3_ACCESS_KEY_ID</code>, and{' '}
-              <code className="px-1 py-0.5 rounded bg-amber-100 font-mono text-[10px]">S3_SECRET_ACCESS_KEY</code>{' '}
-              (Cloudflare R2 / S3 / Backblaze B2). Zedvevo automatically promotes uploads to it with no code changes.
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900 leading-relaxed space-y-1.5">
+              <p>
+                <strong>To enable true unlimited persistent audio storage:</strong> Activate{' '}
+                <strong>Storage</strong> in Firebase Console for bucket{' '}
+                <code className="px-1 py-0.5 rounded bg-amber-100 font-mono text-[10px]">
+                  {storageStatus.firebaseStorageBucket || 'your project bucket'}
+                </code>{' '}
+                (and deploy the updated <code className="px-1 py-0.5 rounded bg-amber-100 font-mono text-[10px]">storage.rules</code>{' '}
+                which now allows <code className="px-1 py-0.5 rounded bg-amber-100 font-mono text-[10px]">/uploads/*</code>),{' '}
+                <em>or</em> configure <code className="px-1 py-0.5 rounded bg-amber-100 font-mono text-[10px]">S3_ENDPOINT</code>,{' '}
+                <code className="px-1 py-0.5 rounded bg-amber-100 font-mono text-[10px]">S3_BUCKET</code>,{' '}
+                <code className="px-1 py-0.5 rounded bg-amber-100 font-mono text-[10px]">S3_ACCESS_KEY_ID</code>, and{' '}
+                <code className="px-1 py-0.5 rounded bg-amber-100 font-mono text-[10px]">S3_SECRET_ACCESS_KEY</code>{' '}
+                in <strong>Settings &rarr; Secrets</strong> (Cloudflare R2 / S3 / Backblaze B2). Zedvevo automatically promotes uploads to it with no code changes.
+              </p>
             </div>
           )}
         </div>

@@ -154,11 +154,16 @@ function roundUsd(val: number): number {
 }
 
 export function getEffectiveAdsterraPublisherId(): string {
-  return (process.env.ADSTERRA_PUBLISHER_ID || DEFAULT_ADSTERRA_PUBLISHER_ID).trim() || DEFAULT_ADSTERRA_PUBLISHER_ID;
+  const cleaned = (process.env.ADSTERRA_PUBLISHER_ID || DEFAULT_ADSTERRA_PUBLISHER_ID)
+    .trim()
+    .replace(/^["']|["']$/g, '');
+  return cleaned || DEFAULT_ADSTERRA_PUBLISHER_ID;
 }
 
 export function getEffectiveAdsterraApiKey(): string {
-  return (process.env.ADSTERRA_API_KEY || '').trim();
+  return (process.env.ADSTERRA_API_KEY || '')
+    .trim()
+    .replace(/^["']|["']$/g, '');
 }
 
 export function createAdsterraService() {
@@ -186,11 +191,17 @@ export function createAdsterraService() {
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
       let msg = `Adsterra API returned HTTP ${res.status}`;
-      try {
-        const parsed = JSON.parse(errText) as { message?: string };
-        if (parsed?.message) msg = `Adsterra API: ${parsed.message} (HTTP ${res.status})`;
-      } catch {
-        // ignore parse error
+      if (res.status === 401 || res.status === 403) {
+        msg = 'Adsterra API rejected the ADSTERRA_API_KEY secret (HTTP ' + res.status + '). Verify the key in Settings → Secrets.';
+      } else if (res.status === 429) {
+        msg = 'Adsterra API rate limit reached (HTTP 429). Please wait a moment and click Refresh Live.';
+      } else {
+        try {
+          const parsed = JSON.parse(errText) as { message?: string };
+          if (parsed?.message) msg = `Adsterra API: ${parsed.message} (HTTP ${res.status})`;
+        } catch {
+          // ignore parse error
+        }
       }
       throw new Error(msg);
     }

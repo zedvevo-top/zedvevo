@@ -1,11 +1,15 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
+  AlertCircle,
   CheckCircle2,
   Code2,
+  Copy,
   Eye,
   Globe,
+  KeyRound,
   Layers,
   Power,
+  RefreshCw,
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
@@ -14,10 +18,12 @@ import {
   AdvertisementFormat,
   AdNetworksConfig,
   AdsterraConfig,
+  AdsterraLiveStatsPayload,
   AdsterraPlacementConfig,
   AdsterraPlacementKey,
   SingleAdNetworkConfig,
 } from '../../types';
+import { fetchAdminAdsterraStats } from '../../services/downloadMetaService';
 import { resolveAdsterraSnippet, SandboxedAdCodeFrame } from '../AdSlot';
 import { triggerPostSaveRefresh } from '../../utils/refreshHelper';
 
@@ -142,6 +148,38 @@ export const AdminAdsterraSection: React.FC<AdminAdsterraSectionProps> = ({ onSu
   const [adNetworks, setAdNetworks] = useState<AdNetworksConfig>(() => adminSettings.adNetworksConfig || {});
   const [previewKey, setPreviewKey] = useState<AdsterraPlacementKey | null>(null);
   const [saving, setSaving] = useState(false);
+  const [apiStatus, setApiStatus] = useState<AdsterraLiveStatsPayload | null>(null);
+  const [checkingApi, setCheckingApi] = useState(false);
+  const [apiError, setApiError] = useState('');
+  const [copiedVar, setCopiedVar] = useState<string | null>(null);
+
+  const checkAdsterraApiConnection = useCallback(async (forceRefresh = false) => {
+    setCheckingApi(true);
+    setApiError('');
+    try {
+      const res = await fetchAdminAdsterraStats({ refresh: forceRefresh });
+      setApiStatus(res);
+      if (res.error) setApiError(res.error);
+    } catch (err) {
+      setApiError(err instanceof Error ? err.message : 'Unable to check Adsterra API connection.');
+    } finally {
+      setCheckingApi(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void checkAdsterraApiConnection(false);
+  }, [checkAdsterraApiConnection]);
+
+  const handleCopyEnvVar = async (value: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedVar(label);
+      window.setTimeout(() => setCopiedVar((prev) => (prev === label ? null : prev)), 1800);
+    } catch {
+      onError(new Error('Clipboard unavailable'), `Copy ${label} manually.`);
+    }
+  };
 
   const updateNetwork = (
     key: keyof AdNetworksConfig,
@@ -282,6 +320,146 @@ export const AdminAdsterraSection: React.FC<AdminAdsterraSectionProps> = ({ onSu
             className="accent-[#236BCE] w-4 h-4"
           />
         </label>
+      </div>
+
+      {/* Real-Time Adsterra Publisher API Connection Setup (Server-Side Secret Only) */}
+      <div className="rounded-2xl border border-[#DCE6F2] bg-[#F5F7FA] p-4 md:p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <KeyRound className="w-4 h-4 text-[#236BCE]" />
+              <h4 className="text-xs font-extrabold text-[#071B3A]">
+                Real-Time Adsterra API Connection Setup
+              </h4>
+              <span
+                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
+                  apiStatus?.connected
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : apiStatus?.configured
+                      ? 'bg-rose-50 text-rose-700 border-rose-200'
+                      : 'bg-amber-50 text-amber-800 border-amber-200'
+                }`}
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    apiStatus?.connected
+                      ? 'bg-emerald-500 animate-pulse'
+                      : apiStatus?.configured
+                        ? 'bg-rose-500'
+                        : 'bg-amber-500'
+                  }`}
+                />
+                {apiStatus?.connected
+                  ? `Connected Live · Pub #${apiStatus.publisherId}`
+                  : apiStatus?.configured
+                    ? 'Connection Error'
+                    : `Awaiting ADSTERRA_API_KEY · Pub #${apiStatus?.publisherId || config.publisherId || '3074779'}`}
+              </span>
+            </div>
+            <p className="text-[11px] text-[#5A6B82]">
+              Streams live revenue, monthly chart, domains, and placement metrics from{' '}
+              <span className="font-mono text-[#071B3A]">api3.adsterratools.com/publisher</span> using a protected server-side secret.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={checkingApi}
+            onClick={() => void checkAdsterraApiConnection(true)}
+            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white text-xs font-bold shrink-0 transition-colors"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${checkingApi ? 'animate-spin' : ''}`} />
+            {checkingApi ? 'Testing...' : 'Test & Sync Connection'}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+          <div className="rounded-xl bg-white border border-[#DCE6F2] p-3 space-y-1">
+            <p className="text-[10px] font-bold uppercase text-[#5A6B82]">Server Secret Status</p>
+            <p className={`font-extrabold ${apiStatus?.configured ? 'text-emerald-700' : 'text-amber-700'}`}>
+              {apiStatus?.configured ? 'ADSTERRA_API_KEY Set' : 'Missing in Settings → Secrets'}
+            </p>
+            <button
+              type="button"
+              onClick={() => void handleCopyEnvVar('ADSTERRA_API_KEY', 'ADSTERRA_API_KEY')}
+              className="inline-flex items-center gap-1 text-[10px] font-bold text-[#236BCE] hover:underline"
+            >
+              <Copy className="w-3 h-3" />
+              {copiedVar === 'ADSTERRA_API_KEY' ? 'Copied!' : 'Copy ADSTERRA_API_KEY'}
+            </button>
+          </div>
+
+          <div className="rounded-xl bg-white border border-[#DCE6F2] p-3 space-y-1">
+            <p className="text-[10px] font-bold uppercase text-[#5A6B82]">Publisher ID Env</p>
+            <p className="font-extrabold font-mono text-[#071B3A]">
+              #{apiStatus?.publisherId || config.publisherId || '3074779'}
+            </p>
+            <button
+              type="button"
+              onClick={() => void handleCopyEnvVar('ADSTERRA_PUBLISHER_ID', 'ADSTERRA_PUBLISHER_ID')}
+              className="inline-flex items-center gap-1 text-[10px] font-bold text-[#236BCE] hover:underline"
+            >
+              <Copy className="w-3 h-3" />
+              {copiedVar === 'ADSTERRA_PUBLISHER_ID' ? 'Copied!' : 'Copy ADSTERRA_PUBLISHER_ID'}
+            </button>
+          </div>
+
+          <div className="rounded-xl bg-white border border-[#DCE6F2] p-3 space-y-1">
+            <p className="text-[10px] font-bold uppercase text-[#5A6B82]">Live Account Snapshot</p>
+            <p className="font-extrabold text-[#071B3A] tabular-nums">
+              {apiStatus?.connected
+                ? `$${apiStatus.summary.thisMonthEarnings.toFixed(4)} this mo · ${apiStatus.availableDomains.length} domain(s)`
+                : 'Not synced yet'}
+            </p>
+            <p className="text-[10px] text-[#5A6B82]">
+              {apiStatus?.connected && apiStatus.dbLastUpdateTime
+                ? `Last update ${apiStatus.dbLastUpdateTime} UTC`
+                : 'Add secret then click Test & Sync'}
+            </p>
+          </div>
+        </div>
+
+        {!apiStatus?.configured && (
+          <div className="flex items-start gap-2.5 p-3 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900 leading-relaxed">
+            <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <p className="font-bold">How to finish connecting your Adsterra account securely:</p>
+              <ol className="list-decimal list-inside space-y-0.5 text-amber-800/95">
+                <li>Open <strong>Settings &rarr; Secrets</strong> in the app environment.</li>
+                <li>Add <span className="font-mono font-bold">ADSTERRA_API_KEY</span> with your Adsterra Publisher API key value.</li>
+                <li>Optionally add <span className="font-mono font-bold">ADSTERRA_PUBLISHER_ID</span> set to <span className="font-mono font-bold">{config.publisherId || '3074779'}</span>.</li>
+                <li>Restart the server and click <strong>Test &amp; Sync Connection</strong> above.</li>
+              </ol>
+              <p className="text-[10px] text-amber-800/80">
+                For security, private API keys are never typed into or stored inside browser forms or public database records.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {apiError && apiStatus?.configured && (
+          <div className="flex items-start gap-2 p-3 rounded-xl bg-rose-50 border border-rose-200 text-[11px] text-rose-800">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{apiError}</span>
+          </div>
+        )}
+
+        {apiStatus?.connected && apiStatus.availableDomains.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span className="font-bold text-[#071B3A] mr-1">Verified Domains:</span>
+            {apiStatus.availableDomains.map((d) => (
+              <span
+                key={d.id}
+                className={`px-2 py-0.5 rounded-lg border font-mono text-[10px] ${
+                  d.title.toLowerCase().includes('zedvevo.xyz')
+                    ? 'bg-[#EDF3FC] text-[#236BCE] border-[#236BCE]/35 font-bold'
+                    : 'bg-white text-[#5A6B82] border-[#DCE6F2]'
+                }`}
+              >
+                {d.title}
+              </span>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Publisher ID & Google AdSense */}

@@ -175,6 +175,20 @@ function inferUploadMimeType(file: File): string {
   return inferImageExtensionAndMime(file)?.mime || 'application/octet-stream';
 }
 
+function isQuotaExceededError(err: unknown): boolean {
+  const msg = (err instanceof Error ? err.message : String(err || '')).toLowerCase();
+  const code = String((err as { code?: string })?.code || '').toLowerCase();
+  return (
+    code === 'resource-exhausted' ||
+    msg.includes('resource_exhausted') ||
+    msg.includes('quota limit exceeded') ||
+    msg.includes('quota exceeded') ||
+    msg.includes('free daily read units') ||
+    msg.includes('free daily write units') ||
+    msg.includes('http 429')
+  );
+}
+
 async function persistMediaBlobFromClient(file: File, filename: string, uid: string): Promise<boolean> {
   if (file.size <= 0 || file.size > 33_554_432) return false;
   const blobId = toMediaBlobDocId(filename);
@@ -201,6 +215,9 @@ async function persistMediaBlobFromClient(file: File, filename: string, uid: str
         return;
       } catch (err) {
         lastErr = err;
+        if (isQuotaExceededError(err)) {
+          throw err;
+        }
         const errCode = (err as { code?: string })?.code || '';
         const errMsg = err instanceof Error ? err.message : String(err);
         if (errCode === 'permission-denied' || errMsg.toLowerCase().includes('permission')) {
@@ -713,15 +730,30 @@ export async function uploadDeviceFile(
     serverResult.filename &&
     preparedFile.size <= 33_554_432
   ) {
+    const serverHitQuota =
+      Boolean((serverResult as UploadedMediaResult & { quotaExceeded?: boolean }).quotaExceeded) ||
+      isQuotaExceededError(serverResult.persistError || '');
+
+    if (serverHitQuota && isAudioUpload) {
+      throw new Error(
+        serverResult.persistError ||
+          'Audio storage fallback quota exceeded (Firestore free daily limit reached, resets midnight Pacific). Enable Firebase Storage or configure S3/R2 for unlimited persistent audio storage.'
+      );
+    }
+
     let clientErrMsg = '';
-    let clientPersisted = await persistMediaBlobFromClient(preparedFile, serverResult.filename, user.uid).catch(
-      (err) => {
-        clientErrMsg = err instanceof Error ? err.message : '';
-        return false;
-      }
-    );
+    let clientHitQuota = false;
+    let clientPersisted = serverHitQuota
+      ? false
+      : await persistMediaBlobFromClient(preparedFile, serverResult.filename, user.uid).catch((err) => {
+          clientErrMsg = err instanceof Error ? err.message : '';
+          clientHitQuota = isQuotaExceededError(err);
+          return false;
+        });
+
     // If reusing the server filename failed (e.g., partial immutable chunk conflict), retry once with a fresh filename.
-    if (!clientPersisted && isAudioUpload) {
+    // Skip retry immediately if Firestore daily quota is exhausted.
+    if (!clientPersisted && !clientHitQuota && !serverHitQuota && isAudioUpload) {
       const freshFilename = makeFallbackFilename(preparedFile, serverResult.mimeType || preparedMime);
       const freshSaved = await persistMediaBlobFromClient(preparedFile, freshFilename, user.uid).catch((err) => {
         if (!clientErrMsg) clientErrMsg = err instanceof Error ? err.message : '';
@@ -745,6 +777,11 @@ export async function uploadDeviceFile(
       serverResult.storageBackend = 'firestore_media_blobs';
     } else if (isAudioUpload) {
       const detail = serverResult.persistError || clientErrMsg;
+      if (clientHitQuota || isQuotaExceededError(detail)) {
+        throw new Error(
+          'Audio storage fallback quota exceeded (Firestore free daily limit reached, resets midnight Pacific). Enable Firebase Storage or configure S3/R2 for unlimited persistent audio storage.'
+        );
+      }
       throw new Error(
         detail
           ? `Audio file could not be saved permanently to Zedvevo storage (${detail}). Please retry uploading.`
