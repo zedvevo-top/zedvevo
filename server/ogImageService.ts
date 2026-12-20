@@ -34,7 +34,7 @@ export interface OgCardParams {
   logoBuffer?: Buffer | null;
   accentColor?: string;
   primaryColor?: string;
-  format?: 'jpeg' | 'webp';
+  format?: 'jpeg' | 'png' | 'webp';
   cacheKey?: string;
 }
 
@@ -67,7 +67,7 @@ interface LoadedOgFonts {
   fallbackRegular: Font | null;
 }
 
-const OG_DESIGN_VERSION = 'v4-vector-fonts';
+const OG_DESIGN_VERSION = 'v5-vector-fonts';
 const OG_CACHE = new Map<string, CacheEntry>();
 const OG_CACHE_MAX_BYTES = 40 * 1024 * 1024;
 const OG_CACHE_MAX_ENTRIES = 160;
@@ -192,11 +192,15 @@ export function getOgImageCacheStats(): { entries: number; bytes: number } {
 }
 
 function sanitizeUtf8DisplayText(raw: string): string {
-  return (raw || '')
+  const cleaned = (raw || '')
     .normalize('NFC')
     .replace(/[\u0000-\u001F\u007F\uFFFD\u200B-\u200D\uFEFF]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+  if (/^(undefined|null|n\/a)$/i.test(cleaned)) {
+    return '';
+  }
+  return cleaned;
 }
 
 function resolveGlyphRun(
@@ -638,7 +642,7 @@ export async function generateBrandedOgCard(params: OgCardParams): Promise<Buffe
   // Always ensure bundled TTF fonts are parsed and ready before rendering SVG paths
   const fonts = await ensureOgFontsLoaded();
 
-  const format = params.format === 'webp' ? 'webp' : 'jpeg';
+  const format = params.format === 'webp' ? 'webp' : params.format === 'png' ? 'png' : 'jpeg';
   const artHash = params.artworkBuffer
     ? crypto.createHash('sha1').update(params.artworkBuffer).digest('hex').slice(0, 12)
     : 'none';
@@ -920,7 +924,7 @@ export async function generateBrandedOgCard(params: OgCardParams): Promise<Buffe
   const cleanProducer = sanitizeUtf8DisplayText(params.producer || '').replace(/^(?:prod\.?\s*by|produced\s*by)\s+/i, '').trim();
   const cleanSecondary = sanitizeUtf8DisplayText(params.secondary || '');
 
-  const featDisplay = cleanFeat ? `Feat. ${cleanFeat}` : '';
+  const featDisplay = cleanFeat ? `ft. ${cleanFeat}` : '';
   const metaParts: string[] = [];
   if (cleanProducer) metaParts.push(`Prod. by ${cleanProducer}`);
   if (cleanSecondary) metaParts.push(cleanSecondary);
@@ -1248,6 +1252,8 @@ export async function generateBrandedOgCard(params: OgCardParams): Promise<Buffe
   const outputBuffer =
     format === 'webp'
       ? await pipeline.webp({ quality: 86 }).toBuffer()
+      : format === 'png'
+      ? await pipeline.png({ compressionLevel: 9, adaptiveFiltering: true }).toBuffer()
       : await pipeline.jpeg({ quality: 90, progressive: true, chromaSubsampling: '4:4:4' }).toBuffer();
 
   OG_CACHE.set(cacheId, { buffer: outputBuffer, ts: Date.now(), size: outputBuffer.length });

@@ -11230,6 +11230,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const type = parseShareContentType(req.params.type);
     const keyFile = String(req.params.keyFile || '');
     const isWebp = /\.webp$/i.test(keyFile);
+    const isPng = /\.png$/i.test(keyFile);
+    const format: 'jpeg' | 'png' | 'webp' = isPng ? 'png' : isWebp ? 'webp' : 'jpeg';
     const key = keyFile.replace(/\.(jpe?g|png|webp)$/i, '');
     if (!type) {
       res.status(400).json({ error: 'Unsupported preview type.' });
@@ -11287,11 +11289,11 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       .createHash('sha1')
       .update(
         [
-          'v4-vector-fonts',
+          'v5-vector-fonts',
           type,
           key,
           sharingCfg.cacheVersion,
-          isWebp ? 'webp' : 'jpg',
+          format,
           cleanTitle,
           cardSubtitle,
           cardFeaturing || '',
@@ -11317,11 +11319,11 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       accentColor: sharingCfg.accentColor,
       artworkBuffer: artworkBuf,
       logoBuffer: logoBuf,
-      format: isWebp ? 'webp' : 'jpeg',
+      format,
       cacheKey: cardCacheKey,
     });
 
-    res.setHeader('Content-Type', isWebp ? 'image/webp' : 'image/jpeg');
+    res.setHeader('Content-Type', format === 'png' ? 'image/png' : format === 'webp' ? 'image/webp' : 'image/jpeg');
     res.setHeader('Content-Length', String(cardBuf.length));
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader(
@@ -13957,7 +13959,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       .createHash('sha1')
       .update(
         [
-          'v4',
+          'v5',
           meta.type,
           meta.id || '',
           meta.slug || '',
