@@ -1050,6 +1050,7 @@ interface ZedvevoContextType {
     seoDescription?: string;
     publicUrl?: string;
     videoUrl?: string;
+    allowedDownloadUrl?: string;
     youtubeId?: string;
     sourceType: 'device' | 'youtube';
     category: 'music' | 'interview' | 'documentary' | 'short' | 'live';
@@ -2332,8 +2333,54 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     awardNominees,
   ]);
 
-  // Public Catalog Live Listeners (hydrated instantly from SWR snapshot on frame 0, then kept live by onSnapshot)
+  // Public Catalog Live Listeners (hydrated instantly from SWR snapshot on frame 0, then /api/public/catalog for fresh browsers, then kept live by onSnapshot)
   useEffect(() => {
+    let cancelled = false;
+    if (!hasAnyCachedCatalog) {
+      fetch('/api/public/catalog', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (cancelled || !data || !data.ok) return;
+          if (Array.isArray(data.artistProfiles) && data.artistProfiles.length > 0) {
+            setArtistProfiles((prev) => (prev.length > 0 ? prev : data.artistProfiles));
+          }
+          if (Array.isArray(data.profiles) && data.profiles.length > 0) {
+            setProfiles((prev) => (prev.length > 0 ? prev : data.profiles));
+          }
+          if (Array.isArray(data.tracks) && data.tracks.length > 0) {
+            setRawPublicTracks((prev) => (prev.length > 0 ? prev : data.tracks));
+          }
+          if (Array.isArray(data.albums) && data.albums.length > 0) {
+            setRawPublicAlbums((prev) => (prev.length > 0 ? prev : data.albums));
+          }
+          if (Array.isArray(data.playlists) && data.playlists.length > 0) {
+            setRawPublicPlaylists((prev) => (prev.length > 0 ? prev : data.playlists));
+          }
+          if (Array.isArray(data.videos) && data.videos.length > 0) {
+            setRawPublicVideos((prev) => (prev.length > 0 ? prev : data.videos));
+          }
+          if (Array.isArray(data.podcasts) && data.podcasts.length > 0) {
+            setRawPodcasts((prev) => (prev.length > 0 ? prev : data.podcasts));
+          }
+          if (Array.isArray(data.podcastEpisodes) && data.podcastEpisodes.length > 0) {
+            setRawPodcastEpisodes((prev) => (prev.length > 0 ? prev : data.podcastEpisodes));
+          }
+          if (Array.isArray(data.awardsCampaigns) && data.awardsCampaigns.length > 0) {
+            setAwardsCampaigns((prev) => (prev.length > 0 ? prev : data.awardsCampaigns));
+          }
+          if (Array.isArray(data.awardCategories) && data.awardCategories.length > 0) {
+            setAwardCategories((prev) => (prev.length > 0 ? prev : data.awardCategories));
+          }
+          if (Array.isArray(data.awardNominees) && data.awardNominees.length > 0) {
+            setAwardNominees((prev) => (prev.length > 0 ? prev : data.awardNominees));
+          }
+          setLoadingCatalog(false);
+        })
+        .catch(() => {
+          // Non-fatal: Firestore onSnapshot listeners below keep data live
+        });
+    }
+
     const unsubs: Array<() => void> = [];
 
     unsubs.push(
@@ -2502,6 +2549,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     });
 
     return () => {
+      cancelled = true;
       unsubs.forEach((u) => u());
     };
   }, []);
@@ -5172,6 +5220,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     seoDescription?: string;
     publicUrl?: string;
     videoUrl?: string;
+    allowedDownloadUrl?: string;
     youtubeId?: string;
     sourceType: 'device' | 'youtube';
     category: 'music' | 'interview' | 'documentary' | 'short' | 'live';
@@ -5206,6 +5255,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       channelName: data.channelName?.trim() || 'Zedvevo Videos',
       thumbnailUrl: data.thumbnailUrl,
       videoUrl: data.videoUrl,
+      allowedDownloadUrl: data.allowedDownloadUrl,
       youtubeId: data.youtubeId,
       sourceType: data.sourceType,
       category: data.category,
@@ -6084,20 +6134,6 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (!sourceUrl) {
       throw new Error('No downloadable audio source is available for this track yet.');
     }
-
-    triggerAdsterraPopunderOnDownload({
-      mediaType: 'song',
-      adsterraConfig: adminSettings.adsterraConfig,
-      adNetworksConfig: adminSettings.adNetworksConfig,
-      legacyPopunderUrl: adminSettings.adsterraPopunderUrl,
-      advertisements,
-      mediaId: track.id,
-      mediaTitle: track.title,
-      format: 'mp3',
-      logFn: (evt) => {
-        void logDownloadEvent(evt);
-      },
-    });
 
     const assignedJingleUrl = track.jingleUrl || resolveAssignedJingleForTrack(track)?.url || '';
     const downloadEndpoint = getBrandedDownloadUrl(sourceUrl, track.title, track.artistName, {
@@ -7241,6 +7277,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           mobileThumbnailUrl: processedYtThumb?.mobileThumbnailUrl,
           thumbnailVariants: processedYtThumb?.thumbnailVariants,
           youtubeId: result.youtubeId,
+          allowedDownloadUrl: result.allowedDownloadUrl,
+          videoUrl: result.allowedDownloadUrl,
           sourceType: 'youtube',
           category: params.category,
           duration: params.duration,

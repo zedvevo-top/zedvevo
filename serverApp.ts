@@ -9588,6 +9588,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         }
 
         seenUploadFileHashes.add(fileHash);
+        const allowedDownloadUrl = `/uploads/${filename}`;
+        void persistUploadToMediaStore({
+          filename,
+          filePath: resolvedPath,
+          mimeType,
+          uploadedBy: req.uid || 'anonymous',
+          authToken: req.authToken,
+        }).catch(() => {});
         if (verifiedPaymentRef) {
           const ledger = readLedger();
           const tx = ledger.transactions[verifiedPaymentRef];
@@ -9601,6 +9609,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         res.json({
           ...result.video,
           fileHash,
+          allowedDownloadUrl,
         });
       } catch {
         if (verifiedPaymentRef) {
@@ -9653,7 +9662,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             mimeType: allowed.mime,
             fileSize: stat.size,
             uploadedThumbPath,
-            unlinkSourceOnFinish: true,
+            unlinkSourceOnFinish: false,
           });
         } catch (err) {
           console.error('[central-upload-json-error]', err);
@@ -9699,7 +9708,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         fileSize: videoFile.size,
         thumbFile,
         uploadedThumbPath,
-        unlinkSourceOnFinish: true,
+        unlinkSourceOnFinish: false,
       });
     });
   });
@@ -9949,6 +9958,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       where = {
         fieldFilter: {
           field: { fieldPath: 'publishedAtMs' },
+          op: 'GREATER_THAN_OR_EQUAL',
+          value: { integerValue: '0' },
+        },
+      };
+    } else if (collectionName === 'artist_profiles') {
+      where = {
+        fieldFilter: {
+          field: { fieldPath: 'followersCount' },
           op: 'GREATER_THAN_OR_EQUAL',
           value: { integerValue: '0' },
         },
@@ -10227,6 +10244,58 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       needsMetadata,
     };
   }
+
+  let publicCatalogCache: { ts: number; data: Record<string, unknown> } | null = null;
+
+  app.get('/api/public/catalog', safeAsync(async (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    if (publicCatalogCache && Date.now() - publicCatalogCache.ts < 15_000) {
+      res.json(publicCatalogCache.data);
+      return;
+    }
+    const [
+      artistProfiles,
+      publicProfiles,
+      tracks,
+      albums,
+      playlists,
+      videos,
+      podcasts,
+      podcastEpisodes,
+      awardsCampaigns,
+      awardCategories,
+      awardNominees,
+    ] = await Promise.all([
+      queryPublicFirestoreCollectionRest('artist_profiles', 200).catch(() => []),
+      queryPublicFirestoreCollectionRest('publicProfiles', 200).catch(() => []),
+      queryPublicFirestoreCollectionRest('musicTracks', 200).catch(() => []),
+      queryPublicFirestoreCollectionRest('albums', 100).catch(() => []),
+      queryPublicFirestoreCollectionRest('playlists', 100).catch(() => []),
+      queryPublicFirestoreCollectionRest('videos', 150).catch(() => []),
+      queryPublicFirestoreCollectionRest('podcasts', 60).catch(() => []),
+      queryPublicFirestoreCollectionRest('podcast_episodes', 100).catch(() => []),
+      queryPublicFirestoreCollectionRest('awards_campaigns', 40).catch(() => []),
+      queryPublicFirestoreCollectionRest('award_categories', 100).catch(() => []),
+      queryPublicFirestoreCollectionRest('award_nominees', 200).catch(() => []),
+    ]);
+    const payload = {
+      ok: true,
+      ts: Date.now(),
+      artistProfiles: artistProfiles || [],
+      profiles: publicProfiles || [],
+      tracks: tracks || [],
+      albums: albums || [],
+      playlists: playlists || [],
+      videos: videos || [],
+      podcasts: podcasts || [],
+      podcastEpisodes: podcastEpisodes || [],
+      awardsCampaigns: awardsCampaigns || [],
+      awardCategories: awardCategories || [],
+      awardNominees: awardNominees || [],
+    };
+    publicCatalogCache = { ts: Date.now(), data: payload };
+    res.json(payload);
+  }));
 
   app.get('/api/media/migration-audit', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
     if (!isVerifiedAdminRequest(req)) {

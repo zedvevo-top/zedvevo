@@ -265,9 +265,9 @@ export const VideoDownloadView: React.FC<VideoDownloadViewProps> = ({
 
   const activeVideoMeta = resolved?.video || localMatchedCatalog;
 
-  // Arm download-action Adsterra pop-under scripts only when authorized media is loaded
+  // Arm download-action Adsterra pop-under scripts strictly while a video is open on the Video Download page
   useEffect(() => {
-    if (resolved?.authorized) {
+    if (activeVideoMeta) {
       preloadDownloadPopunderScripts({
         adsterraConfig: adminSettings.adsterraConfig,
         adNetworksConfig: adminSettings.adNetworksConfig,
@@ -277,7 +277,7 @@ export const VideoDownloadView: React.FC<VideoDownloadViewProps> = ({
     } else {
       disarmDownloadPopunderScripts();
     }
-  }, [resolved?.authorized, adminSettings, advertisements]);
+  }, [activeVideoMeta, adminSettings, advertisements]);
 
   const mp4Qualities: MediaQualityOption[] = useMemo(
     () => (resolved?.probe?.qualities || []).filter((q) => q.format === 'mp4'),

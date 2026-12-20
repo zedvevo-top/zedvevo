@@ -753,8 +753,8 @@ function injectGatedScriptCandidate(candidate: PopunderCandidate): boolean {
 }
 
 /**
- * Arms script-based popunder tags ONLY while the Download Center modal is actively open
- * for a permitted Music or Video download. Never call globally or on Profile/other tabs.
+ * Arms script-based popunder tags ONLY on the video download page / modal for a video download.
+ * Never call globally or on Music, Profile, or other tabs.
  */
 export function preloadDownloadPopunderScripts(params: {
   adsterraConfig?: AdsterraConfig;
@@ -840,8 +840,8 @@ function openDirectPopunderUrl(targetUrl: string): boolean {
 }
 
 /**
- * Triggers a configured pop-under STRICTLY from a genuine user click on the
- * final Download button for music (song) or video items ONLY.
+ * Triggers a configured pop-under STRICTLY from a genuine user click on a
+ * Video Download button ONLY (never on music tracks, playback, or navigation).
  * Never throws, never delays, and never cancels the download even if blocked.
  */
 export function triggerAdsterraPopunderOnDownload(params: {
@@ -888,9 +888,9 @@ export function triggerAdsterraPopunderOnDownload(params: {
     return report('popunder_disabled', 'No browser window context');
   }
 
-  // Strictly enforce: ALL pop-under ads run ONLY under download buttons for videos & music
-  if (mediaType !== 'song' && mediaType !== 'video') {
-    return report('popunder_disabled', 'Pop-under ads are restricted to Music and Video download buttons only');
+  // Strictly enforce: ALL pop-under ads run ONLY when users click video Download buttons
+  if (mediaType !== 'video') {
+    return report('popunder_disabled', 'Pop-under ads are restricted to Video download buttons only');
   }
 
   const candidates = collectPopunderCandidates({
@@ -965,5 +965,5 @@ export function triggerAdsterraPopunderOnDownload(params: {
     );
   }
 
-  return report('popunder_disabled', 'Pop-under script is disarmed outside Download Center modal');
+  return report('popunder_disabled', 'Pop-under script is not armed yet; configure a Direct Link URL or trigger from the Video Download page');
 }

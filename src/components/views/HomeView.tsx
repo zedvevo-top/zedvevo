@@ -205,9 +205,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const popularAlbums = [...albums].sort(
     (a, b) => Number(Boolean(b.featured)) - Number(Boolean(a.featured)) || b.trackIds.length - a.trackIds.length
   );
-  const recommendedPlaylists = [...playlists].sort(
-    (a, b) => Number(Boolean(b.isEditorial)) - Number(Boolean(a.isEditorial)) || b.trackIds.length - a.trackIds.length
-  );
+  const recommendedPlaylists = [...playlists]
+    .filter(
+      (pl) =>
+        Array.isArray(pl.trackIds) &&
+        pl.trackIds.length > 0 &&
+        pl.trackIds.some((id) => tracks.some((t) => t.id === id))
+    )
+    .sort(
+      (a, b) => Number(Boolean(b.isEditorial)) - Number(Boolean(a.isEditorial)) || b.trackIds.length - a.trackIds.length
+    );
 
   const recentIdsCombined = Array.from(
     new Set([
@@ -238,9 +245,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
     title: string,
     icon: React.ReactNode,
     items: typeof tracks,
-    emptyText: string,
+    _emptyText: string,
     seeAllTab = 'music'
   ) => {
+    if (items.length === 0) return null;
     const isExpanded = Boolean(expandedRails[railKey]);
     const displayItems = isExpanded ? items : items.slice(0, 20);
     return (
@@ -269,21 +277,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
       </div>
 
-      {loadingCatalog && items.length === 0 ? (
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-          {[1, 2, 3, 4].map((n) => (
-            <div key={n} className="ios-card p-3">
-              <div className="aspect-square rounded-2xl ios-skeleton mb-2.5" />
-              <div className="h-3 ios-skeleton rounded w-3/4 mb-1.5" />
-              <div className="h-2.5 ios-skeleton rounded w-1/2" />
-            </div>
-          ))}
-        </div>
-      ) : items.length === 0 ? (
-        <div className="ios-card p-6 text-center space-y-2">
-          <p className="text-xs font-medium text-[#5A6B82]">{emptyText}</p>
-        </div>
-      ) : (
+      {false ? null : (
         <div className={isExpanded ? 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4' : 'flex gap-4 overflow-x-auto pb-2 no-scrollbar'}>
           {displayItems.map((track) => {
             const active = currentTrack?.id === track.id;
@@ -401,6 +395,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
     switch (section.id) {
       case 'featured_artists':
+        if (artistsOnly.length === 0) return null;
         return (
           <React.Fragment key={section.id}>
           <section>
@@ -417,14 +412,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </button>
             </div>
 
-            {artistsOnly.length === 0 ? (
-              <div className="ios-card p-6 text-center space-y-2">
-                <p className="text-sm font-semibold text-[#071B3A]">No registered artists yet</p>
-                <p className="text-xs text-[#5A6B82]">
-                  Switch your role to Artist in Studio to showcase your profile and music here.
-                </p>
-              </div>
-            ) : (
+            {(
               <div className="flex gap-4 overflow-x-auto pb-2 no-scrollbar">
                 {artistsOnly.slice(0, 24).map((artist) => {
                   const isFollowing = followedArtistIds.has(artist.uid);
@@ -484,6 +472,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         );
 
       case 'top5_weekly':
+        if (top5Chart.length === 0) return null;
         return (
           <section key={section.id} className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -504,11 +493,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </button>
             </div>
 
-            {top5Chart.length === 0 ? (
-              <div className="ios-card p-6 text-center text-xs text-[#5A6B82]">
-                Publish songs and stream tracks to rank the Top 5 Songs of the Week.
-              </div>
-            ) : (
+            {(
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3.5">
                 {top5Chart.map((entry, idx) => {
                   const fullTrack = tracks.find((t) => t.id === entry.trackId);
@@ -625,6 +610,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         );
 
       case 'podcasts':
+        if (podcasts.length === 0 && podcastEpisodes.length === 0) return null;
         return (
           <section key={section.id} className="space-y-4">
             <div className="flex items-center justify-between">
@@ -640,11 +626,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </button>
             </div>
 
-            {podcasts.length === 0 && podcastEpisodes.length === 0 ? (
-              <div className="ios-card p-6 text-center text-xs text-[#5A6B82]">
-                Original Zedvevo shows and podcast episodes will appear here once published.
-              </div>
-            ) : (
+            {(
               <div className="flex gap-4 overflow-x-auto pb-2 no-scrollbar">
                 {podcasts.map((show) => (
                   <button
@@ -722,6 +704,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
       case 'trending_videos':
         if (adminSettings.playerShowHomeSection === false) return null;
+        if (popularVideoCards.length === 0) return null;
         return (
           <React.Fragment key={section.id}>
             <section>
@@ -738,25 +721,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 </button>
               </div>
 
-              {loadingYouTubeDiscover && popularVideoCards.length === 0 ? (
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                  {[1, 2, 3, 4].map((n) => (
-                    <div key={n} className="ios-card overflow-hidden">
-                      <div className="aspect-video ios-skeleton" />
-                      <div className="p-3 space-y-2">
-                        <div className="h-3 ios-skeleton rounded w-3/4" />
-                        <div className="h-2.5 ios-skeleton rounded w-1/2" />
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : popularVideoCards.length === 0 ? (
-                <div className="ios-card p-6 text-center space-y-2">
-                  <p className="text-xs font-medium text-[#5A6B82]">
-                    Upload videos in Studio to display trending videos here.
-                  </p>
-                </div>
-              ) : (
+              {(
                 <div className="flex gap-4 overflow-x-auto pb-2 no-scrollbar">
                   {popularVideoCards.slice(0, 36).map((card, vIdx) => (
                     <button
@@ -810,6 +775,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         );
 
       case 'popular_albums':
+        if (popularAlbums.length === 0) return null;
         return (
           <React.Fragment key={section.id}>
           <section>
@@ -825,11 +791,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 See All <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
-            {popularAlbums.length === 0 ? (
-              <div className="ios-card p-6 text-center">
-                <p className="text-xs text-[#5A6B82]">Albums published by artists in Studio will appear here.</p>
-              </div>
-            ) : (
+            {(
               <div className="flex gap-4 overflow-x-auto pb-2 no-scrollbar">
                 {popularAlbums.map((album) => (
                   <button
@@ -876,6 +838,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         );
 
       case 'recommended_playlists':
+        if (recommendedPlaylists.length === 0) return null;
         return (
           <section key={section.id}>
             <div className="flex items-center justify-between mb-3.5">
@@ -890,11 +853,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 Playlists <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
-            {recommendedPlaylists.length === 0 ? (
-              <div className="ios-card p-6 text-center">
-                <p className="text-xs text-[#5A6B82]">Create public playlists in Music or Library to feature them here.</p>
-              </div>
-            ) : (
+            {(
               <div className="flex gap-4 overflow-x-auto pb-2 no-scrollbar">
                 {recommendedPlaylists.map((pl) => {
                   const plTracks = tracks.filter((t) => pl.trackIds.includes(t.id));
@@ -952,6 +911,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         );
 
       case 'featured_creators':
+        if (creatorsOnly.length === 0) return null;
         return (
           <section key={section.id}>
             <div className="flex items-center justify-between mb-3.5">
@@ -966,11 +926,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 See All <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
-            {creatorsOnly.length === 0 ? (
-              <div className="ios-card p-6 text-center">
-                <p className="text-xs text-[#5A6B82]">Creators registered with the Creator role appear here.</p>
-              </div>
-            ) : (
+            {(
               <div className="flex gap-4 overflow-x-auto pb-2 no-scrollbar">
                 {creatorsOnly.slice(0, 24).map((creator) => {
                   const isFollowing = followedArtistIds.has(creator.uid);
@@ -1260,10 +1216,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
       {/* Immediate Top Homepage Ad Placement */}
       <AdSlot placement="home_above" allowAnyActiveFallback />
 
-      {/* Local Awards Live Spotlight Strip */}
+      {/* Local Awards Live Spotlight Strip (only shown when active awards campaigns exist) */}
       {(() => {
         const featuredAward =
           awardsCampaigns.find((c) => c.status === 'active') || awardsCampaigns[0] || null;
+        if (!featuredAward) return null;
         return (
           <section className="rounded-[24px] bg-gradient-to-r from-[#071B3A] via-[#102D52] to-[#236BCE] text-white p-5 md:p-6 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex items-start sm:items-center gap-3.5">

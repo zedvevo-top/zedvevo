@@ -41,6 +41,8 @@ import { ZedvevoWatermark } from '../ZedvevoWatermark';
 import { SmartImage } from '../SmartImage';
 import { ZedvevoVideoPlayer } from '../video/ZedvevoVideoPlayer';
 import { registerShareMetadata } from '../../services/uploadService';
+import { triggerAdsterraPopunderOnDownload } from '../../utils/adsterraPopunder';
+import { logDownloadEvent } from '../../services/downloadMetaService';
 import {
   formatCompactMetric,
   formatFollowersMetric,
@@ -134,6 +136,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
     searchYouTubeDiscover,
     uploadVideoRecord,
     adminSettings,
+    advertisements,
     isAdmin,
   } = useZedvevo();
 
@@ -493,12 +496,27 @@ export const VideosView: React.FC<VideosViewProps> = ({
 
   const canDownloadCurrent = Boolean(
     activeVideo &&
-      activeVideo.sourceType === 'device' &&
       (activeVideo.allowedDownloadUrl || activeVideo.videoUrl || '').startsWith('/uploads/') &&
       activeVideo.downloadPermitted !== false &&
       adminSettings.playerDefaultDownloadsEnabled !== false &&
       adminSettings.defaultDownloadsEnabled !== false
   );
+
+  const fireVideoDownloadPopunder = (target: { id?: string; title?: string }) => {
+    triggerAdsterraPopunderOnDownload({
+      mediaType: 'video',
+      adsterraConfig: adminSettings.adsterraConfig,
+      adNetworksConfig: adminSettings.adNetworksConfig,
+      legacyPopunderUrl: adminSettings.adsterraPopunderUrl,
+      advertisements,
+      mediaId: target.id,
+      mediaTitle: target.title,
+      format: 'mp4',
+      logFn: (evt) => {
+        void logDownloadEvent(evt);
+      },
+    });
+  };
 
   const handleTriggerDownload = async (format: 'mp4' | 'mp3') => {
     setDownloadErrorMsg('');
@@ -915,6 +933,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
                   <div ref={downloadMenuRef} className="relative">
                     <button
                       type="button"
+                      data-zedvevo-download-cta="true"
                       onClick={() => {
                         setDownloadMenuOpen(false);
                         setDownloadErrorMsg('');
@@ -932,6 +951,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
                               ? buildPublicShareUrl('video', activeVideo.slug || activeVideo.id)
                               : undefined,
                         };
+                        fireVideoDownloadPopunder({ id: navParams.id, title: navParams.title });
                         if (onOpenVideoDownloadPage) {
                           onOpenVideoDownloadPage(navParams);
                         } else {
@@ -1579,7 +1599,9 @@ export const VideosView: React.FC<VideosViewProps> = ({
                     <div className="px-3.5 pb-3 flex items-center justify-end">
                       <button
                         type="button"
-                        onClick={() =>
+                        data-zedvevo-download-cta="true"
+                        onClick={() => {
+                          fireVideoDownloadPopunder({ id: item.videoId, title: item.title });
                           onOpenVideoDownloadPage({
                             id: item.videoId,
                             youtubeId: item.youtubeId,
@@ -1589,8 +1611,8 @@ export const VideosView: React.FC<VideosViewProps> = ({
                             url: item.youtubeId
                               ? `https://www.youtube.com/watch?v=${item.youtubeId}`
                               : buildPublicShareUrl('video', item.videoId),
-                          })
-                        }
+                          });
+                        }}
                         className="text-[11px] font-bold text-[#1D5EC2] hover:underline inline-flex items-center gap-1"
                       >
                         <Download className="w-3 h-3" /> Download
@@ -1660,7 +1682,9 @@ export const VideosView: React.FC<VideosViewProps> = ({
                     <div className="px-3.5 pb-3 flex items-center justify-end">
                       <button
                         type="button"
-                        onClick={() =>
+                        data-zedvevo-download-cta="true"
+                        onClick={() => {
+                          fireVideoDownloadPopunder({ id: bm.videoId, title: bm.title });
                           onOpenVideoDownloadPage({
                             id: bm.videoId,
                             youtubeId: bm.youtubeId,
@@ -1670,8 +1694,8 @@ export const VideosView: React.FC<VideosViewProps> = ({
                             url: bm.youtubeId
                               ? `https://www.youtube.com/watch?v=${bm.youtubeId}`
                               : buildPublicShareUrl('video', bm.videoId),
-                          })
-                        }
+                          });
+                        }}
                         className="text-[11px] font-bold text-[#1D5EC2] hover:underline inline-flex items-center gap-1"
                       >
                         <Download className="w-3 h-3" /> Download
@@ -1764,7 +1788,9 @@ export const VideosView: React.FC<VideosViewProps> = ({
                     {adminSettings.playerShowDownloadMenu !== false && onOpenVideoDownloadPage && (
                       <button
                         type="button"
-                        onClick={() =>
+                        data-zedvevo-download-cta="true"
+                        onClick={() => {
+                          fireVideoDownloadPopunder({ id: video.id, title: video.title });
                           onOpenVideoDownloadPage({
                             id: video.id,
                             youtubeId: video.youtubeId,
@@ -1775,8 +1801,8 @@ export const VideosView: React.FC<VideosViewProps> = ({
                             url: video.youtubeId
                               ? `https://www.youtube.com/watch?v=${video.youtubeId}`
                               : buildPublicShareUrl('video', video.slug || video.id),
-                          })
-                        }
+                          });
+                        }}
                         className="text-[#071B3A] hover:text-[#236BCE] inline-flex items-center gap-1"
                       >
                         <Download className="w-3 h-3 text-[#236BCE]" /> Download
@@ -1919,7 +1945,9 @@ export const VideosView: React.FC<VideosViewProps> = ({
                           {adminSettings.playerShowDownloadMenu !== false && onOpenVideoDownloadPage && (
                             <button
                               type="button"
-                              onClick={() =>
+                              data-zedvevo-download-cta="true"
+                              onClick={() => {
+                                fireVideoDownloadPopunder({ id: `yt_${vid.youtubeId}`, title: vid.title });
                                 onOpenVideoDownloadPage({
                                   id: `yt_${vid.youtubeId}`,
                                   youtubeId: vid.youtubeId,
@@ -1927,8 +1955,8 @@ export const VideosView: React.FC<VideosViewProps> = ({
                                   artistName: vid.channelTitle || 'Zedvevo Videos',
                                   thumbnailUrl: vid.thumbnailUrl,
                                   url: `https://www.youtube.com/watch?v=${vid.youtubeId}`,
-                                })
-                              }
+                                });
+                              }}
                               className="text-[11px] font-bold text-[#1D5EC2] hover:underline inline-flex items-center gap-1"
                             >
                               <Download className="w-3 h-3" /> Download

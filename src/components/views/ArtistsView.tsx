@@ -393,12 +393,12 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
         <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
           {(
             [
-              { id: 'popular', label: `Popular Releases (${popularTracks.length})` },
-              { id: 'songs', label: `Songs (${artistTracks.length})` },
-              { id: 'albums', label: `Albums (${artistAlbums.length})` },
-              { id: 'videos', label: `Videos (${artistVideos.length})` },
-              { id: 'playlists', label: `Playlists (${artistPlaylists.length})` },
-            ] as const
+              { id: 'popular' as const, label: `Popular Releases (${popularTracks.length})`, show: popularTracks.length > 0 },
+              { id: 'songs' as const, label: `Songs (${artistTracks.length})`, show: artistTracks.length > 0 },
+              { id: 'albums' as const, label: `Albums (${artistAlbums.length})`, show: artistAlbums.length > 0 },
+              { id: 'videos' as const, label: `Videos (${artistVideos.length})`, show: artistVideos.length > 0 },
+              { id: 'playlists' as const, label: `Playlists (${artistPlaylists.length})`, show: artistPlaylists.length > 0 },
+            ].filter((t) => t.show)
           ).map((t) => (
             <button
               key={t.id}
@@ -416,17 +416,13 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
         </div>
 
         {/* Popular Releases or Songs */}
-        {(profileSectionTab === 'popular' || profileSectionTab === 'songs') && (
+        {(profileSectionTab === 'popular' || profileSectionTab === 'songs') && artistTracks.length > 0 && (
           <section className="space-y-3">
             <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
               <Music className="w-5 h-5 text-[#236BCE]" />
               {profileSectionTab === 'popular' ? 'Popular Releases' : `All Songs (${artistTracks.length})`}
             </h3>
-            {artistTracks.length === 0 ? (
-              <div className="ios-card p-6 text-xs text-[#5A6B82]">
-                No songs published by this {selectedProfile.role} yet.
-              </div>
-            ) : (
+            {(
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {(profileSectionTab === 'popular' ? popularTracks : artistTracks).map((track, idx) => {
                   const liked = likedTrackIds.has(track.id);
@@ -555,16 +551,12 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
         )}
 
         {/* Artist / Creator Videos */}
-        {(profileSectionTab === 'popular' || profileSectionTab === 'videos') && (
+        {(profileSectionTab === 'popular' || profileSectionTab === 'videos') && artistVideos.length > 0 && (
           <section className="space-y-3">
             <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
               <Video className="w-5 h-5 text-[#236BCE]" /> Videos ({artistVideos.length})
             </h3>
-            {artistVideos.length === 0 ? (
-              <div className="ios-card p-6 text-xs text-[#5A6B82]">
-                No videos uploaded by this {selectedProfile.role} yet.
-              </div>
-            ) : (
+            {(
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 {artistVideos.map((vid) => (
                   <button
@@ -602,16 +594,12 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
         )}
 
         {/* Playlists featuring or owned by artist */}
-        {profileSectionTab === 'playlists' && (
+        {profileSectionTab === 'playlists' && artistPlaylists.length > 0 && (
           <section className="space-y-3">
             <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
               <ListMusic className="w-5 h-5 text-[#236BCE]" /> Playlists ({artistPlaylists.length})
             </h3>
-            {artistPlaylists.length === 0 ? (
-              <div className="ios-card p-6 text-xs text-[#5A6B82]">
-                No playlists connected to this {selectedProfile.role} yet.
-              </div>
-            ) : (
+            {(
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 {artistPlaylists.map((pl) => {
                   const plTracks = tracks.filter((t) => pl.trackIds.includes(t.id));

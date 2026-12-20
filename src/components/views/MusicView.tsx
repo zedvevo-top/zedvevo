@@ -115,7 +115,20 @@ export const MusicView: React.FC<MusicViewProps> = ({
 
   const allAvailablePlaylists = Array.from(
     new Map([...myPlaylists, ...playlists].map((p) => [p.id, p])).values()
+  ).filter(
+    (pl) =>
+      Array.isArray(pl.trackIds) &&
+      pl.trackIds.length > 0 &&
+      pl.trackIds.some((id) => tracks.some((t) => t.id === id))
   );
+
+  useEffect(() => {
+    if (activeSubTab === 'albums' && albums.length === 0 && !selectedAlbumId) {
+      setLocalTab('for_you');
+    } else if (activeSubTab === 'playlists' && allAvailablePlaylists.length === 0 && !selectedPlaylistId) {
+      setLocalTab('for_you');
+    }
+  }, [activeSubTab, albums.length, allAvailablePlaylists.length, selectedAlbumId, selectedPlaylistId]);
 
   const selectedAlbum = selectedAlbumId ? albums.find((a) => a.id === selectedAlbumId) || null : null;
   const selectedAlbumTracks = selectedAlbum
@@ -252,7 +265,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
             onClick={() => (firebaseUser ? setActiveTab('artist_dashboard') : openAuthModal('register'))}
             className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold px-4 py-2.5 rounded-2xl text-xs flex items-center gap-1.5 transition-colors"
           >
-            <Upload className="w-3.5 h-3.5" /> {isAdmin ? 'Upload Song (Free · Admin)' : 'Upload Song (K12 Mobile Money)'}
+            <Upload className="w-3.5 h-3.5" /> {isAdmin ? 'Upload Song' : 'Upload Song (K12 Mobile Money)'}
           </button>
         </div>
       </div>
@@ -270,14 +283,14 @@ export const MusicView: React.FC<MusicViewProps> = ({
       <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
         {(
           [
-            { id: 'for_you', label: 'For You' },
-            { id: 'trending', label: 'Trending' },
-            { id: 'top_charts', label: 'Top Charts' },
-            { id: 'albums', label: `Albums (${albums.length})` },
-            { id: 'playlists', label: `Playlists (${allAvailablePlaylists.length})` },
-            { id: 'favourites', label: 'Favourites' },
-            { id: 'recent', label: 'Recently Played' },
-          ] as const
+            { id: 'for_you' as const, label: 'For You', show: true },
+            { id: 'trending' as const, label: 'Trending', show: tracks.length > 0 },
+            { id: 'top_charts' as const, label: 'Top Charts', show: tracks.length > 0 },
+            { id: 'albums' as const, label: `Albums (${albums.length})`, show: albums.length > 0 },
+            { id: 'playlists' as const, label: `Playlists (${allAvailablePlaylists.length})`, show: allAvailablePlaylists.length > 0 },
+            { id: 'favourites' as const, label: 'Favourites', show: likedTrackIds.size > 0 },
+            { id: 'recent' as const, label: 'Recently Played', show: recentTrackIds.length > 0 || streamingHistory.length > 0 },
+          ].filter((t) => t.show)
         ).map((tab) => (
           <button
             key={tab.id}

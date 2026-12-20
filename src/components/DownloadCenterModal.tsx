@@ -121,7 +121,7 @@ export const DownloadCenterModal: React.FC = () => {
     setProbing(true);
 
     if (
-      (downloadCenterTarget.mediaType === 'song' || downloadCenterTarget.mediaType === 'video') &&
+      downloadCenterTarget.mediaType === 'video' &&
       downloadCenterTarget.downloadPermitted !== false
     ) {
       preloadDownloadPopunderScripts({
@@ -417,21 +417,22 @@ export const DownloadCenterModal: React.FC = () => {
     setSavedBlob(null);
     setDownloadPct(0);
 
-    // Trigger pop-under strictly from this genuine user click on the final Music/Video Download button.
-    // Executed independently so a blocked popup NEVER delays, stops, or replaces the Zedvevo download.
-    triggerAdsterraPopunderOnDownload({
-      mediaType: downloadCenterTarget.mediaType,
-      adsterraConfig: adminSettings.adsterraConfig,
-      adNetworksConfig: adminSettings.adNetworksConfig,
-      legacyPopunderUrl: adminSettings.adsterraPopunderUrl,
-      advertisements,
-      mediaId: downloadCenterTarget.mediaId,
-      mediaTitle: downloadCenterTarget.title,
-      format: activeQuality.format,
-      logFn: (evt) => {
-        void logDownloadEvent(evt);
-      },
-    });
+    // Trigger pop-under strictly from genuine user clicks on Video Download buttons only.
+    if (downloadCenterTarget.mediaType === 'video') {
+      triggerAdsterraPopunderOnDownload({
+        mediaType: 'video',
+        adsterraConfig: adminSettings.adsterraConfig,
+        adNetworksConfig: adminSettings.adNetworksConfig,
+        legacyPopunderUrl: adminSettings.adsterraPopunderUrl,
+        advertisements,
+        mediaId: downloadCenterTarget.mediaId,
+        mediaTitle: downloadCenterTarget.title,
+        format: activeQuality.format,
+        logFn: (evt) => {
+          void logDownloadEvent(evt);
+        },
+      });
+    }
 
     if (vaultRecovery && activeQuality.id === 'vault-original') {
       setSavingToDevice(true);

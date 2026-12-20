@@ -978,6 +978,7 @@ export interface CentralYouTubeUploadResult {
   channelHandle: string;
   channelTitle: string;
   fileHash: string;
+  allowedDownloadUrl?: string;
 }
 
 export class CentralUploadError extends Error {
