@@ -63,6 +63,14 @@ export async function createServerApp() {
   });
 
   if (viteServer) {
+    app.use((req: Request, res: Response, next: express.NextFunction) => {
+      if (req.path === '/' || req.path === '/sw.js' || req.path.endsWith('.html')) {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+        res.setHeader('Pragma', 'no-cache');
+        res.setHeader('Expires', '0');
+      }
+      next();
+    });
     app.use(viteServer.middlewares);
   } else {
     app.use(
@@ -73,10 +81,13 @@ export async function createServerApp() {
           if (base === 'index.html' || base === 'sw.js' || base === 'manifest.webmanifest') {
             res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
             res.setHeader('Pragma', 'no-cache');
+            res.setHeader('Expires', '0');
+            res.setHeader('Surrogate-Control', 'no-store');
+            res.setHeader('CDN-Cache-Control', 'no-store');
           } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
             res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
           } else {
-            res.setHeader('Cache-Control', 'public, max-age=3600, stale-while-revalidate=86400');
+            res.setHeader('Cache-Control', 'no-cache, must-revalidate, max-age=0');
           }
         },
       })
@@ -84,6 +95,9 @@ export async function createServerApp() {
     app.get(/.*/, (_req: Request, res: Response) => {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
       res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+      res.setHeader('Surrogate-Control', 'no-store');
+      res.setHeader('CDN-Cache-Control', 'no-store');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

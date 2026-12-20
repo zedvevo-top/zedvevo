@@ -2646,6 +2646,35 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
   const app = express();
   app.set('trust proxy', 1);
+  app.set('etag', false);
+
+  const SERVER_BUILD_ID = (() => {
+    try {
+      const distHtml = path.resolve(process.cwd(), 'dist', 'index.html');
+      if (fs.existsSync(distHtml)) {
+        const st = fs.statSync(distHtml);
+        return `dist_${Math.trunc(st.mtimeMs)}_${st.size}`;
+      }
+      const pkgJson = path.resolve(process.cwd(), 'package.json');
+      if (fs.existsSync(pkgJson)) {
+        const st = fs.statSync(pkgJson);
+        return `dev_${Math.trunc(st.mtimeMs)}_${process.pid}`;
+      }
+    } catch {
+      // Fallback
+    }
+    return `boot_${Date.now()}`;
+  })();
+
+  // Prevent browser, proxy, or CDN HTTP caching on all API endpoints
+  app.use('/api', (_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    res.setHeader('Surrogate-Control', 'no-store');
+    res.setHeader('CDN-Cache-Control', 'no-store');
+    next();
+  });
 
   // Guard pre-parsed request bodies on Vercel Serverless Node runtime without breaking GET or multipart streams
   app.use((req: Request, _res: Response, next: NextFunction) => {
@@ -2676,7 +2705,16 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       ok: true,
       service: 'zedvevo-backend',
       runtime: process.env.VERCEL ? 'vercel' : 'node',
+      buildId: SERVER_BUILD_ID,
       youtubeConfigured: Boolean(getEffectiveYouTubeConfig().apiKey),
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  app.get('/api/version', (_req: Request, res: Response) => {
+    res.json({
+      ok: true,
+      buildId: SERVER_BUILD_ID,
       timestamp: new Date().toISOString(),
     });
   });
@@ -6405,12 +6443,16 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     if (collectionName === 'facebook_page_secrets' && !authToken) {
       return [];
     }
+    if (!authToken) {
+      const publicDocs = await queryPublicFirestoreCollectionRest(collectionName, maxRows);
+      return publicDocs || [];
+    }
     try {
       const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/${encodeURIComponent(collectionName)}?pageSize=${Math.min(maxRows, 300)}`;
-      const headers: Record<string, string> = authToken ? { Authorization: `Bearer ${authToken}` } : {};
+      const headers: Record<string, string> = { Authorization: `Bearer ${authToken}` };
       const res = await fetch(url, { headers, signal: AbortSignal.timeout(5_000) });
       if (!res.ok) {
-        if ((res.status === 401 || res.status === 403) && collectionName !== 'facebook_page_secrets') {
+        if (res.status === 401 || res.status === 403) {
           const publicDocs = await queryPublicFirestoreCollectionRest(collectionName, maxRows);
           if (publicDocs && publicDocs.length > 0) return publicDocs;
         }
@@ -9925,25 +9967,40 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
     try {
       const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents:runQuery`;
-      const res = await fetch(url, {
+      const structuredQuery: Record<string, unknown> = {
+        from: [{ collectionId: collectionName }],
+        where,
+        limit: Math.min(Math.max(1, maxRows), 300),
+      };
+      if (collectionName === 'facebook_posts') {
+        structuredQuery.orderBy = [{ field: { fieldPath: 'publishedAtMs' }, direction: 'DESCENDING' }];
+      }
+      let res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          structuredQuery: {
-            from: [{ collectionId: collectionName }],
-            where,
-            limit: Math.min(Math.max(1, maxRows), 300),
-          },
-        }),
+        body: JSON.stringify({ structuredQuery }),
         signal: AbortSignal.timeout(8_000),
       });
+      if (!res.ok && structuredQuery.orderBy) {
+        delete structuredQuery.orderBy;
+        res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ structuredQuery }),
+          signal: AbortSignal.timeout(8_000),
+        });
+      }
       if (!res.ok) return [];
       const rows = (await res.json()) as Array<{
         document?: { name?: string; fields?: Record<string, unknown> };
       }>;
-      return rows
+      const decoded = rows
         .map((r) => (r.document ? decodeFirestoreDocument(r.document) : null))
         .filter((d): d is Record<string, unknown> => Boolean(d));
+      if (collectionName === 'facebook_posts') {
+        decoded.sort((a, b) => Number(b.publishedAtMs || 0) - Number(a.publishedAtMs || 0));
+      }
+      return decoded;
     } catch {
       return [];
     }
@@ -10539,7 +10596,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
   app.get('/api/share/config', (_req: Request, res: Response) => {
     const cfg = readSharingConfig();
-    res.setHeader('Cache-Control', 'public, max-age=60');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+    res.setHeader('Pragma', 'no-cache');
     res.json({ ok: true, config: cfg });
   });
 
@@ -11092,7 +11150,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     res.setHeader('Content-Type', isWebp ? 'image/webp' : 'image/jpeg');
     res.setHeader('Content-Length', String(cardBuf.length));
     res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800');
+    res.setHeader('Cache-Control', 'no-cache, must-revalidate, max-age=0');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.status(200).send(cardBuf);
   }));
@@ -11114,7 +11172,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.status(404).json({ error: 'Public share metadata not found.' });
       return;
     }
-    res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+    res.setHeader('Pragma', 'no-cache');
     res.json(meta);
   }));
 
@@ -14018,9 +14077,11 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           .status(isMissingOrPrivate ? 404 : 200)
           .set({
             'Content-Type': 'text/html; charset=utf-8',
-            'Cache-Control': isMissingOrPrivate
-              ? 'no-store'
-              : 'public, max-age=60, s-maxage=300, stale-while-revalidate=600',
+            'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+            Pragma: 'no-cache',
+            Expires: '0',
+            'Surrogate-Control': 'no-store',
+            'CDN-Cache-Control': 'no-store',
           })
           .end(output);
       } catch {

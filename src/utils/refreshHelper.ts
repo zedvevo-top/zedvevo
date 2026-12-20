@@ -12,7 +12,12 @@ export interface PostUploadShareCard {
 }
 
 const POST_UPLOAD_CARD_KEY = 'zedvevo_post_upload_share_card_v1';
-const ACTIVE_CACHE_PREFIX = 'zedvevo-2026-12-19-v7';
+const STALE_DATA_LOCAL_KEYS = [
+  'zedvevo_catalog_cache_v1',
+  'zedvevo_auth_profile_cache_v1',
+  'zedvevo_fb_feed_cache_v1',
+];
+const ACTIVE_BUILD_ID_KEY = 'zedvevo_active_build_id_v1';
 
 export function scrollWindowToTop(): void {
   if (typeof window === 'undefined') return;
@@ -25,20 +30,76 @@ export function scrollWindowToTop(): void {
   if (document.body) document.body.scrollTop = 0;
 }
 
+export function getStoredBuildId(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage.getItem(ACTIVE_BUILD_ID_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredBuildId(buildId: string): void {
+  if (typeof window === 'undefined' || !buildId) return;
+  try {
+    window.localStorage.setItem(ACTIVE_BUILD_ID_KEY, buildId);
+  } catch {
+    // Ignore restricted localStorage
+  }
+}
+
 /**
- * Purges stale Cache Storage entries and asks active service worker to update,
- * while intentionally keeping localStorage instant-boot snapshots and Firebase Auth intact.
+ * Removes persisted data snapshots from localStorage when a new build deploys or user saves content.
+ * Preserves Firebase Auth session (IndexedDB) and harmless UI/playback preferences.
  */
-export async function purgeStaleBrowserCaches(clearAll = false): Promise<void> {
+export function clearStaleLocalDataCaches(): void {
   if (typeof window === 'undefined') return;
+  try {
+    for (const key of STALE_DATA_LOCAL_KEYS) {
+      window.localStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore restricted localStorage
+  }
+}
+
+export function broadcastLiveDataSync(reason = 'sync'): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.dispatchEvent(new CustomEvent('zedvevo:data-refresh', { detail: { reason, ts: Date.now() } }));
+  } catch {
+    // Ignore environments without CustomEvent
+  }
+  try {
+    if ('BroadcastChannel' in window) {
+      const ch = new window.BroadcastChannel('zedvevo_live_sync');
+      ch.postMessage({ type: 'sync', reason, ts: Date.now() });
+      ch.close();
+    }
+  } catch {
+    // Ignore unsupported BroadcastChannel
+  }
+}
+
+/**
+ * Clears browser Cache Storage entries and optionally clears localStorage data snapshots.
+ * Routine tab-focus refreshes keep the SWR snapshot intact so data paints in ~0.01s while live listeners sync in background.
+ */
+export async function purgeStaleBrowserCaches(clearAll = true, clearLocalSnapshots = false): Promise<void> {
+  if (typeof window === 'undefined') return;
+  if (clearLocalSnapshots) {
+    clearStaleLocalDataCaches();
+  }
   try {
     if ('caches' in window) {
       const keys = await window.caches.keys();
-      await Promise.all(
-        keys
-          .filter((key) => clearAll || key !== ACTIVE_CACHE_PREFIX)
-          .map((key) => window.caches.delete(key).catch(() => false))
-      );
+      if (keys.length > 0) {
+        await Promise.all(
+          keys
+            .filter((key) => clearAll || key.startsWith('zedvevo'))
+            .map((key) => window.caches.delete(key).catch(() => false))
+        );
+      }
     }
   } catch {
     // Ignore unsupported Cache Storage environments
@@ -46,7 +107,16 @@ export async function purgeStaleBrowserCaches(clearAll = false): Promise<void> {
   try {
     if ('serviceWorker' in navigator) {
       const regs = await navigator.serviceWorker.getRegistrations();
-      await Promise.all(regs.map((reg) => reg.update().catch(() => undefined)));
+      await Promise.all(
+        regs.map(async (reg) => {
+          try {
+            reg.active?.postMessage({ type: 'CLEAR_CACHES' });
+            await reg.update();
+          } catch {
+            // Ignore SW update issues
+          }
+        })
+      );
     }
   } catch {
     // Ignore SW update issues
@@ -54,8 +124,8 @@ export async function purgeStaleBrowserCaches(clearAll = false): Promise<void> {
 }
 
 /**
- * Scrolls to top, clears stale browser caches, and refreshes the page cleanly
- * unless audio/video playback should not be interrupted (in which case it dispatches a soft refresh).
+ * Scrolls to top, clears browser caches & stale localStorage snapshots, notifies other tabs,
+ * and dispatches an immediate live data refresh (plus reloads when needed without interrupting media).
  */
 export function triggerPostSaveRefresh(options?: {
   delayMs?: number;
@@ -64,13 +134,8 @@ export function triggerPostSaveRefresh(options?: {
 }): void {
   if (typeof window === 'undefined') return;
   scrollWindowToTop();
-  void purgeStaleBrowserCaches(true);
-
-  try {
-    window.dispatchEvent(new CustomEvent('zedvevo:data-refresh'));
-  } catch {
-    // Ignore environments without CustomEvent
-  }
+  void purgeStaleBrowserCaches(true, true);
+  broadcastLiveDataSync('post-save');
 
   const delayMs = options?.delayMs ?? 900;
   const redirectUrl = options?.redirectUrl;

@@ -45,6 +45,7 @@ import {
   Tv,
   Share2,
   Globe,
+  MessageCircle,
 } from 'lucide-react';
 import { useZedvevo, DEFAULT_HOMEPAGE_SECTIONS, SUPER_ADMIN_EMAILS, toMillis } from '../../context/ZedvevoContext';
 import type { AdProvider } from '../../types';
@@ -485,6 +486,10 @@ export const AdminDashboard: React.FC = () => {
   const [socialInstagram, setSocialInstagram] = useState(adminSettings.socialLinks?.instagram || '');
   const [socialFacebook, setSocialFacebook] = useState(adminSettings.socialLinks?.facebook || '');
   const [socialTiktok, setSocialTiktok] = useState(adminSettings.socialLinks?.tiktok || '');
+  const [helpEnabled, setHelpEnabled] = useState(adminSettings.socialLinks?.helpEnabled !== false);
+  const [helpWhatsapp, setHelpWhatsapp] = useState(adminSettings.socialLinks?.whatsapp || '');
+  const [helpLabel, setHelpLabel] = useState(adminSettings.socialLinks?.helpLabel || 'Help');
+  const [helpMessage, setHelpMessage] = useState(adminSettings.socialLinks?.helpMessage || '');
 
   // Homepage Manager state
   const [sections, setSections] = useState<HomepageSectionConfig[]>(
@@ -552,6 +557,10 @@ export const AdminDashboard: React.FC = () => {
     setSocialInstagram(adminSettings.socialLinks?.instagram || '');
     setSocialFacebook(adminSettings.socialLinks?.facebook || '');
     setSocialTiktok(adminSettings.socialLinks?.tiktok || '');
+    setHelpEnabled(adminSettings.socialLinks?.helpEnabled !== false);
+    setHelpWhatsapp(adminSettings.socialLinks?.whatsapp || '');
+    setHelpLabel(adminSettings.socialLinks?.helpLabel || 'Help');
+    setHelpMessage(adminSettings.socialLinks?.helpMessage || '');
     if (adminSettings.navLabels) setNavLabels(adminSettings.navLabels);
     if (adminSettings.homepageSections?.length) setSections(adminSettings.homepageSections);
     setSongFee(String(adminSettings.songPublishFeeZmw));
@@ -1441,9 +1450,13 @@ export const AdminDashboard: React.FC = () => {
           instagram: socialInstagram.trim(),
           facebook: socialFacebook.trim(),
           tiktok: socialTiktok.trim(),
+          whatsapp: helpWhatsapp.trim(),
+          helpEnabled,
+          helpLabel: helpLabel.trim() || 'Help',
+          helpMessage: helpMessage.trim(),
         },
       });
-      showSuccess('Branding, theme colors, SEO metadata, social links, and navigation labels saved to Firebase.');
+      showSuccess('Branding, theme colors, SEO metadata, social links, Help button, and navigation labels saved live.');
     } catch (err) {
       showError(err, 'Failed to save branding, SEO, and theme settings.');
     } finally {
@@ -3820,6 +3833,65 @@ export const AdminDashboard: React.FC = () => {
                   />
                 </label>
               ))}
+            </div>
+          </div>
+
+          <div className="space-y-3 pt-4 border-t border-[#CBD5E1]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <MessageCircle className="w-4 h-4 text-emerald-600" />
+                <div>
+                  <p className="text-sm font-black text-[#071B3A]">Help Button (WhatsApp Support)</p>
+                  <p className="text-xs text-[#5A6B82]">
+                    Configure the floating Help button shown to users. It only appears when enabled and a valid WhatsApp number is set.
+                  </p>
+                </div>
+              </div>
+              <label className="inline-flex items-center gap-2 text-xs font-bold text-[#071B3A] cursor-pointer bg-[#F5F7FA] border border-[#CBD5E1] px-3 py-1.5 rounded-xl">
+                <input
+                  type="checkbox"
+                  checked={helpEnabled}
+                  onChange={(e) => setHelpEnabled(e.target.checked)}
+                  className="w-4 h-4 accent-emerald-600"
+                />
+                <span>{helpEnabled ? 'Visible' : 'Hidden'}</span>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <label className="block space-y-1">
+                <span className="text-xs font-bold text-[#334155]">WhatsApp Number (with country code)</span>
+                <input
+                  type="tel"
+                  value={helpWhatsapp}
+                  onChange={(e) => setHelpWhatsapp(e.target.value)}
+                  placeholder="+260971234567"
+                  className="w-full bg-white border border-[#94A3B8] rounded-xl px-3.5 py-2.5 text-sm text-[#071B3A]"
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-xs font-bold text-[#334155]">Button Label</span>
+                <input
+                  type="text"
+                  value={helpLabel}
+                  onChange={(e) => setHelpLabel(e.target.value)}
+                  placeholder="Help"
+                  maxLength={20}
+                  className="w-full bg-white border border-[#94A3B8] rounded-xl px-3.5 py-2.5 text-sm text-[#071B3A]"
+                />
+              </label>
+
+              <label className="block space-y-1 sm:col-span-2">
+                <span className="text-xs font-bold text-[#334155]">Pre-filled WhatsApp Message</span>
+                <textarea
+                  rows={2}
+                  value={helpMessage}
+                  onChange={(e) => setHelpMessage(e.target.value)}
+                  placeholder="Hi Zedvevo Support, I need help with the app."
+                  className="w-full bg-white border border-[#94A3B8] rounded-xl px-3.5 py-2.5 text-sm text-[#071B3A] resize-y"
+                />
+              </label>
             </div>
           </div>
 

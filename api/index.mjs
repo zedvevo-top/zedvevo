@@ -2402,6 +2402,7 @@ Watch on Zedvevo: ${baseRecord.linkUrl}`.slice(0, 2200));
 var DEFAULT_ADSTERRA_PUBLISHER_ID = "3074779";
 var ADSTERRA_API_BASE = "https://api3.adsterratools.com/publisher";
 var MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+var ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 function formatDateIso(date) {
   return date.toISOString().slice(0, 10);
 }
@@ -2413,6 +2414,39 @@ function formatMonthLabel(ym) {
   }
   return ym;
 }
+function formatShortDayLabel(ymd) {
+  const [y, m, d] = ymd.split("-");
+  const idx = Number(m) - 1;
+  if (idx >= 0 && idx < 12 && d && y) {
+    return `${MONTH_NAMES[idx]} ${Number(d)}`;
+  }
+  return ymd;
+}
+function getWeekBounds(ymd) {
+  const ms = Date.parse(`${ymd}T00:00:00Z`);
+  if (Number.isNaN(ms)) return { weekStart: ymd, weekEnd: ymd };
+  const dt = new Date(ms);
+  const day = dt.getUTCDay();
+  const diffToMon = day === 0 ? -6 : 1 - day;
+  const mon = new Date(dt);
+  mon.setUTCDate(dt.getUTCDate() + diffToMon);
+  const sun = new Date(mon);
+  sun.setUTCDate(mon.getUTCDate() + 6);
+  return { weekStart: formatDateIso(mon), weekEnd: formatDateIso(sun) };
+}
+var UNAVAILABLE_WALLET_FINANCIALS = {
+  balanceSupported: false,
+  paymentHistorySupported: false,
+  portalSnapshotConfigured: false,
+  confirmedBalanceUsd: null,
+  accruedSinceSnapshotUsd: null,
+  currentBalance: null,
+  pendingPayments: null,
+  paidWithdrawalsTotal: null,
+  remainingPayableBalance: null,
+  portalUrl: "https://publishers.adsterra.com/",
+  note: "Adsterra Publisher API v3 provides verified reporting metrics (impressions, clicks, CTR, CPM, and revenue) via GET stats/domains/placements, and does not expose payout wallet endpoints directly. Save your current Adsterra portal balance below to track your live current account balance automatically as new API earnings accrue."
+};
 function safeNum(val) {
   const n = Number(val);
   return Number.isFinite(n) ? n : 0;
@@ -2428,6 +2462,24 @@ function computeCtr(clicks, impressions) {
 function roundUsd(val) {
   return Number(val.toFixed(4));
 }
+function isValidIsoDate(val) {
+  return Boolean(val && ISO_DATE_RE.test(val.trim()));
+}
+function clampDaysRange(startIso, finishIso) {
+  const now = /* @__PURE__ */ new Date();
+  const todayIso = formatDateIso(now);
+  let end = isValidIsoDate(finishIso) ? finishIso.trim() : todayIso;
+  if (end > todayIso) end = todayIso;
+  let start = isValidIsoDate(startIso) ? startIso.trim() : end;
+  if (start > end) start = end;
+  const endMs = Date.parse(`${end}T00:00:00Z`);
+  const startMs = Date.parse(`${start}T00:00:00Z`);
+  const maxSpanMs = 364 * 86400 * 1e3;
+  if (!Number.isNaN(endMs) && !Number.isNaN(startMs) && endMs - startMs > maxSpanMs) {
+    start = formatDateIso(new Date(endMs - maxSpanMs));
+  }
+  return { startDate: start, finishDate: end };
+}
 function getEffectiveAdsterraPublisherId() {
   const cleaned = (process.env.ADSTERRA_PUBLISHER_ID || DEFAULT_ADSTERRA_PUBLISHER_ID).trim().replace(/^["']|["']$/g, "");
   return cleaned || DEFAULT_ADSTERRA_PUBLISHER_ID;
@@ -2435,9 +2487,56 @@ function getEffectiveAdsterraPublisherId() {
 function getEffectiveAdsterraApiKey() {
   return (process.env.ADSTERRA_API_KEY || "").trim().replace(/^["']|["']$/g, "");
 }
-function createAdsterraService() {
+function createAdsterraService(serviceOptions) {
   const cache = /* @__PURE__ */ new Map();
   const CACHE_TTL_MS = 6e4;
+  let lastSuccessfulSyncIso;
+  function resolveWalletFinancials(accruedSinceSnapshotUsd, todayIso, apiConnected) {
+    const snap = serviceOptions?.getWalletSnapshot?.();
+    const hasConfirmed = typeof snap?.confirmedBalanceUsd === "number" && Number.isFinite(snap.confirmedBalanceUsd) && snap.confirmedBalanceUsd >= 0;
+    if (!hasConfirmed) {
+      return UNAVAILABLE_WALLET_FINANCIALS;
+    }
+    const baseUsd = roundUsd(Number(snap.confirmedBalanceUsd));
+    const asOfDate = isValidIsoDate(snap?.balanceAsOfDate) ? snap.balanceAsOfDate.trim() : todayIso;
+    const accruedUsd = apiConnected ? roundUsd(Math.max(0, accruedSinceSnapshotUsd)) : 0;
+    const liveBalance = roundUsd(baseUsd + accruedUsd);
+    const pendingUsd = typeof snap?.pendingPaymentsUsd === "number" && Number.isFinite(snap.pendingPaymentsUsd) && snap.pendingPaymentsUsd >= 0 ? roundUsd(snap.pendingPaymentsUsd) : null;
+    const paidUsd = typeof snap?.paidWithdrawalsTotalUsd === "number" && Number.isFinite(snap.paidWithdrawalsTotalUsd) && snap.paidWithdrawalsTotalUsd >= 0 ? roundUsd(snap.paidWithdrawalsTotalUsd) : null;
+    const remainingUsd = roundUsd(Math.max(0, liveBalance - (pendingUsd ?? 0)));
+    return {
+      balanceSupported: true,
+      paymentHistorySupported: paidUsd !== null || pendingUsd !== null,
+      portalSnapshotConfigured: true,
+      confirmedBalanceUsd: baseUsd,
+      balanceAsOfDate: asOfDate,
+      accruedSinceSnapshotUsd: accruedUsd,
+      balanceUpdatedAt: snap?.updatedAt,
+      currentBalance: liveBalance,
+      pendingPayments: pendingUsd,
+      paidWithdrawalsTotal: paidUsd,
+      remainingPayableBalance: remainingUsd,
+      portalUrl: "https://publishers.adsterra.com/",
+      note: apiConnected ? `Current Account Money = Saved Adsterra portal balance ($${baseUsd.toFixed(2)} as of ${asOfDate}) + $${accruedUsd.toFixed(4)} live API earnings accrued since ${asOfDate}.` : `Showing saved Adsterra portal balance ($${baseUsd.toFixed(2)} as of ${asOfDate}). Connect Adsterra API to add live accrued earnings.`
+    };
+  }
+  function resolveApiKey() {
+    const custom = serviceOptions?.getApiKey?.();
+    if (typeof custom === "string" && custom.trim()) {
+      return custom.trim().replace(/^["']|["']$/g, "");
+    }
+    return getEffectiveAdsterraApiKey();
+  }
+  function resolvePublisherId() {
+    const custom = serviceOptions?.getPublisherId?.();
+    if (typeof custom === "string" && custom.trim()) {
+      return custom.trim().replace(/^["']|["']$/g, "");
+    }
+    return getEffectiveAdsterraPublisherId();
+  }
+  function clearCache() {
+    cache.clear();
+  }
   async function adsterraGet(apiKey, endpoint, params) {
     const url = new URL(`${ADSTERRA_API_BASE}/${endpoint}`);
     if (params) {
@@ -2453,13 +2552,13 @@ function createAdsterraService() {
         "X-API-Key": apiKey,
         Accept: "application/json"
       },
-      signal: AbortSignal.timeout(1e4)
+      signal: AbortSignal.timeout(12e3)
     });
     if (!res.ok) {
       const errText = await res.text().catch(() => "");
       let msg = `Adsterra API returned HTTP ${res.status}`;
       if (res.status === 401 || res.status === 403) {
-        msg = "Adsterra API rejected the ADSTERRA_API_KEY secret (HTTP " + res.status + "). Verify the key in Settings \u2192 Secrets.";
+        msg = `Adsterra API rejected the API token (HTTP ${res.status}). Check your Publisher API token and save again.`;
       } else if (res.status === 429) {
         msg = "Adsterra API rate limit reached (HTTP 429). Please wait a moment and click Refresh Live.";
       } else {
@@ -2473,64 +2572,196 @@ function createAdsterraService() {
     }
     return await res.json();
   }
-  function buildUnconfiguredPayload(publisherId, selectedDomainId, errorMsg) {
+  function buildUnconfiguredPayload(publisherId, selectedDomainId, selectedPlacementId, rangeStart, rangeFinish, errorMsg) {
     return {
       configured: false,
       connected: false,
+      connectionStatus: "not_configured",
       publisherId,
       currency: "USD",
-      balanceNote: "Set the ADSTERRA_API_KEY secret on the server to stream real-time Adsterra earnings and monthly revenue.",
+      balanceNote: "Enter your Adsterra Publisher API token under Settings \u2192 Adsterra Integration (or set ADSTERRA_API_KEY on the server) to stream real-time Adsterra statistics from api3.adsterratools.com/publisher.",
+      accountFinancials: resolveWalletFinancials(0, formatDateIso(/* @__PURE__ */ new Date()), false),
       error: errorMsg,
       fetchedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      lastSyncedAt: lastSuccessfulSyncIso,
       selectedDomainId,
+      selectedPlacementId,
+      countrySupported: false,
+      countryNote: "Connect your Adsterra API token to load country statistics.",
+      range: {
+        startDate: rangeStart,
+        finishDate: rangeFinish,
+        revenue: 0,
+        impressions: 0,
+        clicks: 0,
+        cpm: 0,
+        ctr: 0
+      },
       summary: {
         estimatedTotalEarnings: 0,
+        lifetimeImpressions: 0,
+        lifetimeClicks: 0,
+        lifetimeRangeStart: `${(/* @__PURE__ */ new Date()).getUTCFullYear() - 4}-01-01`,
         previousYearEarnings: 0,
         last12MonthsEarnings: 0,
         last12MonthsImpressions: 0,
         last12MonthsClicks: 0,
+        last12MonthsCpm: 0,
+        last12MonthsCtr: 0,
         thisMonthEarnings: 0,
         thisMonthImpressions: 0,
         thisMonthClicks: 0,
         thisMonthCpm: 0,
         thisMonthCtr: 0,
         lastMonthEarnings: 0,
+        lastMonthImpressions: 0,
+        lastMonthClicks: 0,
+        lastMonthCpm: 0,
+        lastMonthCtr: 0,
+        last7DaysEarnings: 0,
+        last7DaysImpressions: 0,
+        last7DaysClicks: 0,
+        last7DaysCpm: 0,
+        last7DaysCtr: 0,
+        last30DaysEarnings: 0,
+        last30DaysImpressions: 0,
+        last30DaysClicks: 0,
+        last30DaysCpm: 0,
+        last30DaysCtr: 0,
         todayEarnings: 0,
         todayImpressions: 0,
         todayClicks: 0,
         todayCpm: 0,
+        todayCtr: 0,
         yesterdayEarnings: 0,
+        yesterdayImpressions: 0,
+        yesterdayClicks: 0,
         zedvevoDomainEarnings12m: 0,
         zedvevoDomainImpressions12m: 0,
         zedvevoDomainClicks12m: 0,
         zedvevoDomainThisMonthEarnings: 0
       },
+      dailyBreakdown: [],
+      weeklyBreakdown: [],
       monthlyBreakdown: [],
       domains: [],
       placements: [],
-      availableDomains: []
+      countryBreakdown: [],
+      availableDomains: [],
+      availablePlacements: []
     };
   }
-  async function fetchLiveStats(options) {
-    const publisherId = getEffectiveAdsterraPublisherId();
-    const apiKey = getEffectiveAdsterraApiKey();
-    const selectedDomainId = typeof options?.domainId === "number" && Number.isFinite(options.domainId) && options.domainId > 0 ? Math.trunc(options.domainId) : null;
+  async function testConnection() {
+    const publisherId = resolvePublisherId();
+    const apiKey = resolveApiKey();
+    const checkedAt = (/* @__PURE__ */ new Date()).toISOString();
     if (!apiKey) {
-      return buildUnconfiguredPayload(publisherId, selectedDomainId);
+      return {
+        configured: false,
+        connected: false,
+        connectionStatus: "not_configured",
+        publisherId,
+        domainsCount: 0,
+        placementsCount: 0,
+        availableDomains: [],
+        availablePlacements: [],
+        latencyMs: 0,
+        checkedAt,
+        lastSyncedAt: lastSuccessfulSyncIso,
+        message: "Adsterra Publisher API token is not configured yet. Enter your token and click Save & Connect."
+      };
     }
-    const cacheKey = selectedDomainId ? `domain_${selectedDomainId}` : "all";
+    const started = Date.now();
+    try {
+      const [domainsRes, placementsRes] = await Promise.all([
+        adsterraGet(apiKey, "domains.json"),
+        adsterraGet(apiKey, "placements.json")
+      ]);
+      const availableDomains = (domainsRes.items || []).filter((d) => typeof d.id === "number" && typeof d.title === "string").map((d) => ({ id: d.id, title: d.title }));
+      const domainMap = /* @__PURE__ */ new Map();
+      for (const d of availableDomains) domainMap.set(d.id, d.title);
+      const availablePlacements = (placementsRes.items || []).filter((p) => typeof p.id === "number").map((p) => {
+        const dId = typeof p.domain_id === "number" ? p.domain_id : 0;
+        return {
+          id: p.id,
+          domainId: dId,
+          domainTitle: domainMap.get(dId),
+          title: p.alias || p.title || `Placement #${p.id}`,
+          alias: p.alias,
+          directUrl: p.direct_url
+        };
+      });
+      lastSuccessfulSyncIso = (/* @__PURE__ */ new Date()).toISOString();
+      return {
+        configured: true,
+        connected: true,
+        connectionStatus: "connected",
+        publisherId,
+        domainsCount: availableDomains.length,
+        placementsCount: availablePlacements.length,
+        availableDomains,
+        availablePlacements,
+        latencyMs: Date.now() - started,
+        checkedAt,
+        lastSyncedAt: lastSuccessfulSyncIso,
+        message: `Connected to Adsterra Publisher API v3. Retrieved ${availableDomains.length} website(s) and ${availablePlacements.length} placement(s).`
+      };
+    } catch (err) {
+      return {
+        configured: true,
+        connected: false,
+        connectionStatus: "failed",
+        publisherId,
+        domainsCount: 0,
+        placementsCount: 0,
+        availableDomains: [],
+        availablePlacements: [],
+        latencyMs: Date.now() - started,
+        checkedAt,
+        lastSyncedAt: lastSuccessfulSyncIso,
+        message: err instanceof Error ? err.message : "Unable to reach Adsterra Publisher API."
+      };
+    }
+  }
+  async function fetchLiveStats(options) {
+    const publisherId = resolvePublisherId();
+    const apiKey = resolveApiKey();
+    const selectedDomainId = typeof options?.domainId === "number" && Number.isFinite(options.domainId) && options.domainId > 0 ? Math.trunc(options.domainId) : null;
+    const selectedPlacementId = typeof options?.placementId === "number" && Number.isFinite(options.placementId) && options.placementId > 0 ? Math.trunc(options.placementId) : null;
+    const now = /* @__PURE__ */ new Date();
+    const todayIso = formatDateIso(now);
+    const d30 = new Date(now);
+    d30.setUTCDate(d30.getUTCDate() - 29);
+    const defaultStart30 = formatDateIso(d30);
+    const { startDate: rangeStart, finishDate: rangeFinish } = clampDaysRange(
+      options?.startDate || defaultStart30,
+      options?.finishDate || todayIso
+    );
+    if (!apiKey) {
+      return buildUnconfiguredPayload(
+        publisherId,
+        selectedDomainId,
+        selectedPlacementId,
+        rangeStart,
+        rangeFinish
+      );
+    }
+    const cacheKey = `${selectedDomainId || "all"}_${selectedPlacementId || "all"}_${rangeStart}_${rangeFinish}`;
     const cached = cache.get(cacheKey);
     if (!options?.forceRefresh && cached && cached.expiresAt > Date.now()) {
       return cached.payload;
     }
-    const now = /* @__PURE__ */ new Date();
-    const todayIso = formatDateIso(now);
     const yesterdayDate = new Date(now);
     yesterdayDate.setUTCDate(yesterdayDate.getUTCDate() - 1);
     const yesterdayIso = formatDateIso(yesterdayDate);
+    const sevenDaysAgo = new Date(now);
+    sevenDaysAgo.setUTCDate(sevenDaysAgo.getUTCDate() - 6);
+    const last7StartIso = formatDateIso(sevenDaysAgo);
+    const thirtyDaysAgo = new Date(now);
+    thirtyDaysAgo.setUTCDate(thirtyDaysAgo.getUTCDate() - 29);
+    const last30StartIso = formatDateIso(thirtyDaysAgo);
     const currentYear = now.getUTCFullYear();
     const currentMonthKey = todayIso.slice(0, 7);
-    const thisMonthStartIso = `${currentMonthKey}-01`;
     const lastMonthDate = new Date(Date.UTC(currentYear, now.getUTCMonth() - 1, 1));
     const lastMonthKey = formatDateIso(lastMonthDate).slice(0, 7);
     const start12mDate = new Date(Date.UTC(currentYear, now.getUTCMonth() - 11, 1));
@@ -2539,14 +2770,23 @@ function createAdsterraService() {
     const rollingStartIso = start12mDate < minAllowedStart ? formatDateIso(minAllowedStart) : formatDateIso(start12mDate);
     const prevYearStartIso = `${currentYear - 1}-01-01`;
     const prevYearEndIso = `${currentYear - 1}-12-31`;
+    const priorYears = [];
+    for (let yr = currentYear - 2; yr >= 2018; yr -= 1) {
+      priorYears.push(yr);
+    }
+    const lifetimeRangeStart = priorYears.length > 0 ? `${priorYears[priorYears.length - 1]}-01-01` : prevYearStartIso;
     const domainFilterParam = selectedDomainId ? String(selectedDomainId) : void 0;
+    const placementFilterParam = selectedPlacementId ? String(selectedPlacementId) : void 0;
     const [
       domainsRes,
       placementsRes,
       daily12mRes,
       prevYearRes,
+      priorYearsResList,
       byDomain12mRes,
-      byPlacementMonthRes
+      byPlacementRangeRes,
+      byCountryRangeRes,
+      dailyRangeRes
     ] = await Promise.all([
       adsterraGet(apiKey, "domains.json"),
       adsterraGet(apiKey, "placements.json"),
@@ -2554,24 +2794,51 @@ function createAdsterraService() {
         start_date: rollingStartIso,
         finish_date: todayIso,
         "group_by[]": "date",
-        domain: domainFilterParam
+        domain: domainFilterParam,
+        placement: placementFilterParam
       }),
       adsterraGet(apiKey, "stats.json", {
         start_date: prevYearStartIso,
         finish_date: prevYearEndIso,
         "group_by[]": "date",
-        domain: domainFilterParam
+        domain: domainFilterParam,
+        placement: placementFilterParam
       }).catch(() => ({ items: [] })),
+      Promise.all(
+        priorYears.map(
+          (yr) => adsterraGet(apiKey, "stats.json", {
+            start_date: `${yr}-01-01`,
+            finish_date: `${yr}-12-31`,
+            "group_by[]": "date",
+            domain: domainFilterParam,
+            placement: placementFilterParam
+          }).catch(() => ({ items: [] }))
+        )
+      ),
       adsterraGet(apiKey, "stats.json", {
         start_date: rollingStartIso,
         finish_date: todayIso,
         "group_by[]": "domain"
       }),
       adsterraGet(apiKey, "stats.json", {
-        start_date: thisMonthStartIso,
-        finish_date: todayIso,
+        start_date: rangeStart,
+        finish_date: rangeFinish,
         "group_by[]": "placement",
         domain: domainFilterParam
+      }),
+      adsterraGet(apiKey, "stats.json", {
+        start_date: rangeStart,
+        finish_date: rangeFinish,
+        "group_by[]": "country",
+        domain: domainFilterParam,
+        placement: placementFilterParam
+      }).then((res) => ({ supported: true, items: res.items || [] })).catch(() => ({ supported: false, items: [] })),
+      adsterraGet(apiKey, "stats.json", {
+        start_date: rangeStart,
+        finish_date: rangeFinish,
+        "group_by[]": "date",
+        domain: domainFilterParam,
+        placement: placementFilterParam
       })
     ]);
     const availableDomains = (domainsRes.items || []).filter((d) => typeof d.id === "number" && typeof d.title === "string").map((d) => ({ id: d.id, title: d.title }));
@@ -2583,18 +2850,21 @@ function createAdsterraService() {
         zedvevoDomainId = d.id;
       }
     }
+    const availablePlacements = [];
     const placementMetaMap = /* @__PURE__ */ new Map();
     for (const p of placementsRes.items || []) {
       if (typeof p.id !== "number") continue;
       const dId = typeof p.domain_id === "number" ? p.domain_id : 0;
-      placementMetaMap.set(p.id, {
+      const item = {
         id: p.id,
         domainId: dId,
         domainTitle: domainTitleMap.get(dId),
         title: p.alias || p.title || `Placement #${p.id}`,
         alias: p.alias,
         directUrl: p.direct_url
-      });
+      };
+      placementMetaMap.set(p.id, item);
+      availablePlacements.push(item);
     }
     const monthlyMap = /* @__PURE__ */ new Map();
     for (let offset = 11; offset >= 0; offset -= 1) {
@@ -2605,10 +2875,18 @@ function createAdsterraService() {
     let last12MonthsEarnings = 0;
     let last12MonthsImpressions = 0;
     let last12MonthsClicks = 0;
+    let last7DaysEarnings = 0;
+    let last7DaysImpressions = 0;
+    let last7DaysClicks = 0;
+    let last30DaysEarnings = 0;
+    let last30DaysImpressions = 0;
+    let last30DaysClicks = 0;
     let todayEarnings = 0;
     let todayImpressions = 0;
     let todayClicks = 0;
     let yesterdayEarnings = 0;
+    let yesterdayImpressions = 0;
+    let yesterdayClicks = 0;
     for (const row of daily12mRes.items || []) {
       const dateStr = String(row.date || "").slice(0, 10);
       const rev = safeNum(row.revenue);
@@ -2623,6 +2901,18 @@ function createAdsterraService() {
         todayClicks += clicks;
       } else if (dateStr === yesterdayIso) {
         yesterdayEarnings += rev;
+        yesterdayImpressions += imp;
+        yesterdayClicks += clicks;
+      }
+      if (dateStr >= last7StartIso && dateStr <= todayIso) {
+        last7DaysEarnings += rev;
+        last7DaysImpressions += imp;
+        last7DaysClicks += clicks;
+      }
+      if (dateStr >= last30StartIso && dateStr <= todayIso) {
+        last30DaysEarnings += rev;
+        last30DaysImpressions += imp;
+        last30DaysClicks += clicks;
       }
       if (dateStr.length >= 7) {
         const ym = dateStr.slice(0, 7);
@@ -2633,6 +2923,52 @@ function createAdsterraService() {
         monthlyMap.set(ym, bucket);
       }
     }
+    const weeklyMap = /* @__PURE__ */ new Map();
+    let rangeRevenue = 0;
+    let rangeImpressions = 0;
+    let rangeClicks = 0;
+    const dailyBreakdown = (dailyRangeRes.items || []).map((row) => {
+      const dateStr = String(row.date || "").slice(0, 10);
+      const rev = safeNum(row.revenue);
+      const imp = Math.round(safeNum(row.impression));
+      const clicks = Math.round(safeNum(row.clicks));
+      rangeRevenue += rev;
+      rangeImpressions += imp;
+      rangeClicks += clicks;
+      if (dateStr) {
+        const { weekStart, weekEnd } = getWeekBounds(dateStr);
+        const wb = weeklyMap.get(weekStart) || {
+          weekStart,
+          weekEnd,
+          revenue: 0,
+          impressions: 0,
+          clicks: 0
+        };
+        wb.revenue += rev;
+        wb.impressions += imp;
+        wb.clicks += clicks;
+        weeklyMap.set(weekStart, wb);
+      }
+      return {
+        date: dateStr,
+        label: formatShortDayLabel(dateStr),
+        revenue: roundUsd(rev),
+        impressions: imp,
+        clicks,
+        cpm: computeCpm(rev, imp),
+        ctr: computeCtr(clicks, imp)
+      };
+    }).sort((a, b) => a.date.localeCompare(b.date));
+    const weeklyBreakdown = Array.from(weeklyMap.values()).sort((a, b) => a.weekStart.localeCompare(b.weekStart)).map((w) => ({
+      weekStart: w.weekStart,
+      weekEnd: w.weekEnd,
+      label: `${formatShortDayLabel(w.weekStart)}\u2013${formatShortDayLabel(w.weekEnd)}`,
+      revenue: roundUsd(w.revenue),
+      impressions: w.impressions,
+      clicks: w.clicks,
+      cpm: computeCpm(w.revenue, w.impressions),
+      ctr: computeCtr(w.clicks, w.impressions)
+    }));
     const monthlyBreakdown = Array.from(monthlyMap.entries()).sort(([a], [b]) => b.localeCompare(a)).map(([month, agg]) => ({
       month,
       label: formatMonthLabel(month),
@@ -2645,10 +2981,25 @@ function createAdsterraService() {
     const thisMonthAgg = monthlyMap.get(currentMonthKey) || { revenue: 0, impressions: 0, clicks: 0 };
     const lastMonthAgg = monthlyMap.get(lastMonthKey) || { revenue: 0, impressions: 0, clicks: 0 };
     let previousYearEarnings = 0;
+    let olderHistoryEarnings = 0;
+    let olderHistoryImpressions = 0;
+    let olderHistoryClicks = 0;
     for (const row of prevYearRes.items || []) {
       const dateStr = String(row.date || "").slice(0, 10);
       if (dateStr && dateStr < rollingStartIso) {
         previousYearEarnings += safeNum(row.revenue);
+        olderHistoryImpressions += Math.round(safeNum(row.impression));
+        olderHistoryClicks += Math.round(safeNum(row.clicks));
+      }
+    }
+    for (const yrRes of priorYearsResList) {
+      for (const row of yrRes.items || []) {
+        const dateStr = String(row.date || "").slice(0, 10);
+        if (dateStr && dateStr < rollingStartIso) {
+          olderHistoryEarnings += safeNum(row.revenue);
+          olderHistoryImpressions += Math.round(safeNum(row.impression));
+          olderHistoryClicks += Math.round(safeNum(row.clicks));
+        }
       }
     }
     const domains = (byDomain12mRes.items || []).map((row) => {
@@ -2667,11 +3018,13 @@ function createAdsterraService() {
         ctr: computeCtr(clicks, imp),
         isPrimaryZedvevo: dId === zedvevoDomainId || title.toLowerCase().includes("zedvevo.xyz")
       };
-    }).sort((a, b) => Number(b.isPrimaryZedvevo) - Number(a.isPrimaryZedvevo) || b.revenue - a.revenue || b.impressions - a.impressions);
+    }).sort(
+      (a, b) => Number(b.isPrimaryZedvevo) - Number(a.isPrimaryZedvevo) || b.revenue - a.revenue || b.impressions - a.impressions
+    );
     let zedvevoDomainThisMonthEarnings = 0;
     if (zedvevoDomainId) {
       const zedMonthRes = await adsterraGet(apiKey, "stats.json", {
-        start_date: thisMonthStartIso,
+        start_date: `${currentMonthKey}-01`,
         finish_date: todayIso,
         "group_by[]": "domain",
         domain: zedvevoDomainId
@@ -2679,7 +3032,7 @@ function createAdsterraService() {
       zedvevoDomainThisMonthEarnings = (zedMonthRes.items || []).reduce((s, r) => s + safeNum(r.revenue), 0);
     }
     const zedDom = domains.find((d) => d.isPrimaryZedvevo);
-    const placements = (byPlacementMonthRes.items || []).map((row) => {
+    const placements = (byPlacementRangeRes.items || []).map((row) => {
       const pId = Number(row.placement || 0);
       const meta = placementMetaMap.get(pId);
       const rev = safeNum(row.revenue);
@@ -2697,47 +3050,130 @@ function createAdsterraService() {
         ctr: computeCtr(clicks, imp)
       };
     }).sort((a, b) => b.revenue - a.revenue || b.impressions - a.impressions);
+    const countryBreakdown = byCountryRangeRes.items.map((row) => {
+      const code = String(row.country || "UNKNOWN").toUpperCase();
+      const rev = safeNum(row.revenue);
+      const imp = Math.round(safeNum(row.impression));
+      const clicks = Math.round(safeNum(row.clicks));
+      return {
+        country: code,
+        revenue: roundUsd(rev),
+        impressions: imp,
+        clicks,
+        cpm: computeCpm(rev, imp),
+        ctr: computeCtr(clicks, imp)
+      };
+    }).sort((a, b) => b.revenue - a.revenue || b.impressions - a.impressions).slice(0, 50);
+    const walletSnap = serviceOptions?.getWalletSnapshot?.();
+    let accruedSinceSnapshotUsd = 0;
+    if (typeof walletSnap?.confirmedBalanceUsd === "number" && Number.isFinite(walletSnap.confirmedBalanceUsd) && walletSnap.confirmedBalanceUsd >= 0) {
+      const asOfIso = isValidIsoDate(walletSnap.balanceAsOfDate) ? walletSnap.balanceAsOfDate.trim() : todayIso;
+      if (asOfIso < todayIso) {
+        if (!domainFilterParam && !placementFilterParam && asOfIso >= rollingStartIso) {
+          for (const row of daily12mRes.items || []) {
+            const dateStr = String(row.date || "").slice(0, 10);
+            if (dateStr > asOfIso && dateStr <= todayIso) {
+              accruedSinceSnapshotUsd += safeNum(row.revenue);
+            }
+          }
+        } else {
+          const nextDayDt = new Date(Date.parse(`${asOfIso}T00:00:00Z`) + 86400 * 1e3);
+          const nextDayIso = formatDateIso(nextDayDt);
+          const clamped = clampDaysRange(nextDayIso, todayIso);
+          const sinceRes = await adsterraGet(apiKey, "stats.json", {
+            start_date: clamped.startDate,
+            finish_date: clamped.finishDate,
+            "group_by[]": "date"
+          }).catch(() => ({ items: [] }));
+          accruedSinceSnapshotUsd = (sinceRes.items || []).reduce((s, r) => s + safeNum(r.revenue), 0);
+        }
+      }
+    }
+    const syncedAt = (/* @__PURE__ */ new Date()).toISOString();
+    lastSuccessfulSyncIso = syncedAt;
+    const accountFinancials = resolveWalletFinancials(accruedSinceSnapshotUsd, todayIso, true);
     const payload = {
       configured: true,
       connected: true,
+      connectionStatus: "connected",
       publisherId,
       currency: "USD",
-      balanceNote: "Adsterra API v3 reports live verified earnings (not net payout withdrawals). Use your Adsterra panel for paid-out balance history.",
-      fetchedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      balanceNote: accountFinancials.note,
+      accountFinancials,
+      fetchedAt: syncedAt,
+      lastSyncedAt: syncedAt,
       dbLastUpdateTime: daily12mRes.dbLastUpdateTime,
       dbDateTime: daily12mRes.dbDateTime,
       selectedDomainId,
+      selectedPlacementId,
+      countrySupported: byCountryRangeRes.supported,
+      countryNote: byCountryRangeRes.supported ? void 0 : "Country-level statistics are not available for the selected date range or API response.",
+      range: {
+        startDate: rangeStart,
+        finishDate: rangeFinish,
+        revenue: roundUsd(rangeRevenue),
+        impressions: rangeImpressions,
+        clicks: rangeClicks,
+        cpm: computeCpm(rangeRevenue, rangeImpressions),
+        ctr: computeCtr(rangeClicks, rangeImpressions)
+      },
       summary: {
-        estimatedTotalEarnings: roundUsd(previousYearEarnings + last12MonthsEarnings),
+        estimatedTotalEarnings: roundUsd(previousYearEarnings + olderHistoryEarnings + last12MonthsEarnings),
+        lifetimeImpressions: last12MonthsImpressions + olderHistoryImpressions,
+        lifetimeClicks: last12MonthsClicks + olderHistoryClicks,
+        lifetimeRangeStart,
         previousYearEarnings: roundUsd(previousYearEarnings),
         last12MonthsEarnings: roundUsd(last12MonthsEarnings),
         last12MonthsImpressions,
         last12MonthsClicks,
+        last12MonthsCpm: computeCpm(last12MonthsEarnings, last12MonthsImpressions),
+        last12MonthsCtr: computeCtr(last12MonthsClicks, last12MonthsImpressions),
         thisMonthEarnings: roundUsd(thisMonthAgg.revenue),
         thisMonthImpressions: thisMonthAgg.impressions,
         thisMonthClicks: thisMonthAgg.clicks,
         thisMonthCpm: computeCpm(thisMonthAgg.revenue, thisMonthAgg.impressions),
         thisMonthCtr: computeCtr(thisMonthAgg.clicks, thisMonthAgg.impressions),
         lastMonthEarnings: roundUsd(lastMonthAgg.revenue),
+        lastMonthImpressions: lastMonthAgg.impressions,
+        lastMonthClicks: lastMonthAgg.clicks,
+        lastMonthCpm: computeCpm(lastMonthAgg.revenue, lastMonthAgg.impressions),
+        lastMonthCtr: computeCtr(lastMonthAgg.clicks, lastMonthAgg.impressions),
+        last7DaysEarnings: roundUsd(last7DaysEarnings),
+        last7DaysImpressions,
+        last7DaysClicks,
+        last7DaysCpm: computeCpm(last7DaysEarnings, last7DaysImpressions),
+        last7DaysCtr: computeCtr(last7DaysClicks, last7DaysImpressions),
+        last30DaysEarnings: roundUsd(last30DaysEarnings),
+        last30DaysImpressions,
+        last30DaysClicks,
+        last30DaysCpm: computeCpm(last30DaysEarnings, last30DaysImpressions),
+        last30DaysCtr: computeCtr(last30DaysClicks, last30DaysImpressions),
         todayEarnings: roundUsd(todayEarnings),
         todayImpressions,
         todayClicks,
         todayCpm: computeCpm(todayEarnings, todayImpressions),
+        todayCtr: computeCtr(todayClicks, todayImpressions),
         yesterdayEarnings: roundUsd(yesterdayEarnings),
+        yesterdayImpressions,
+        yesterdayClicks,
         zedvevoDomainEarnings12m: zedDom ? zedDom.revenue : 0,
         zedvevoDomainImpressions12m: zedDom ? zedDom.impressions : 0,
         zedvevoDomainClicks12m: zedDom ? zedDom.clicks : 0,
         zedvevoDomainThisMonthEarnings: roundUsd(zedvevoDomainThisMonthEarnings)
       },
+      dailyBreakdown,
+      weeklyBreakdown,
       monthlyBreakdown,
       domains,
       placements,
-      availableDomains
+      countryBreakdown,
+      availableDomains,
+      availablePlacements
     };
     cache.set(cacheKey, { expiresAt: Date.now() + CACHE_TTL_MS, payload });
     return payload;
   }
-  return { fetchLiveStats };
+  return { fetchLiveStats, testConnection, clearCache };
 }
 
 // server/facebookPagesManager.ts
@@ -3113,7 +3549,7 @@ function createFacebookPagesManager(options) {
         pagePictureUrl: p.pictureUrl || post.pagePictureUrl,
         pageUrl: p.pageUrl || post.pageUrl
       } : post;
-    });
+    }).sort((a, b) => (Number(b.publishedAtMs) || 0) - (Number(a.publishedAtMs) || 0));
     const total = allPosts.length;
     const offset = Math.max(0, Math.floor(Number(params.cursor || 0)));
     const pageSize = Math.max(1, Math.min(50, Math.floor(Number(params.limit || 15))));
@@ -4710,6 +5146,28 @@ function markLedgerVoteSynced(paymentReference) {
     writeLedger(ledger);
   }
 }
+function getAdminLedgerSnapshot() {
+  const ledger = readLedger();
+  const pendingNominees = Object.values(ledger.nominees).filter((n) => !n.syncedToFirestore);
+  const pendingVotes = Object.values(ledger.votes).filter((v) => !v.syncedToFirestore);
+  return {
+    nominees: pendingNominees.map(stripPrivateNomineeFields),
+    registrations: Object.values(ledger.registrations),
+    transactions: Object.values(ledger.transactions),
+    votes: Object.values(ledger.votes),
+    pendingNomineesCount: pendingNominees.filter((n) => n.status === "approved").length,
+    pendingVotesCount: pendingVotes.filter((v) => v.status === "confirmed").length
+  };
+}
+function incrementLedgerNomineeVoteIfPresent(nomineeId, voteQuantity, nowIso) {
+  const ledger = readLedger();
+  const nom = ledger.nominees[nomineeId];
+  if (!nom || nom.syncedToFirestore) return false;
+  nom.voteCount = Math.max(0, Number(nom.voteCount || 0) + Math.max(1, Math.round(voteQuantity)));
+  nom.updatedAt = nowIso;
+  writeLedger(ledger);
+  return true;
+}
 function isPermissionDeniedError(err) {
   if (!err || typeof err !== "object") return false;
   const code = err.code;
@@ -4769,6 +5227,7 @@ var YT_CONFIG_FILE = path8.resolve(DATA_DIR2, "youtube-config.enc.json");
 var SHARE_META_FILE = path8.resolve(DATA_DIR2, "share-meta.json");
 var SITE_METRICS_FILE = path8.resolve(DATA_DIR2, "site-metrics.json");
 var JINGLE_SETTINGS_FILE = path8.resolve(DATA_DIR2, "jingle-settings.json");
+var ADSTERRA_CONFIG_FILE = path8.resolve(DATA_DIR2, "adsterra-config.enc.json");
 var PUBLIC_SHARE_BASE_URL = (process.env.PUBLIC_SHARE_BASE_URL || "https://zedvevo.xyz").replace(/\/$/, "");
 var DEFAULT_LIPILA_API_KEY = "lsk_01a25d62-702d-7c67-9727-abcce7a487b8";
 var DEFAULT_LIPILA_WEBHOOK_SECRET = "ADhCAjfX7jSl8fKG8CWpurNsM5Q63O7IoUd6eJwa4MM=";
@@ -4910,6 +5369,56 @@ function getEffectiveLipilaConfig() {
     verificationMode: normalizeVerificationMode(stored.verificationMode),
     updatedAt: stored.updatedAt,
     updatedBy: stored.updatedBy
+  };
+}
+var inMemoryAdsterraConfig = null;
+function readStoredAdsterraConfig() {
+  try {
+    if (fs8.existsSync(ADSTERRA_CONFIG_FILE)) {
+      const dec = decryptConfigJson(fs8.readFileSync(ADSTERRA_CONFIG_FILE, "utf8"));
+      if (dec && typeof dec === "object") {
+        inMemoryAdsterraConfig = dec;
+        return dec;
+      }
+    }
+  } catch {
+  }
+  return inMemoryAdsterraConfig ? { ...inMemoryAdsterraConfig } : {};
+}
+function writeStoredAdsterraConfig(cfg) {
+  inMemoryAdsterraConfig = { ...cfg };
+  try {
+    ensureDataDir();
+    const tmpFile = `${ADSTERRA_CONFIG_FILE}.${process.pid}.${Date.now()}.tmp`;
+    fs8.writeFileSync(tmpFile, encryptConfigJson(cfg), { mode: 384 });
+    fs8.renameSync(tmpFile, ADSTERRA_CONFIG_FILE);
+  } catch (err) {
+    console.warn("Unable to persist Adsterra config to disk; using in-memory config:", err);
+  }
+}
+function getEffectiveAdsterraConfig() {
+  const stored = readStoredAdsterraConfig();
+  const storedKey = typeof stored.apiKey === "string" ? sanitizeCredentialInput(stored.apiKey) : "";
+  const envKey = getEffectiveAdsterraApiKey();
+  const effectiveKey = storedKey || envKey;
+  const source = storedKey ? "admin_settings" : envKey ? "env" : "none";
+  const storedPub = typeof stored.publisherId === "string" ? stored.publisherId.trim() : "";
+  const publisherId = storedPub || getEffectiveAdsterraPublisherId();
+  return {
+    apiKey: effectiveKey,
+    publisherId,
+    source,
+    hasStoredToken: Boolean(storedKey),
+    hasEnvFallback: Boolean(envKey),
+    updatedAt: stored.updatedAt,
+    updatedBy: stored.updatedBy,
+    lastSyncedAt: stored.lastSyncedAt,
+    confirmedBalanceUsd: typeof stored.confirmedBalanceUsd === "number" ? stored.confirmedBalanceUsd : null,
+    pendingPaymentsUsd: typeof stored.pendingPaymentsUsd === "number" ? stored.pendingPaymentsUsd : null,
+    paidWithdrawalsTotalUsd: typeof stored.paidWithdrawalsTotalUsd === "number" ? stored.paidWithdrawalsTotalUsd : null,
+    balanceAsOfDate: typeof stored.balanceAsOfDate === "string" ? stored.balanceAsOfDate : void 0,
+    balanceUpdatedAt: typeof stored.balanceUpdatedAt === "string" ? stored.balanceUpdatedAt : void 0,
+    balanceUpdatedBy: typeof stored.balanceUpdatedBy === "string" ? stored.balanceUpdatedBy : void 0
   };
 }
 var inMemoryYouTubeConfig = null;
@@ -6237,6 +6746,19 @@ async function hydrateLipilaConfigFromFirestore(authToken) {
   }
   writeStoredLipilaConfig(merged);
 }
+async function hydrateAdsterraConfigFromFirestore(authToken) {
+  const remote = await readServerConfigFromFirestore("adsterra", authToken);
+  if (!remote || typeof remote !== "object") return;
+  const current = readStoredAdsterraConfig();
+  const currentTs = current.updatedAt ? Date.parse(current.updatedAt) : 0;
+  const remoteTs = remote.updatedAt ? Date.parse(remote.updatedAt) : 0;
+  if (!current.updatedAt || remoteTs >= currentTs) {
+    writeStoredAdsterraConfig({
+      ...current,
+      ...remote
+    });
+  }
+}
 var FIREBASE_CERTS_URL = "https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com";
 var cachedFirebaseCerts = null;
 async function getFirebasePublicCerts(forceRefresh = false) {
@@ -6592,6 +7114,31 @@ function createApiApp(options = {}) {
   const isProd = typeof options.isProd === "boolean" ? options.isProd : process.env.NODE_ENV === "production" || Boolean(process.env.VERCEL || process.env.VERCEL_ENV || process.env.AWS_LAMBDA_FUNCTION_NAME);
   const app2 = express();
   app2.set("trust proxy", 1);
+  app2.set("etag", false);
+  const SERVER_BUILD_ID = (() => {
+    try {
+      const distHtml = path8.resolve(process.cwd(), "dist", "index.html");
+      if (fs8.existsSync(distHtml)) {
+        const st = fs8.statSync(distHtml);
+        return `dist_${Math.trunc(st.mtimeMs)}_${st.size}`;
+      }
+      const pkgJson = path8.resolve(process.cwd(), "package.json");
+      if (fs8.existsSync(pkgJson)) {
+        const st = fs8.statSync(pkgJson);
+        return `dev_${Math.trunc(st.mtimeMs)}_${process.pid}`;
+      }
+    } catch {
+    }
+    return `boot_${Date.now()}`;
+  })();
+  app2.use("/api", (_req, res, next) => {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+    res.setHeader("Pragma", "no-cache");
+    res.setHeader("Expires", "0");
+    res.setHeader("Surrogate-Control", "no-store");
+    res.setHeader("CDN-Cache-Control", "no-store");
+    next();
+  });
   app2.use((req, _res, next) => {
     try {
       const contentType = String(req.headers["content-type"] || "").toLowerCase();
@@ -6619,7 +7166,15 @@ function createApiApp(options = {}) {
       ok: true,
       service: "zedvevo-backend",
       runtime: process.env.VERCEL ? "vercel" : "node",
+      buildId: SERVER_BUILD_ID,
       youtubeConfigured: Boolean(getEffectiveYouTubeConfig().apiKey),
+      timestamp: (/* @__PURE__ */ new Date()).toISOString()
+    });
+  });
+  app2.get("/api/version", (_req, res) => {
+    res.json({
+      ok: true,
+      buildId: SERVER_BUILD_ID,
       timestamp: (/* @__PURE__ */ new Date()).toISOString()
     });
   });
@@ -8680,46 +9235,300 @@ function createApiApp(options = {}) {
     const tempStorage = await downloadManager.getTempStorageUsage();
     res.json({ ok: true, ...result, tempStorage });
   }));
-  const adsterraService = createAdsterraService();
+  const adsterraService = createAdsterraService({
+    getApiKey: () => getEffectiveAdsterraConfig().apiKey,
+    getPublisherId: () => getEffectiveAdsterraConfig().publisherId,
+    getWalletSnapshot: () => {
+      const cfg = getEffectiveAdsterraConfig();
+      return {
+        confirmedBalanceUsd: cfg.confirmedBalanceUsd,
+        pendingPaymentsUsd: cfg.pendingPaymentsUsd,
+        paidWithdrawalsTotalUsd: cfg.paidWithdrawalsTotalUsd,
+        balanceAsOfDate: cfg.balanceAsOfDate,
+        updatedAt: cfg.balanceUpdatedAt,
+        updatedBy: cfg.balanceUpdatedBy
+      };
+    }
+  });
+  function buildAdsterraConfigSummary(extra) {
+    const eff = getEffectiveAdsterraConfig();
+    return {
+      configured: Boolean(eff.apiKey),
+      source: eff.source,
+      hasStoredToken: eff.hasStoredToken,
+      hasEnvFallback: eff.hasEnvFallback,
+      maskedToken: eff.apiKey ? maskSecretKey(eff.apiKey) : "",
+      publisherId: eff.publisherId,
+      updatedAt: eff.updatedAt || "",
+      updatedBy: eff.updatedBy || "",
+      lastSyncedAt: eff.lastSyncedAt || "",
+      confirmedBalanceUsd: eff.confirmedBalanceUsd ?? null,
+      pendingPaymentsUsd: eff.pendingPaymentsUsd ?? null,
+      paidWithdrawalsTotalUsd: eff.paidWithdrawalsTotalUsd ?? null,
+      balanceAsOfDate: eff.balanceAsOfDate || "",
+      balanceUpdatedAt: eff.balanceUpdatedAt || "",
+      ...extra || {}
+    };
+  }
+  app2.get("/api/admin/adsterra/config", requireFirebaseAuth, adminRateLimiter, safeAsync(async (req, res) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: "Only verified administrators can view Adsterra API settings." });
+      return;
+    }
+    await hydrateAdsterraConfigFromFirestore(req.authToken);
+    res.json(buildAdsterraConfigSummary());
+  }));
+  app2.post("/api/admin/adsterra/config", requireFirebaseAuth, adminRateLimiter, safeAsync(async (req, res) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: "Only verified administrators can update the Adsterra API token." });
+      return;
+    }
+    await hydrateAdsterraConfigFromFirestore(req.authToken);
+    const existing = readStoredAdsterraConfig();
+    const body = req.body || {};
+    const clearToken = body.clearApiToken === true;
+    let submittedToken = typeof body.apiToken === "string" ? sanitizeCredentialInput(body.apiToken) : "";
+    if (/^x-api-key\s*:/i.test(submittedToken)) {
+      submittedToken = submittedToken.replace(/^x-api-key\s*:/i, "").trim();
+    }
+    if (submittedToken && (submittedToken.length < 8 || submittedToken.length > 256 || /\s/.test(submittedToken))) {
+      res.status(400).json({ error: "Enter a valid Adsterra Publisher API token (8\u2013256 characters, no spaces)." });
+      return;
+    }
+    const rawPubId = typeof body.publisherId === "string" ? body.publisherId.trim() : "";
+    if (rawPubId && !/^[a-zA-Z0-9_-]{1,32}$/.test(rawPubId)) {
+      res.status(400).json({ error: "Publisher ID must contain only letters, digits, hyphens, or underscores." });
+      return;
+    }
+    const parseMoneyField = (val, label) => {
+      if (val === void 0) return void 0;
+      if (val === null || val === "") return null;
+      const num = Number(val);
+      if (!Number.isFinite(num) || num < 0 || num > 1e7) {
+        throw new Error(`${label} must be a valid non-negative USD amount.`);
+      }
+      return Number(num.toFixed(4));
+    };
+    let nextConfirmedBalance = existing.confirmedBalanceUsd ?? null;
+    let nextPendingPayments = existing.pendingPaymentsUsd ?? null;
+    let nextPaidWithdrawals = existing.paidWithdrawalsTotalUsd ?? null;
+    let nextBalanceAsOfDate = existing.balanceAsOfDate || "";
+    let nextBalanceUpdatedAt = existing.balanceUpdatedAt || "";
+    let nextBalanceUpdatedBy = existing.balanceUpdatedBy || "";
+    const clearBalanceSnapshot = body.clearBalanceSnapshot === true;
+    if (clearBalanceSnapshot) {
+      nextConfirmedBalance = null;
+      nextPendingPayments = null;
+      nextPaidWithdrawals = null;
+      nextBalanceAsOfDate = "";
+      nextBalanceUpdatedAt = (/* @__PURE__ */ new Date()).toISOString();
+      nextBalanceUpdatedBy = req.userEmail || req.uid || "admin";
+    } else {
+      try {
+        const parsedBal = parseMoneyField(body.confirmedBalanceUsd, "Current Adsterra balance");
+        const parsedPending = parseMoneyField(body.pendingPaymentsUsd, "Pending payments");
+        const parsedPaid = parseMoneyField(body.paidWithdrawalsTotalUsd, "Paid withdrawals");
+        let walletChanged = false;
+        if (parsedBal !== void 0) {
+          nextConfirmedBalance = parsedBal;
+          walletChanged = true;
+        }
+        if (parsedPending !== void 0) {
+          nextPendingPayments = parsedPending;
+          walletChanged = true;
+        }
+        if (parsedPaid !== void 0) {
+          nextPaidWithdrawals = parsedPaid;
+          walletChanged = true;
+        }
+        if (typeof body.balanceAsOfDate === "string" && body.balanceAsOfDate.trim()) {
+          const cleanDate = body.balanceAsOfDate.trim();
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+            res.status(400).json({ error: "Balance as-of date must use YYYY-MM-DD format." });
+            return;
+          }
+          nextBalanceAsOfDate = cleanDate;
+          walletChanged = true;
+        } else if (walletChanged && !nextBalanceAsOfDate) {
+          nextBalanceAsOfDate = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+        }
+        if (walletChanged) {
+          nextBalanceUpdatedAt = (/* @__PURE__ */ new Date()).toISOString();
+          nextBalanceUpdatedBy = req.userEmail || req.uid || "admin";
+        }
+      } catch (valErr) {
+        res.status(400).json({ error: valErr instanceof Error ? valErr.message : "Invalid USD amount." });
+        return;
+      }
+    }
+    const nextCfg = {
+      apiKey: clearToken ? "" : submittedToken || existing.apiKey || "",
+      publisherId: rawPubId || existing.publisherId || getEffectiveAdsterraPublisherId(),
+      updatedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      updatedBy: req.userEmail || req.uid || "admin",
+      lastSyncedAt: existing.lastSyncedAt,
+      confirmedBalanceUsd: nextConfirmedBalance,
+      pendingPaymentsUsd: nextPendingPayments,
+      paidWithdrawalsTotalUsd: nextPaidWithdrawals,
+      balanceAsOfDate: nextBalanceAsOfDate || void 0,
+      balanceUpdatedAt: nextBalanceUpdatedAt || void 0,
+      balanceUpdatedBy: nextBalanceUpdatedBy || void 0
+    };
+    writeStoredAdsterraConfig(nextCfg);
+    adsterraService.clearCache();
+    const persistResult = await writeServerConfigToFirestoreDetailed(
+      "adsterra",
+      nextCfg,
+      req.userEmail || req.uid || "admin",
+      req.authToken
+    );
+    let testResult;
+    if (!clearToken && body.testConnection !== false && getEffectiveAdsterraConfig().apiKey) {
+      testResult = await adsterraService.testConnection();
+      if (testResult.connected && testResult.lastSyncedAt) {
+        nextCfg.lastSyncedAt = testResult.lastSyncedAt;
+        writeStoredAdsterraConfig(nextCfg);
+        await writeServerConfigToFirestoreDetailed(
+          "adsterra",
+          nextCfg,
+          req.userEmail || req.uid || "admin",
+          req.authToken
+        );
+      }
+    }
+    await writeAdminAuditLog({
+      adminId: req.uid || "admin",
+      adminEmail: req.userEmail || "admin",
+      action: clearToken ? "Removed Adsterra API Token" : clearBalanceSnapshot ? "Cleared Adsterra Balance Snapshot" : "Updated Adsterra Config",
+      targetType: "adsterra_config",
+      targetId: "adsterra",
+      details: `publisherId=${nextCfg.publisherId}, hasToken=${Boolean(nextCfg.apiKey)}, balance=${nextCfg.confirmedBalanceUsd ?? "unset"}, durable=${persistResult.ok}`.slice(0, 950)
+    });
+    res.json(
+      buildAdsterraConfigSummary({
+        saved: true,
+        persistedDurably: persistResult.ok,
+        storageBackend: persistResult.backend || "server_encrypted",
+        persistenceWarning: persistResult.ok ? void 0 : "Saved actively on server; ensure firestore.rules are deployed for multi-instance persistence.",
+        testResult
+      })
+    );
+  }));
+  app2.post("/api/admin/adsterra/test", requireFirebaseAuth, adminRateLimiter, safeAsync(async (req, res) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: "Only verified administrators can test the Adsterra connection." });
+      return;
+    }
+    await hydrateAdsterraConfigFromFirestore(req.authToken);
+    const result = await adsterraService.testConnection();
+    if (result.connected && result.lastSyncedAt) {
+      const existing = readStoredAdsterraConfig();
+      const updated = { ...existing, lastSyncedAt: result.lastSyncedAt };
+      writeStoredAdsterraConfig(updated);
+      void writeServerConfigToFirestore("adsterra", updated, req.userEmail || req.uid || "admin", req.authToken);
+    }
+    res.json(result);
+  }));
   app2.get("/api/admin/adsterra/stats", requireFirebaseAuth, adminRateLimiter, safeAsync(async (req, res) => {
     if (!isVerifiedAdminRequest(req)) {
       res.status(403).json({ error: "Only verified administrators can view Adsterra earnings." });
       return;
     }
+    await hydrateAdsterraConfigFromFirestore(req.authToken);
     const forceRefresh = req.query.refresh === "1" || req.query.refresh === "true";
     const rawDomainId = typeof req.query.domainId === "string" ? Number(req.query.domainId) : NaN;
     const domainId = Number.isFinite(rawDomainId) && rawDomainId > 0 ? Math.trunc(rawDomainId) : null;
+    const rawPlacementId = typeof req.query.placementId === "string" ? Number(req.query.placementId) : NaN;
+    const placementId = Number.isFinite(rawPlacementId) && rawPlacementId > 0 ? Math.trunc(rawPlacementId) : null;
+    const startDate = typeof req.query.startDate === "string" ? req.query.startDate.trim() : void 0;
+    const finishDate = typeof req.query.finishDate === "string" ? req.query.finishDate.trim() : void 0;
     try {
-      const stats = await adsterraService.fetchLiveStats({ forceRefresh, domainId });
+      const stats = await adsterraService.fetchLiveStats({
+        forceRefresh,
+        domainId,
+        placementId,
+        startDate,
+        finishDate
+      });
       res.json(stats);
     } catch (err) {
       const message = err instanceof Error ? err.message : "Unable to reach Adsterra Publisher API.";
+      const effCfg = getEffectiveAdsterraConfig();
+      const configured = Boolean(effCfg.apiKey);
+      const hasSnap = typeof effCfg.confirmedBalanceUsd === "number" && Number.isFinite(effCfg.confirmedBalanceUsd);
+      const snapBal = hasSnap ? Number(effCfg.confirmedBalanceUsd) : null;
+      const snapPending = typeof effCfg.pendingPaymentsUsd === "number" && Number.isFinite(effCfg.pendingPaymentsUsd) ? Number(effCfg.pendingPaymentsUsd) : null;
+      const snapPaid = typeof effCfg.paidWithdrawalsTotalUsd === "number" && Number.isFinite(effCfg.paidWithdrawalsTotalUsd) ? Number(effCfg.paidWithdrawalsTotalUsd) : null;
       res.status(502).json({
-        configured: Boolean(getEffectiveAdsterraApiKey()),
+        configured,
         connected: false,
-        publisherId: getEffectiveAdsterraPublisherId(),
+        connectionStatus: configured ? "failed" : "not_configured",
+        publisherId: effCfg.publisherId,
         currency: "USD",
-        balanceNote: "Live Adsterra API fetch failed. Check ADSTERRA_API_KEY and network connectivity.",
+        balanceNote: "Live Adsterra API fetch failed. Check your Adsterra Publisher API token and network connectivity.",
         error: message,
         fetchedAt: (/* @__PURE__ */ new Date()).toISOString(),
         selectedDomainId: domainId,
+        selectedPlacementId: placementId,
+        countrySupported: false,
+        dailyBreakdown: [],
+        weeklyBreakdown: [],
+        countryBreakdown: [],
+        availablePlacements: [],
+        accountFinancials: {
+          balanceSupported: hasSnap,
+          paymentHistorySupported: snapPaid !== null,
+          portalSnapshotConfigured: hasSnap,
+          confirmedBalanceUsd: snapBal,
+          balanceAsOfDate: effCfg.balanceAsOfDate || void 0,
+          accruedSinceSnapshotUsd: null,
+          balanceUpdatedAt: effCfg.balanceUpdatedAt || void 0,
+          currentBalance: snapBal,
+          pendingPayments: snapPending,
+          paidWithdrawalsTotal: snapPaid,
+          remainingPayableBalance: snapBal !== null ? Math.max(0, Number((snapBal - (snapPending ?? 0)).toFixed(4))) : null,
+          portalUrl: "https://publishers.adsterra.com/",
+          note: hasSnap ? `Live Adsterra API connection failed, so live accrued earnings could not be added. Showing your saved portal balance snapshot ($${snapBal.toFixed(2)} as of ${effCfg.balanceAsOfDate || "last update"}).` : "Wallet balance and payout history are unavailable when the API connection fails or is not exposed by Publisher API v3."
+        },
         summary: {
           estimatedTotalEarnings: 0,
+          lifetimeImpressions: 0,
+          lifetimeClicks: 0,
+          lifetimeRangeStart: `${(/* @__PURE__ */ new Date()).getUTCFullYear() - 4}-01-01`,
           previousYearEarnings: 0,
           last12MonthsEarnings: 0,
           last12MonthsImpressions: 0,
           last12MonthsClicks: 0,
+          last12MonthsCpm: 0,
+          last12MonthsCtr: 0,
           thisMonthEarnings: 0,
           thisMonthImpressions: 0,
           thisMonthClicks: 0,
           thisMonthCpm: 0,
           thisMonthCtr: 0,
           lastMonthEarnings: 0,
+          lastMonthImpressions: 0,
+          lastMonthClicks: 0,
+          lastMonthCpm: 0,
+          lastMonthCtr: 0,
+          last7DaysEarnings: 0,
+          last7DaysImpressions: 0,
+          last7DaysClicks: 0,
+          last7DaysCpm: 0,
+          last7DaysCtr: 0,
+          last30DaysEarnings: 0,
+          last30DaysImpressions: 0,
+          last30DaysClicks: 0,
+          last30DaysCpm: 0,
+          last30DaysCtr: 0,
           todayEarnings: 0,
           todayImpressions: 0,
           todayClicks: 0,
           todayCpm: 0,
+          todayCtr: 0,
           yesterdayEarnings: 0,
+          yesterdayImpressions: 0,
+          yesterdayClicks: 0,
           zedvevoDomainEarnings12m: 0,
           zedvevoDomainImpressions12m: 0,
           zedvevoDomainClicks12m: 0,
@@ -8732,20 +9541,194 @@ function createApiApp(options = {}) {
       });
     }
   }));
-  app2.get("/api/downloads/probe", safeAsync(async (req, res) => {
-    const fileUrl = typeof req.query.file === "string" ? req.query.file.trim() : "";
-    const mediaType = req.query.type === "video" ? "video" : "song";
-    const mediaId = typeof req.query.mediaId === "string" ? req.query.mediaId.trim() : "";
-    if (!fileUrl || !fileUrl.startsWith("/uploads/")) {
+  app2.get("/api/downloads/resolve-video", safeAsync(async (req, res) => {
+    const rawUrl = typeof req.query.url === "string" ? req.query.url.trim().slice(0, 600) : "";
+    const rawId = typeof req.query.id === "string" ? req.query.id.trim().slice(0, 160) : "";
+    let detectedYoutubeId = extractYouTubeId(rawUrl);
+    if (!detectedYoutubeId && rawId && /^[a-zA-Z0-9_-]{11}$/.test(rawId.replace(/^yt_/, ""))) {
+      const stripped = rawId.replace(/^yt_/, "");
+      if (rawId.startsWith("yt_")) detectedYoutubeId = stripped;
+    }
+    let zedKeyOrSlug = rawId.replace(/^yt_/, "").trim();
+    let directUploadPath = rawUrl.startsWith("/uploads/") ? rawUrl : "";
+    if (!directUploadPath && rawUrl) {
+      try {
+        const parsed = new URL(rawUrl, "https://zedvevo.xyz");
+        if (parsed.pathname.startsWith("/uploads/")) {
+          directUploadPath = parsed.pathname;
+        }
+        const shareVid = parsed.searchParams.get("shareVideo");
+        if (shareVid && !zedKeyOrSlug) {
+          zedKeyOrSlug = shareVid;
+        }
+        const pathMatch = parsed.pathname.match(/^\/(?:share\/)?video\/([^/?#]+)/);
+        if (pathMatch && !zedKeyOrSlug) {
+          zedKeyOrSlug = decodeURIComponent(pathMatch[1]);
+        }
+        const urlParam = parsed.searchParams.get("url");
+        if (urlParam && !detectedYoutubeId) {
+          detectedYoutubeId = extractYouTubeId(urlParam);
+        }
+      } catch {
+      }
+    }
+    let matchedDoc = null;
+    if (zedKeyOrSlug) {
+      matchedDoc = await readFirestoreDocByKeyOrSlug("videos", zedKeyOrSlug).catch(() => null);
+    }
+    if (!matchedDoc && (detectedYoutubeId || directUploadPath || zedKeyOrSlug)) {
+      const allVideoDocs = await listFirestoreCollectionDocs("videos").catch(() => []);
+      matchedDoc = allVideoDocs.find((v) => {
+        if (detectedYoutubeId && v.youtubeId === detectedYoutubeId) return true;
+        if (directUploadPath && (v.allowedDownloadUrl === directUploadPath || v.videoUrl === directUploadPath)) {
+          return true;
+        }
+        if (zedKeyOrSlug && (v.id === zedKeyOrSlug || v.slug === zedKeyOrSlug)) return true;
+        return false;
+      }) || null;
+    }
+    const ytId = detectedYoutubeId || (typeof matchedDoc?.youtubeId === "string" && /^[a-zA-Z0-9_-]{11}$/.test(matchedDoc.youtubeId) ? matchedDoc.youtubeId : null);
+    const candidateUrls = Array.from(
+      new Set(
+        [
+          typeof matchedDoc?.allowedDownloadUrl === "string" ? matchedDoc.allowedDownloadUrl.trim() : "",
+          typeof matchedDoc?.videoUrl === "string" ? matchedDoc.videoUrl.trim() : "",
+          directUploadPath
+        ].filter((u) => u.startsWith("/uploads/"))
+      )
+    );
+    const downloadPermitted = matchedDoc ? matchedDoc.downloadPermitted !== false : Boolean(directUploadPath);
+    let resolvedFileUrl = "";
+    let diskPath = null;
+    if (downloadPermitted) {
+      for (const candidate of candidateUrls) {
+        const found = await ensureUploadFileOnDisk(candidate);
+        if (found) {
+          diskPath = found;
+          resolvedFileUrl = candidate;
+          break;
+        }
+      }
+    }
+    let ytMeta = null;
+    if (ytId && (!matchedDoc || !matchedDoc.title)) {
+      const officialToken = await refreshOfficialTokenIfNeeded().catch(() => null);
+      const ytApiKey = getEffectiveYouTubeConfig().apiKey || "";
+      if (officialToken || ytApiKey) {
+        try {
+          const lookupUrl = new URL("https://www.googleapis.com/youtube/v3/videos");
+          lookupUrl.searchParams.set("part", "snippet,contentDetails");
+          lookupUrl.searchParams.set("id", ytId);
+          if (!officialToken && ytApiKey) lookupUrl.searchParams.set("key", ytApiKey);
+          const apiRes = await fetch(lookupUrl.toString(), {
+            headers: officialToken ? { Authorization: `Bearer ${officialToken}` } : {},
+            signal: AbortSignal.timeout(5e3)
+          });
+          const apiData = await apiRes.json().catch(() => null);
+          const item = Array.isArray(apiData?.items) ? apiData.items[0] : null;
+          if (apiRes.ok && item) {
+            ytMeta = {
+              title: item.snippet?.title,
+              channelTitle: item.snippet?.channelTitle,
+              description: item.snippet?.description,
+              thumbnailUrl: item.snippet?.thumbnails?.maxres?.url || item.snippet?.thumbnails?.high?.url || item.snippet?.thumbnails?.medium?.url || `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`,
+              duration: formatIsoDuration(item.contentDetails?.duration)
+            };
+          }
+        } catch {
+        }
+      }
+      if (!ytMeta) {
+        try {
+          const oembedUrl = new URL("https://www.youtube.com/oembed");
+          oembedUrl.searchParams.set("url", `https://www.youtube.com/watch?v=${ytId}`);
+          oembedUrl.searchParams.set("format", "json");
+          const oRes = await fetch(oembedUrl.toString(), { signal: AbortSignal.timeout(5e3) });
+          if (oRes.ok) {
+            const oJson = await oRes.json().catch(() => null);
+            if (oJson) {
+              ytMeta = {
+                title: oJson.title,
+                channelTitle: oJson.author_name,
+                thumbnailUrl: oJson.thumbnail_url || `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`
+              };
+            }
+          }
+        } catch {
+        }
+      }
+    }
+    const recognized = Boolean(matchedDoc || ytId || directUploadPath);
+    if (!recognized) {
       res.json({
         ok: false,
+        recognized: false,
         authorized: false,
-        error: "Streaming available \u2014 Download is only authorized for files uploaded directly to Zedvevo or explicitly cleared by the rights holder.",
-        qualities: []
+        error: "Could not recognize a valid YouTube or Zedvevo video link."
       });
       return;
     }
-    let resolvedFileUrl = fileUrl;
+    const cfg = await hydrateDownloadSettings();
+    let probe = null;
+    if (diskPath && resolvedFileUrl) {
+      const rawProbe = await downloadManager.probeMediaFile(diskPath, cfg);
+      probe = {
+        ...rawProbe,
+        authorized: true,
+        resolvedFileUrl,
+        settings: {
+          mp3Enabled: cfg.mp3Enabled,
+          mp4Enabled: cfg.mp4Enabled,
+          originalEnabled: cfg.originalEnabled,
+          requireAuth: cfg.requireAuth
+        }
+      };
+    }
+    const title = typeof matchedDoc?.title === "string" && matchedDoc.title || ytMeta?.title || (ytId ? `YouTube Video (${ytId})` : "Zedvevo Video");
+    const artistName = typeof matchedDoc?.artistName === "string" && matchedDoc.artistName || typeof matchedDoc?.channelName === "string" && matchedDoc.channelName || ytMeta?.channelTitle || "Zedvevo Creator";
+    const thumbnailUrl = typeof matchedDoc?.thumbnailUrl === "string" && matchedDoc.thumbnailUrl || ytMeta?.thumbnailUrl || (ytId ? `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg` : "");
+    const duration = typeof matchedDoc?.duration === "string" && matchedDoc.duration || ytMeta?.duration || (typeof probe?.durationFormatted === "string" ? probe.durationFormatted : "") || "";
+    const authorized = Boolean(diskPath && resolvedFileUrl && downloadPermitted);
+    const canonicalUrl = ytId ? `https://www.youtube.com/watch?v=${ytId}` : resolvedFileUrl || rawUrl;
+    let reason = "";
+    if (!authorized) {
+      if (matchedDoc && matchedDoc.downloadPermitted === false) {
+        reason = "Downloads have been disabled by the rights holder for this video.";
+      } else if (ytId && !resolvedFileUrl) {
+        reason = "Streaming & preview are available. Direct MP4/MP3 file downloads are only permitted when the creator or rights holder uploads the authorized source video file on Zedvevo.";
+      } else if (candidateUrls.length > 0 && !diskPath) {
+        reason = "The authorized video source file is missing from Zedvevo cloud storage.";
+      } else {
+        reason = "No authorized downloadable source file is attached to this video yet.";
+      }
+    }
+    res.json({
+      ok: true,
+      recognized: true,
+      authorized,
+      reason: reason || void 0,
+      canonicalUrl,
+      video: {
+        id: typeof matchedDoc?.id === "string" && matchedDoc.id || (ytId ? `yt_${ytId}` : rawId || "video"),
+        slug: typeof matchedDoc?.slug === "string" ? matchedDoc.slug : void 0,
+        title,
+        artistName,
+        thumbnailUrl,
+        duration,
+        description: typeof matchedDoc?.description === "string" && matchedDoc.description || ytMeta?.description || "",
+        youtubeId: ytId || void 0,
+        sourceType: diskPath ? "device" : "youtube",
+        videoUrl: typeof matchedDoc?.videoUrl === "string" && matchedDoc.videoUrl || resolvedFileUrl || void 0,
+        resolvedFileUrl: resolvedFileUrl || void 0,
+        downloadPermitted
+      },
+      probe
+    });
+  }));
+  app2.get("/api/downloads/probe", safeAsync(async (req, res) => {
+    let fileUrl = typeof req.query.file === "string" ? req.query.file.trim() : "";
+    const mediaType = req.query.type === "video" ? "video" : "song";
+    const mediaId = typeof req.query.mediaId === "string" ? req.query.mediaId.trim() : "";
     let fsDoc = null;
     if (mediaId) {
       const col = mediaType === "video" ? "videos" : "musicTracks";
@@ -8759,7 +9742,23 @@ function createApiApp(options = {}) {
         });
         return;
       }
+      if ((!fileUrl || !fileUrl.startsWith("/uploads/")) && fsDoc) {
+        const candidate = mediaType === "video" ? typeof fsDoc.allowedDownloadUrl === "string" && fsDoc.allowedDownloadUrl || typeof fsDoc.videoUrl === "string" && fsDoc.videoUrl || "" : typeof fsDoc.originalAudioUrl === "string" && fsDoc.originalAudioUrl || typeof fsDoc.audioUrl === "string" && fsDoc.audioUrl || "";
+        if (candidate.startsWith("/uploads/")) {
+          fileUrl = candidate;
+        }
+      }
     }
+    if (!fileUrl || !fileUrl.startsWith("/uploads/")) {
+      res.json({
+        ok: false,
+        authorized: false,
+        error: "Streaming available \u2014 Download is only authorized for files uploaded directly to Zedvevo or explicitly cleared by the rights holder.",
+        qualities: []
+      });
+      return;
+    }
+    let resolvedFileUrl = fileUrl;
     let diskPath = await ensureUploadFileOnDisk(resolvedFileUrl);
     if (!diskPath && fsDoc) {
       const altUrls = mediaType === "song" ? [fsDoc.originalAudioUrl, fsDoc.audioUrl, fsDoc.brandedAudioUrl] : [fsDoc.allowedDownloadUrl, fsDoc.videoUrl];
@@ -9274,12 +10273,16 @@ function createApiApp(options = {}) {
     if (collectionName === "facebook_page_secrets" && !authToken) {
       return [];
     }
+    if (!authToken) {
+      const publicDocs = await queryPublicFirestoreCollectionRest(collectionName, maxRows);
+      return publicDocs || [];
+    }
     try {
       const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/${encodeURIComponent(collectionName)}?pageSize=${Math.min(maxRows, 300)}`;
-      const headers = authToken ? { Authorization: `Bearer ${authToken}` } : {};
+      const headers = { Authorization: `Bearer ${authToken}` };
       const res = await fetch(url, { headers, signal: AbortSignal.timeout(5e3) });
       if (!res.ok) {
-        if ((res.status === 401 || res.status === 403) && collectionName !== "facebook_page_secrets") {
+        if (res.status === 401 || res.status === 403) {
           const publicDocs = await queryPublicFirestoreCollectionRest(collectionName, maxRows);
           if (publicDocs && publicDocs.length > 0) return publicDocs;
         }
@@ -12245,21 +13248,36 @@ function createApiApp(options = {}) {
     if (!where) return null;
     try {
       const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents:runQuery`;
-      const res = await fetch(url, {
+      const structuredQuery = {
+        from: [{ collectionId: collectionName }],
+        where,
+        limit: Math.min(Math.max(1, maxRows), 300)
+      };
+      if (collectionName === "facebook_posts") {
+        structuredQuery.orderBy = [{ field: { fieldPath: "publishedAtMs" }, direction: "DESCENDING" }];
+      }
+      let res = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          structuredQuery: {
-            from: [{ collectionId: collectionName }],
-            where,
-            limit: Math.min(Math.max(1, maxRows), 300)
-          }
-        }),
+        body: JSON.stringify({ structuredQuery }),
         signal: AbortSignal.timeout(8e3)
       });
+      if (!res.ok && structuredQuery.orderBy) {
+        delete structuredQuery.orderBy;
+        res = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ structuredQuery }),
+          signal: AbortSignal.timeout(8e3)
+        });
+      }
       if (!res.ok) return [];
       const rows = await res.json();
-      return rows.map((r) => r.document ? decodeFirestoreDocument(r.document) : null).filter((d) => Boolean(d));
+      const decoded = rows.map((r) => r.document ? decodeFirestoreDocument(r.document) : null).filter((d) => Boolean(d));
+      if (collectionName === "facebook_posts") {
+        decoded.sort((a, b) => Number(b.publishedAtMs || 0) - Number(a.publishedAtMs || 0));
+      }
+      return decoded;
     } catch {
       return [];
     }
@@ -12781,7 +13799,8 @@ function createApiApp(options = {}) {
   }
   app2.get("/api/share/config", (_req, res) => {
     const cfg = readSharingConfig();
-    res.setHeader("Cache-Control", "public, max-age=60");
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+    res.setHeader("Pragma", "no-cache");
     res.json({ ok: true, config: cfg });
   });
   app2.post("/api/admin/share/config", requireFirebaseAuth, adminRateLimiter, safeAsync(async (req, res) => {
@@ -13250,7 +14269,7 @@ function createApiApp(options = {}) {
     res.setHeader("Content-Type", isWebp ? "image/webp" : "image/jpeg");
     res.setHeader("Content-Length", String(cardBuf.length));
     res.setHeader("Access-Control-Allow-Origin", "*");
-    res.setHeader("Cache-Control", "public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800");
+    res.setHeader("Cache-Control", "no-cache, must-revalidate, max-age=0");
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.status(200).send(cardBuf);
   }));
@@ -13266,7 +14285,8 @@ function createApiApp(options = {}) {
       res.status(404).json({ error: "Public share metadata not found." });
       return;
     }
-    res.setHeader("Cache-Control", "public, max-age=60, s-maxage=300");
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+    res.setHeader("Pragma", "no-cache");
     res.json(meta);
   }));
   app2.get("/api/admin/share/diagnose", requireFirebaseAuth, adminRateLimiter, safeAsync(async (req, res) => {
@@ -13543,7 +14563,7 @@ function createApiApp(options = {}) {
       return null;
     }
   }
-  async function listAwardCollection(collectionName, maxRows = 300) {
+  async function listAwardCollection(collectionName, maxRows = 300, authToken) {
     const adminDb = getAdminFirestore();
     if (adminDb) {
       try {
@@ -13554,13 +14574,18 @@ function createApiApp(options = {}) {
       }
     }
     if (!firebaseProjectId || !firestoreDatabaseId) return [];
-    const filteredPublic = await queryPublicFirestoreCollectionRest(collectionName, maxRows);
-    if (filteredPublic !== null) {
-      return filteredPublic;
+    if (!authToken) {
+      const filteredPublic = await queryPublicFirestoreCollectionRest(collectionName, maxRows);
+      if (filteredPublic !== null) {
+        return filteredPublic;
+      }
     }
     try {
       const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/${encodeURIComponent(collectionName)}?pageSize=${Math.min(maxRows, 300)}`;
-      const res = await fetch(url, { signal: AbortSignal.timeout(5e3) });
+      const res = await fetch(url, {
+        headers: authToken ? { Authorization: `Bearer ${authToken}` } : void 0,
+        signal: AbortSignal.timeout(5e3)
+      });
       if (!res.ok) return [];
       const data = await res.json();
       return (data.documents || []).map((d) => parseFirestoreRestDoc(d)).filter((d) => Boolean(d));
@@ -14221,9 +15246,11 @@ function createApiApp(options = {}) {
     for (const n of nominees) {
       if (n.status !== "approved") continue;
       const id = String(n.id || "");
+      const bonus = voteCredits.byNominee[id] || 0;
       mergedById.set(id, {
         ...n,
-        voteCount: Number(n.voteCount || 0) + (voteCredits.byNominee[id] || 0)
+        ledgerBonusVotes: bonus,
+        voteCount: Number(n.voteCount || 0) + bonus
       });
     }
     for (const ln of ledgerNominees) {
@@ -14959,55 +15986,60 @@ function createApiApp(options = {}) {
         }
       }
       if (!voteWroteDurably && isAdminVoteFallback && firebaseProjectId && firestoreDatabaseId) {
-        const dbPath = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents`;
-        const commitUrl = `https://firestore.googleapis.com/v1/${dbPath}:commit`;
-        const restRes = await fetch(commitUrl, {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${req.authToken}`,
-            "Content-Type": "application/json"
-          },
-          body: JSON.stringify({
-            writes: [
-              {
-                transform: {
-                  document: `${dbPath}/award_nominees/${nomineeId}`,
-                  fieldTransforms: [
-                    { fieldPath: "voteCount", increment: { integerValue: String(voteQuantity) } },
-                    { fieldPath: "updatedAt", setToServerValue: "REQUEST_TIME" }
-                  ]
+        const isLedgerOnlyNom = Boolean(getLedgerNomineeById(nomineeId));
+        if (isLedgerOnlyNom) {
+          incrementLedgerNomineeVoteIfPresent(nomineeId, voteQuantity, nowIso);
+        } else {
+          const dbPath = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents`;
+          const commitUrl = `https://firestore.googleapis.com/v1/${dbPath}:commit`;
+          const restRes = await fetch(commitUrl, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${req.authToken}`,
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+              writes: [
+                {
+                  transform: {
+                    document: `${dbPath}/award_nominees/${nomineeId}`,
+                    fieldTransforms: [
+                      { fieldPath: "voteCount", increment: { integerValue: String(voteQuantity) } },
+                      { fieldPath: "updatedAt", setToServerValue: "REQUEST_TIME" }
+                    ]
+                  }
+                },
+                {
+                  transform: {
+                    document: `${dbPath}/award_categories/${categoryId}`,
+                    fieldTransforms: [
+                      { fieldPath: "totalVotes", increment: { integerValue: String(voteQuantity) } },
+                      { fieldPath: "updatedAt", setToServerValue: "REQUEST_TIME" }
+                    ]
+                  }
+                },
+                {
+                  transform: {
+                    document: `${dbPath}/awards_campaigns/${campaignId}`,
+                    fieldTransforms: [
+                      { fieldPath: "totalVotes", increment: { integerValue: String(voteQuantity) } },
+                      { fieldPath: "updatedAt", setToServerValue: "REQUEST_TIME" }
+                    ]
+                  }
                 }
-              },
-              {
-                transform: {
-                  document: `${dbPath}/award_categories/${categoryId}`,
-                  fieldTransforms: [
-                    { fieldPath: "totalVotes", increment: { integerValue: String(voteQuantity) } },
-                    { fieldPath: "updatedAt", setToServerValue: "REQUEST_TIME" }
-                  ]
-                }
-              },
-              {
-                transform: {
-                  document: `${dbPath}/awards_campaigns/${campaignId}`,
-                  fieldTransforms: [
-                    { fieldPath: "totalVotes", increment: { integerValue: String(voteQuantity) } },
-                    { fieldPath: "updatedAt", setToServerValue: "REQUEST_TIME" }
-                  ]
-                }
-              }
-            ]
-          }),
-          signal: AbortSignal.timeout(8e3)
-        });
-        if (!restRes.ok) {
-          const txt = await restRes.text().catch(() => "");
-          res.status(restRes.status).json({
-            error: `Could not record admin vote in Firestore (HTTP ${restRes.status}): ${txt.slice(0, 180)}`
+              ]
+            }),
+            signal: AbortSignal.timeout(8e3)
           });
-          return;
+          if (!restRes.ok) {
+            const txt = await restRes.text().catch(() => "");
+            res.status(restRes.status).json({
+              error: `Could not record admin vote in Firestore (HTTP ${restRes.status}): ${txt.slice(0, 180)}`
+            });
+            return;
+          }
+          voteWroteDurably = true;
         }
-        voteWroteDurably = true;
       }
       if (!voteWroteDurably) {
         recordInstantFreeVoteInLedger(
@@ -15447,32 +16479,48 @@ function createApiApp(options = {}) {
       return;
     }
     const [campaigns, categories, nominees, transactions, payments, votes, registrations, webhooks, auditLogs] = await Promise.all([
-      listAwardCollection("awards_campaigns", 200),
-      listAwardCollection("award_categories", 300),
-      listAwardCollection("award_nominees", 1e3),
-      listAwardCollection("award_transactions", 400),
-      listAwardCollection("award_payments", 400),
-      listAwardCollection("award_votes", 400),
-      listAwardCollection("award_registrations", 400),
-      listAwardCollection("award_webhook_events", 250),
-      listAwardCollection("admin_audit_logs", 200)
+      listAwardCollection("awards_campaigns", 200, req.authToken),
+      listAwardCollection("award_categories", 300, req.authToken),
+      listAwardCollection("award_nominees", 1e3, req.authToken),
+      listAwardCollection("award_transactions", 400, req.authToken),
+      listAwardCollection("award_payments", 400, req.authToken),
+      listAwardCollection("award_votes", 400, req.authToken),
+      listAwardCollection("award_registrations", 400, req.authToken),
+      listAwardCollection("award_webhook_events", 250, req.authToken),
+      listAwardCollection("admin_audit_logs", 200, req.authToken)
     ]);
+    const ledgerSnap = getAdminLedgerSnapshot();
+    const mergeUniqueById = (primary, fallback) => {
+      const byId = /* @__PURE__ */ new Map();
+      for (const row of fallback) {
+        if (row?.id) byId.set(String(row.id), row);
+      }
+      for (const row of primary) {
+        if (row?.id) byId.set(String(row.id), row);
+      }
+      return Array.from(byId.values());
+    };
     const normalizeList = (rows) => rows.map((r) => ({
       ...r,
       createdAt: serializeTimestampMaybe(r.createdAt) || r.createdAt,
       updatedAt: serializeTimestampMaybe(r.updatedAt) || r.updatedAt,
       verifiedAt: serializeTimestampMaybe(r.verifiedAt) || r.verifiedAt
     })).sort((a, b) => Date.parse(String(b.createdAt || "")) - Date.parse(String(a.createdAt || "")));
+    const mergedNominees = mergeUniqueById(nominees, ledgerSnap.nominees);
+    const mergedTransactions = mergeUniqueById(transactions, ledgerSnap.transactions);
+    const mergedVotes = mergeUniqueById(votes, ledgerSnap.votes);
+    const mergedRegistrations = mergeUniqueById(registrations, ledgerSnap.registrations);
     res.json({
       campaigns: normalizeList(campaigns),
       categories: normalizeList(categories),
-      nominees: normalizeList(nominees),
-      transactions: normalizeList(transactions),
+      nominees: normalizeList(mergedNominees),
+      transactions: normalizeList(mergedTransactions),
       payments: normalizeList(payments),
-      votes: normalizeList(votes),
-      registrations: normalizeList(registrations),
+      votes: normalizeList(mergedVotes),
+      registrations: normalizeList(mergedRegistrations),
       webhooks: normalizeList(webhooks),
-      auditLogs: normalizeList(auditLogs)
+      auditLogs: normalizeList(auditLogs),
+      pendingSyncCount: ledgerSnap.pendingNomineesCount + ledgerSnap.pendingVotesCount
     });
   }));
   app2.post("/api/admin/awards/reconcile/:referenceId", requireFirebaseAuth, adminRateLimiter, safeAsync(async (req, res) => {
@@ -15836,7 +16884,11 @@ function createApiApp(options = {}) {
         const output = injectOgMetaIntoHtml(template, tags);
         res.status(isMissingOrPrivate ? 404 : 200).set({
           "Content-Type": "text/html; charset=utf-8",
-          "Cache-Control": isMissingOrPrivate ? "no-store" : "public, max-age=60, s-maxage=300, stale-while-revalidate=600"
+          "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+          Pragma: "no-cache",
+          Expires: "0",
+          "Surrogate-Control": "no-store",
+          "CDN-Cache-Control": "no-store"
         }).end(output);
       } catch {
         next();

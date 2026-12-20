@@ -281,7 +281,14 @@ export const LocalAwardsView: React.FC = () => {
     const timer = window.setInterval(() => {
       void refreshPublicAwards();
     }, 10_000);
-    return () => window.clearInterval(timer);
+    const onRefresh = () => {
+      void refreshPublicAwards();
+    };
+    window.addEventListener('zedvevo:data-refresh', onRefresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('zedvevo:data-refresh', onRefresh);
+    };
   }, []);
 
   useEffect(() => {
@@ -1249,7 +1256,7 @@ export const LocalAwardsView: React.FC = () => {
             Local Awards Launching Soon
           </h2>
           <p className="text-sm text-[#5A6B82] max-w-md mx-auto">
-            No active awards campaigns have been published yet. Check back soon or contact an administrator to publish the first awards season.
+            No active awards campaigns right now. Check back soon for the upcoming season.
           </p>
         </div>
       )}

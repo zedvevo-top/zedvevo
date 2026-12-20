@@ -604,7 +604,8 @@ export function createFacebookPagesManager(options: {
               pageUrl: p.pageUrl || post.pageUrl,
             }
           : post;
-      });
+      })
+      .sort((a, b) => (Number(b.publishedAtMs) || 0) - (Number(a.publishedAtMs) || 0));
 
     const total = allPosts.length;
     const offset = Math.max(0, Math.floor(Number(params.cursor || 0)));

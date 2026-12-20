@@ -18,7 +18,7 @@ function createFirestoreClient(): Firestore {
   const settings =
     typeof window !== 'undefined'
       ? {
-          experimentalForceLongPolling: true,
+          experimentalAutoDetectLongPolling: true,
           ignoreUndefinedProperties: true,
           localCache: memoryLocalCache(),
         }

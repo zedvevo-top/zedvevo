@@ -53,7 +53,7 @@ export async function probeDownloadMedia(params: {
     type: params.mediaType,
     mediaId: params.mediaId,
   });
-  const res = await fetch(`/api/downloads/probe?${qs.toString()}`);
+  const res = await fetch(`/api/downloads/probe?${qs.toString()}`, { cache: 'no-store' });
   const data = (await res.json().catch(() => ({}))) as MediaProbeResponse;
   return data;
 }
@@ -89,7 +89,7 @@ export async function resolveVideoDownloadUrl(params: {
   const qs = new URLSearchParams();
   if (params.url?.trim()) qs.set('url', params.url.trim());
   if (params.id?.trim()) qs.set('id', params.id.trim());
-  const res = await fetch(`/api/downloads/resolve-video?${qs.toString()}`);
+  const res = await fetch(`/api/downloads/resolve-video?${qs.toString()}`, { cache: 'no-store' });
   const data = (await res.json().catch(() => ({}))) as ResolvedVideoDownloadPayload;
   if (!data || typeof data !== 'object') {
     throw new Error('Unable to resolve video link.');
@@ -98,7 +98,7 @@ export async function resolveVideoDownloadUrl(params: {
 }
 
 export async function fetchPublicDownloadSettings(): Promise<Partial<DownloadSettingsConfig>> {
-  const res = await fetch('/api/downloads/settings');
+  const res = await fetch('/api/downloads/settings', { cache: 'no-store' });
   if (!res.ok) return {};
   return (await res.json().catch(() => ({}))) as Partial<DownloadSettingsConfig>;
 }
@@ -134,7 +134,7 @@ export async function startDownloadConversionJob(payload: {
 }
 
 export async function fetchDownloadJobStatus(jobId: string): Promise<DownloadJobInfo> {
-  const res = await fetch(`/api/downloads/jobs/${encodeURIComponent(jobId)}`);
+  const res = await fetch(`/api/downloads/jobs/${encodeURIComponent(jobId)}`, { cache: 'no-store' });
   const data = (await res.json().catch(() => ({}))) as { ok?: boolean; job?: DownloadJobInfo; error?: string };
   if (!res.ok || !data.job) {
     throw new Error(data.error || 'Unable to check conversion status.');
@@ -153,7 +153,7 @@ export async function retryDownloadJob(jobId: string): Promise<DownloadJobInfo> 
 
 export async function fetchAdminDownloadConfig(): Promise<DownloadSettingsConfig> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/admin/downloads/config', { headers });
+  const res = await fetch('/api/admin/downloads/config', { headers, cache: 'no-store' });
   const data = (await res.json().catch(() => ({}))) as DownloadSettingsConfig & { error?: string };
   if (!res.ok) throw new Error(data.error || 'Failed to load download settings.');
   return data;
@@ -211,7 +211,7 @@ export async function logDownloadEvent(payload: {
 
 export async function fetchAdminDownloadStats(): Promise<AdminDownloadStatsResponse> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/admin/downloads/stats', { headers });
+  const res = await fetch('/api/admin/downloads/stats', { headers, cache: 'no-store' });
   const data = (await res.json().catch(() => ({}))) as AdminDownloadStatsResponse & { error?: string };
   if (!res.ok) throw new Error(data.error || 'Failed to load download statistics.');
   return data;
@@ -237,7 +237,7 @@ export async function cleanupAdminDownloadTemp(forceAll = false): Promise<{
 // --- Official Meta Facebook Graph API ---
 export async function fetchMetaPublicConfig(): Promise<MetaPublicConfig | null> {
   try {
-    const res = await fetch('/api/meta/public-config');
+    const res = await fetch('/api/meta/public-config', { cache: 'no-store' });
     if (!res.ok) return null;
     return (await res.json()) as MetaPublicConfig;
   } catch {
@@ -247,7 +247,7 @@ export async function fetchMetaPublicConfig(): Promise<MetaPublicConfig | null> 
 
 export async function fetchAdminMetaConfig(): Promise<MetaAdminConfig> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/admin/meta/config', { headers });
+  const res = await fetch('/api/admin/meta/config', { headers, cache: 'no-store' });
   const data = (await res.json().catch(() => ({}))) as MetaAdminConfig & { error?: string };
   if (!res.ok) throw new Error(data.error || 'Failed to load Meta configuration.');
   return data;
@@ -373,7 +373,7 @@ export async function triggerMetaAutoPublish(payload: {
 
 export async function fetchAdminMetaHistory(): Promise<MetaPublishHistoryItem[]> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/admin/meta/history', { headers });
+  const res = await fetch('/api/admin/meta/history', { headers, cache: 'no-store' });
   const data = (await res.json().catch(() => ({}))) as { history?: MetaPublishHistoryItem[]; error?: string };
   if (!res.ok) throw new Error(data.error || 'Failed to load Facebook publishing history.');
   return data.history || [];
@@ -439,7 +439,7 @@ export interface AdsterraServerConfigSummary {
 
 export async function fetchAdminAdsterraConfig(): Promise<AdsterraServerConfigSummary> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/admin/adsterra/config', { headers });
+  const res = await fetch('/api/admin/adsterra/config', { headers, cache: 'no-store' });
   const data = (await res.json().catch(() => null)) as (AdsterraServerConfigSummary & { error?: string }) | null;
   if (!res.ok || !data || typeof data !== 'object') {
     throw new Error(data?.error || `Failed to load Adsterra API settings (HTTP ${res.status}).`);
@@ -506,7 +506,7 @@ export async function fetchAdminAdsterraStats(options?: {
   if (options?.startDate) qs.set('startDate', options.startDate);
   if (options?.finishDate) qs.set('finishDate', options.finishDate);
   const suffix = qs.toString() ? `?${qs.toString()}` : '';
-  const res = await fetch(`/api/admin/adsterra/stats${suffix}`, { headers });
+  const res = await fetch(`/api/admin/adsterra/stats${suffix}`, { headers, cache: 'no-store' });
   const data = (await res.json().catch(() => null)) as AdsterraLiveStatsPayload | null;
   if (!data || typeof data !== 'object') {
     throw new Error(`Failed to fetch Adsterra earnings (HTTP ${res.status}).`);

@@ -18,11 +18,14 @@ import {
   CornerDownRight,
   Globe,
   Loader2,
+  ExternalLink,
+  Music,
+  Video,
 } from 'lucide-react';
 import { useZedvevo } from '../../context/ZedvevoContext';
 import { uploadDeviceFile } from '../../services/uploadService';
 import { fetchPublicFacebookFeed } from '../../services/facebookPagesService';
-import { FacebookFeedPost, FacebookPagePublicItem, FeedComment, FeedPost } from '../../types';
+import { FacebookFeedPost, FacebookPagePublicItem, FeedComment, FeedPost, MusicTrack, VideoItem } from '../../types';
 import { FacebookPostCard } from '../FacebookPostCard';
 import { AdSlot } from '../AdSlot';
 import { SmartImage } from '../SmartImage';
@@ -61,6 +64,49 @@ function getPostTimestampMs(val: unknown): number {
   return 0;
 }
 
+const FB_FEED_CACHE_KEY = 'zedvevo_fb_feed_cache_v1';
+
+interface CachedFbFeed {
+  ts: number;
+  posts: FacebookFeedPost[];
+  pages: FacebookPagePublicItem[];
+  total: number;
+}
+
+function readCachedFbFeed(): CachedFbFeed {
+  if (typeof window === 'undefined') return { ts: 0, posts: [], pages: [], total: 0 };
+  try {
+    const raw = window.localStorage.getItem(FB_FEED_CACHE_KEY);
+    if (!raw) return { ts: 0, posts: [], pages: [], total: 0 };
+    const parsed = JSON.parse(raw) as Partial<CachedFbFeed>;
+    if (!parsed || typeof parsed !== 'object') return { ts: 0, posts: [], pages: [], total: 0 };
+    if (typeof parsed.ts === 'number' && Date.now() - parsed.ts > 6 * 60 * 60 * 1000) {
+      window.localStorage.removeItem(FB_FEED_CACHE_KEY);
+      return { ts: 0, posts: [], pages: [], total: 0 };
+    }
+    return {
+      ts: Number(parsed.ts || 0),
+      posts: Array.isArray(parsed.posts) ? parsed.posts : [],
+      pages: Array.isArray(parsed.pages) ? parsed.pages : [],
+      total: Number(parsed.total || 0),
+    };
+  } catch {
+    return { ts: 0, posts: [], pages: [], total: 0 };
+  }
+}
+
+function writeCachedFbFeed(posts: FacebookFeedPost[], pages: FacebookPagePublicItem[], total: number): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      FB_FEED_CACHE_KEY,
+      JSON.stringify({ ts: Date.now(), posts: posts.slice(0, 60), pages: pages.slice(0, 30), total })
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 export const FeedView: React.FC<FeedViewProps> = ({
   onSelectArtist,
   highlightedPostId,
@@ -87,6 +133,8 @@ export const FeedView: React.FC<FeedViewProps> = ({
     shareContent,
     submitContentReport,
     tracks,
+    videos,
+    openVideoInPlayer,
     playTrack,
     currentTrack,
     isPlaying,
@@ -108,17 +156,19 @@ export const FeedView: React.FC<FeedViewProps> = ({
   const [errorMsg, setErrorMsg] = useState('');
   const [toastMsg, setToastMsg] = useState('');
 
+  const initialFbCache = useMemo(() => readCachedFbFeed(), []);
   const [feedFilter, setFeedFilter] = useState<'all' | 'following' | 'music' | 'media' | 'facebook' | 'saved'>('all');
-  const [fbPosts, setFbPosts] = useState<FacebookFeedPost[]>([]);
-  const [fbPages, setFbPages] = useState<FacebookPagePublicItem[]>([]);
-  const [fbTotal, setFbTotal] = useState(0);
+  const [fbPosts, setFbPosts] = useState<FacebookFeedPost[]>(() => initialFbCache.posts);
+  const [fbPages, setFbPages] = useState<FacebookPagePublicItem[]>(() => initialFbCache.pages);
+  const [fbTotal, setFbTotal] = useState(() => initialFbCache.total);
   const [fbNextCursor, setFbNextCursor] = useState<number | null>(null);
   const [fbHasMore, setFbHasMore] = useState(false);
   const [fbLoading, setFbLoading] = useState(false);
   const [fbLoadingMore, setFbLoadingMore] = useState(false);
   const [fbError, setFbError] = useState('');
   const [selectedFbPageId, setSelectedFbPageId] = useState<string>('all');
-  const [showFbEmbeds, setShowFbEmbeds] = useState(true);
+  const [showFbEmbeds] = useState(true);
+  const [pagePostIndexById, setPagePostIndexById] = useState<Record<string, number>>({});
   const [openCommentsPostId, setOpenCommentsPostId] = useState<string | null>(null);
   const [commentsByPost, setCommentsByPost] = useState<Record<string, FeedComment[]>>({});
   const [commentInput, setCommentInput] = useState('');
@@ -143,19 +193,30 @@ export const FeedView: React.FC<FeedViewProps> = ({
       const data = await fetchPublicFacebookFeed({
         pageId: targetPage === 'all' ? undefined : targetPage,
         cursor: opts?.append && fbNextCursor !== null ? fbNextCursor : 0,
-        limit: 15,
+        limit: 30,
       });
       setFbPages(data.pages);
       setFbTotal(data.total);
       setFbNextCursor(data.nextCursor);
       setFbHasMore(data.hasMore);
       setFbPosts((prev) => {
-        if (!opts?.append) return data.posts;
-        const seen = new Set(prev.map((p) => p.fbPostId));
-        return [...prev, ...data.posts.filter((p) => !seen.has(p.fbPostId))];
+        const sortedIncoming = [...data.posts].sort(
+          (a, b) => (Number(b.publishedAtMs) || 0) - (Number(a.publishedAtMs) || 0)
+        );
+        const nextList = !opts?.append
+          ? sortedIncoming
+          : (() => {
+              const seen = new Set(prev.map((p) => p.fbPostId));
+              return [...prev, ...sortedIncoming.filter((p) => !seen.has(p.fbPostId))].sort(
+                (a, b) => (Number(b.publishedAtMs) || 0) - (Number(a.publishedAtMs) || 0)
+              );
+            })();
+        if (targetPage === 'all') {
+          writeCachedFbFeed(nextList, data.pages, data.total);
+        }
+        return nextList;
       });
     } catch (err) {
-      // Preserve previously synchronized posts on temporary API failures
       if (!opts?.silent) {
         setFbError(err instanceof Error ? err.message : 'Unable to refresh Facebook Pages feed.');
       }
@@ -166,11 +227,18 @@ export const FeedView: React.FC<FeedViewProps> = ({
   };
 
   useEffect(() => {
-    void loadFacebookFeed({ pageId: selectedFbPageId });
+    void loadFacebookFeed({ pageId: selectedFbPageId, silent: fbPosts.length > 0 || fbPages.length > 0 });
+    const onLiveRefresh = () => {
+      void loadFacebookFeed({ pageId: selectedFbPageId, silent: true });
+    };
+    window.addEventListener('zedvevo:data-refresh', onLiveRefresh);
     const timer = window.setInterval(() => {
       void loadFacebookFeed({ pageId: selectedFbPageId, silent: true });
-    }, 90_000);
-    return () => window.clearInterval(timer);
+    }, 60_000);
+    return () => {
+      window.removeEventListener('zedvevo:data-refresh', onLiveRefresh);
+      window.clearInterval(timer);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedFbPageId]);
 
@@ -354,11 +422,42 @@ export const FeedView: React.FC<FeedViewProps> = ({
     return feedPosts;
   }, [feedPosts, feedFilter, followedArtistIds, firebaseUser?.uid, savedPostIds]);
 
+  // Group synced Facebook Page posts per page (strictly newest-first) so we always show 1 post per page at a time
+  const fbPostsByPage = useMemo(() => {
+    const map = new Map<string, FacebookFeedPost[]>();
+    const relevantFb =
+      feedFilter === 'media'
+        ? fbPosts.filter((fp) => fp.mediaType === 'photo' || fp.mediaType === 'gallery' || fp.mediaType === 'video')
+        : feedFilter === 'saved'
+          ? fbPosts.filter((fp) => savedPostIds.has(fp.id))
+          : fbPosts;
+    const sorted = [...relevantFb].sort(
+      (a, b) => (Number(b.publishedAtMs) || getPostTimestampMs(b.publishedAt)) - (Number(a.publishedAtMs) || getPostTimestampMs(a.publishedAt))
+    );
+    for (const fp of sorted) {
+      const bucket = map.get(fp.pageDocId) || [];
+      bucket.push(fp);
+      map.set(fp.pageDocId, bucket);
+    }
+    return map;
+  }, [fbPosts, feedFilter, savedPostIds]);
+
+  const stepPagePost = (pageDocId: string, delta: number, maxLen: number) => {
+    setPagePostIndexById((prev) => {
+      const current = prev[pageDocId] ?? 0;
+      const next = Math.max(0, Math.min(Math.max(0, maxLen - 1), current + delta));
+      return next === current ? prev : { ...prev, [pageDocId]: next };
+    });
+  };
+
   const combinedFeedItems = useMemo(() => {
-    const items: Array<
+    type FeedEntry =
       | { kind: 'zedvevo'; key: string; ts: number; post: FeedPost }
-      | { kind: 'facebook'; key: string; ts: number; post: FacebookFeedPost }
-    > = filteredPosts.map((post) => ({
+      | { kind: 'facebook'; key: string; ts: number; post: FacebookFeedPost; pageIdx: number; pageTotal: number }
+      | { kind: 'track_release'; key: string; ts: number; track: MusicTrack }
+      | { kind: 'video_release'; key: string; ts: number; video: VideoItem };
+
+    const items: FeedEntry[] = filteredPosts.map((post) => ({
       kind: 'zedvevo',
       key: `zv_${post.id}`,
       ts: getPostTimestampMs(post.createdAt || post.updatedAt),
@@ -370,26 +469,82 @@ export const FeedView: React.FC<FeedViewProps> = ({
       feedFilter === 'facebook' ||
       feedFilter === 'media' ||
       feedFilter === 'saved';
+
     if (includeFb) {
-      const relevantFb =
-        feedFilter === 'media'
-          ? fbPosts.filter((fp) => fp.mediaType === 'photo' || fp.mediaType === 'gallery' || fp.mediaType === 'video')
-          : feedFilter === 'saved'
-            ? fbPosts.filter((fp) => savedPostIds.has(fp.id))
-            : fbPosts;
-      relevantFb.forEach((fp) => {
-        items.push({
-          kind: 'facebook',
-          key: `fb_${fp.id}`,
-          ts: fp.publishedAtMs || getPostTimestampMs(fp.publishedAt),
-          post: fp,
+      if (feedFilter === 'saved') {
+        // Show all saved Facebook posts in Saved tab
+        fbPostsByPage.forEach((list) => {
+          list.forEach((fp, idx) => {
+            items.push({
+              kind: 'facebook',
+              key: `fb_${fp.id}`,
+              ts: fp.publishedAtMs || getPostTimestampMs(fp.publishedAt),
+              post: fp,
+              pageIdx: idx,
+              pageTotal: list.length,
+            });
+          });
         });
-      });
+      } else {
+        // Strictly show ONE active post from each connected page at a time (starting with the newest real post)
+        fbPostsByPage.forEach((list, pageDocId) => {
+          if (list.length === 0) return;
+          if (selectedFbPageId !== 'all' && pageDocId !== selectedFbPageId) return;
+          const idx = Math.max(0, Math.min(list.length - 1, pagePostIndexById[pageDocId] ?? 0));
+          const activePost = list[idx];
+          items.push({
+            kind: 'facebook',
+            key: `fb_${pageDocId}_${activePost.id}`,
+            ts: activePost.publishedAtMs || getPostTimestampMs(activePost.publishedAt),
+            post: activePost,
+            pageIdx: idx,
+            pageTotal: list.length,
+          });
+        });
+      }
+    }
+
+    // Surface real newly published Zedvevo songs & videos in native Feed cards so the feed always shows real new content
+    const attachedTrackIds = new Set(feedPosts.map((p) => p.trackId).filter(Boolean));
+    if (feedFilter === 'all' || feedFilter === 'music') {
+      tracks
+        .filter((t) => t.isPublished !== false && !attachedTrackIds.has(t.id))
+        .slice(0, feedFilter === 'music' ? 12 : 6)
+        .forEach((track) => {
+          items.push({
+            kind: 'track_release',
+            key: `trk_${track.id}`,
+            ts: getPostTimestampMs(track.createdAt || track.releaseDate),
+            track,
+          });
+        });
+    }
+    if (feedFilter === 'all' || feedFilter === 'media') {
+      videos
+        .filter((v) => v.isPublished !== false)
+        .slice(0, feedFilter === 'media' ? 10 : 4)
+        .forEach((video) => {
+          items.push({
+            kind: 'video_release',
+            key: `vid_${video.id}`,
+            ts: getPostTimestampMs(video.createdAt || video.updatedAt),
+            video,
+          });
+        });
     }
 
     items.sort((a, b) => b.ts - a.ts);
     return items;
-  }, [filteredPosts, fbPosts, feedFilter, savedPostIds]);
+  }, [
+    filteredPosts,
+    fbPostsByPage,
+    pagePostIndexById,
+    selectedFbPageId,
+    feedFilter,
+    feedPosts,
+    tracks,
+    videos,
+  ]);
 
   const submitting = uploadStatus === 'uploading' || uploadStatus === 'processing';
 
@@ -439,7 +594,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
       <div className="ios-card p-5">
         {adminSettings.allowFeedPosts === false && !isAdmin ? (
           <p className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3">
-            New community feed posts are temporarily paused by the administrator.
+            New community posts are temporarily paused.
           </p>
         ) : firebaseUser && currentProfile ? (
           <form onSubmit={handlePostSubmit} className="space-y-4">
@@ -569,7 +724,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
       <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
         {(
           [
-            { id: 'all', label: `All (${feedPosts.length + fbTotal})` },
+            { id: 'all', label: feedFilter === 'all' ? `All (${combinedFeedItems.length})` : 'All' },
             { id: 'facebook', label: `Facebook Pages (${fbTotal})` },
             { id: 'following', label: 'Following' },
             { id: 'music', label: 'Music Reels' },
@@ -644,103 +799,72 @@ export const FeedView: React.FC<FeedViewProps> = ({
 
       <AdSlot placement="between_collections" sectionId="feed" />
 
-      {/* Force-show connected Facebook Page timelines via official Page Plugin embed framework */}
+      {/* Live Connected Page Timelines (rendered automatically inside Zedvevo, no preview click needed) */}
       {fbPages.length > 0 &&
-        (feedFilter === 'facebook' || feedFilter === 'all') &&
-        (fbPosts.length === 0 || (feedFilter === 'facebook' && showFbEmbeds)) && (
+        (feedFilter === 'facebook' || (feedFilter === 'all' && fbPosts.length === 0)) && (
           <div className="space-y-4">
-            {fbPosts.length > 0 && feedFilter === 'facebook' && (
-              <div className="flex items-center justify-between">
-                <p className="text-xs font-bold text-[#071B3A] flex items-center gap-1.5">
-                  <Globe className="w-3.5 h-3.5 text-[#236BCE]" /> Live Facebook Page View
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setShowFbEmbeds(false)}
-                  className="text-[11px] font-bold text-[#5A6B82] hover:text-[#071B3A]"
-                >
-                  Hide embed
-                </button>
-              </div>
-            )}
-            <div className={`grid grid-cols-1 ${fbPages.length > 1 && selectedFbPageId === 'all' ? 'md:grid-cols-2' : ''} gap-4`}>
-              {fbPages
-                .filter((pg) => selectedFbPageId === 'all' || pg.id === selectedFbPageId)
-                .map((pg) => {
-                  const safePageUrl = /^https?:\/\//i.test(pg.pageUrl) ? pg.pageUrl : '';
-                  const embedSrc = safePageUrl
-                    ? `https://www.facebook.com/plugins/page.php?href=${encodeURIComponent(safePageUrl)}&tabs=timeline&width=500&height=640&small_header=false&adapt_container_width=true&hide_cover=false&show_facepile=true`
-                    : '';
-                  return (
-                    <div key={pg.id} className="ios-card overflow-hidden border border-[#236BCE]/20">
-                      <div className="p-3.5 flex items-center justify-between gap-3 border-b border-[#DCE6F2] bg-[#F5F7FA]">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          {pg.pictureUrl ? (
-                            <img
-                              src={pg.pictureUrl}
-                              alt={pg.displayName}
-                              className="w-9 h-9 rounded-full object-cover shrink-0 border border-[#DCE6F2]"
-                            />
-                          ) : (
-                            <div className="w-9 h-9 rounded-full bg-[#071B3A] text-white font-bold flex items-center justify-center shrink-0 text-sm">
-                              {pg.displayName.charAt(0).toUpperCase()}
-                            </div>
-                          )}
-                          <div className="min-w-0">
-                            <p className="text-xs font-bold text-[#071B3A] truncate">{pg.displayName}</p>
-                            <p className="text-[11px] text-[#5A6B82] truncate">
-                              Facebook Page
-                              {typeof pg.followersCount === 'number'
-                                ? ` · ${pg.followersCount.toLocaleString()} followers`
-                                : ''}
-                            </p>
-                          </div>
-                        </div>
-                        {safePageUrl && (
-                          <a
-                            href={safePageUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="px-3 py-1.5 rounded-xl bg-[#071B3A] hover:bg-[#102D52] text-white text-[11px] font-bold shrink-0"
-                          >
-                            Open Page
-                          </a>
-                        )}
-                      </div>
-                      {embedSrc && (
-                        <div className="bg-white w-full flex justify-center min-h-[420px]">
-                          <iframe
-                            title={`${pg.displayName} Facebook Page Timeline`}
-                            src={embedSrc}
-                            width="500"
-                            height="640"
-                            style={{ border: 'none', overflow: 'hidden', width: '100%', maxWidth: '500px', height: '640px' }}
-                            scrolling="no"
-                            frameBorder={0}
-                            loading="lazy"
-                            allowFullScreen
-                            allow="autoplay; clipboard-write; encrypted-media; picture-in-picture; web-share"
+            {fbPages
+              .filter((pg) => selectedFbPageId === 'all' || pg.id === selectedFbPageId)
+              .filter((pg) => !fbPostsByPage.has(pg.id))
+              .map((pg) => {
+                const safePageUrl = /^https?:\/\//i.test(pg.pageUrl) ? pg.pageUrl : '';
+                const embedSrc = safePageUrl
+                  ? `https://www.facebook.com/plugins/page.php?href=${encodeURIComponent(safePageUrl)}&tabs=timeline&width=500&height=640&small_header=true&adapt_container_width=true&hide_cover=false&show_facepile=false`
+                  : '';
+                return (
+                  <div key={pg.id} className="ios-card p-4 card-3d border border-[#236BCE]/15 space-y-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        {pg.pictureUrl ? (
+                          <SmartImage
+                            src={pg.pictureUrl}
+                            alt={pg.displayName}
+                            fallbackType="avatar"
+                            fallbackLabel={pg.displayName}
+                            className="w-11 h-11 rounded-full object-cover shrink-0 border border-[#DCE6F2]"
                           />
+                        ) : (
+                          <div className="w-11 h-11 rounded-full bg-gradient-to-br from-[#071B3A] to-[#236BCE] text-white font-bold flex items-center justify-center shrink-0 text-sm">
+                            {pg.displayName.charAt(0).toUpperCase()}
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-[#071B3A] truncate">{pg.displayName}</p>
+                          <p className="text-[11px] text-[#5A6B82] flex items-center gap-1 flex-wrap">
+                            <Globe className="w-3 h-3 text-[#236BCE] shrink-0" />
+                            <span>Connected Page</span>
+                            {typeof pg.followersCount === 'number' && pg.followersCount > 0 && (
+                              <span>· {formatCompactMetric(pg.followersCount)} followers</span>
+                            )}
+                          </p>
                         </div>
-                      )}
+                      </div>
                     </div>
-                  );
-                })}
-            </div>
+
+                    {showFbEmbeds && embedSrc ? (
+                      <div className="rounded-2xl overflow-hidden border border-[#DCE6F2] bg-white w-full flex justify-center">
+                        <iframe
+                          title={`${pg.displayName} Page Updates`}
+                          src={embedSrc}
+                          width="500"
+                          height="640"
+                          style={{ border: 'none', overflow: 'hidden', width: '100%', maxWidth: '500px', height: '640px' }}
+                          scrolling="no"
+                          frameBorder={0}
+                          allowFullScreen
+                          allow="autoplay; clipboard-write; encrypted-media; picture-in-picture; web-share"
+                        />
+                      </div>
+                    ) : (
+                      <div className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3.5 py-2.5 text-xs text-[#5A6B82]">
+                        {pg.about || 'No posts yet. Check back soon for the latest updates.'}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
           </div>
         )}
-
-      {fbPages.length > 0 && feedFilter === 'facebook' && fbPosts.length > 0 && !showFbEmbeds && (
-        <div className="flex justify-end">
-          <button
-            type="button"
-            onClick={() => setShowFbEmbeds(true)}
-            className="px-3.5 py-2 rounded-xl bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] text-xs font-bold inline-flex items-center gap-1.5 border border-[#236BCE]/20"
-          >
-            <Globe className="w-3.5 h-3.5 text-[#236BCE]" /> Show Live Page Embed
-          </button>
-        </div>
-      )}
 
       {/* Posts */}
       {combinedFeedItems.length === 0 ? (
@@ -761,7 +885,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
               {feedFilter === 'saved'
                 ? 'Tap Bookmark on any post to keep it in your Saved tab.'
                 : feedFilter === 'facebook'
-                  ? 'Administrators can connect Facebook Pages under Admin Dashboard → Facebook Pages.'
+                  ? 'No posts yet. Check back soon for the latest updates.'
                   : 'Follow creators or share a post, photo, or song above.'}
             </p>
           </div>
@@ -787,9 +911,171 @@ export const FeedView: React.FC<FeedViewProps> = ({
                   allowComments={adminSettings.allowComments !== false || isAdmin}
                   onSelectArtist={onSelectArtist}
                   onShare={(fp) => void handleShareFacebookPost(fp)}
+                  pager={
+                    feedFilter !== 'saved' && entry.pageTotal > 1
+                      ? {
+                          current: entry.pageIdx,
+                          total: entry.pageTotal,
+                          pageLabel: entry.post.customDisplayName || entry.post.pageName,
+                          onPrev: () => stepPagePost(entry.post.pageDocId, -1, entry.pageTotal),
+                          onNext: () => stepPagePost(entry.post.pageDocId, 1, entry.pageTotal),
+                        }
+                      : undefined
+                  }
                 />
               );
             }
+
+            if (entry.kind === 'track_release') {
+              const tr = entry.track;
+              const isActive = currentTrack?.id === tr.id;
+              const pct = isActive && duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
+              return (
+                <article key={entry.key} className="ios-card p-5 card-3d space-y-3 border border-[#236BCE]/15">
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onSelectArtist && onSelectArtist(tr.artistId)}
+                      className="flex items-center gap-3 text-left min-w-0"
+                    >
+                      <SmartImage
+                        src={tr.coverUrl}
+                        alt={tr.artistName}
+                        fallbackType="music"
+                        className="w-10 h-10 rounded-full object-cover shrink-0 border border-[#DCE6F2]"
+                      />
+                      <div className="min-w-0">
+                        <p className="font-bold text-sm text-[#071B3A] hover:text-[#236BCE] truncate">{tr.artistName}</p>
+                        <p className="text-[11px] text-[#5A6B82] flex items-center gap-1">
+                          <Music className="w-3 h-3 text-[#236BCE]" /> New Music Release
+                          {tr.releaseDate ? ` · ${tr.releaseDate}` : ''}
+                        </p>
+                      </div>
+                    </button>
+                  </div>
+
+                  <div className="bg-gradient-to-br from-[#071B3A] to-[#102D52] text-white rounded-2xl p-3.5 space-y-2.5 shadow-md">
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => (isActive ? togglePlay() : playTrack(tr, tracks))}
+                        className="relative w-16 h-16 rounded-xl overflow-hidden shrink-0 bg-[#041126]"
+                      >
+                        <SmartImage src={tr.coverUrl} alt={tr.title} fallbackType="music" className="w-full h-full object-cover" />
+                        <span className="absolute inset-0 bg-black/30 flex items-center justify-center">
+                          {isActive && isPlaying ? (
+                            <Pause className="w-5 h-5 text-white fill-current" />
+                          ) : (
+                            <Play className="w-5 h-5 text-white fill-current ml-0.5" />
+                          )}
+                        </span>
+                      </button>
+                      <div className="flex-1 min-w-0">
+                        <button
+                          type="button"
+                          onClick={() => (isActive ? togglePlay() : playTrack(tr, tracks))}
+                          className="font-bold text-sm text-white hover:text-[#8FB8FF] truncate block w-full text-left"
+                        >
+                          {tr.title}
+                        </button>
+                        <p className="text-xs text-blue-200 truncate">
+                          {tr.artistName}{tr.featuring ? ` ft. ${tr.featuring}` : ''} · {tr.genre}
+                        </p>
+                        <p className="text-[11px] text-blue-200/75 tabular-nums mt-0.5">
+                          {formatViewsMetric(tr.plays)} · {formatLikesMetric(tr.likes)}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const res = await shareContent({
+                              type: 'song',
+                              id: tr.id,
+                              slug: tr.slug,
+                              title: tr.title,
+                              description: `${tr.artistName} on Zedvevo`,
+                              imageUrl: tr.coverUrl,
+                              authorName: tr.artistName,
+                              targetUserId: tr.artistId,
+                            });
+                            showToast(res.method === 'clipboard' ? `Song link copied: ${res.url}` : 'Song shared!');
+                          } catch {
+                            // cancelled
+                          }
+                        }}
+                        aria-label="Share song"
+                        className="min-w-[38px] min-h-[38px] rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center shrink-0"
+                      >
+                        <Share2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                    {isActive && (
+                      <div className="space-y-1">
+                        <div className="w-full h-1.5 bg-white/20 rounded-full overflow-hidden">
+                          <div className="h-full bg-[#236BCE]" style={{ width: `${pct}%` }} />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </article>
+              );
+            }
+
+            if (entry.kind === 'video_release') {
+              const vid = entry.video;
+              return (
+                <article key={entry.key} className="ios-card p-5 card-3d space-y-3 border border-[#236BCE]/15">
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onSelectArtist && onSelectArtist(vid.artistId)}
+                      className="flex items-center gap-3 text-left min-w-0"
+                    >
+                      <SmartImage
+                        src={vid.thumbnailUrl}
+                        alt={vid.artistName}
+                        fallbackType="video"
+                        className="w-10 h-10 rounded-full object-cover shrink-0 border border-[#DCE6F2]"
+                      />
+                      <div className="min-w-0">
+                        <p className="font-bold text-sm text-[#071B3A] hover:text-[#236BCE] truncate">{vid.artistName}</p>
+                        <p className="text-[11px] text-[#5A6B82] flex items-center gap-1">
+                          <Video className="w-3 h-3 text-[#236BCE]" /> New Video Release
+                        </p>
+                      </div>
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => openVideoInPlayer({ kind: 'zedvevo', id: vid.id })}
+                    className="block w-full text-left group rounded-2xl overflow-hidden border border-[#DCE6F2] bg-[#071B3A]"
+                  >
+                    <div className="relative aspect-video w-full overflow-hidden">
+                      <SmartImage
+                        src={vid.thumbnailUrl}
+                        alt={vid.title}
+                        fallbackType="video"
+                        className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform"
+                      />
+                      <ZedvevoWatermark position="top-left" size="sm" />
+                      <span className="absolute inset-0 bg-[#071B3A]/35 flex items-center justify-center">
+                        <span className="w-14 h-14 rounded-full bg-[#236BCE] text-white flex items-center justify-center shadow-lg">
+                          <Play className="w-6 h-6 fill-current ml-0.5" />
+                        </span>
+                      </span>
+                    </div>
+                    <div className="p-3.5 bg-white">
+                      <p className="font-bold text-sm text-[#071B3A] line-clamp-2">{vid.title}</p>
+                      <p className="text-[11px] text-[#5A6B82] mt-0.5 tabular-nums">
+                        {formatViewsMetric(vid.views)} · {formatLikesMetric(vid.likes)}
+                      </p>
+                    </div>
+                  </button>
+                </article>
+              );
+            }
+
             const post = entry.post;
             const attachedTrack = tracks.find((t) => t.id === post.trackId);
             const comments = commentsByPost[post.id] || [];
@@ -1095,7 +1381,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
                     )}
                     {adminSettings.allowComments === false && !isAdmin ? (
                       <p className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
-                        Comments are temporarily paused by the administrator.
+                        Comments are temporarily paused.
                       </p>
                     ) : (
                       <div className="flex gap-2">

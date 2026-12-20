@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, lazy, Suspense } from 'react';
 import { MotionConfig } from 'motion/react';
 import { ZedvevoProvider, useZedvevo } from './context/ZedvevoContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -7,21 +7,32 @@ import { BottomNav } from './components/BottomNav';
 import { MusicPlayer } from './components/MusicPlayer';
 import { AuthModal } from './components/AuthModal';
 import { HomeView } from './components/views/HomeView';
-import { MusicView } from './components/views/MusicView';
-import { VideosView, type VideoDownloadNavParams } from './components/views/VideosView';
-import { VideoDownloadView } from './components/views/VideoDownloadView';
-import { PodcastsView } from './components/views/PodcastsView';
-import { ArtistsView } from './components/views/ArtistsView';
-import { LibraryView } from './components/views/LibraryView';
-import { FeedView } from './components/views/FeedView';
-import { ArtistDashboard } from './components/views/ArtistDashboard';
-import { AdminDashboard } from './components/views/AdminDashboard';
-import { ProfileView } from './components/views/ProfileView';
-import { LocalAwardsView } from './components/views/LocalAwardsView';
-import { SearchView } from './components/SearchView';
+import type { VideoDownloadNavParams } from './components/views/VideosView';
 import { AdsterraGlobalScripts } from './components/AdsterraGlobalScripts';
-import { DownloadCenterModal } from './components/DownloadCenterModal';
-import { FacebookShareModal } from './components/FacebookShareModal';
+import { HelpWhatsAppButton } from './components/HelpWhatsAppButton';
+
+const MusicView = lazy(() => import('./components/views/MusicView').then((m) => ({ default: m.MusicView })));
+const VideosView = lazy(() => import('./components/views/VideosView').then((m) => ({ default: m.VideosView })));
+const VideoDownloadView = lazy(() => import('./components/views/VideoDownloadView').then((m) => ({ default: m.VideoDownloadView })));
+const PodcastsView = lazy(() => import('./components/views/PodcastsView').then((m) => ({ default: m.PodcastsView })));
+const ArtistsView = lazy(() => import('./components/views/ArtistsView').then((m) => ({ default: m.ArtistsView })));
+const LibraryView = lazy(() => import('./components/views/LibraryView').then((m) => ({ default: m.LibraryView })));
+const FeedView = lazy(() => import('./components/views/FeedView').then((m) => ({ default: m.FeedView })));
+const ArtistDashboard = lazy(() => import('./components/views/ArtistDashboard').then((m) => ({ default: m.ArtistDashboard })));
+const AdminDashboard = lazy(() => import('./components/views/AdminDashboard').then((m) => ({ default: m.AdminDashboard })));
+const ProfileView = lazy(() => import('./components/views/ProfileView').then((m) => ({ default: m.ProfileView })));
+const LocalAwardsView = lazy(() => import('./components/views/LocalAwardsView').then((m) => ({ default: m.LocalAwardsView })));
+const SearchView = lazy(() => import('./components/SearchView').then((m) => ({ default: m.SearchView })));
+const DownloadCenterModal = lazy(() => import('./components/DownloadCenterModal').then((m) => ({ default: m.DownloadCenterModal })));
+const FacebookShareModal = lazy(() => import('./components/FacebookShareModal').then((m) => ({ default: m.FacebookShareModal })));
+
+const ViewFallback = () => (
+  <div className="max-w-5xl mx-auto px-4 py-10 space-y-4 animate-pulse">
+    <div className="h-7 w-48 rounded-xl bg-[#DCE6F2]" />
+    <div className="h-44 w-full rounded-2xl bg-[#E9EFF7]" />
+    <div className="h-32 w-full rounded-2xl bg-[#E9EFF7]" />
+  </div>
+);
 
 function scrollWindowToTop() {
   if (typeof window === 'undefined') return;
@@ -222,7 +233,7 @@ function ZedvevoAppContent() {
             onClick={() => openAuthModal('login')}
             className="w-full bg-white text-[#071B3A] hover:bg-blue-50 font-bold py-3 rounded-2xl text-xs transition-colors"
           >
-            Administrator Sign In
+            Sign In
           </button>
         </div>
         <AuthModal />
@@ -250,6 +261,7 @@ function ZedvevoAppContent() {
       <Header activeTab={activeTab} setActiveTab={setActiveTab} onOpenSearch={handleOpenSearch} />
 
       <main className="min-h-[calc(100vh-120px)]">
+        <Suspense fallback={<ViewFallback />}>
         {activeTab === 'home' && (
           <HomeView
             setActiveTab={setActiveTab}
@@ -339,25 +351,29 @@ function ZedvevoAppContent() {
         {activeTab === 'artist_dashboard' && <ArtistDashboard setActiveTab={setActiveTab} />}
         {activeTab === 'admin_dashboard' && isAdmin && <AdminDashboard />}
         {activeTab === 'profile' && <ProfileView setActiveTab={setActiveTab} />}
+        </Suspense>
       </main>
 
       <MusicPlayer />
       <BottomNav activeTab={activeTab} setActiveTab={setActiveTab} />
 
-      {isSearchOpen && (
-        <SearchView
-          initialQuery={initialSearchQuery}
-          onClose={() => setIsSearchOpen(false)}
-          setActiveTab={setActiveTab}
-          onSelectArtist={handleSelectArtist}
-          onSelectAlbum={handleSelectAlbum}
-          onSelectPodcast={handleSelectPodcast}
-        />
-      )}
+      <Suspense fallback={null}>
+        {isSearchOpen && (
+          <SearchView
+            initialQuery={initialSearchQuery}
+            onClose={() => setIsSearchOpen(false)}
+            setActiveTab={setActiveTab}
+            onSelectArtist={handleSelectArtist}
+            onSelectAlbum={handleSelectAlbum}
+            onSelectPodcast={handleSelectPodcast}
+          />
+        )}
 
+        <DownloadCenterModal />
+        <FacebookShareModal />
+      </Suspense>
       <AuthModal />
-      <DownloadCenterModal />
-      <FacebookShareModal />
+      <HelpWhatsAppButton />
       <AdsterraGlobalScripts activeTab={activeTab} />
     </div>
   );

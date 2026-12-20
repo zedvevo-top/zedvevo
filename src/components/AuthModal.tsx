@@ -357,7 +357,7 @@ export const AuthModal: React.FC = () => {
                 {adminSettings.allowRegistrations === false && (
                   <div className="bg-amber-50 border border-amber-200 text-amber-900 rounded-xl p-3 text-xs font-semibold flex items-center gap-2">
                     <AlertCircle className="w-4 h-4 shrink-0 text-amber-700" />
-                    New account registrations are temporarily paused by the Zedvevo administrator.
+                    New account registrations are temporarily paused.
                   </div>
                 )}
                 <div>

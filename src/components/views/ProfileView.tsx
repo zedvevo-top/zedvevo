@@ -422,7 +422,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
               </button>
             </div>
             <p className="text-xs text-[#5A6B82] mt-1">
-              {firebaseUser.email} · {isAdmin ? 'Administrator' : currentProfile.role}
+              {firebaseUser.email} · {isAdmin ? 'Member' : currentProfile.role}
             </p>
             <div className="mt-2 flex flex-wrap items-center justify-center sm:justify-start gap-3 text-xs">
               <button

@@ -28,6 +28,7 @@ import { useZedvevo } from '../../context/ZedvevoContext';
 import type { ContentVersionSnapshot, MusicTrack, SocialLinks, ThumbnailVariants } from '../../types';
 import { uploadDeviceFile } from '../../services/uploadService';
 import { resolveTrackArtwork } from '../../utils/mediaMetadata';
+import { broadcastLiveDataSync, purgeStaleBrowserCaches } from '../../utils/refreshHelper';
 
 interface Props {
   onSuccess: (msg: string) => void;
@@ -860,6 +861,8 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
           : prev
       );
       const msg = `Saved "${nextPayload.title}" successfully while preserving existing URL, likes, plays, comments, and downloads.`;
+      void purgeStaleBrowserCaches(true);
+      broadcastLiveDataSync('song-saved');
       setInlineFeedback({ type: 'success', text: msg });
       onSuccess(msg);
     } catch (err) {
@@ -993,6 +996,8 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
           ? ` Updated ${result.updatedTracks} song(s), ${result.updatedAlbums} album(s), and ${result.updatedVideos} video(s) with zero broken links.`
           : '';
       const msg = `Saved artist profile "${nextPayload.displayName}".${cascadeSummary}`;
+      void purgeStaleBrowserCaches(true);
+      broadcastLiveDataSync('artist-saved');
       setInlineFeedback({ type: 'success', text: msg });
       onSuccess(msg);
     } catch (err) {

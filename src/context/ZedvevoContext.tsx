@@ -147,6 +147,7 @@ import {
 } from '../utils/mediaMetadata';
 import { fetchMetaPublicConfig, logDownloadEvent, triggerMetaAutoPublish } from '../services/downloadMetaService';
 import { triggerAdsterraPopunderOnDownload } from '../utils/adsterraPopunder';
+import { clearStaleLocalDataCaches, purgeStaleBrowserCaches, broadcastLiveDataSync } from '../utils/refreshHelper';
 
 function isPermissionDeniedFirestoreError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
@@ -571,13 +572,47 @@ interface CachedCatalogSnapshot {
 }
 
 function readCatalogCache(): CachedCatalogSnapshot {
+  if (typeof window === 'undefined') return {};
   try {
-    const raw = localStorage.getItem(CATALOG_CACHE_KEY);
+    const raw = window.localStorage.getItem(CATALOG_CACHE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as CachedCatalogSnapshot;
-    return parsed && typeof parsed === 'object' ? parsed : {};
+    if (!parsed || typeof parsed !== 'object') return {};
+    const maxAgeMs = 24 * 60 * 60 * 1000;
+    if (typeof parsed.ts === 'number' && Date.now() - parsed.ts > maxAgeMs) {
+      window.localStorage.removeItem(CATALOG_CACHE_KEY);
+      return {};
+    }
+    return parsed;
   } catch {
     return {};
+  }
+}
+
+function writeCatalogCache(snapshot: CachedCatalogSnapshot): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const payload: CachedCatalogSnapshot = {
+      ts: Date.now(),
+      adminSettings: snapshot.adminSettings,
+      profiles: snapshot.profiles?.slice(0, 120),
+      artistProfiles: snapshot.artistProfiles?.slice(0, 120),
+      tracks: snapshot.tracks?.slice(0, 100),
+      albums: snapshot.albums?.slice(0, 60),
+      playlists: snapshot.playlists?.slice(0, 50),
+      videos: snapshot.videos?.slice(0, 80),
+      feedPosts: snapshot.feedPosts?.slice(0, 60),
+      podcasts: snapshot.podcasts?.slice(0, 40),
+      podcastEpisodes: snapshot.podcastEpisodes?.slice(0, 60),
+      heroBanners: snapshot.heroBanners?.slice(0, 20),
+      officialZedvevoVideos: snapshot.officialZedvevoVideos?.slice(0, 40),
+      awardsCampaigns: snapshot.awardsCampaigns?.slice(0, 20),
+      awardCategories: snapshot.awardCategories?.slice(0, 80),
+      awardNominees: snapshot.awardNominees?.slice(0, 120),
+    };
+    window.localStorage.setItem(CATALOG_CACHE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota errors safely
   }
 }
 
@@ -590,23 +625,29 @@ interface CachedAuthSession {
 }
 
 function readAuthProfileCache(expectedUid?: string): CachedAuthSession | null {
+  if (typeof window === 'undefined') return null;
   try {
-    const raw = localStorage.getItem(AUTH_PROFILE_CACHE_KEY);
+    const raw = window.localStorage.getItem(AUTH_PROFILE_CACHE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as CachedAuthSession;
-    if (!parsed || typeof parsed !== 'object' || !parsed.uid) return null;
+    const parsed = JSON.parse(raw) as Partial<CachedAuthSession>;
+    if (!parsed || typeof parsed.uid !== 'string') return null;
     if (expectedUid && parsed.uid !== expectedUid) return null;
-    return parsed;
+    return {
+      uid: parsed.uid,
+      profile: parsed.profile || null,
+      isAdmin: Boolean(parsed.isAdmin),
+    };
   } catch {
     return null;
   }
 }
 
 function writeAuthProfileCache(uid: string, profile: PublicProfile | null, isAdmin: boolean): void {
+  if (typeof window === 'undefined' || !uid) return;
   try {
-    localStorage.setItem(AUTH_PROFILE_CACHE_KEY, JSON.stringify({ uid, profile, isAdmin }));
+    window.localStorage.setItem(AUTH_PROFILE_CACHE_KEY, JSON.stringify({ uid, profile, isAdmin }));
   } catch {
-    // Ignore storage error
+    // Ignore storage quota errors
   }
 }
 
@@ -1667,92 +1708,13 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     playbackRateRef.current = playbackRate;
   }, [playbackRate]);
 
-  // Ensure instant 0.01s interactive render even while live Firestore streams sync in the background
+  // Ensure fast interactive render while live Firestore streams immediately supply fresh data (never stale cache)
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setLoadingCatalog(false);
-    }, 10);
+    }, 250);
     return () => window.clearTimeout(timer);
   }, []);
-
-  // Persist lightweight catalog snapshot for instant 0.1s hydration on subsequent loads
-  useEffect(() => {
-    const saveTimer = window.setTimeout(() => {
-      try {
-        const snapshot: CachedCatalogSnapshot = {
-          ts: Date.now(),
-          adminSettings: {
-            appName: adminSettings.appName,
-            appDescription: adminSettings.appDescription,
-            logoUrl: adminSettings.logoUrl,
-            faviconUrl: adminSettings.faviconUrl,
-            heroBannerUrl: adminSettings.heroBannerUrl,
-            primaryColor: adminSettings.primaryColor,
-            secondaryColor: adminSettings.secondaryColor,
-            accentColor: adminSettings.accentColor,
-            playerBrandName: adminSettings.playerBrandName,
-            playerLogoUrl: adminSettings.playerLogoUrl,
-            playerPrimaryColor: adminSettings.playerPrimaryColor,
-            playerAccentColor: adminSettings.playerAccentColor,
-            playerAutoplayDefault: adminSettings.playerAutoplayDefault,
-            playerDefaultDownloadsEnabled: adminSettings.playerDefaultDownloadsEnabled,
-            playerShowDownloadMenu: adminSettings.playerShowDownloadMenu,
-            playerShowHomeSection: adminSettings.playerShowHomeSection,
-            playerRecommendationCategories: adminSettings.playerRecommendationCategories,
-            showHeroBanner: adminSettings.showHeroBanner,
-            showMostViewedHome: adminSettings.showMostViewedHome,
-            showSiteViewsCounter: adminSettings.showSiteViewsCounter,
-            enableYouTubeDiscovery: adminSettings.enableYouTubeDiscovery,
-            defaultDownloadsEnabled: adminSettings.defaultDownloadsEnabled,
-            homepageSections: adminSettings.homepageSections,
-            navLabels: adminSettings.navLabels,
-            adsterraPublisherId: adminSettings.adsterraPublisherId,
-            adsterraPopunderUrl: adminSettings.adsterraPopunderUrl,
-            adsterraConfig: adminSettings.adsterraConfig,
-            adNetworksConfig: adminSettings.adNetworksConfig,
-          },
-          profiles: profiles.slice(0, 60),
-          artistProfiles: artistProfiles.slice(0, 60),
-          tracks: rawPublicTracks.slice(0, 60),
-          albums: rawPublicAlbums.slice(0, 40),
-          playlists: rawPublicPlaylists.slice(0, 40),
-          videos: rawPublicVideos.slice(0, 60),
-          feedPosts: feedPosts.slice(0, 40),
-          podcasts: rawPodcasts.slice(0, 30),
-          podcastEpisodes: rawPodcastEpisodes.slice(0, 40),
-          heroBanners: heroBanners.slice(0, 12),
-          advertisements: advertisements.slice(0, 20),
-          officialZedvevoVideos: officialZedvevoVideos.slice(0, 30),
-          youtubeDiscoverVideos: youtubeDiscoverVideos.slice(0, 30),
-          awardsCampaigns: awardsCampaigns.slice(0, 15),
-          awardCategories: awardCategories.slice(0, 60),
-          awardNominees: awardNominees.slice(0, 120),
-        };
-        localStorage.setItem(CATALOG_CACHE_KEY, JSON.stringify(snapshot));
-      } catch {
-        // Ignore storage quota errors
-      }
-    }, 200);
-    return () => window.clearTimeout(saveTimer);
-  }, [
-    adminSettings,
-    profiles,
-    artistProfiles,
-    rawPublicTracks,
-    rawPublicAlbums,
-    rawPublicPlaylists,
-    rawPublicVideos,
-    feedPosts,
-    rawPodcasts,
-    rawPodcastEpisodes,
-    heroBanners,
-    advertisements,
-    officialZedvevoVideos,
-    youtubeDiscoverVideos,
-    awardsCampaigns,
-    awardCategories,
-    awardNominees,
-  ]);
 
   // Apply dynamic iOS Navy & White theme variables + video player colors, SEO metadata, page title & favicon
   useEffect(() => {
@@ -1920,7 +1882,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (options?.random) params.set('random', 'true');
       if (excludeIds.length > 0) params.set('exclude', excludeIds.join(','));
 
-      const res = await fetch(`/api/youtube/discover?${params.toString()}`);
+      const res = await fetch(`/api/youtube/discover?${params.toString()}`, { cache: 'no-store' });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(data.error || 'Could not load videos right now.');
@@ -2148,7 +2110,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const token = await auth.currentUser.getIdToken().catch(() => '');
         if (token) headers.Authorization = `Bearer ${token}`;
       }
-      const res = await fetch('/api/integrations/status', { headers });
+      const res = await fetch('/api/integrations/status', { headers, cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
         setIntegrationsStatus(data);
@@ -2160,6 +2122,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const lastYoutubeSyncVersionRef = useRef<number | undefined>(undefined);
   const signupInProgressRef = useRef<boolean>(false);
+  const lastLiveSyncAtRef = useRef<number>(0);
 
   useEffect(() => {
     void refreshIntegrationsStatus();
@@ -2169,6 +2132,53 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   useEffect(() => {
     fetchOfficialChannelVideos().catch(() => {});
     void searchYouTubeDiscover('Zambian music video official', false, { random: true });
+  }, []);
+
+  // Re-sync live server data across browsers/tabs immediately when window regains focus, comes online, or receives a sync event
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const runLiveResync = () => {
+      const now = Date.now();
+      if (now - lastLiveSyncAtRef.current < 3000) return;
+      lastLiveSyncAtRef.current = now;
+      void purgeStaleBrowserCaches(true);
+      void refreshIntegrationsStatus();
+      refreshOfficialYouTubeStatus().catch(() => {});
+      fetchOfficialChannelVideos(true).catch(() => {});
+      fetchMetaPublicConfig()
+        .then((cfg) => {
+          if (cfg) setMetaPublicConfig(cfg);
+        })
+        .catch(() => {});
+      void fetchJinglesConfigApi().then((cfg) => {
+        if (cfg) {
+          setJingleSettings((prev) => ({
+            ...DEFAULT_JINGLE_SETTINGS,
+            ...prev,
+            ...cfg,
+            jingles: Array.isArray(cfg.jingles) && cfg.jingles.length > 0 ? cfg.jingles : prev.jingles || [],
+          }));
+        }
+      });
+    };
+
+    const onCustomSync = () => runLiveResync();
+    window.addEventListener('zedvevo:data-refresh', onCustomSync);
+
+    let channel: BroadcastChannel | null = null;
+    try {
+      if ('BroadcastChannel' in window) {
+        channel = new window.BroadcastChannel('zedvevo_live_sync');
+        channel.onmessage = () => runLiveResync();
+      }
+    } catch {
+      // Ignore unsupported BroadcastChannel
+    }
+
+    return () => {
+      window.removeEventListener('zedvevo:data-refresh', onCustomSync);
+      channel?.close();
+    };
   }, []);
 
   useEffect(() => {
@@ -2273,7 +2283,56 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setFirebaseAdminDiagnosticMode(isAdmin);
   }, [isAdmin]);
 
-  // Public Catalog Live Listeners
+  // Persist compact public catalog snapshot (debounced) for instant ~0.01s SWR hydration on next visit
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const hasData =
+        rawPublicTracks.length > 0 ||
+        rawPublicVideos.length > 0 ||
+        rawPublicAlbums.length > 0 ||
+        artistProfiles.length > 0 ||
+        feedPosts.length > 0 ||
+        awardNominees.length > 0 ||
+        officialZedvevoVideos.length > 0;
+      if (!hasData) return;
+      writeCatalogCache({
+        adminSettings,
+        profiles,
+        artistProfiles,
+        tracks: rawPublicTracks,
+        albums: rawPublicAlbums,
+        playlists: rawPublicPlaylists,
+        videos: rawPublicVideos,
+        feedPosts,
+        podcasts: rawPodcasts,
+        podcastEpisodes: rawPodcastEpisodes,
+        heroBanners,
+        officialZedvevoVideos,
+        awardsCampaigns,
+        awardCategories,
+        awardNominees,
+      });
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [
+    adminSettings,
+    profiles,
+    artistProfiles,
+    rawPublicTracks,
+    rawPublicAlbums,
+    rawPublicPlaylists,
+    rawPublicVideos,
+    feedPosts,
+    rawPodcasts,
+    rawPodcastEpisodes,
+    heroBanners,
+    officialZedvevoVideos,
+    awardsCampaigns,
+    awardCategories,
+    awardNominees,
+  ]);
+
+  // Public Catalog Live Listeners (hydrated instantly from SWR snapshot on frame 0, then kept live by onSnapshot)
   useEffect(() => {
     const unsubs: Array<() => void> = [];
 
@@ -3487,7 +3546,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           (err) => reportFirestoreListenerError(err, OperationType.LIST, 'socialConnections')
         )
       );
-    }, 900);
+    }, 50);
 
     return () => {
       disposed = true;
@@ -4969,6 +5028,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           }).slice(0, 950)
         );
       }
+      purgeStaleBrowserCaches(false).catch(() => {});
+      broadcastLiveDataSync('track-updated');
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `musicTracks/${trackId}`);
     }
@@ -7983,6 +8044,9 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }).slice(0, 950)
       );
 
+      purgeStaleBrowserCaches(false).catch(() => {});
+      broadcastLiveDataSync('artist-updated');
+
       return { updatedTracks, updatedAlbums, updatedVideos };
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `publicProfiles/${uid}`);
@@ -8889,6 +8953,9 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         'instagram',
         'facebook',
         'tiktok',
+        'whatsapp',
+        'helpLabel',
+        'helpMessage',
       ]);
 
       const mergedSocialLinks = cleanObjectDeep(
@@ -9262,6 +9329,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         );
       }
       logAdminAction('Saved Platform Branding & System Operations', 'adminSettings', 'global');
+      purgeStaleBrowserCaches(false).catch(() => {});
+      broadcastLiveDataSync('settings-saved');
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, 'adminSettings/global');
     }
@@ -9573,6 +9642,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         await batch.commit();
         logAdminAction('Added Award Nominee', 'award_nominee', id, data.name);
       }
+      purgeStaleBrowserCaches(false).catch(() => {});
+      broadcastLiveDataSync('nominee-saved');
       return id;
     } catch (error) {
       handleFirestoreError(error, isEdit ? OperationType.UPDATE : OperationType.CREATE, `award_nominees/${id}`);
@@ -9608,6 +9679,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
       await batch.commit();
       logAdminAction(`Set Nominee Status: ${status}`, 'award_nominee', nomineeId);
+      broadcastLiveDataSync('nominee-status-updated');
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `award_nominees/${nomineeId}`);
     }
@@ -9650,6 +9722,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
       await batch.commit();
       logAdminAction('Adjusted Nominee Votes', 'award_nominee', nomineeId, `Votes set to ${nextVotes}`);
+      broadcastLiveDataSync('nominee-votes-adjusted');
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `award_nominees/${nomineeId}`);
     }
@@ -9685,6 +9758,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       });
       await batch.commit();
       logAdminAction('Admin Free Vote', 'award_nominee', params.nomineeId, `+${qty} votes (${paymentReference})`);
+      broadcastLiveDataSync('nominee-vote');
       return { paymentReference, nextVoteCount };
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `award_nominees/${params.nomineeId}`);
@@ -9722,6 +9796,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
       await batch.commit();
       logAdminAction('Deleted Award Nominee', 'award_nominee', nomineeId);
+      broadcastLiveDataSync('nominee-deleted');
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `award_nominees/${nomineeId}`);
     }
@@ -9772,6 +9847,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
       await batch.commit();
       logAdminAction('Published Award Winners', 'awards_campaign', campaignId, `${winnerNomineeIds.size} winners`);
+      broadcastLiveDataSync('nominee-winners-published');
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `awards_campaigns/${campaignId}`);
     }
@@ -9792,6 +9868,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     try {
       await setDoc(doc(db, 'award_settings', 'global'), next);
       logAdminAction('Saved Global Award Settings', 'award_settings', 'global');
+      broadcastLiveDataSync('award-settings-saved');
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, 'award_settings/global');
     }

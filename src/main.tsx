@@ -2,42 +2,103 @@ import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
 
-import { purgeStaleBrowserCaches, scrollWindowToTop } from './utils/refreshHelper';
+import {
+  broadcastLiveDataSync,
+  getStoredBuildId,
+  purgeStaleBrowserCaches,
+  scrollWindowToTop,
+  setStoredBuildId,
+} from './utils/refreshHelper';
 
-const SW_VERSION = '2026-12-19-v7';
+let activeBuildId: string | null = getStoredBuildId();
+let versionCheckInFlight = false;
 
-// Automatically clear stale Cache Storage entries after a refresh (keeps instant localStorage boot intact)
-if (typeof window !== 'undefined') {
-  scrollWindowToTop();
-  void purgeStaleBrowserCaches(false);
+async function checkServerBuildVersionAndResetIfChanged(): Promise<void> {
+  if (typeof window === 'undefined' || versionCheckInFlight) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  versionCheckInFlight = true;
+  try {
+    const res = await fetch('/api/version', { cache: 'no-store' });
+    if (!res.ok) return;
+    const data = (await res.json().catch(() => null)) as { buildId?: string } | null;
+    const nextBuildId = typeof data?.buildId === 'string' ? data.buildId : '';
+    if (!nextBuildId) return;
+    if (!activeBuildId) {
+      activeBuildId = nextBuildId;
+      setStoredBuildId(nextBuildId);
+      return;
+    }
+    if (activeBuildId !== nextBuildId) {
+      activeBuildId = nextBuildId;
+      setStoredBuildId(nextBuildId);
+      await purgeStaleBrowserCaches(true, true);
+      const isMediaPlaying = Array.from(document.querySelectorAll('audio, video')).some(
+        (el) => !(el as HTMLMediaElement).paused
+      );
+      if (!isMediaPlaying) {
+        window.location.reload();
+      } else {
+        broadcastLiveDataSync('new-build');
+      }
+    }
+  } catch {
+    // Non-blocking
+  } finally {
+    versionCheckInFlight = false;
+  }
 }
 
-if ('serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
-    let refreshing = false;
-    navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (refreshing) return;
-      // Avoid abruptly reloading mid-song while audio is actively playing
-      const playingAudio = Array.from(document.querySelectorAll('audio')).some((a) => !a.paused);
-      if (playingAudio) return;
-      refreshing = true;
-      window.location.reload();
-    });
+// Clear stale Cache Storage on boot while preserving build-matched SWR snapshots for instant ~0.01s first paint
+if (typeof window !== 'undefined') {
+  scrollWindowToTop();
+  void purgeStaleBrowserCaches(true, false);
+  void checkServerBuildVersionAndResetIfChanged();
 
-    navigator.serviceWorker
-      .register(`/sw.js?v=${SW_VERSION}`, { updateViaCache: 'none' })
-      .then((reg) => {
-        // Force immediate check for the latest release
-        void reg.update().catch(() => {});
-        document.addEventListener('visibilitychange', () => {
-          if (document.visibilityState === 'visible') {
-            void purgeStaleBrowserCaches(false);
-            void reg.update().catch(() => {});
-          }
-        });
-      })
-      .catch(() => {});
+  // Periodically check server build ID every 30s so running tabs pick up new deployments immediately
+  window.setInterval(() => {
+    void checkServerBuildVersionAndResetIfChanged();
+  }, 30_000);
+
+  let lastFocusSyncTs = 0;
+  const triggerImmediateSync = () => {
+    const now = Date.now();
+    if (now - lastFocusSyncTs < 5_000) return;
+    lastFocusSyncTs = now;
+    void checkServerBuildVersionAndResetIfChanged();
+    broadcastLiveDataSync('browser-focus');
+  };
+
+  window.addEventListener('focus', triggerImmediateSync);
+  window.addEventListener('online', triggerImmediateSync);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      triggerImmediateSync();
+    }
   });
+}
+
+// Clean up any lingering legacy service workers across all browsers so network requests are never intercepted or cached
+if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+  navigator.serviceWorker
+    .getRegistrations()
+    .then((registrations) => {
+      for (const registration of registrations) {
+        registration.unregister().catch(() => {});
+      }
+    })
+    .catch(() => {});
+}
+
+// Wipe Cache Storage on browser boot
+if (typeof window !== 'undefined' && 'caches' in window) {
+  window.caches
+    .keys()
+    .then((keys) => {
+      for (const key of keys) {
+        window.caches.delete(key).catch(() => {});
+      }
+    })
+    .catch(() => {});
 }
 
 createRoot(document.getElementById('root')!).render(<App />);

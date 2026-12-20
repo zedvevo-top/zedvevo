@@ -917,7 +917,7 @@ export async function fetchOfficialYouTubeStatus(): Promise<OfficialYouTubeStatu
       // Fallback to public request
     }
   }
-  const res = await fetch('/api/youtube/official/status', { headers });
+  const res = await fetch('/api/youtube/official/status', { headers, cache: 'no-store' });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new Error(data.error || 'Failed to check official publishing channel status.');
@@ -958,7 +958,7 @@ export async function disconnectOfficialYouTube(): Promise<void> {
 }
 
 export async function fetchOfficialZedvevoVideos(refresh = false) {
-  const res = await fetch(`/api/youtube/official/videos${refresh ? '?refresh=true' : ''}`);
+  const res = await fetch(`/api/youtube/official/videos${refresh ? '?refresh=true' : ''}`, { cache: 'no-store' });
   const data = await res.json().catch(() => ({}));
   return {
     videos: Array.isArray(data.videos) ? data.videos : [],
@@ -1276,7 +1276,7 @@ export async function fetchJinglesConfigApi(): Promise<JingleSettings | null> {
     if (auth.currentUser) {
       headers.Authorization = `Bearer ${await auth.currentUser.getIdToken()}`;
     }
-    const res = await fetch('/api/jingles', { headers });
+    const res = await fetch('/api/jingles', { headers, cache: 'no-store' });
     if (!res.ok) return null;
     return (await res.json().catch(() => null)) as JingleSettings | null;
   } catch {
@@ -1443,6 +1443,7 @@ export async function pollLipilaPaymentStatusApi(
   const querySuffix = qs.toString() ? `?${qs.toString()}` : '';
   const res = await fetch(`/api/payments/lipila/status/${encodeURIComponent(referenceId)}${querySuffix}`, {
     headers: { Authorization: `Bearer ${token}` },
+    cache: 'no-store',
   });
   const data = (await res.json().catch(() => ({}))) as LipilaStatusResponse;
   if (!res.ok && !data.status) {
@@ -1841,7 +1842,8 @@ export async function registerShareMetadata(payload: {
 
 export async function resolveShareMetadata(type: ShareContentType, slugOrId: string) {
   const res = await fetch(
-    `/api/share/meta?type=${encodeURIComponent(type)}&key=${encodeURIComponent(slugOrId)}&slug=${encodeURIComponent(slugOrId)}`
+    `/api/share/meta?type=${encodeURIComponent(type)}&key=${encodeURIComponent(slugOrId)}&slug=${encodeURIComponent(slugOrId)}`,
+    { cache: 'no-store' }
   );
   if (!res.ok) return null;
   return await res.json().catch(() => null);
@@ -1945,7 +1947,7 @@ export async function pollAwardNomineeRegistrationStatus(referenceId: string): P
   receipt?: AwardReceipt;
   message: string;
 }> {
-  const res = await fetch(`/api/awards/nominees/status/${encodeURIComponent(referenceId)}`);
+  const res = await fetch(`/api/awards/nominees/status/${encodeURIComponent(referenceId)}`, { cache: 'no-store' });
   const data = await res.json().catch(() => ({}));
   if (!res.ok && !data.status) {
     throw new Error(data.message || data.error || 'Failed to check nomination payment status.');
@@ -2010,7 +2012,7 @@ export async function pollPublicAwardVoteStatus(referenceId: string): Promise<{
   receipt?: AwardReceipt;
   message: string;
 }> {
-  const res = await fetch(`/api/awards/vote/status/${encodeURIComponent(referenceId)}`);
+  const res = await fetch(`/api/awards/vote/status/${encodeURIComponent(referenceId)}`, { cache: 'no-store' });
   const data = await res.json().catch(() => ({}));
   if (!res.ok && !data.status) {
     throw new Error(data.message || data.error || 'Unable to verify vote payment.');
@@ -2019,7 +2021,7 @@ export async function pollPublicAwardVoteStatus(referenceId: string): Promise<{
 }
 
 export async function fetchAwardReceiptApi(referenceId: string): Promise<AwardReceipt | null> {
-  const res = await fetch(`/api/awards/receipt/${encodeURIComponent(referenceId)}`);
+  const res = await fetch(`/api/awards/receipt/${encodeURIComponent(referenceId)}`, { cache: 'no-store' });
   if (!res.ok) return null;
   return (await res.json().catch(() => null)) as AwardReceipt | null;
 }
@@ -2074,6 +2076,7 @@ export async function fetchAdminAwardsLedger(): Promise<{
 }> {
   const res = await fetchWithAdminTokenRetry('/api/admin/awards/transactions', (token) => ({
     headers: { Authorization: `Bearer ${token}` },
+    cache: 'no-store',
   }));
   return parseAdminApiResponse(res, 'Failed to load Local Awards transactions ledger');
 }

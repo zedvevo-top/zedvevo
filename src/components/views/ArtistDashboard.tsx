@@ -660,7 +660,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
     e.preventDefault();
     setMusicStatusMsg(null);
     if (adminSettings.allowSongUploads === false && !isAdmin) {
-      setMusicStatusMsg({ type: 'warning', text: 'Song uploads are currently paused by the Zedvevo administrator.' });
+      setMusicStatusMsg({ type: 'warning', text: 'Song uploads are currently paused. Please try again later.' });
       return;
     }
     if (!songTitle.trim()) {
@@ -938,7 +938,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
     setPublishedVideoTarget(null);
 
     if (adminSettings.allowVideoUploads === false && !isAdmin) {
-      setVideoStatusMsg({ type: 'warning', text: 'Video uploads are currently paused by the Zedvevo administrator.' });
+      setVideoStatusMsg({ type: 'warning', text: 'Video uploads are currently paused. Please try again later.' });
       return;
     }
 
@@ -1636,12 +1636,12 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
               <h3 className="font-display text-xl font-extrabold text-[#071B3A]">Upload Music From Device</h3>
               <p className="text-xs text-[#5A6B82] mt-1">
                 {isAdmin
-                  ? 'Administrator account: upload and publish songs completely free with automatic Zedvevo MP3 jingle mastering.'
+                  ? 'Upload and publish songs directly with automatic Zedvevo MP3 jingle mastering.'
                   : 'Mandatory K12 ZMW Mobile Money upload fee per song release. Includes automatic Zedvevo MP3 jingle mastering.'}
               </p>
             </div>
             <span className="bg-[#EDF3FC] border border-[#236BCE]/30 text-[#071B3A] font-extrabold text-xs px-3.5 py-1.5 rounded-xl">
-              {isAdmin ? 'Free (Admin)' : 'Fee: K12 ZMW'}
+              {isAdmin ? 'Free Upload' : 'Fee: K12 ZMW'}
             </span>
           </div>
 
@@ -1909,12 +1909,12 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                 </h3>
                 <p className="text-xs text-[#5A6B82] mt-1">
                   {isAdmin
-                    ? 'Administrator account: publish videos completely free to Official Zedvevo Videos.'
+                    ? 'Publish videos directly to Official Zedvevo Videos.'
                     : 'Mandatory K12 ZMW Mobile Money fee per video upload. Videos publish centrally to Official Zedvevo Videos.'}
                 </p>
               </div>
               <span className="bg-[#EDF3FC] border border-[#236BCE]/30 text-[#071B3A] font-extrabold text-xs px-3.5 py-1.5 rounded-xl">
-                {isAdmin ? 'Free (Admin)' : 'Fee: K12 ZMW'}
+                {isAdmin ? 'Free Upload' : 'Fee: K12 ZMW'}
               </span>
             </div>
 

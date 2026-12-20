@@ -493,7 +493,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                         )}
                         <p className="text-[11px] font-semibold text-[#6BA8FF] mt-1">
                           {isAdmin
-                            ? 'Administrator'
+                            ? 'Verified Member'
                             : currentProfile.role === 'label'
                               ? 'Record Label'
                               : currentProfile.role === 'creator'

@@ -520,7 +520,7 @@ export const PodcastsView: React.FC<PodcastsViewProps> = ({
           <Mic className="w-10 h-10 text-[#236BCE] mx-auto" />
           <h3 className="font-display font-bold text-lg text-[#071B3A]">Podcasts Coming Live</h3>
           <p className="text-sm text-[#5A6B82] max-w-md mx-auto">
-            Authorized Zedvevo administrators can publish shows and episodes from the Admin Control Panel under Podcasts by Zedvevo.
+            New shows and episodes are launching soon. Check back shortly!
           </p>
         </div>
       ) : (

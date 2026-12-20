@@ -1396,7 +1396,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
 
           {adminSettings.allowComments === false && !isAdmin ? (
             <p className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2.5">
-              Video comments are temporarily paused by the administrator.
+              Video comments are temporarily paused.
             </p>
           ) : (
             <form onSubmit={handleAddVideoComment} className="flex gap-2">

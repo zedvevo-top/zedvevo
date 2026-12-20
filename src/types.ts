@@ -1260,6 +1260,10 @@ export interface AdminSettings {
     instagram?: string;
     facebook?: string;
     tiktok?: string;
+    whatsapp?: string;
+    helpEnabled?: boolean;
+    helpLabel?: string;
+    helpMessage?: string;
   };
   googleAdSenseClientId?: string;
   adsterraPublisherId?: string;
