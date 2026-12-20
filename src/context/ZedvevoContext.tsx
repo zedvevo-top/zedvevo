@@ -1075,6 +1075,7 @@ interface ZedvevoContextType {
         | 'publicUrl'
         | 'category'
         | 'description'
+        | 'artistName'
         | 'channelName'
         | 'downloadPermitted'
         | 'isPublished'
@@ -1439,6 +1440,7 @@ interface ZedvevoContextType {
   // Local Awards Admin Actions
   adminSaveAwardsCampaign: (data: Partial<AwardsCampaign> & { title: string }) => Promise<string>;
   adminSetCampaignStatus: (campaignId: string, status: AwardsCampaign['status']) => Promise<void>;
+  adminSetCampaignNominationsOpen: (campaignId: string, open: boolean) => Promise<void>;
   adminDeleteAwardsCampaign: (campaignId: string) => Promise<void>;
   adminSaveAwardCategory: (data: Partial<AwardCategory> & { campaignId: string; name: string }) => Promise<string>;
   adminDeleteAwardCategory: (categoryId: string) => Promise<void>;
@@ -1762,21 +1764,23 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         resolvedTitle = `${activeVideo.title} – ${activeVideo.channelTitle || 'Zedvevo Videos'} | Zedvevo Videos`;
         resolvedDescription = activeVideo.description || `Watch ${activeVideo.title} on Zedvevo Videos.`;
         resolvedOgType = 'video.other';
-        resolvedImage = activeVideo.thumbnailUrl || resolvedImage;
-        resolvedImageAlt = `${activeVideo.title} thumbnail`;
-        resolvedUrl = `${window.location.origin}/video/${encodeURIComponent(activeVideo.youtubeId)}`;
+        const videoKey = encodeURIComponent(activeVideo.youtubeId);
+        resolvedImage = `${window.location.origin}/api/og/video/${videoKey}.jpg`;
+        resolvedImageAlt = `${activeVideo.title} — Zedvevo`;
+        resolvedUrl = `${window.location.origin}/video/${videoKey}`;
       }
     } else if (currentTrack && currentTrack.mediaKind !== 'podcast_episode') {
       const art = resolveTrackArtwork(currentTrack);
+      const songKey = encodeURIComponent(currentTrack.slug || currentTrack.id);
       resolvedTitle = currentTrack.seoTitle || `${currentTrack.title} – ${currentTrack.artistName} | Zedvevo`;
       resolvedDescription =
         currentTrack.seoDescription ||
         currentTrack.description ||
         `Listen to "${currentTrack.title}" by ${currentTrack.artistName} on Zedvevo.`;
       resolvedOgType = 'music.song';
-      resolvedImage = art.og1200.startsWith('http') ? art.og1200 : `${window.location.origin}${art.og1200.startsWith('/') ? '' : '/'}${art.og1200}`;
+      resolvedImage = `${window.location.origin}/api/og/song/${songKey}.jpg`;
       resolvedImageAlt = art.alt;
-      resolvedUrl = `${window.location.origin}/song/${encodeURIComponent(currentTrack.slug || currentTrack.id)}`;
+      resolvedUrl = `${window.location.origin}/song/${songKey}`;
     }
 
     document.title = resolvedTitle;
@@ -4829,9 +4833,9 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         type: 'song',
         id,
         slug,
-        title: `${data.title.trim()} — ${currentProfile.displayName}`,
+        title: data.title.trim(),
         description: data.description?.trim() || metaFields.seoDescription,
-        imageUrl: data.ogImageUrl || metaFields.ogImageUrl,
+        imageUrl: data.coverUrl || data.ogImageUrl || metaFields.ogImageUrl,
         ogImageUrl: data.ogImageUrl || metaFields.ogImageUrl,
         mobileThumbnailUrl: data.mobileThumbnailUrl || metaFields.mobileThumbnailUrl,
         imageAlt: data.imageAlt || metaFields.imageAlt,
@@ -5045,10 +5049,10 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         type: 'song',
         id: trackId,
         slug,
-        title: `${nextTitle} — ${nextArtist}`,
+        title: nextTitle,
         description: nextDesc || metaFields.seoDescription,
-        imageUrl: metaFields.ogImageUrl,
-        ogImageUrl: metaFields.ogImageUrl,
+        imageUrl: nextCover || metaFields.ogImageUrl,
+        ogImageUrl: updates.ogImageUrl || metaFields.ogImageUrl,
         mobileThumbnailUrl: metaFields.mobileThumbnailUrl,
         imageAlt: metaFields.imageAlt,
         seoTitle: metaFields.seoTitle,
@@ -5294,7 +5298,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         slug,
         title: data.title.trim(),
         description: data.description?.trim() || metaFields.seoDescription,
-        imageUrl: data.ogImageUrl || metaFields.ogImageUrl,
+        imageUrl: data.thumbnailUrl || data.ogImageUrl || metaFields.ogImageUrl,
         ogImageUrl: data.ogImageUrl || metaFields.ogImageUrl,
         mobileThumbnailUrl: data.mobileThumbnailUrl || metaFields.mobileThumbnailUrl,
         imageAlt: data.imageAlt || metaFields.imageAlt,
@@ -5350,6 +5354,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         | 'publicUrl'
         | 'category'
         | 'description'
+        | 'artistName'
         | 'channelName'
         | 'downloadPermitted'
         | 'isPublished'
@@ -5358,7 +5363,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   ) => {
     const existingVid = [...myVideos, ...videos].find((v) => v.id === videoId);
     const nextTitle = (updates.title ?? existingVid?.title ?? 'Zedvevo Video').trim();
-    const nextArtist = updates.channelName ?? existingVid?.artistName ?? existingVid?.channelName ?? currentProfile?.displayName ?? 'Zedvevo Videos';
+    const nextArtist = (updates.artistName ?? updates.channelName ?? existingVid?.artistName ?? existingVid?.channelName ?? currentProfile?.displayName ?? 'Zedvevo Videos').trim();
     const nextCat = updates.category ?? existingVid?.category ?? 'music';
     const nextThumb = (updates.thumbnailUrl ?? existingVid?.thumbnailUrl ?? '').trim();
     const nextDesc = (updates.description ?? existingVid?.description ?? '').trim();
@@ -5378,6 +5383,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     const coreUpdates = cleanObject({
       title: updates.title,
+      artistName: updates.artistName !== undefined ? updates.artistName.trim().slice(0, 120) : undefined,
       thumbnailUrl: updates.thumbnailUrl,
       category: updates.category,
       description: updates.description,
@@ -5412,8 +5418,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         slug,
         title: nextTitle,
         description: nextDesc || metaFields.seoDescription,
-        imageUrl: metaFields.ogImageUrl,
-        ogImageUrl: metaFields.ogImageUrl,
+        imageUrl: nextThumb || metaFields.ogImageUrl,
+        ogImageUrl: updates.ogImageUrl || metaFields.ogImageUrl,
         mobileThumbnailUrl: metaFields.mobileThumbnailUrl,
         imageAlt: metaFields.imageAlt,
         seoTitle: metaFields.seoTitle,
@@ -9507,6 +9513,19 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   };
 
+  const adminSetCampaignNominationsOpen = async (campaignId: string, open: boolean) => {
+    if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    try {
+      await updateDoc(doc(db, 'awards_campaigns', campaignId), {
+        registrationEnabled: open,
+        updatedAt: serverTimestamp(),
+      });
+      logAdminAction(`${open ? 'Opened' : 'Closed'} Campaign Nominations`, 'awards_campaign', campaignId);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `awards_campaigns/${campaignId}`);
+    }
+  };
+
   const adminDeleteAwardsCampaign = async (campaignId: string) => {
     if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
     try {
@@ -10162,6 +10181,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         adminUpdateWithdrawalStatus,
         adminSaveAwardsCampaign,
         adminSetCampaignStatus,
+        adminSetCampaignNominationsOpen,
         adminDeleteAwardsCampaign,
         adminSaveAwardCategory,
         adminDeleteAwardCategory,

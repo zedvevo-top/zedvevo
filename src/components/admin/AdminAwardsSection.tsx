@@ -34,6 +34,7 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
     awardTransactions,
     adminSaveAwardsCampaign,
     adminSetCampaignStatus,
+    adminSetCampaignNominationsOpen,
     adminDeleteAwardsCampaign,
     adminSaveAwardCategory,
     adminDeleteAwardCategory,
@@ -77,6 +78,7 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
   const [campVoteFee, setCampVoteFee] = useState(String(awardSettings.defaultVotePriceZmw ?? 5));
   const [campFreeNom, setCampFreeNom] = useState(false);
   const [campFreeVote, setCampFreeVote] = useState(false);
+  const [campNominationsOpen, setCampNominationsOpen] = useState(true);
   const [campSaving, setCampSaving] = useState(false);
 
   // Category Form State
@@ -164,6 +166,7 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
     setCampVoteFee(String(awardSettings.defaultVotePriceZmw ?? 5));
     setCampFreeNom(false);
     setCampFreeVote(false);
+    setCampNominationsOpen(true);
   };
 
   const handleSaveCampaign = async (e: React.FormEvent) => {
@@ -181,6 +184,7 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
         votePriceZmw: Math.max(0, Number(campVoteFee) || 0),
         freeNominations: campFreeNom,
         freeVoting: campFreeVote,
+        registrationEnabled: campNominationsOpen,
       });
       setSelectedCampaignId(id);
       resetCampaignForm();
@@ -490,6 +494,10 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
           </div>
           <div className="flex flex-wrap gap-4 text-xs font-bold text-[#071B3A]">
             <label className="flex items-center gap-1.5 cursor-pointer">
+              <input type="checkbox" checked={campNominationsOpen} onChange={(e) => setCampNominationsOpen(e.target.checked)} className="accent-[#236BCE]" />
+              Accept Nominations
+            </label>
+            <label className="flex items-center gap-1.5 cursor-pointer">
               <input type="checkbox" checked={campFreeNom} onChange={(e) => setCampFreeNom(e.target.checked)} className="accent-[#236BCE]" />
               Free Nominations
             </label>
@@ -548,10 +556,48 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
                   >
                     <p className="text-xs font-bold text-[#071B3A] truncate">{c.title}</p>
                     <p className="text-[11px] text-[#5A6B82] tabular-nums">
-                      {c.status} · {(c.totalVotes || 0).toLocaleString()} votes · {c.resultsPublished ? 'Winners Live' : 'Ongoing'}
+                      {c.status === 'active' ? 'Votes Open' : c.status === 'paused' ? 'Votes Paused' : 'Votes Closed'} · {c.registrationEnabled === false ? 'Nominations Closed' : 'Nominations Open'} · {(c.totalVotes || 0).toLocaleString()} votes
                     </p>
                   </button>
-                  <div className="flex items-center gap-1 shrink-0">
+                  <div className="flex flex-wrap items-center justify-end gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const nextStatus: AwardsCampaign['status'] = c.status === 'active' ? 'closed' : 'active';
+                        try {
+                          await adminSetCampaignStatus(c.id, nextStatus);
+                          onSuccess(nextStatus === 'closed' ? `Votes closed for "${c.title}".` : `Votes reopened for "${c.title}".`);
+                        } catch (err) {
+                          onError(err, 'Failed to toggle voting.');
+                        }
+                      }}
+                      className={`px-2 py-1 rounded-lg text-[10px] font-bold border ${
+                        c.status === 'active'
+                          ? 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
+                          : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                      }`}
+                    >
+                      {c.status === 'active' ? 'Close Votes' : 'Open Votes'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const nextOpen = c.registrationEnabled === false;
+                        try {
+                          await adminSetCampaignNominationsOpen(c.id, nextOpen);
+                          onSuccess(nextOpen ? `Nominations opened for "${c.title}".` : `Nominations closed for "${c.title}".`);
+                        } catch (err) {
+                          onError(err, 'Failed to toggle nominations.');
+                        }
+                      }}
+                      className={`px-2 py-1 rounded-lg text-[10px] font-bold border ${
+                        c.registrationEnabled === false
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                          : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                      }`}
+                    >
+                      {c.registrationEnabled === false ? 'Open Nominations' : 'Close Nominations'}
+                    </button>
                     <select
                       value={c.status}
                       onChange={async (e) => {
@@ -581,6 +627,7 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
                         setCampVoteFee(String(c.votePriceZmw ?? 5));
                         setCampFreeNom(Boolean(c.freeNominations));
                         setCampFreeVote(Boolean(c.freeVoting));
+                        setCampNominationsOpen(c.registrationEnabled !== false);
                       }}
                       className="p-1.5 text-[#5A6B82] hover:text-[#236BCE]"
                       title="Edit Campaign"

@@ -124,9 +124,9 @@ export const AdsterraGlobalScripts: React.FC<AdsterraGlobalScriptsProps> = ({ ac
   useEffect(() => {
     if (typeof document === 'undefined' || typeof window === 'undefined') return;
 
-    // Always disarm pop-under scripts on any route outside the Video Download page.
-    // Pop-under scripts are NEVER loaded globally and run ONLY on Video Download buttons.
-    if (activeTab !== 'video_download') {
+    // Always disarm pop-under scripts outside Videos / Video Download views.
+    // Pop-under scripts are strictly gated to Video Download buttons ONLY.
+    if (activeTab !== 'video_download' && activeTab !== 'videos') {
       disarmDownloadPopunderScripts();
     }
 

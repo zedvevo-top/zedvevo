@@ -1139,9 +1139,11 @@ export const LocalAwardsView: React.FC = () => {
                     }`}
                   >
                     {selectedCampaign.status === 'active'
-                      ? 'Voting & Nominations Live'
+                      ? selectedCampaign.registrationEnabled === false
+                        ? 'Voting Live · Nominations Closed'
+                        : 'Voting & Nominations Live'
                       : selectedCampaign.status === 'paused'
-                        ? 'Campaign Temporarily Paused'
+                        ? 'Voting Paused'
                         : 'Voting Closed'}
                   </span>
                 )}
@@ -1189,9 +1191,9 @@ export const LocalAwardsView: React.FC = () => {
                             ? 'Free'
                             : formatZmw(selectedCampaign?.nominationFeeZmw ?? awardSettings.defaultNominationFeeZmw ?? 20)
                       })`
-                    : selectedCampaign?.status === 'closed'
-                      ? 'Registrations Closed'
-                      : 'Registrations Unavailable'}
+                    : selectedCampaign?.status === 'closed' || selectedCampaign?.registrationEnabled === false
+                      ? 'Nominations Closed'
+                      : 'Nominations Unavailable'}
                 </button>
 
                 <button

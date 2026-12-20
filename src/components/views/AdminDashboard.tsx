@@ -308,6 +308,8 @@ export const AdminDashboard: React.FC = () => {
     video?: VideoItem;
   } | null>(null);
   const [adminMediaTitle, setAdminMediaTitle] = useState('');
+  const [adminMediaArtist, setAdminMediaArtist] = useState('');
+  const [adminMediaFeaturing, setAdminMediaFeaturing] = useState('');
   const [adminMediaDesc, setAdminMediaDesc] = useState('');
   const [adminMediaThumbFile, setAdminMediaThumbFile] = useState<File | null>(null);
   const [adminMediaSaving, setAdminMediaSaving] = useState(false);
@@ -739,22 +741,25 @@ export const AdminDashboard: React.FC = () => {
           const uploaded = await uploadDeviceFile(adminMediaThumbFile);
           rawUrl = uploaded.url;
         }
+        const nextArtist = adminMediaArtist.trim() || t.artistName;
         const processed = await processMediaThumbnailApi({
           mediaType: 'song',
           sourceImageUrl: rawUrl || undefined,
           title: adminMediaTitle.trim() || t.title,
-          artistName: t.artistName,
+          artistName: nextArtist,
           genre: t.genre,
         }).catch(() => null);
         await updateTrackDetails(t.id, {
           title: adminMediaTitle.trim() || t.title,
+          artistName: nextArtist,
+          featuring: adminMediaFeaturing.trim(),
           description: adminMediaDesc.trim(),
           coverUrl: processed?.coverUrl || rawUrl,
           ogImageUrl: processed?.ogImageUrl,
           mobileThumbnailUrl: processed?.mobileThumbnailUrl,
           thumbnailVariants: processed?.thumbnailVariants,
         });
-        showSuccess(`Updated artwork & metadata for "${adminMediaTitle.trim() || t.title}".`);
+        showSuccess(`Updated "${adminMediaTitle.trim() || t.title}" by ${nextArtist}.`);
       } else if (adminEditingMedia.kind === 'video' && adminEditingMedia.video) {
         const v = adminEditingMedia.video;
         let rawUrl = v.thumbnailUrl;
@@ -762,17 +767,19 @@ export const AdminDashboard: React.FC = () => {
           const uploaded = await uploadDeviceFile(adminMediaThumbFile);
           rawUrl = uploaded.url;
         }
+        const nextArtist = adminMediaArtist.trim() || v.artistName || v.channelName;
         const processed = await processMediaThumbnailApi({
           mediaType: 'video',
           sourceImageUrl: rawUrl || undefined,
           sourceVideoUrl: v.videoUrl,
           youtubeId: v.youtubeId,
           title: adminMediaTitle.trim() || v.title,
-          artistName: v.artistName || v.channelName,
+          artistName: nextArtist,
           genre: v.category,
         }).catch(() => null);
         await updateVideoDetails(v.id, {
           title: adminMediaTitle.trim() || v.title,
+          artistName: nextArtist,
           description: adminMediaDesc.trim(),
           thumbnailUrl: processed?.thumbnailUrl || rawUrl,
           ogImageUrl: processed?.ogImageUrl,
@@ -4527,12 +4534,14 @@ export const AdminDashboard: React.FC = () => {
                       onClick={() => {
                         setAdminEditingMedia({ kind: 'song', track: t });
                         setAdminMediaTitle(t.title);
+                        setAdminMediaArtist(t.artistName || '');
+                        setAdminMediaFeaturing(t.featuring || '');
                         setAdminMediaDesc(t.description || '');
                         setAdminMediaThumbFile(null);
                       }}
                       className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-[#EDF3FC] text-[#071B3A] inline-flex items-center gap-1"
                     >
-                      <Edit3 className="w-3 h-3" /> Artwork
+                      <Edit3 className="w-3 h-3" /> Edit
                     </button>
                     <button
                       type="button"
@@ -4721,12 +4730,14 @@ export const AdminDashboard: React.FC = () => {
                           onClick={() => {
                             setAdminEditingMedia({ kind: 'video', video: v });
                             setAdminMediaTitle(v.title);
+                            setAdminMediaArtist(v.artistName || v.channelName || '');
+                            setAdminMediaFeaturing('');
                             setAdminMediaDesc(v.description || '');
                             setAdminMediaThumbFile(null);
                           }}
                           className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-[#EDF3FC] text-[#071B3A] inline-flex items-center gap-1"
                         >
-                          <Edit3 className="w-3 h-3" /> Thumbnail
+                          <Edit3 className="w-3 h-3" /> Edit
                         </button>
                         <button
                           type="button"
@@ -6121,7 +6132,7 @@ export const AdminDashboard: React.FC = () => {
           <form onSubmit={handleSaveAdminMediaThumb} className="ios-sheet max-w-md w-full p-6 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between">
               <h3 className="font-display text-base font-extrabold text-[#071B3A]">
-                {adminEditingMedia.kind === 'song' ? 'Update Song Artwork & SEO' : 'Update Video Thumbnail & SEO'}
+                {adminEditingMedia.kind === 'song' ? 'Edit Song Details & Artwork' : 'Edit Video Details & Thumbnail'}
               </h3>
               <button
                 type="button"
@@ -6141,6 +6152,31 @@ export const AdminDashboard: React.FC = () => {
                 className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
               />
             </div>
+            <div>
+              <label className="block text-xs font-bold text-[#071B3A] mb-1">
+                {adminEditingMedia.kind === 'song' ? 'Artist Name' : 'Creator / Artist Name'}
+              </label>
+              <input
+                type="text"
+                required
+                value={adminMediaArtist}
+                onChange={(e) => setAdminMediaArtist(e.target.value)}
+                placeholder="e.g. Chamzy Kay"
+                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
+              />
+            </div>
+            {adminEditingMedia.kind === 'song' && (
+              <div>
+                <label className="block text-xs font-bold text-[#071B3A] mb-1">Featured Artists (Optional)</label>
+                <input
+                  type="text"
+                  value={adminMediaFeaturing}
+                  onChange={(e) => setAdminMediaFeaturing(e.target.value)}
+                  placeholder="e.g. Don Chichi & James Jr"
+                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
+                />
+              </div>
+            )}
             <div>
               <label className="block text-xs font-bold text-[#071B3A] mb-1">SEO / Public Description</label>
               <textarea

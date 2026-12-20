@@ -41,7 +41,11 @@ import { ZedvevoWatermark } from '../ZedvevoWatermark';
 import { SmartImage } from '../SmartImage';
 import { ZedvevoVideoPlayer } from '../video/ZedvevoVideoPlayer';
 import { registerShareMetadata } from '../../services/uploadService';
-import { triggerAdsterraPopunderOnDownload } from '../../utils/adsterraPopunder';
+import {
+  disarmDownloadPopunderScripts,
+  preloadDownloadPopunderScripts,
+  triggerAdsterraPopunderOnDownload,
+} from '../../utils/adsterraPopunder';
 import { logDownloadEvent } from '../../services/downloadMetaService';
 import {
   formatCompactMetric,
@@ -502,6 +506,23 @@ export const VideosView: React.FC<VideosViewProps> = ({
       adminSettings.defaultDownloadsEnabled !== false
   );
 
+  useEffect(() => {
+    preloadDownloadPopunderScripts({
+      adsterraConfig: adminSettings.adsterraConfig,
+      adNetworksConfig: adminSettings.adNetworksConfig,
+      legacyPopunderUrl: adminSettings.adsterraPopunderUrl,
+      advertisements,
+    });
+    return () => {
+      disarmDownloadPopunderScripts();
+    };
+  }, [
+    adminSettings.adsterraConfig,
+    adminSettings.adNetworksConfig,
+    adminSettings.adsterraPopunderUrl,
+    advertisements,
+  ]);
+
   const fireVideoDownloadPopunder = (target: { id?: string; title?: string }) => {
     triggerAdsterraPopunderOnDownload({
       mediaType: 'video',
@@ -952,22 +973,18 @@ export const VideosView: React.FC<VideosViewProps> = ({
                               : undefined,
                         };
                         fireVideoDownloadPopunder({ id: navParams.id, title: navParams.title });
-                        if (onOpenVideoDownloadPage) {
-                          onOpenVideoDownloadPage(navParams);
-                        } else {
-                          openDownloadCenter({
-                            mediaId: activeVideo?.id || currentVidBookmarkId,
-                            mediaType: 'video',
-                            title: currentTitle,
-                            artistName: currentArtistName,
-                            thumbnailUrl: currentThumbnail,
-                            fileUrl: navParams.fileUrl,
-                            duration: activeVideo?.duration,
-                            downloadPermitted: canDownloadCurrent,
-                            isYouTube: !activeVideo || activeVideo.sourceType !== 'device',
-                            youtubeId: currentYoutubeId,
-                          });
-                        }
+                        openDownloadCenter({
+                          mediaId: activeVideo?.id || currentVidBookmarkId,
+                          mediaType: 'video',
+                          title: currentTitle,
+                          artistName: currentArtistName,
+                          thumbnailUrl: currentThumbnail,
+                          fileUrl: navParams.fileUrl,
+                          duration: activeVideo?.duration,
+                          downloadPermitted: canDownloadCurrent,
+                          isYouTube: !activeVideo || activeVideo.sourceType !== 'device',
+                          youtubeId: currentYoutubeId,
+                        });
                       }}
                       style={{
                         background: `linear-gradient(135deg, ${accentPlayerColor}, #3B82F6)`,
@@ -1595,22 +1612,32 @@ export const VideosView: React.FC<VideosViewProps> = ({
                       <p className="text-xs text-[#5A6B82] mt-0.5 truncate">{item.artistName}</p>
                     </div>
                   </button>
-                  {adminSettings.playerShowDownloadMenu !== false && onOpenVideoDownloadPage && (
+                  {adminSettings.playerShowDownloadMenu !== false && (
                     <div className="px-3.5 pb-3 flex items-center justify-end">
                       <button
                         type="button"
                         data-zedvevo-download-cta="true"
                         onClick={() => {
                           fireVideoDownloadPopunder({ id: item.videoId, title: item.title });
-                          onOpenVideoDownloadPage({
-                            id: item.videoId,
-                            youtubeId: item.youtubeId,
+                          const matched = videos.find((v) => v.id === item.videoId);
+                          const fileUrl = matched ? (matched.allowedDownloadUrl || matched.videoUrl) : undefined;
+                          const canDl = Boolean(
+                            fileUrl &&
+                              fileUrl.startsWith('/uploads/') &&
+                              matched?.downloadPermitted !== false &&
+                              adminSettings.playerDefaultDownloadsEnabled !== false &&
+                              adminSettings.defaultDownloadsEnabled !== false
+                          );
+                          openDownloadCenter({
+                            mediaId: item.videoId,
+                            mediaType: 'video',
                             title: item.title,
                             artistName: item.artistName,
                             thumbnailUrl: item.thumbnailUrl,
-                            url: item.youtubeId
-                              ? `https://www.youtube.com/watch?v=${item.youtubeId}`
-                              : buildPublicShareUrl('video', item.videoId),
+                            fileUrl,
+                            downloadPermitted: canDl,
+                            isYouTube: Boolean(item.youtubeId) && !canDl,
+                            youtubeId: item.youtubeId,
                           });
                         }}
                         className="text-[11px] font-bold text-[#1D5EC2] hover:underline inline-flex items-center gap-1"
@@ -1678,22 +1705,32 @@ export const VideosView: React.FC<VideosViewProps> = ({
                       <p className="text-xs text-[#5A6B82] mt-0.5 truncate">{bm.artistName}</p>
                     </div>
                   </button>
-                  {adminSettings.playerShowDownloadMenu !== false && onOpenVideoDownloadPage && (
+                  {adminSettings.playerShowDownloadMenu !== false && (
                     <div className="px-3.5 pb-3 flex items-center justify-end">
                       <button
                         type="button"
                         data-zedvevo-download-cta="true"
                         onClick={() => {
                           fireVideoDownloadPopunder({ id: bm.videoId, title: bm.title });
-                          onOpenVideoDownloadPage({
-                            id: bm.videoId,
-                            youtubeId: bm.youtubeId,
-                            title: bm.title,
-                            artistName: bm.artistName,
+                          const matched = videos.find((v) => v.id === bm.videoId);
+                          const fileUrl = matched ? (matched.allowedDownloadUrl || matched.videoUrl) : undefined;
+                          const canDl = Boolean(
+                            fileUrl &&
+                              fileUrl.startsWith('/uploads/') &&
+                              matched?.downloadPermitted !== false &&
+                              adminSettings.playerDefaultDownloadsEnabled !== false &&
+                              adminSettings.defaultDownloadsEnabled !== false
+                          );
+                          openDownloadCenter({
+                            mediaId: bm.videoId,
+                            mediaType: 'video',
+                            title: bm.title || 'Zedvevo Video',
+                            artistName: bm.artistName || 'Creator',
                             thumbnailUrl: bm.thumbnailUrl,
-                            url: bm.youtubeId
-                              ? `https://www.youtube.com/watch?v=${bm.youtubeId}`
-                              : buildPublicShareUrl('video', bm.videoId),
+                            fileUrl,
+                            downloadPermitted: canDl,
+                            isYouTube: Boolean(bm.youtubeId) && !canDl,
+                            youtubeId: bm.youtubeId,
                           });
                         }}
                         className="text-[11px] font-bold text-[#1D5EC2] hover:underline inline-flex items-center gap-1"
@@ -1785,22 +1822,31 @@ export const VideosView: React.FC<VideosViewProps> = ({
                 <div className="px-4 pb-3 flex items-center justify-between gap-2 text-[11px] font-bold text-[#5A6B82]">
                   <span>{formatLikesMetric(video.likes)}</span>
                   <div className="flex items-center gap-3">
-                    {adminSettings.playerShowDownloadMenu !== false && onOpenVideoDownloadPage && (
+                    {adminSettings.playerShowDownloadMenu !== false && (
                       <button
                         type="button"
                         data-zedvevo-download-cta="true"
                         onClick={() => {
                           fireVideoDownloadPopunder({ id: video.id, title: video.title });
-                          onOpenVideoDownloadPage({
-                            id: video.id,
-                            youtubeId: video.youtubeId,
+                          const fileUrl = video.allowedDownloadUrl || video.videoUrl;
+                          const canDl = Boolean(
+                            fileUrl &&
+                              fileUrl.startsWith('/uploads/') &&
+                              video.downloadPermitted !== false &&
+                              adminSettings.playerDefaultDownloadsEnabled !== false &&
+                              adminSettings.defaultDownloadsEnabled !== false
+                          );
+                          openDownloadCenter({
+                            mediaId: video.id,
+                            mediaType: 'video',
                             title: video.title,
                             artistName: video.artistName,
                             thumbnailUrl: video.thumbnailUrl,
-                            fileUrl: video.allowedDownloadUrl || video.videoUrl,
-                            url: video.youtubeId
-                              ? `https://www.youtube.com/watch?v=${video.youtubeId}`
-                              : buildPublicShareUrl('video', video.slug || video.id),
+                            fileUrl,
+                            duration: video.duration,
+                            downloadPermitted: canDl,
+                            isYouTube: video.sourceType !== 'device' && !canDl,
+                            youtubeId: video.youtubeId,
                           });
                         }}
                         className="text-[#071B3A] hover:text-[#236BCE] inline-flex items-center gap-1"
@@ -1942,19 +1988,22 @@ export const VideosView: React.FC<VideosViewProps> = ({
                         )}
 
                         <div className="flex items-center gap-3">
-                          {adminSettings.playerShowDownloadMenu !== false && onOpenVideoDownloadPage && (
+                          {adminSettings.playerShowDownloadMenu !== false && (
                             <button
                               type="button"
                               data-zedvevo-download-cta="true"
                               onClick={() => {
                                 fireVideoDownloadPopunder({ id: `yt_${vid.youtubeId}`, title: vid.title });
-                                onOpenVideoDownloadPage({
-                                  id: `yt_${vid.youtubeId}`,
-                                  youtubeId: vid.youtubeId,
+                                openDownloadCenter({
+                                  mediaId: `yt_${vid.youtubeId}`,
+                                  mediaType: 'video',
                                   title: vid.title,
                                   artistName: vid.channelTitle || 'Zedvevo Videos',
                                   thumbnailUrl: vid.thumbnailUrl,
-                                  url: `https://www.youtube.com/watch?v=${vid.youtubeId}`,
+                                  duration: vid.duration,
+                                  downloadPermitted: false,
+                                  isYouTube: true,
+                                  youtubeId: vid.youtubeId,
                                 });
                               }}
                               className="text-[11px] font-bold text-[#1D5EC2] hover:underline inline-flex items-center gap-1"

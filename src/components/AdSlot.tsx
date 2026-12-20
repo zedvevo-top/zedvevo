@@ -757,7 +757,7 @@ export const AdSlot: React.FC<AdSlotProps> = ({
         <div className="min-w-0 flex-1">
           <p className="text-[11px] font-bold text-white truncate">{eligibleAd.title}</p>
           <p className="text-[10px] text-[#7AB3FF] truncate">
-            Featured · {eligibleAd.provider}
+            Featured
           </p>
         </div>
         {safeHref && (
@@ -793,10 +793,10 @@ export const AdSlot: React.FC<AdSlotProps> = ({
         <div className="px-4 py-2 border-b border-white/10 flex items-center justify-between text-[11px]">
           <span className="font-bold text-[#7AB3FF] inline-flex items-center gap-1.5">
             <Sparkles className="w-3.5 h-3.5 text-[#4B92FF]" />
-            Sponsored · {eligibleAd.provider}
+            Sponsored
           </span>
           <span className="text-blue-100/75 font-semibold truncate max-w-[50%]">
-            {eligibleAd.zoneId ? `Unit ${eligibleAd.zoneId}` : eligibleAd.title}
+            {eligibleAd.title}
           </span>
         </div>
         <SandboxedAdCodeFrame
@@ -846,7 +846,7 @@ export const AdSlot: React.FC<AdSlotProps> = ({
             <div className="flex items-center justify-between gap-2 mb-1.5">
               <span className="text-[11px] font-bold text-[#7AB3FF] inline-flex items-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5 text-[#4B92FF]" />
-                Featured · {eligibleAd.provider}
+                Featured
               </span>
               {isVideo && (
                 <span className="text-[11px] font-semibold text-blue-200/80 flex items-center gap-1">

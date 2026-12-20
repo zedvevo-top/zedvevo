@@ -10791,7 +10791,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       title,
       description,
       creatorName,
-      thumbnailUrl: ogImageUrl || thumbnailUrl,
+      thumbnailUrl: thumbnailUrl || ogImageUrl,
       ogImageUrl: ogImageUrl || undefined,
       mobileThumbnailUrl: mobileThumbnailUrl || undefined,
       imageAlt: typeof body.imageAlt === 'string' ? body.imageAlt.trim().slice(0, 240) : `${title} — ${creatorName}`,
@@ -10945,29 +10945,35 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       let badge = '';
 
       if (type === 'song') {
-        title = String(fsDoc.title || 'Zedvevo Song');
-        creatorName = String(fsDoc.artistName || 'Zedvevo Artist');
+        title = String(fsDoc.title || 'Zedvevo Song').trim();
+        creatorName = String(fsDoc.artistName || 'Zedvevo Artist').trim();
         const featSuffix = featuring ? ` ft. ${featuring}` : '';
         const viewCount = Number(fsDoc.views ?? fsDoc.plays ?? 0);
         const viewsText = `${(Number.isFinite(viewCount) ? viewCount : 0).toLocaleString()} views`;
-        rawImage = String(fsDoc.coverUrl || fsDoc.ogImageUrl || '');
+        rawImage = String(fsDoc.coverUrl || fsDoc.imageUrl || fsDoc.thumbnailUrl || fsDoc.ogImageUrl || '');
         description = `${creatorName}${featSuffix} • ${title} • ${viewsText}${fsDoc.description ? ` — ${String(fsDoc.description)}` : ''}`.slice(0, 280);
-        badge = `${viewsText.toUpperCase()}`;
+        const parts: string[] = [];
+        if (fsDoc.genre) parts.push(String(fsDoc.genre).trim());
+        if (fsDoc.duration) parts.push(String(fsDoc.duration).trim());
+        badge = parts.join(' • ');
       } else if (type === 'album') {
-        title = String(fsDoc.title || 'Zedvevo Album');
-        creatorName = String(fsDoc.artistName || 'Zedvevo Artist');
+        title = String(fsDoc.title || 'Zedvevo Album').trim();
+        creatorName = String(fsDoc.artistName || 'Zedvevo Artist').trim();
         const trackTotal = Array.isArray(fsDoc.trackIds) ? fsDoc.trackIds.length : 0;
-        rawImage = String(fsDoc.coverUrl || fsDoc.ogImageUrl || '');
+        rawImage = String(fsDoc.coverUrl || fsDoc.imageUrl || fsDoc.ogImageUrl || '');
         description = String(
           fsDoc.description ||
             `Stream the album "${title}" by ${creatorName}${trackTotal > 0 ? ` (${trackTotal} tracks)` : ''} on ${sharingCfg.siteName}.`
         ).slice(0, 280);
-        badge = fsDoc.genre ? String(fsDoc.genre).toUpperCase() : 'OFFICIAL ALBUM';
+        const parts: string[] = [];
+        if (trackTotal > 0) parts.push(`${trackTotal} tracks`);
+        if (fsDoc.genre) parts.push(String(fsDoc.genre).trim());
+        badge = parts.join(' • ');
       } else if (type === 'playlist') {
-        title = String(fsDoc.title || 'Zedvevo Playlist');
-        creatorName = String(fsDoc.ownerName || sharingCfg.siteName);
+        title = String(fsDoc.title || 'Zedvevo Playlist').trim();
+        creatorName = String(fsDoc.ownerName || sharingCfg.siteName).trim();
         const trackIds = Array.isArray(fsDoc.trackIds) ? fsDoc.trackIds.map(String) : [];
-        rawImage = String(fsDoc.coverUrl || fsDoc.ogImageUrl || '');
+        rawImage = String(fsDoc.coverUrl || fsDoc.imageUrl || fsDoc.ogImageUrl || '');
         if (!rawImage && trackIds.length > 0) {
           const firstTrack = await readFirestoreDocByKeyOrSlug('musicTracks', trackIds[0]).catch(() => null);
           if (firstTrack?.coverUrl) rawImage = String(firstTrack.coverUrl);
@@ -10976,63 +10982,108 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           fsDoc.description ||
             `Listen to "${title}" curated by ${creatorName} (${trackIds.length} songs) on ${sharingCfg.siteName}.`
         ).slice(0, 280);
-        badge = `${trackIds.length} SONGS · PLAYLIST`;
+        badge = `${trackIds.length} songs`;
       } else if (type === 'video') {
-        title = String(fsDoc.title || 'Zedvevo Video');
-        creatorName = String(fsDoc.artistName || fsDoc.channelName || 'Zedvevo Videos');
+        title = String(fsDoc.title || 'Zedvevo Video').trim();
+        creatorName = String(fsDoc.artistName || fsDoc.channelName || 'Zedvevo Videos').trim();
         const featSuffix = featuring ? ` ft. ${featuring}` : '';
         const viewCount = Number(fsDoc.views ?? fsDoc.plays ?? 0);
         const viewsText = `${(Number.isFinite(viewCount) ? viewCount : 0).toLocaleString()} views`;
-        rawImage = String(fsDoc.thumbnailUrl || fsDoc.ogImageUrl || (fsDoc.youtubeId ? `https://i.ytimg.com/vi/${fsDoc.youtubeId}/hqdefault.jpg` : ''));
+        rawImage = String(
+          fsDoc.thumbnailUrl ||
+            fsDoc.coverUrl ||
+            fsDoc.ogImageUrl ||
+            (fsDoc.youtubeId ? `https://i.ytimg.com/vi/${fsDoc.youtubeId}/hqdefault.jpg` : '')
+        );
         description = `${creatorName}${featSuffix} • ${title} • ${viewsText}${fsDoc.description ? ` — ${String(fsDoc.description)}` : ''}`.slice(0, 280);
-        badge = `${viewsText.toUpperCase()}`;
+        badge = fsDoc.duration ? String(fsDoc.duration).trim() : '';
       } else if (type === 'post') {
-        creatorName = String(fsDoc.userName || 'Zedvevo Creator');
-        const snippet = String(fsDoc.content || '').trim();
-        title = snippet ? snippet.slice(0, 72) : `${creatorName} on ${sharingCfg.siteName}`;
+        creatorName = String(fsDoc.userName || fsDoc.authorName || 'Zedvevo Creator').trim();
+        const snippet = String(fsDoc.content || fsDoc.caption || '').trim();
+        const explicitTitle = String(fsDoc.title || '').trim();
+        title = explicitTitle || (snippet ? snippet.slice(0, 84) : `${creatorName} on ${sharingCfg.siteName}`);
         description = snippet ? snippet.slice(0, 280) : `See this post by ${creatorName} on ${sharingCfg.siteName}.`;
-        rawImage = String(fsDoc.mediaType === 'image' ? fsDoc.mediaUrl || '' : fsDoc.thumbnailUrl || fsDoc.userAvatar || '');
-        badge = 'CREATOR POST';
+        const mt = String(fsDoc.mediaType || '').toLowerCase();
+        rawImage = String(
+          mt === 'image' || mt === 'photo' || mt === 'gallery'
+            ? fsDoc.mediaUrl || fsDoc.imageUrl || fsDoc.thumbnailUrl || fsDoc.userAvatar || ''
+            : fsDoc.thumbnailUrl || fsDoc.imageUrl || fsDoc.mediaUrl || fsDoc.userAvatar || ''
+        );
+        badge = '';
       } else if (type === 'podcast') {
-        title = String(fsDoc.title || 'Zedvevo Podcast');
-        creatorName = String(fsDoc.hostName || fsDoc.creatorName || sharingCfg.siteName);
-        rawImage = String(fsDoc.coverUrl || fsDoc.artworkUrl || '');
+        title = String(fsDoc.title || 'Zedvevo Podcast').trim();
+        creatorName = String(fsDoc.hostName || fsDoc.creatorName || sharingCfg.siteName).trim();
+        rawImage = String(fsDoc.coverUrl || fsDoc.artworkUrl || fsDoc.imageUrl || '');
         description = String(fsDoc.description || `Listen to ${title} hosted by ${creatorName} on ${sharingCfg.siteName}.`).slice(0, 280);
-        badge = String(fsDoc.category || 'PODCAST SHOW');
+        badge = fsDoc.category ? String(fsDoc.category).trim() : '';
       } else if (type === 'episode') {
-        title = String(fsDoc.title || 'Podcast Episode');
-        creatorName = String(fsDoc.podcastTitle || fsDoc.hostName || fsDoc.creatorName || sharingCfg.siteName);
-        rawImage = String(fsDoc.coverUrl || fsDoc.artworkUrl || fsDoc.podcastCoverUrl || '');
-        description = String(fsDoc.description || `Stream episode "${title}" from ${creatorName} on ${sharingCfg.siteName}.`).slice(0, 280);
-        badge = 'PODCAST EPISODE';
+        title = String(fsDoc.title || 'Podcast Episode').trim();
+        rawImage = String(fsDoc.coverUrl || fsDoc.artworkUrl || fsDoc.podcastCoverUrl || fsDoc.imageUrl || '');
+        let hostName = String(fsDoc.hostName || fsDoc.creatorName || '').trim();
+        let showTitle = String(fsDoc.podcastTitle || '').trim();
+        if ((!rawImage || !hostName) && typeof fsDoc.podcastId === 'string' && fsDoc.podcastId.trim()) {
+          const showDoc = await readFirestoreDocByKeyOrSlug('podcasts', fsDoc.podcastId.trim()).catch(() => null);
+          if (showDoc) {
+            if (!rawImage) rawImage = String(showDoc.coverUrl || showDoc.artworkUrl || '');
+            if (!hostName) hostName = String(showDoc.hostName || showDoc.creatorName || '').trim();
+            if (!showTitle) showTitle = String(showDoc.title || '').trim();
+          }
+        }
+        creatorName = hostName || showTitle || sharingCfg.siteName;
+        description = String(fsDoc.description || `Stream episode "${title}" with ${creatorName} on ${sharingCfg.siteName}.`).slice(0, 280);
+        badge = showTitle && showTitle !== creatorName ? showTitle : fsDoc.duration ? String(fsDoc.duration).trim() : '';
       } else if (type === 'artist' || type === 'profile') {
         // Strictly public profile fields only — never include email/phone/private fields
-        title = String(fsDoc.artistName || fsDoc.stageName || fsDoc.displayName || fsDoc.name || 'Zedvevo Artist');
-        creatorName = sharingCfg.siteName || 'Zedvevo';
+        const display = String(fsDoc.artistName || fsDoc.stageName || fsDoc.displayName || fsDoc.name || 'Zedvevo Member').trim();
+        const uname = typeof fsDoc.username === 'string' && fsDoc.username.trim() ? fsDoc.username.trim() : '';
+        title = display || (uname ? `@${uname.replace(/^@/, '')}` : 'Zedvevo Member');
+        const rawRole = String(fsDoc.role || (type === 'artist' ? 'artist' : 'member')).trim().toLowerCase();
+        const roleLabel =
+          rawRole === 'artist'
+            ? 'Artist'
+            : rawRole === 'creator'
+            ? 'Creator'
+            : rawRole === 'label'
+            ? 'Record Label'
+            : rawRole === 'influencer'
+            ? 'Influencer'
+            : rawRole === 'listener'
+            ? 'Listener'
+            : rawRole === 'admin'
+            ? 'Verified Member'
+            : rawRole.charAt(0).toUpperCase() + rawRole.slice(1);
+        creatorName = roleLabel;
         rawImage = String(fsDoc.avatarUrl || fsDoc.photoUrl || fsDoc.coverUrl || fsDoc.bannerUrl || '');
-        description = String(fsDoc.bio || `Follow ${title} and explore official music, videos, and updates on ${sharingCfg.siteName}.`).slice(0, 280);
-        badge = type === 'artist' ? 'ARTIST PROFILE' : 'CREATOR PROFILE';
+        description = String(fsDoc.bio || `Follow ${title} (${roleLabel}) and explore official releases on ${sharingCfg.siteName}.`).slice(0, 280);
+        const metaParts: string[] = [];
+        if (uname && uname.toLowerCase() !== display.toLowerCase()) metaParts.push(`@${uname.replace(/^@/, '')}`);
+        if (fsDoc.genre) metaParts.push(String(fsDoc.genre).trim());
+        else if (fsDoc.location) metaParts.push(String(fsDoc.location).trim());
+        else if (fsDoc.city && fsDoc.country) metaParts.push(`${String(fsDoc.city).trim()}, ${String(fsDoc.country).trim()}`);
+        badge = metaParts.join(' • ');
       } else if (type === 'nominee') {
-        title = String(fsDoc.name || fsDoc.nomineeName || fsDoc.title || 'Awards Nominee');
-        categoryName = String(fsDoc.categoryName || '');
+        title = String(fsDoc.name || fsDoc.nomineeName || fsDoc.title || 'Awards Nominee').trim();
+        categoryName = String(fsDoc.categoryName || '').trim();
         if (!categoryName && typeof fsDoc.categoryId === 'string' && fsDoc.categoryId) {
           const catDoc = await readFirestoreDocByKeyOrSlug('award_categories', fsDoc.categoryId).catch(() => null);
-          if (catDoc?.name) categoryName = String(catDoc.name);
+          if (catDoc?.name) categoryName = String(catDoc.name).trim();
         }
         creatorName = categoryName || 'Zedvevo Local Awards';
-        rawImage = String(fsDoc.photoUrl || fsDoc.imageUrl || fsDoc.avatarUrl || '');
+        rawImage = String(fsDoc.photoUrl || fsDoc.promoImageUrl || fsDoc.imageUrl || fsDoc.avatarUrl || '');
         description = `${title} • ${categoryName || 'Zedvevo Local Awards'}${fsDoc.location ? ` • ${String(fsDoc.location)}` : ''}`.slice(0, 280);
-        badge = 'LOCAL AWARDS NOMINEE';
+        badge = fsDoc.location ? String(fsDoc.location).trim() : 'Vote live on Zedvevo Local Awards';
       } else if (type === 'awards') {
-        title = String(fsDoc.title || fsDoc.name || 'Zedvevo Local Awards');
-        creatorName = sharingCfg.siteName;
+        title = String(fsDoc.title || fsDoc.name || 'Zedvevo Local Awards').trim();
+        creatorName = 'Official Voting Open';
         rawImage = String(fsDoc.bannerUrl || fsDoc.coverUrl || '');
         description = String(fsDoc.description || `Vote live for your favorite artists and creators in ${title} on ${sharingCfg.siteName}.`).slice(0, 280);
-        badge = 'LOCAL AWARDS';
+        badge = '';
       }
 
       const derived = deriveServerManagedVariants(rawImage);
-      const resolvedThumb = String(fsDoc.ogImageUrl || derived?.og1200 || rawImage || '');
+      // Preserve actual square/original artwork for the left frame (never replace it with the 1200x630 cropped ogImageUrl!)
+      const primaryArtwork = rawImage || String(fsDoc.ogImageUrl || derived?.og1200 || '');
+      const resolvedOgVariant = String(fsDoc.ogImageUrl || derived?.og1200 || rawImage || '');
       const updatedIso = serializeTimestampMaybe(fsDoc.updatedAt) || new Date().toISOString();
 
       const rec: ShareMetaRecord = {
@@ -11042,15 +11093,15 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         title,
         description,
         creatorName,
-        thumbnailUrl: resolvedThumb,
-        ogImageUrl: resolvedThumb || undefined,
-        mobileThumbnailUrl: String(fsDoc.mobileThumbnailUrl || derived?.mobile480 || resolvedThumb || ''),
+        thumbnailUrl: primaryArtwork,
+        ogImageUrl: resolvedOgVariant || undefined,
+        mobileThumbnailUrl: String(fsDoc.mobileThumbnailUrl || derived?.mobile480 || primaryArtwork || ''),
         imageAlt: String(fsDoc.imageAlt || `${title} — ${creatorName}`),
         seoTitle: typeof fsDoc.seoTitle === 'string' ? fsDoc.seoTitle : undefined,
         seoDescription: typeof fsDoc.seoDescription === 'string' ? fsDoc.seoDescription : undefined,
         duration: typeof fsDoc.duration === 'string' ? fsDoc.duration : undefined,
         genre: typeof fsDoc.genre === 'string' ? fsDoc.genre : undefined,
-        category: badge || (typeof fsDoc.category === 'string' ? fsDoc.category : undefined),
+        category: badge,
         categoryName: categoryName || undefined,
         featuring: featuring || undefined,
         releaseDate: typeof fsDoc.releaseDate === 'string' ? fsDoc.releaseDate : undefined,
@@ -11182,30 +11233,70 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
     const sharingCfg = readSharingConfig();
     const meta = (await resolvePublicShareMeta(type, key)) || (await resolvePublicShareMeta('home', 'home'));
-    const artworkBuf =
-      meta && meta.thumbnailUrl && !meta.thumbnailUrl.endsWith('.svg')
-        ? await loadImageBufferForOg(meta.thumbnailUrl)
-        : null;
+    const artworkCandidates = Array.from(
+      new Set(
+        [
+          meta?.thumbnailUrl,
+          meta?.ogImageUrl,
+          meta?.youtubeId ? `https://i.ytimg.com/vi/${meta.youtubeId}/hqdefault.jpg` : '',
+        ]
+          .map((u) => (u || '').trim())
+          .filter((u) => u && !u.toLowerCase().endsWith('.svg'))
+      )
+    );
+    let artworkBuf: Buffer | null = null;
+    for (const candidate of artworkCandidates) {
+      artworkBuf = await loadImageBufferForOg(candidate);
+      if (artworkBuf) break;
+    }
     const logoBuf =
       (await loadImageBufferForOg(sharingCfg.defaultLogoUrl)) || loadDefaultLogoBuffer();
 
     const resolvedType = meta?.type || type;
+    const rawTitle = (meta?.title || sharingCfg.defaultTitle).trim();
+    const rawCreator = (meta?.creatorName || sharingCfg.siteName).trim();
+    // Avoid duplicating " — Artist" inside the bold title when subtitle already displays the artist
+    const cleanTitle =
+      rawCreator && rawTitle.toLowerCase().endsWith(` — ${rawCreator.toLowerCase()}`)
+        ? rawTitle.slice(0, -(rawCreator.length + 3)).trim()
+        : rawTitle;
     const cardSubtitle =
-      meta && (resolvedType === 'song' || resolvedType === 'video') && meta.featuring
-        ? `${meta.creatorName} ft. ${meta.featuring}`
+      resolvedType === 'home'
+        ? 'Music, Videos, Podcasts & Local Awards'
+        : meta && (resolvedType === 'song' || resolvedType === 'video') && meta.featuring
+        ? `${rawCreator} ft. ${meta.featuring}`
         : meta && resolvedType === 'nominee' && meta.categoryName
         ? meta.categoryName
-        : meta?.creatorName || sharingCfg.siteName;
-    const cardBadge =
-      meta && (resolvedType === 'song' || resolvedType === 'video')
-        ? `${Number(meta.views ?? meta.plays ?? 0).toLocaleString()} VIEWS`
+        : rawCreator;
+    const secondaryLine =
+      resolvedType === 'home'
+        ? 'Stream • Discover • Share'
         : meta?.category || undefined;
+
+    const cardCacheKey = crypto
+      .createHash('sha1')
+      .update(
+        [
+          'v3-blue3d',
+          type,
+          key,
+          sharingCfg.cacheVersion,
+          isWebp ? 'webp' : 'jpg',
+          cleanTitle,
+          cardSubtitle,
+          secondaryLine || '',
+          meta?.thumbnailUrl || '',
+          meta?.updatedAt || '',
+        ].join('|')
+      )
+      .digest('hex');
+
     const cardBuf = await generateBrandedOgCard({
       type: resolvedType,
-      title: meta?.title || sharingCfg.defaultTitle,
+      title: cleanTitle,
       subtitle: cardSubtitle,
+      secondary: secondaryLine,
       description: meta?.description || sharingCfg.defaultDescription,
-      badge: cardBadge,
       brandName: sharingCfg.siteName,
       domainLabel: sharingCfg.domainLabel,
       primaryColor: sharingCfg.primaryColor,
@@ -11213,13 +11304,13 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       artworkBuffer: artworkBuf,
       logoBuffer: logoBuf,
       format: isWebp ? 'webp' : 'jpeg',
-      cacheKey: `${type}:${key}:${sharingCfg.cacheVersion}:${isWebp ? 'webp' : 'jpg'}:${meta?.updatedAt || ''}`,
+      cacheKey: cardCacheKey,
     });
 
     res.setHeader('Content-Type', isWebp ? 'image/webp' : 'image/jpeg');
     res.setHeader('Content-Length', String(cardBuf.length));
     res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Cache-Control', 'no-cache, must-revalidate, max-age=0');
+    res.setHeader('Cache-Control', 'public, max-age=300, must-revalidate');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.status(200).send(cardBuf);
   }));
@@ -13845,9 +13936,24 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         : meta.seoDescription || meta.description || sharingCfg.defaultDescription
     ).slice(0, 280);
 
-    const versionTag = encodeURIComponent(
-      `${sharingCfg.cacheVersion}-${String(meta.updatedAt || '').replace(/[^0-9]/g, '').slice(-6) || '1'}`
-    );
+    const contentSig = crypto
+      .createHash('sha1')
+      .update(
+        [
+          'v3',
+          meta.type,
+          meta.id || '',
+          meta.slug || '',
+          meta.title || '',
+          meta.creatorName || '',
+          meta.featuring || '',
+          meta.thumbnailUrl || '',
+          meta.updatedAt || '',
+        ].join('|')
+      )
+      .digest('hex')
+      .slice(0, 10);
+    const versionTag = encodeURIComponent(`${sharingCfg.cacheVersion}-${contentSig}`);
     const useRawIdKey =
       (meta.type === 'artist' || meta.type === 'profile') &&
       Boolean(meta.id) &&
