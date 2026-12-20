@@ -1,6 +1,8 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { fileURLToPath } from 'url';
+import opentype, { type Font } from 'opentype.js';
 import sharp, { type OverlayOptions } from 'sharp';
 
 export type ShareContentType =
@@ -21,6 +23,8 @@ export interface OgCardParams {
   type: ShareContentType;
   title: string;
   subtitle?: string;
+  featuring?: string;
+  producer?: string;
   secondary?: string;
   description?: string;
   badge?: string;
@@ -56,12 +60,107 @@ interface CacheEntry {
   size: number;
 }
 
-const OG_DESIGN_VERSION = 'v3-blue3d';
+interface LoadedOgFonts {
+  bold: Font | null;
+  regular: Font | null;
+  fallbackBold: Font | null;
+  fallbackRegular: Font | null;
+}
+
+const OG_DESIGN_VERSION = 'v4-vector-fonts';
 const OG_CACHE = new Map<string, CacheEntry>();
 const OG_CACHE_MAX_BYTES = 40 * 1024 * 1024;
 const OG_CACHE_MAX_ENTRIES = 160;
 const OG_CACHE_TTL_MS = 15 * 60_000;
 let ogCacheBytes = 0;
+
+let fontsPromise: Promise<LoadedOgFonts> | null = null;
+
+function resolveModuleDir(): string {
+  try {
+    return path.dirname(fileURLToPath(import.meta.url));
+  } catch {
+    return process.cwd();
+  }
+}
+
+function findAssetPath(relativeCandidates: string[]): string | null {
+  const cwd = process.cwd();
+  const moduleDir = resolveModuleDir();
+  const roots = Array.from(
+    new Set([
+      cwd,
+      moduleDir,
+      path.resolve(moduleDir, '..'),
+      path.resolve(moduleDir, '../..'),
+    ])
+  );
+  for (const rel of relativeCandidates) {
+    if (path.isAbsolute(rel)) {
+      if (fs.existsSync(rel)) return rel;
+      continue;
+    }
+    for (const root of roots) {
+      const candidate = path.resolve(root, rel);
+      if (fs.existsSync(candidate)) return candidate;
+    }
+  }
+  return null;
+}
+
+async function loadOpentypeFont(candidates: string[]): Promise<Font | null> {
+  const fontPath = findAssetPath(candidates);
+  if (!fontPath) return null;
+  try {
+    const buf = await fs.promises.readFile(fontPath);
+    const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+    return opentype.parse(ab);
+  } catch {
+    return null;
+  }
+}
+
+async function ensureOgFontsLoaded(): Promise<LoadedOgFonts> {
+  if (!fontsPromise) {
+    fontsPromise = (async () => {
+      const [bold, regular, fallbackBold, fallbackRegular] = await Promise.all([
+        loadOpentypeFont([
+          'server/fonts/NotoSans-Bold.ttf',
+          'fonts/NotoSans-Bold.ttf',
+          '/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf',
+          'server/fonts/DejaVuSans-Bold.ttf',
+        ]),
+        loadOpentypeFont([
+          'server/fonts/NotoSans-Regular.ttf',
+          'fonts/NotoSans-Regular.ttf',
+          '/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf',
+          'server/fonts/DejaVuSans.ttf',
+        ]),
+        loadOpentypeFont([
+          'server/fonts/DejaVuSans-Bold.ttf',
+          'fonts/DejaVuSans-Bold.ttf',
+          '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf',
+        ]),
+        loadOpentypeFont([
+          'server/fonts/DejaVuSans.ttf',
+          'fonts/DejaVuSans.ttf',
+          '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
+        ]),
+      ]);
+      if (!bold && !regular && !fallbackBold && !fallbackRegular) {
+        // Reset promise so a future call can retry if filesystem was transiently unavailable
+        fontsPromise = null;
+      }
+      return {
+        bold: bold || fallbackBold,
+        regular: regular || fallbackRegular,
+        fallbackBold: fallbackBold || bold,
+        fallbackRegular: fallbackRegular || regular,
+      };
+    })();
+  }
+  return fontsPromise;
+}
 
 function pruneOgCache(): void {
   const now = Date.now();
@@ -92,42 +191,157 @@ export function getOgImageCacheStats(): { entries: number; bytes: number } {
   return { entries: OG_CACHE.size, bytes: Math.max(0, ogCacheBytes) };
 }
 
-function escapeXml(raw: string): string {
+function sanitizeUtf8DisplayText(raw: string): string {
   return (raw || '')
-    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
+    .normalize('NFC')
+    .replace(/[\u0000-\u001F\u007F\uFFFD\u200B-\u200D\uFEFF]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function resolveGlyphRun(
+  ch: string,
+  weight: 'bold' | 'regular',
+  fonts: LoadedOgFonts
+): { font: Font; char: string } | null {
+  const primary = weight === 'bold' ? fonts.bold : fonts.regular;
+  const secondary = weight === 'bold' ? fonts.fallbackBold : fonts.fallbackRegular;
+
+  if (primary && primary.charToGlyphIndex(ch) > 0) {
+    return { font: primary, char: ch };
+  }
+  if (secondary && secondary.charToGlyphIndex(ch) > 0) {
+    return { font: secondary, char: ch };
+  }
+
+  // Try decomposing accented/compatibility characters cleanly before dropping unsupported symbols (e.g. emojis)
+  const simplified = ch.normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+  if (simplified && simplified !== ch) {
+    const baseChar = Array.from(simplified)[0];
+    if (baseChar) {
+      if (primary && primary.charToGlyphIndex(baseChar) > 0) {
+        return { font: primary, char: baseChar };
+      }
+      if (secondary && secondary.charToGlyphIndex(baseChar) > 0) {
+        return { font: secondary, char: baseChar };
+      }
+    }
+  }
+
+  return null;
+}
+
+function measureVectorTextWidth(
+  text: string,
+  fontSize: number,
+  weight: 'bold' | 'regular',
+  letterSpacing: number,
+  fonts: LoadedOgFonts
+): number {
+  const cleaned = sanitizeUtf8DisplayText(text);
+  if (!cleaned) return 0;
+
+  const chars = Array.from(cleaned);
+  let totalWidth = 0;
+  let prevFont: Font | null = null;
+  let prevGlyph: opentype.Glyph | null = null;
+
+  for (let i = 0; i < chars.length; i++) {
+    const resolved = resolveGlyphRun(chars[i], weight, fonts);
+    if (!resolved) continue;
+
+    const { font, char } = resolved;
+    const glyph = font.charToGlyph(char);
+    const scale = fontSize / (font.unitsPerEm || 1000);
+
+    if (prevFont === font && prevGlyph) {
+      totalWidth += font.getKerningValue(prevGlyph, glyph) * scale;
+    }
+
+    const advance = (glyph.advanceWidth ?? font.unitsPerEm * 0.5) * scale;
+    totalWidth += advance + (i < chars.length - 1 ? letterSpacing : 0);
+    prevFont = font;
+    prevGlyph = glyph;
+  }
+
+  return totalWidth;
 }
 
 /**
- * Conservative pixel-width estimator for Noto Sans in librsvg so text never clips off the right edge.
+ * Converts text into pure SVG `<path>` vector outlines using bundled TrueType fonts.
+ * Never depends on OS `fontconfig` or system fonts, eliminating tofu/square boxes on Vercel.
  */
-function estimateTextWidthPx(text: string, fontSize: number, isBold: boolean): number {
-  let widthUnits = 0;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (ch === ' ') widthUnits += 0.28;
-    else if (/[ilI1j.,:;!'|()\[\]`]/.test(ch)) widthUnits += 0.31;
-    else if (/[ftkr\-–—]/.test(ch)) widthUnits += 0.42;
-    else if (/[mwMW@%#&]/.test(ch)) widthUnits += 0.88;
-    else if (/[A-Z]/.test(ch)) widthUnits += 0.72;
-    else if (/[0-9]/.test(ch)) widthUnits += 0.62;
-    else if (/[a-z]/.test(ch)) widthUnits += 0.56;
-    else if (ch === '…') widthUnits += 0.82;
-    else widthUnits += 0.64;
+function renderVectorTextPath(options: {
+  text: string;
+  x: number;
+  y: number;
+  fontSize: number;
+  weight?: 'bold' | 'regular';
+  fill: string;
+  fillOpacity?: number;
+  letterSpacing?: number;
+  align?: 'left' | 'center' | 'right';
+  fonts: LoadedOgFonts;
+}): string {
+  const {
+    text,
+    x,
+    y,
+    fontSize,
+    weight = 'bold',
+    fill,
+    fillOpacity,
+    letterSpacing = 0,
+    align = 'left',
+    fonts,
+  } = options;
+
+  const cleaned = sanitizeUtf8DisplayText(text);
+  if (!cleaned) return '';
+
+  const totalWidth = measureVectorTextWidth(cleaned, fontSize, weight, letterSpacing, fonts);
+  let cursorX = x;
+  if (align === 'right') cursorX = x - totalWidth;
+  else if (align === 'center') cursorX = x - totalWidth / 2;
+
+  const chars = Array.from(cleaned);
+  const pathChunks: string[] = [];
+  let prevFont: Font | null = null;
+  let prevGlyph: opentype.Glyph | null = null;
+
+  for (let i = 0; i < chars.length; i++) {
+    const resolved = resolveGlyphRun(chars[i], weight, fonts);
+    if (!resolved) continue;
+
+    const { font, char } = resolved;
+    const glyph = font.charToGlyph(char);
+    const scale = fontSize / (font.unitsPerEm || 1000);
+
+    if (prevFont === font && prevGlyph) {
+      cursorX += font.getKerningValue(prevGlyph, glyph) * scale;
+    }
+
+    const d = glyph.getPath(cursorX, y, fontSize).toPathData(2);
+    if (d) {
+      pathChunks.push(d);
+    }
+
+    const advance = (glyph.advanceWidth ?? font.unitsPerEm * 0.5) * scale;
+    cursorX += advance + letterSpacing;
+    prevFont = font;
+    prevGlyph = glyph;
   }
-  const boldFactor = isBold ? 1.07 : 1.0;
-  return widthUnits * fontSize * boldFactor;
+
+  if (pathChunks.length === 0) return '';
+  const opacityAttr = fillOpacity !== undefined && fillOpacity < 1 ? ` fill-opacity="${fillOpacity.toFixed(2)}"` : '';
+  return `<path d="${pathChunks.join('')}" fill="${fill}"${opacityAttr}/>`;
 }
 
 /**
  * Tokenize string so long hyphenated/slashed titles (e.g. "Chamzy Kay-Champagne") break gracefully.
  */
 function tokenizeForWrap(raw: string): string[] {
-  const cleaned = (raw || '').replace(/\s+/g, ' ').trim();
+  const cleaned = sanitizeUtf8DisplayText(raw);
   if (!cleaned) return [];
   const rawWords = cleaned.split(' ');
   const tokens: string[] = [];
@@ -155,14 +369,28 @@ function tokenizeForWrap(raw: string): string[] {
   return tokens;
 }
 
-function truncateToWidthPx(text: string, maxWidthPx: number, fontSize: number, isBold: boolean): string {
-  const clean = text.trim();
-  if (estimateTextWidthPx(clean, fontSize, isBold) <= maxWidthPx) return clean;
-  let out = clean;
-  while (out.length > 1 && estimateTextWidthPx(`${out.trimEnd()}…`, fontSize, isBold) > maxWidthPx) {
-    out = out.slice(0, -1);
+function truncateToWidthPx(
+  text: string,
+  maxWidthPx: number,
+  fontSize: number,
+  weight: 'bold' | 'regular',
+  letterSpacing: number,
+  fonts: LoadedOgFonts
+): string {
+  const clean = sanitizeUtf8DisplayText(text);
+  if (!clean) return '';
+  if (measureVectorTextWidth(clean, fontSize, weight, letterSpacing, fonts) <= maxWidthPx) {
+    return clean;
   }
-  return `${out.trimEnd()}…`;
+  const chars = Array.from(clean);
+  while (chars.length > 1) {
+    chars.pop();
+    const candidate = `${chars.join('').trimEnd()}…`;
+    if (measureVectorTextWidth(candidate, fontSize, weight, letterSpacing, fonts) <= maxWidthPx) {
+      return candidate;
+    }
+  }
+  return clean.slice(0, 1);
 }
 
 function wrapTextByWidthPx(
@@ -170,7 +398,9 @@ function wrapTextByWidthPx(
   maxWidthPx: number,
   fontSize: number,
   maxLines: number,
-  isBold: boolean
+  weight: 'bold' | 'regular',
+  letterSpacing: number,
+  fonts: LoadedOgFonts
 ): { lines: string[]; overflowed: boolean } {
   const tokens = tokenizeForWrap(text);
   if (tokens.length === 0) return { lines: [], overflowed: false };
@@ -189,8 +419,8 @@ function wrapTextByWidthPx(
     const tok = tokens[i];
     const candidate = joinTokens(current, tok);
     if (!current) {
-      if (estimateTextWidthPx(tok, fontSize, isBold) > maxWidthPx) {
-        lines.push(truncateToWidthPx(tok, maxWidthPx, fontSize, isBold));
+      if (measureVectorTextWidth(tok, fontSize, weight, letterSpacing, fonts) > maxWidthPx) {
+        lines.push(truncateToWidthPx(tok, maxWidthPx, fontSize, weight, letterSpacing, fonts));
         overflowed = true;
         if (lines.length >= maxLines) {
           return { lines: lines.slice(0, maxLines), overflowed: true };
@@ -198,16 +428,23 @@ function wrapTextByWidthPx(
       } else {
         current = tok;
       }
-    } else if (estimateTextWidthPx(candidate, fontSize, isBold) <= maxWidthPx) {
+    } else if (measureVectorTextWidth(candidate, fontSize, weight, letterSpacing, fonts) <= maxWidthPx) {
       current = candidate;
     } else {
       lines.push(current);
       if (lines.length >= maxLines) {
-        lines[maxLines - 1] = truncateToWidthPx(`${lines[maxLines - 1]}…`, maxWidthPx, fontSize, isBold);
+        lines[maxLines - 1] = truncateToWidthPx(
+          `${lines[maxLines - 1]}…`,
+          maxWidthPx,
+          fontSize,
+          weight,
+          letterSpacing,
+          fonts
+        );
         return { lines, overflowed: true };
       }
-      if (estimateTextWidthPx(tok, fontSize, isBold) > maxWidthPx) {
-        lines.push(truncateToWidthPx(tok, maxWidthPx, fontSize, isBold));
+      if (measureVectorTextWidth(tok, fontSize, weight, letterSpacing, fonts) > maxWidthPx) {
+        lines.push(truncateToWidthPx(tok, maxWidthPx, fontSize, weight, letterSpacing, fonts));
         overflowed = true;
         current = '';
         if (lines.length >= maxLines) {
@@ -223,7 +460,14 @@ function wrapTextByWidthPx(
     if (lines.length < maxLines) {
       lines.push(current);
     } else {
-      lines[maxLines - 1] = truncateToWidthPx(`${lines[maxLines - 1]}…`, maxWidthPx, fontSize, isBold);
+      lines[maxLines - 1] = truncateToWidthPx(
+        `${lines[maxLines - 1]}…`,
+        maxWidthPx,
+        fontSize,
+        weight,
+        letterSpacing,
+        fonts
+      );
       overflowed = true;
     }
   }
@@ -235,11 +479,12 @@ function pickOptimalTitleLayout(
   title: string,
   maxWidthPx: number,
   sizes: number[],
-  maxLines: number
+  maxLines: number,
+  fonts: LoadedOgFonts
 ): { fontSize: number; lines: string[] } {
-  const clean = (title || 'Zedvevo').replace(/\s+/g, ' ').trim();
+  const clean = sanitizeUtf8DisplayText(title) || 'Zedvevo';
   for (const size of sizes) {
-    const wrapped = wrapTextByWidthPx(clean, maxWidthPx, size, maxLines, true);
+    const wrapped = wrapTextByWidthPx(clean, maxWidthPx, size, maxLines, 'bold', -0.4, fonts);
     if (!wrapped.overflowed && wrapped.lines.length <= maxLines) {
       return { fontSize: size, lines: wrapped.lines };
     }
@@ -247,7 +492,7 @@ function pickOptimalTitleLayout(
   const smallest = sizes[sizes.length - 1];
   return {
     fontSize: smallest,
-    lines: wrapTextByWidthPx(clean, maxWidthPx, smallest, maxLines, true).lines,
+    lines: wrapTextByWidthPx(clean, maxWidthPx, smallest, maxLines, 'bold', -0.4, fonts).lines,
   };
 }
 
@@ -289,7 +534,6 @@ function buildVisualizerBarsSvg(
   barCount: number,
   seedKey: string
 ): string {
-  // Deterministic rhythmic music waveform pattern seeded by content key so each card feels alive & unique
   const hash = crypto.createHash('sha1').update(seedKey || 'zedvevo').digest();
   const gap = 5;
   const barW = Math.max(4, Math.floor((width - gap * (barCount - 1)) / barCount));
@@ -297,7 +541,7 @@ function buildVisualizerBarsSvg(
 
   for (let i = 0; i < barCount; i++) {
     const progress = i / Math.max(1, barCount - 1);
-    const envelope = Math.sin(progress * Math.PI); // gentle peak toward middle
+    const envelope = Math.sin(progress * Math.PI);
     const seedByte = hash[i % hash.length] / 255;
     const harmonic = 0.5 + 0.5 * Math.sin(i * 0.72 + (hash[0] || 0) * 0.05);
     const height = Math.max(
@@ -391,6 +635,9 @@ export async function optimizeUploadedImageVariants(inputBuffer: Buffer): Promis
 }
 
 export async function generateBrandedOgCard(params: OgCardParams): Promise<Buffer> {
+  // Always ensure bundled TTF fonts are parsed and ready before rendering SVG paths
+  const fonts = await ensureOgFontsLoaded();
+
   const format = params.format === 'webp' ? 'webp' : 'jpeg';
   const artHash = params.artworkBuffer
     ? crypto.createHash('sha1').update(params.artworkBuffer).digest('hex').slice(0, 12)
@@ -404,11 +651,11 @@ export async function generateBrandedOgCard(params: OgCardParams): Promise<Buffe
         t: params.type,
         title: params.title,
         sub: params.subtitle || '',
+        feat: params.featuring || '',
+        prod: params.producer || '',
         sec: params.secondary || '',
         brand: params.brandName || '',
         domain: params.domainLabel || '',
-        primary: params.primaryColor || '',
-        accent: params.accentColor || '',
         art: artHash,
         format,
       })
@@ -422,17 +669,15 @@ export async function generateBrandedOgCard(params: OgCardParams): Promise<Buffe
 
   const WIDTH = 1200;
   const HEIGHT = 630;
-  const brandName = (params.brandName || 'ZEDVEVO').trim().slice(0, 24).toUpperCase();
-  const domainLabel = (params.domainLabel || 'zedvevo.xyz').trim().slice(0, 48);
+  const brandName = (sanitizeUtf8DisplayText(params.brandName || 'ZEDVEVO') || 'ZEDVEVO').slice(0, 24).toUpperCase();
+  const domainLabel = sanitizeUtf8DisplayText(params.domainLabel || 'zedvevo.xyz').slice(0, 48) || 'zedvevo.xyz';
   const typeLabel = getTypeLabel(params.type);
   const isHomeType = params.type === 'home';
 
-  // Choose artwork buffer (content artwork always takes priority on non-home cards)
   const primaryVisualBuffer = isHomeType
     ? (params.logoBuffer && params.logoBuffer.length >= 64 ? params.logoBuffer : params.artworkBuffer)
     : (params.artworkBuffer && params.artworkBuffer.length >= 64 ? params.artworkBuffer : null);
 
-  // Detect natural aspect ratio so square covers, portrait nominee photos, and wide videos fit beautifully
   let artAspect = 1;
   if (primaryVisualBuffer) {
     try {
@@ -468,7 +713,6 @@ export async function generateBrandedOgCard(params: OgCardParams): Promise<Buffe
   if (primaryVisualBuffer) {
     try {
       let preparedArtBuffer = primaryVisualBuffer;
-      // Safely strip baked-in black letterbox bars from 4:3 YouTube thumbnails (e.g. hqdefault.jpg)
       if (params.type === 'video') {
         try {
           const origMeta = await sharp(primaryVisualBuffer, { failOn: 'none' }).rotate().metadata();
@@ -520,7 +764,6 @@ export async function generateBrandedOgCard(params: OgCardParams): Promise<Buffe
         .png()
         .toBuffer();
 
-      // Subtle glossy floor reflection directly below the floating 3D artwork frame (mirroring the true bottom edge)
       const reflH = Math.min(72, Math.max(0, HEIGHT - (artY + artH + 8)));
       if (reflH >= 24) {
         const reflFadeSvg = Buffer.from(
@@ -546,7 +789,6 @@ export async function generateBrandedOgCard(params: OgCardParams): Promise<Buffe
           .toBuffer();
       }
 
-      // 3D electric-blue halo glow behind artwork frame
       const glowPad = 56;
       const glowW = artW + glowPad * 2;
       const glowH = artH + glowPad * 2;
@@ -564,7 +806,6 @@ export async function generateBrandedOgCard(params: OgCardParams): Promise<Buffe
       );
       artGlowBuffer = await sharp(rawGlowSvg).blur(26).png().toBuffer();
 
-      // Grounded 3D drop shadow
       const rawShadowSvg = Buffer.from(
         `<svg width="${glowW}" height="${glowH}" xmlns="http://www.w3.org/2000/svg">
           <rect x="${glowPad + 6}" y="${glowPad + 16}" width="${artW}" height="${artH}" rx="${artRadius}" fill="rgba(0,4,14,0.86)"/>
@@ -582,9 +823,8 @@ export async function generateBrandedOgCard(params: OgCardParams): Promise<Buffe
     }
   }
 
-  // Crisp small Zedvevo logo tile for top-right branding
-  const logoSize = hasArtwork ? 46 : 56;
-  const logoRadius = hasArtwork ? 13 : 16;
+  const logoSize = hasArtwork ? 46 : 54;
+  const logoRadius = hasArtwork ? 13 : 15;
   if (params.logoBuffer && params.logoBuffer.length >= 64) {
     try {
       const logoMask = Buffer.from(
@@ -600,120 +840,260 @@ export async function generateBrandedOgCard(params: OgCardParams): Promise<Buffe
     }
   }
 
-  // Right-side content zone coordinates
-  const rightX = hasArtwork ? artX + artW + 58 : 88;
-  const rightMaxW = hasArtwork ? WIDTH - rightX - 62 : WIDTH - 176;
+  // Right-side layout coordinates
+  const rightX = hasArtwork ? artX + artW + 56 : 88;
+  const rightMaxW = hasArtwork ? WIDTH - rightX - 60 : WIDTH - 176;
 
-  // TOP: Small Zedvevo Logo (never overpowering content info)
+  // TOP RIGHT: Small Zedvevo logo tile + ZEDVEVO wordmark + subtle Music • Videos • Podcasts branding
   const logoX = rightX;
-  const logoY = hasArtwork ? 82 : 112;
+  const logoY = hasArtwork ? 68 : 96;
   const wordmarkX = logoX + logoSize + 14;
-  const wordmarkY = logoY + (hasArtwork ? 32 : 39);
+  const wordmarkFontSize = hasArtwork ? 25 : 30;
+  const wordmarkY = logoY + (hasArtwork ? 24 : 29);
 
-  // Split "ZEDVEVO" cleanly into white "ZED" + cyan "VEVO" for official branding
-  const brandSvgMarkup =
-    brandName === 'ZEDVEVO'
-      ? `ZED<tspan fill="#22D3EE">VEVO</tspan>`
-      : escapeXml(brandName);
+  let brandWordmarkPaths = '';
+  if (brandName === 'ZEDVEVO') {
+    const zedWidth = measureVectorTextWidth('ZED', wordmarkFontSize, 'bold', 2.2, fonts);
+    brandWordmarkPaths =
+      renderVectorTextPath({
+        text: 'ZED',
+        x: wordmarkX,
+        y: wordmarkY,
+        fontSize: wordmarkFontSize,
+        weight: 'bold',
+        fill: '#FFFFFF',
+        letterSpacing: 2.2,
+        fonts,
+      }) +
+      renderVectorTextPath({
+        text: 'VEVO',
+        x: wordmarkX + zedWidth + 2.2,
+        y: wordmarkY,
+        fontSize: wordmarkFontSize,
+        weight: 'bold',
+        fill: '#22D3EE',
+        letterSpacing: 2.2,
+        fonts,
+      });
+  } else {
+    brandWordmarkPaths = renderVectorTextPath({
+      text: brandName,
+      x: wordmarkX,
+      y: wordmarkY,
+      fontSize: wordmarkFontSize,
+      weight: 'bold',
+      fill: '#FFFFFF',
+      letterSpacing: 2.2,
+      fonts,
+    });
+  }
 
-  // Eyebrow content-type label beside/under logo (subtle, zero chunky pill)
-  const eyebrowY = logoY + logoSize + 40;
+  const brandSublinePath = renderVectorTextPath({
+    text: 'MUSIC • VIDEOS • PODCASTS',
+    x: wordmarkX,
+    y: logoY + (hasArtwork ? 43 : 49),
+    fontSize: 12,
+    weight: 'bold',
+    fill: '#7DD3FC',
+    fillOpacity: 0.78,
+    letterSpacing: 1.8,
+    fonts,
+  });
 
-  // MIDDLE: Title (bold WHITE) + Subtitle (vivid CYAN)
+  // Eyebrow content-type tag cleanly under the logo row
+  const eyebrowY = logoY + logoSize + 36;
+  const typeLabelPath = renderVectorTextPath({
+    text: typeLabel,
+    x: rightX + 34,
+    y: eyebrowY,
+    fontSize: 14,
+    weight: 'bold',
+    fill: '#67E8F9',
+    letterSpacing: 2.0,
+    fonts,
+  });
+
+  // Prepare clean UTF-8 content fields (omit empty fields automatically)
+  const cleanTitle = sanitizeUtf8DisplayText(params.title || 'Zedvevo') || 'Zedvevo';
+  const cleanSubtitle = sanitizeUtf8DisplayText(params.subtitle || '');
+  const cleanFeat = sanitizeUtf8DisplayText(params.featuring || '').replace(/^(?:ft\.?|feat\.?)\s+/i, '').trim();
+  const cleanProducer = sanitizeUtf8DisplayText(params.producer || '').replace(/^(?:prod\.?\s*by|produced\s*by)\s+/i, '').trim();
+  const cleanSecondary = sanitizeUtf8DisplayText(params.secondary || '');
+
+  const featDisplay = cleanFeat ? `Feat. ${cleanFeat}` : '';
+  const metaParts: string[] = [];
+  if (cleanProducer) metaParts.push(`Prod. by ${cleanProducer}`);
+  if (cleanSecondary) metaParts.push(cleanSecondary);
+  const combinedMetaLine = metaParts.join(' • ');
+
+  // MIDDLE CONTENT: Title (bold WHITE) -> Artist/Creator/Category/Host/Author/Role (bright CYAN) -> Featuring -> Producer/Meta
   const titleFontChoices = hasArtwork
     ? isLandscapeVisual
-      ? [48, 42, 37, 33, 29]
-      : [56, 49, 43, 38, 33]
-    : [64, 56, 48, 42];
+      ? [46, 40, 35, 31, 27]
+      : [54, 47, 41, 36, 31]
+    : [60, 52, 46, 40];
   const { fontSize: titleFontSize, lines: titleLines } = pickOptimalTitleLayout(
-    params.title || 'Zedvevo',
+    cleanTitle,
     rightMaxW,
     titleFontChoices,
-    3
+    3,
+    fonts
   );
-  const titleLineH = Math.round(titleFontSize * 1.16);
+  const titleLineH = Math.round(titleFontSize * 1.15);
 
-  const subRaw = (params.subtitle || '').replace(/\s+/g, ' ').trim();
-  const subFontSize = hasArtwork ? 29 : 32;
-  const subLineH = Math.round(subFontSize * 1.24);
-  const subWrapped = subRaw
-    ? wrapTextByWidthPx(subRaw, rightMaxW, subFontSize, 2, true)
+  const subFontSize = hasArtwork ? 28 : 30;
+  const subLineH = Math.round(subFontSize * 1.22);
+  const subWrapped = cleanSubtitle
+    ? wrapTextByWidthPx(cleanSubtitle, rightMaxW, subFontSize, 2, 'bold', 0, fonts)
     : { lines: [], overflowed: false };
 
-  const secondaryRaw = (params.secondary || '').replace(/\s+/g, ' ').trim();
-  const secondaryText = secondaryRaw
-    ? truncateToWidthPx(secondaryRaw, rightMaxW, 20, false)
+  const featFontSize = 21;
+  const featLineH = 26;
+  const featWrapped = featDisplay
+    ? wrapTextByWidthPx(featDisplay, rightMaxW, featFontSize, 2, 'bold', 0, fonts)
+    : { lines: [], overflowed: false };
+
+  const metaFontSize = 19;
+  const metaText = combinedMetaLine
+    ? truncateToWidthPx(combinedMetaLine, rightMaxW, metaFontSize, 'regular', 0, fonts)
     : '';
 
-  // Vertically balance title + subtitle + accent + secondary in the middle zone (between eyebrow and bottom visualizer)
-  const middleTop = eyebrowY + 28;
-  const middleBottom = HEIGHT - 140;
-  const totalBlockH =
+  const middleTop = eyebrowY + 22;
+  const middleBottom = HEIGHT - 122;
+  const blockH =
     titleLines.length * titleLineH +
-    (subWrapped.lines.length > 0 ? 18 + subWrapped.lines.length * subLineH : 0) +
-    (secondaryText ? 26 + 24 : 18);
+    (subWrapped.lines.length > 0 ? 14 + subWrapped.lines.length * subLineH : 0) +
+    (featWrapped.lines.length > 0 ? 8 + featWrapped.lines.length * featLineH : 0) +
+    (metaText ? 26 + 22 : 16);
+
   const titleStartY = Math.max(
-    middleTop + titleFontSize * 0.85,
-    Math.round(middleTop + (middleBottom - middleTop - totalBlockH) / 2 + titleFontSize * 0.82)
+    middleTop + Math.round(titleFontSize * 0.85),
+    Math.round(middleTop + Math.max(0, middleBottom - middleTop - blockH) / 2 + titleFontSize * 0.82)
   );
   const lastTitleBaselineY = titleStartY + (titleLines.length - 1) * titleLineH;
-  const subStartY = lastTitleBaselineY + Math.round(titleLineH * 0.42) + subFontSize + 6;
-  const dividerY = subWrapped.lines.length > 0
-    ? subStartY + (subWrapped.lines.length - 1) * subLineH + 24
-    : lastTitleBaselineY + 30;
-  const secondaryY = dividerY + 32;
 
-  const titleSvg = titleLines
-    .map(
-      (line, idx) =>
-        `<text x="${rightX}" y="${titleStartY + idx * titleLineH}" font-family="Noto Sans, Liberation Sans, DejaVu Sans, Arial, sans-serif" font-size="${titleFontSize}" font-weight="700" fill="#FFFFFF" letter-spacing="-0.6">${escapeXml(line)}</text>`
+  const subStartY = lastTitleBaselineY + Math.round(titleLineH * 0.36) + subFontSize;
+  const lastSubBaselineY =
+    subWrapped.lines.length > 0
+      ? subStartY + (subWrapped.lines.length - 1) * subLineH
+      : lastTitleBaselineY;
+
+  const featStartY = lastSubBaselineY + Math.round(subLineH * 0.22) + featFontSize;
+  const lastContentBaselineY =
+    featWrapped.lines.length > 0
+      ? featStartY + (featWrapped.lines.length - 1) * featLineH
+      : lastSubBaselineY;
+
+  const dividerY = lastContentBaselineY + 20;
+  const metaY = dividerY + 28;
+
+  const titlePaths = titleLines
+    .map((line, idx) =>
+      renderVectorTextPath({
+        text: line,
+        x: rightX,
+        y: titleStartY + idx * titleLineH,
+        fontSize: titleFontSize,
+        weight: 'bold',
+        fill: '#FFFFFF',
+        letterSpacing: -0.4,
+        fonts,
+      })
     )
     .join('');
 
-  const subSvg = subWrapped.lines
-    .map(
-      (line, idx) =>
-        `<text x="${rightX}" y="${subStartY + idx * subLineH}" font-family="Noto Sans, Liberation Sans, DejaVu Sans, Arial, sans-serif" font-size="${subFontSize}" font-weight="700" fill="#22D3EE" letter-spacing="0.1">${escapeXml(line)}</text>`
+  const subPaths = subWrapped.lines
+    .map((line, idx) =>
+      renderVectorTextPath({
+        text: line,
+        x: rightX,
+        y: subStartY + idx * subLineH,
+        fontSize: subFontSize,
+        weight: 'bold',
+        fill: '#22D3EE',
+        fonts,
+      })
     )
     .join('');
 
-  const secondarySvg = secondaryText
-    ? `<text x="${rightX}" y="${secondaryY}" font-family="Noto Sans, Liberation Sans, DejaVu Sans, Arial, sans-serif" font-size="20" font-weight="400" fill="rgba(219,234,254,0.78)">${escapeXml(secondaryText)}</text>`
+  const featPaths = featWrapped.lines
+    .map((line, idx) =>
+      renderVectorTextPath({
+        text: line,
+        x: rightX,
+        y: featStartY + idx * featLineH,
+        fontSize: featFontSize,
+        weight: 'bold',
+        fill: '#BAE6FD',
+        fonts,
+      })
+    )
+    .join('');
+
+  const metaPath = metaText
+    ? renderVectorTextPath({
+        text: metaText,
+        x: rightX,
+        y: metaY,
+        fontSize: metaFontSize,
+        weight: 'regular',
+        fill: '#E2E8F0',
+        fillOpacity: 0.84,
+        fonts,
+      })
     : '';
 
-  // Subtle music visualizer graphic along bottom right (below text block)
-  const vizWidth = hasArtwork ? Math.min(340, rightMaxW - 160) : 420;
+  const domainPath = renderVectorTextPath({
+    text: domainLabel,
+    x: WIDTH - 60,
+    y: HEIGHT - 56,
+    fontSize: 19,
+    weight: 'bold',
+    fill: '#7DD3FC',
+    align: 'right',
+    letterSpacing: 0.4,
+    fonts,
+  });
+
+  const logoFallbackPaths = !logoTileBuffer
+    ? `<rect x="${logoX}" y="${logoY}" width="${logoSize}" height="${logoSize}" rx="${logoRadius}" fill="url(#logoFallbackGrad)" stroke="#38BDF8" stroke-width="1.5"/>` +
+      renderVectorTextPath({
+        text: brandName.slice(0, 1) || 'Z',
+        x: logoX + logoSize / 2,
+        y: logoY + Math.round(logoSize * 0.72),
+        fontSize: Math.round(logoSize * 0.58),
+        weight: 'bold',
+        fill: '#FFFFFF',
+        align: 'center',
+        fonts,
+      })
+    : '';
+
+  const vizWidth = hasArtwork ? Math.min(340, rightMaxW - 155) : 420;
   const vizBarCount = hasArtwork ? 24 : 30;
   const vizBarsSvg = buildVisualizerBarsSvg(
     rightX,
-    HEIGHT - 64,
+    HEIGHT - 62,
     vizWidth,
-    46,
+    44,
     vizBarCount,
-    `${params.type}:${params.title}:${params.subtitle || ''}`
+    `${params.type}:${cleanTitle}:${cleanSubtitle}`
   );
 
-  // Subtle background soundwave graphic sweeping gently across far right edge for 3D depth
   const ambientBarsSvg = buildVisualizerBarsSvg(
     WIDTH - 290,
     Math.round(HEIGHT * 0.56),
     260,
     180,
     22,
-    `ambient:${params.type}:${params.title}`
+    `ambient:${params.type}:${cleanTitle}`
   );
-
-  const logoFallbackSvg = !logoTileBuffer
-    ? `<rect x="${logoX}" y="${logoY}" width="${logoSize}" height="${logoSize}" rx="${logoRadius}" fill="url(#logoFallbackGrad)" stroke="#38BDF8" stroke-width="1.5"/>
-       <text x="${logoX + logoSize / 2}" y="${logoY + logoSize * 0.72}" text-anchor="middle" font-family="Noto Sans, DejaVu Sans, Arial, sans-serif" font-size="${Math.round(logoSize * 0.58)}" font-weight="700" fill="#FFFFFF">Z</text>`
-    : '';
 
   const artBorderSvg = hasArtwork
     ? `<rect x="${artX - 2.5}" y="${artY - 2.5}" width="${artW + 5}" height="${artH + 5}" rx="${artRadius + 2.5}" fill="none" stroke="url(#artFrameBorder)" stroke-width="3.5"/>
        <rect x="${artX - 9}" y="${artY - 9}" width="${artW + 18}" height="${artH + 18}" rx="${artRadius + 9}" fill="none" stroke="rgba(56,189,248,0.22)" stroke-width="1.5"/>`
     : '';
 
-  // Base dark-navy & electric-blue 3D background SVG
   const backgroundSvg = Buffer.from(`
     <svg width="${WIDTH}" height="${HEIGHT}" viewBox="0 0 ${WIDTH} ${HEIGHT}" xmlns="http://www.w3.org/2000/svg">
       <defs>
@@ -761,35 +1141,27 @@ export async function generateBrandedOgCard(params: OgCardParams): Promise<Buffe
         </pattern>
       </defs>
 
-      <!-- Rich dark navy 3D backdrop -->
       <rect width="${WIDTH}" height="${HEIGHT}" fill="url(#navyBg)"/>
       <rect width="${WIDTH}" height="${HEIGHT}" fill="url(#techGrid)"/>
       <rect width="${WIDTH}" height="${HEIGHT}" fill="url(#electricLeftGlow)"/>
       <rect width="${WIDTH}" height="${HEIGHT}" fill="url(#cyanTopRightGlow)"/>
       <rect width="${WIDTH}" height="${HEIGHT}" fill="url(#royalBottomGlow)"/>
 
-      <!-- Subtle 3D diagonal glass light planes -->
       <polygon points="0,0 440,0 180,630 0,630" fill="url(#diagBeam)"/>
       <polygon points="880,0 1200,0 1200,320 680,630 560,630" fill="url(#diagBeam)" opacity="0.65"/>
 
-      <!-- Subtle ambient 3D circular orbital rings -->
       <circle cx="${artX + Math.round(artW / 2)}" cy="${artY + Math.round(artH / 2)}" r="${Math.round(Math.max(artW, artH) * 0.67)}" fill="none" stroke="rgba(56,189,248,0.12)" stroke-width="1.5"/>
       <circle cx="${artX + Math.round(artW / 2)}" cy="${artY + Math.round(artH / 2)}" r="${Math.round(Math.max(artW, artH) * 0.80)}" fill="none" stroke="rgba(37,99,235,0.09)" stroke-width="1"/>
 
-      <!-- Subtle background music visualizer watermark -->
       <g opacity="0.11">
         ${ambientBarsSvg}
       </g>
 
-      <!-- Subtle glowing stage horizon beneath artwork -->
       <rect x="0" y="${artY + artH + 2}" width="${WIDTH}" height="1.5" fill="url(#floorLine)"/>
-
-      <!-- Crisp outer hairline frame -->
       <rect x="14" y="14" width="${WIDTH - 28}" height="${HEIGHT - 28}" rx="20" fill="none" stroke="rgba(56,189,248,0.18)" stroke-width="1.5"/>
     </svg>
   `);
 
-  // Foreground SVG overlay (logo wordmark, crisp white title, cyan artist/creator, accent bar, bottom visualizer, border)
   const foregroundSvg = Buffer.from(`
     <svg width="${WIDTH}" height="${HEIGHT}" viewBox="0 0 ${WIDTH} ${HEIGHT}" xmlns="http://www.w3.org/2000/svg">
       <defs>
@@ -824,32 +1196,27 @@ export async function generateBrandedOgCard(params: OgCardParams): Promise<Buffe
         </linearGradient>
       </defs>
 
-      <!-- Subtle top rim light -->
       <rect x="60" y="13.5" width="${WIDTH - 120}" height="2.5" rx="1.25" fill="url(#topAccentBar)"/>
 
-      <!-- 3D glowing rounded rectangular frame around actual artwork -->
       ${artBorderSvg}
 
-      <!-- RIGHT TOP: Small crisp Zedvevo logo (never overpowering title) -->
-      ${logoFallbackSvg}
-      <text x="${wordmarkX}" y="${wordmarkY}" font-family="Noto Sans, Liberation Sans, DejaVu Sans, Arial, sans-serif" font-size="${hasArtwork ? 26 : 32}" font-weight="700" fill="#FFFFFF" letter-spacing="2.4">${brandSvgMarkup}</text>
+      ${logoFallbackPaths}
+      ${brandWordmarkPaths}
+      ${brandSublinePath}
 
-      <!-- Quiet eyebrow content type indicator -->
-      <rect x="${rightX}" y="${eyebrowY - 12}" width="26" height="3.5" rx="1.75" fill="#22D3EE"/>
-      <text x="${rightX + 36}" y="${eyebrowY - 5}" font-family="Noto Sans, Liberation Sans, DejaVu Sans, Arial, sans-serif" font-size="15" font-weight="700" fill="#67E8F9" letter-spacing="2.2">${escapeXml(typeLabel)}</text>
+      <rect x="${rightX}" y="${eyebrowY - 7}" width="24" height="3.5" rx="1.75" fill="#22D3EE"/>
+      ${typeLabelPath}
 
-      <!-- RIGHT MIDDLE: White content title + Cyan artist/creator/category/host/author/role -->
-      ${titleSvg}
-      ${subSvg}
+      ${titlePaths}
+      ${subPaths}
+      ${featPaths}
 
-      <!-- Subtle accent divider rule -->
       <rect x="${rightX}" y="${dividerY}" width="${Math.min(240, rightMaxW)}" height="3" rx="1.5" fill="url(#accentRule)"/>
-      ${secondarySvg}
+      ${metaPath}
 
-      <!-- RIGHT BOTTOM: Music visualizer bars + subtle domain label -->
-      <line x1="${rightX}" y1="${HEIGHT - 64}" x2="${WIDTH - 62}" y2="${HEIGHT - 64}" stroke="rgba(56,189,248,0.18)" stroke-width="1"/>
+      <line x1="${rightX}" y1="${HEIGHT - 62}" x2="${WIDTH - 60}" y2="${HEIGHT - 62}" stroke="rgba(56,189,248,0.18)" stroke-width="1"/>
       ${vizBarsSvg}
-      <text x="${WIDTH - 62}" y="${HEIGHT - 58}" text-anchor="end" font-family="Noto Sans, Liberation Sans, DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="700" fill="#7DD3FC" letter-spacing="0.4">${escapeXml(domainLabel)}</text>
+      ${domainPath}
     </svg>
   `);
 
@@ -895,15 +1262,17 @@ export function loadDefaultLogoBuffer(cwd = process.cwd()): Buffer | null {
     path.resolve(cwd, 'public/assets/zedvevo-icon-512.png'),
     path.resolve(cwd, 'public/assets/zedvevo-icon-192.png'),
     path.resolve(cwd, 'public/assets/zedvevo-og.png'),
+    'public/assets/zedvevo-icon-512.png',
+    'public/assets/zedvevo-icon-192.png',
+    'assets/zedvevo-icon-512.png',
   ];
-  for (const file of candidates) {
+  const resolved = findAssetPath(candidates);
+  if (resolved) {
     try {
-      if (fs.existsSync(file)) {
-        const buf = fs.readFileSync(file);
-        if (buf.length > 64) return buf;
-      }
+      const buf = fs.readFileSync(resolved);
+      if (buf.length > 64) return buf;
     } catch {
-      // continue
+      // fall through
     }
   }
   return null;

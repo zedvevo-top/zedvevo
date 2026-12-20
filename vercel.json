@@ -4,7 +4,7 @@
   "outputDirectory": "dist",
   "functions": {
     "api/index.mjs": {
-      "includeFiles": "{dist/index.html,firebase-applet-config.json}"
+      "includeFiles": "{dist/index.html,firebase-applet-config.json,server/fonts/**,public/assets/**}"
     }
   },
   "headers": [

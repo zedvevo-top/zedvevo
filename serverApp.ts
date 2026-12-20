@@ -575,6 +575,7 @@ interface ShareMetaRecord {
   category?: string;
   categoryName?: string;
   featuring?: string;
+  producer?: string;
   releaseDate?: string;
   mediaType?: string;
   views?: number;
@@ -10802,6 +10803,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       category: typeof body.category === 'string' ? body.category.trim().slice(0, 60) : undefined,
       categoryName: typeof body.categoryName === 'string' ? body.categoryName.trim().slice(0, 120) : undefined,
       featuring: typeof body.featuring === 'string' ? body.featuring.trim().slice(0, 160) : undefined,
+      producer: typeof body.producer === 'string' ? body.producer.trim().slice(0, 120) : undefined,
       releaseDate: typeof body.releaseDate === 'string' ? body.releaseDate.trim().slice(0, 40) : undefined,
       mediaType: type,
       views: typeof body.views === 'number' && Number.isFinite(body.views) ? body.views : undefined,
@@ -10939,6 +10941,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       let title = String(fsDoc.title || fsDoc.displayName || fsDoc.name || sharingCfg.siteName);
       let creatorName = String(fsDoc.artistName || fsDoc.channelName || fsDoc.userName || fsDoc.hostName || fsDoc.ownerName || sharingCfg.siteName);
       let featuring = typeof fsDoc.featuring === 'string' && fsDoc.featuring.trim() ? fsDoc.featuring.trim() : '';
+      let producer = typeof fsDoc.producer === 'string' && fsDoc.producer.trim() ? fsDoc.producer.trim() : '';
       let categoryName = '';
       let description = '';
       let rawImage = '';
@@ -11104,6 +11107,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         category: badge,
         categoryName: categoryName || undefined,
         featuring: featuring || undefined,
+        producer: producer || undefined,
         releaseDate: typeof fsDoc.releaseDate === 'string' ? fsDoc.releaseDate : undefined,
         mediaType: type,
         views: typeof fsDoc.views === 'number' ? fsDoc.views : undefined,
@@ -11263,11 +11267,17 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const cardSubtitle =
       resolvedType === 'home'
         ? 'Music, Videos, Podcasts & Local Awards'
-        : meta && (resolvedType === 'song' || resolvedType === 'video') && meta.featuring
-        ? `${rawCreator} ft. ${meta.featuring}`
         : meta && resolvedType === 'nominee' && meta.categoryName
         ? meta.categoryName
         : rawCreator;
+    const cardFeaturing =
+      meta && (resolvedType === 'song' || resolvedType === 'video') && meta.featuring
+        ? meta.featuring
+        : undefined;
+    const cardProducer =
+      meta && resolvedType === 'song' && meta.producer
+        ? meta.producer
+        : undefined;
     const secondaryLine =
       resolvedType === 'home'
         ? 'Stream • Discover • Share'
@@ -11277,13 +11287,15 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       .createHash('sha1')
       .update(
         [
-          'v3-blue3d',
+          'v4-vector-fonts',
           type,
           key,
           sharingCfg.cacheVersion,
           isWebp ? 'webp' : 'jpg',
           cleanTitle,
           cardSubtitle,
+          cardFeaturing || '',
+          cardProducer || '',
           secondaryLine || '',
           meta?.thumbnailUrl || '',
           meta?.updatedAt || '',
@@ -11295,6 +11307,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       type: resolvedType,
       title: cleanTitle,
       subtitle: cardSubtitle,
+      featuring: cardFeaturing,
+      producer: cardProducer,
       secondary: secondaryLine,
       description: meta?.description || sharingCfg.defaultDescription,
       brandName: sharingCfg.siteName,
@@ -11310,7 +11324,10 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     res.setHeader('Content-Type', isWebp ? 'image/webp' : 'image/jpeg');
     res.setHeader('Content-Length', String(cardBuf.length));
     res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Cache-Control', 'public, max-age=300, must-revalidate');
+    res.setHeader(
+      'Cache-Control',
+      req.query.v ? 'public, max-age=300, must-revalidate' : 'no-cache, must-revalidate, max-age=0'
+    );
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.status(200).send(cardBuf);
   }));
@@ -13940,13 +13957,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       .createHash('sha1')
       .update(
         [
-          'v3',
+          'v4',
           meta.type,
           meta.id || '',
           meta.slug || '',
           meta.title || '',
           meta.creatorName || '',
           meta.featuring || '',
+          meta.producer || '',
           meta.thumbnailUrl || '',
           meta.updatedAt || '',
         ].join('|')

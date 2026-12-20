@@ -1805,6 +1805,7 @@ export async function registerShareMetadata(payload: {
   category?: string;
   categoryName?: string;
   featuring?: string;
+  producer?: string;
   releaseDate?: string;
   plays?: number;
   views?: number;
