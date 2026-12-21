@@ -2964,7 +2964,7 @@ export const AdminDashboard: React.FC = () => {
                     {epAudioFile ? epAudioFile.name : 'Audio File (MP3/WAV/M4A)'}
                     <input
                       type="file"
-                      accept="audio/mpeg,audio/wav,audio/mp4,audio/ogg,.mp3,.wav,.m4a"
+                      accept="audio/*,.mp3,.mpga,.mp2,.wav,.wave,.bwf,.flac,.m4a,.aac,.ogg,.opus,.amr"
                       onChange={(e) => setEpAudioFile(e.target.files?.[0] || null)}
                       className="hidden"
                     />
@@ -4397,7 +4397,7 @@ export const AdminDashboard: React.FC = () => {
                     {jingleBusy ? 'Uploading...' : 'Upload Jingle (MP3/WAV)'}
                     <input
                       type="file"
-                      accept="audio/mpeg,audio/wav,audio/mp4,.mp3,.wav,.m4a"
+                      accept="audio/*,.mp3,.mpga,.mp2,.wav,.wave,.bwf,.flac,.m4a,.aac,.ogg,.opus,.amr"
                       onChange={handleUploadJingleFile}
                       className="hidden"
                     />

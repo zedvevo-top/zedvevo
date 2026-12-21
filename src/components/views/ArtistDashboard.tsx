@@ -277,6 +277,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
 
   // Live draft snapshots + duplicate guard for instant post-payment publishing
   const inFlightProofRef = useRef<Set<string>>(new Set());
+  const musicUploadAbortRef = useRef<AbortController | null>(null);
   const songDraftRef = useRef({
     songUploadId,
     songTitle,
@@ -457,6 +458,9 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
     }
     inFlightProofRef.current.add(lockKey);
 
+    const uploadAbort = new AbortController();
+    musicUploadAbortRef.current = uploadAbort;
+
     setMusicSubmitting(true);
     setMusicStatusMsg(null);
     setMusicProgress(8);
@@ -490,8 +494,20 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       setMusicStepLabel('Uploading original cover artwork to cloud storage...');
       let uploadedCover: { url: string; supabaseUrl?: string };
       try {
-        uploadedCover = await uploadDeviceFile(coverToUpload, (p) => setMusicProgress(8 + Math.round(p * 0.14)));
+        uploadedCover = await uploadDeviceFile(
+          coverToUpload,
+          (p) => setMusicProgress(8 + Math.round(p * 0.14)),
+          {
+            signal: uploadAbort.signal,
+            onStatus: (st) => {
+              if (st.message) setMusicStepLabel(st.message);
+            },
+          }
+        );
       } catch (coverErr) {
+        if (coverErr instanceof Error && coverErr.name === 'AbortError') {
+          throw coverErr;
+        }
         const reason = coverErr instanceof Error ? coverErr.message : 'Storage upload failed.';
         throw new Error(`Cover artwork upload failed — song was not published. ${reason}`);
       }
@@ -531,7 +547,17 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
         : undefined;
 
       setMusicStepLabel('Uploading original audio from device...');
-      const uploadedAudio = await uploadDeviceFile(draft.audioFile, (p) => setMusicProgress(25 + Math.round(p * 0.45)));
+      const uploadedAudio = await uploadDeviceFile(
+        draft.audioFile,
+        (p) => setMusicProgress(25 + Math.round(p * 0.45)),
+        {
+          signal: uploadAbort.signal,
+          persistentRetry: true,
+          onStatus: (st) => {
+            if (st.message) setMusicStepLabel(st.message);
+          },
+        }
+      );
       const durableAudioUrl = (uploadedAudio.supabaseUrl || uploadedAudio.url || '').trim();
 
       setMusicStepLabel('Applying automatic Zedvevo audio jingle & publishing MP3...');
@@ -681,6 +707,16 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       triggerPostSaveRefresh({ delayMs: 900, redirectUrl: '/?tab=home', forceReload: true });
     } catch (err) {
       inFlightProofRef.current.delete(lockKey);
+      const isCancelled =
+        err instanceof Error && (err.name === 'AbortError' || /cancelled by user/i.test(err.message));
+      if (isCancelled) {
+        setMusicStatusMsg({
+          type: 'warning',
+          canRetry: true,
+          text: 'Upload paused/cancelled. Uploaded parts are saved — tap Retry Upload to resume where it stopped.',
+        });
+        return;
+      }
       const retryable = isRetryableUploadError(err);
       const rawMsg = err instanceof Error ? err.message : 'Song processing failed.';
       const friendlyMsg = formatFriendlyUploadError(err, 'Song upload was interrupted. Tap Retry to try again.');
@@ -711,6 +747,9 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
             : `Payment verified (Ref: ${proof?.paymentReference}). ${friendlyMsg}`,
       });
     } finally {
+      if (musicUploadAbortRef.current === uploadAbort) {
+        musicUploadAbortRef.current = null;
+      }
       setMusicSubmitting(false);
       setMusicStepLabel('');
     }
@@ -1809,11 +1848,11 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                   {audioFile ? audioFile.name : 'Select Audio File (MP3/WAV/FLAC)'}
                 </span>
                 <span className="text-[11px] text-[#5A6B82]">
-                  {audioFile ? `${(audioFile.size / (1024 * 1024)).toFixed(2)} MB` : 'Max 100 MB from device'}
+                  {audioFile ? `${(audioFile.size / (1024 * 1024)).toFixed(2)} MB` : 'Max 200 MB · MP3/WAV/FLAC'}
                 </span>
                 <input
                   type="file"
-                  accept="audio/mpeg,audio/wav,audio/flac,audio/ogg,audio/mp4,.mp3,.wav,.flac,.m4a"
+                  accept="audio/*,.mp3,.mpga,.mp2,.wav,.wave,.bwf,.flac,.m4a,.aac,.ogg,.opus,.amr"
                   onChange={(e) => {
                     const f = e.target.files?.[0] || null;
                     setAudioFile(f);
@@ -2008,9 +2047,18 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                 <div className="w-full bg-[#DCE6F2] rounded-full h-2 overflow-hidden">
                   <div className="bg-[#236BCE] h-full transition-all" style={{ width: `${musicProgress}%` }} />
                 </div>
-                <p className="text-[11px] text-[#5A6B82] tabular-nums">
-                  {musicStepLabel || 'Processing...'} ({musicProgress}%)
-                </p>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11px] text-[#5A6B82] tabular-nums flex-1 min-w-0 truncate">
+                    {musicStepLabel || 'Processing...'} ({musicProgress}%)
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => musicUploadAbortRef.current?.abort()}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-[#5A6B82] hover:text-red-600 px-2 py-0.5 rounded-lg border border-[#DCE6F2] hover:border-red-200 bg-white shrink-0 transition-colors"
+                  >
+                    <X className="w-3 h-3" /> Cancel
+                  </button>
+                </div>
               </div>
             )}
 

@@ -112,9 +112,9 @@ interface ArtistDraft {
 }
 
 const VERSION_STORAGE_KEY = 'zedvevo_admin_content_versions_v1';
-const ALLOWED_AUDIO_EXTENSIONS = ['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.flac'];
+const ALLOWED_AUDIO_EXTENSIONS = ['.mp3', '.mpga', '.mp2', '.wav', '.wave', '.bwf', '.m4a', '.aac', '.ogg', '.flac'];
 const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
-const MAX_AUDIO_BYTES = 120 * 1024 * 1024;
+const MAX_AUDIO_BYTES = 200 * 1024 * 1024;
 const DEFAULT_CROP: CropState = { zoom: 1, offsetX: 0, offsetY: 0 };
 
 function loadVersionHistory(): ContentVersionSnapshot[] {
@@ -2210,7 +2210,7 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                     <input
                       ref={songAudioInputRef}
                       type="file"
-                      accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.flac"
+                      accept="audio/*,.mp3,.mpga,.mp2,.wav,.wave,.bwf,.m4a,.aac,.ogg,.flac"
                       className="hidden"
                       onChange={handleReplaceAudio}
                     />

@@ -717,7 +717,7 @@ export const DownloadCenterModal: React.FC = () => {
                   <input
                     ref={repairInputRef}
                     type="file"
-                    accept="audio/*,.mp3,.wav,.flac,.m4a,.aac,.ogg,.opus,.amr"
+                    accept="audio/*,.mp3,.mpga,.mp2,.wav,.wave,.bwf,.flac,.m4a,.aac,.ogg,.opus,.amr"
                     onChange={handleRepairAudioFile}
                     className="hidden"
                   />

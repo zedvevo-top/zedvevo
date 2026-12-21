@@ -2372,11 +2372,19 @@ const ALLOWED_UPLOAD_TYPES: Record<string, { ext: string; mime: string; category
   'audio/x-mpeg-3': { ext: '.mp3', mime: 'audio/mpeg', category: 'audio' },
   'audio/x-mpeg': { ext: '.mp3', mime: 'audio/mpeg', category: 'audio' },
   'audio/x-mp3': { ext: '.mp3', mime: 'audio/mpeg', category: 'audio' },
+  'audio/mpga': { ext: '.mp3', mime: 'audio/mpeg', category: 'audio' },
+  'audio/mp2': { ext: '.mp3', mime: 'audio/mpeg', category: 'audio' },
+  'audio/x-mp2': { ext: '.mp3', mime: 'audio/mpeg', category: 'audio' },
+  'application/x-mp3': { ext: '.mp3', mime: 'audio/mpeg', category: 'audio' },
   'audio/wav': { ext: '.wav', mime: 'audio/wav', category: 'audio' },
   'audio/x-wav': { ext: '.wav', mime: 'audio/wav', category: 'audio' },
   'audio/vnd.wave': { ext: '.wav', mime: 'audio/wav', category: 'audio' },
   'audio/wave': { ext: '.wav', mime: 'audio/wav', category: 'audio' },
+  'audio/x-wave': { ext: '.wav', mime: 'audio/wav', category: 'audio' },
+  'audio/x-pn-wav': { ext: '.wav', mime: 'audio/wav', category: 'audio' },
   'audio/l16': { ext: '.wav', mime: 'audio/wav', category: 'audio' },
+  'audio/pcm': { ext: '.wav', mime: 'audio/wav', category: 'audio' },
+  'application/x-wav': { ext: '.wav', mime: 'audio/wav', category: 'audio' },
   'audio/flac': { ext: '.flac', mime: 'audio/flac', category: 'audio' },
   'audio/x-flac': { ext: '.flac', mime: 'audio/flac', category: 'audio' },
   'audio/ogg': { ext: '.ogg', mime: 'audio/ogg', category: 'audio' },
@@ -2413,7 +2421,11 @@ const ALLOWED_UPLOAD_TYPES: Record<string, { ext: string; mime: string; category
 
 const ALLOWED_UPLOAD_EXT_INFO: Record<string, { ext: string; mime: string; category: 'audio' | 'video' | 'image' }> = {
   '.mp3': { ext: '.mp3', mime: 'audio/mpeg', category: 'audio' },
+  '.mpga': { ext: '.mp3', mime: 'audio/mpeg', category: 'audio' },
+  '.mp2': { ext: '.mp3', mime: 'audio/mpeg', category: 'audio' },
   '.wav': { ext: '.wav', mime: 'audio/wav', category: 'audio' },
+  '.wave': { ext: '.wav', mime: 'audio/wav', category: 'audio' },
+  '.bwf': { ext: '.wav', mime: 'audio/wav', category: 'audio' },
   '.flac': { ext: '.flac', mime: 'audio/flac', category: 'audio' },
   '.ogg': { ext: '.ogg', mime: 'audio/ogg', category: 'audio' },
   '.opus': { ext: '.ogg', mime: 'audio/opus', category: 'audio' },
@@ -2443,16 +2455,27 @@ function resolveAllowedUploadType(
   originalName?: string
 ): { ext: string; mime: string; category: 'audio' | 'video' | 'image' } | null {
   const cleanMime = String(rawMime || '').split(';')[0].trim().toLowerCase();
+  const ext = path.extname(String(originalName || '')).toLowerCase();
+  // Prefer extension match for known audio extensions when browsers send ambiguous MIME headers
   if (cleanMime && ALLOWED_UPLOAD_TYPES[cleanMime]) {
+    if (ext && ALLOWED_UPLOAD_EXT_INFO[ext] && ALLOWED_UPLOAD_EXT_INFO[ext].category === 'audio' && ALLOWED_UPLOAD_TYPES[cleanMime].category === 'audio') {
+      return ALLOWED_UPLOAD_EXT_INFO[ext];
+    }
     return ALLOWED_UPLOAD_TYPES[cleanMime];
   }
   const isGenericOrEmpty =
     !cleanMime ||
     cleanMime === 'application/octet-stream' ||
     cleanMime === 'binary/octet-stream' ||
-    cleanMime === 'application/unknown';
-  if (isGenericOrEmpty || cleanMime.startsWith('audio/') || cleanMime.startsWith('video/') || cleanMime.startsWith('image/')) {
-    const ext = path.extname(String(originalName || '')).toLowerCase();
+    cleanMime === 'application/unknown' ||
+    cleanMime === 'application/force-download' ||
+    cleanMime === 'application/x-download';
+  if (
+    isGenericOrEmpty ||
+    cleanMime.startsWith('audio/') ||
+    cleanMime.startsWith('video/') ||
+    cleanMime.startsWith('image/')
+  ) {
     if (ext && ALLOWED_UPLOAD_EXT_INFO[ext]) {
       return ALLOWED_UPLOAD_EXT_INFO[ext];
     }
@@ -2462,7 +2485,11 @@ function resolveAllowedUploadType(
 
 const UPLOAD_MIME_BY_EXT: Record<string, string> = {
   '.mp3': 'audio/mpeg',
+  '.mpga': 'audio/mpeg',
+  '.mp2': 'audio/mpeg',
   '.wav': 'audio/wav',
+  '.wave': 'audio/wav',
+  '.bwf': 'audio/wav',
   '.flac': 'audio/flac',
   '.ogg': 'audio/ogg',
   '.opus': 'audio/ogg',
@@ -3084,8 +3111,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   });
 
   const CHUNKS_ROOT_DIR = path.resolve(UPLOADS_DIR, '.chunks');
-  const CHUNK_MEMORY_TTL_MS = 30 * 60 * 1000;
-  const CHUNK_MEMORY_MAX_BYTES = 80 * 1024 * 1024;
+  const CHUNK_MEMORY_TTL_MS = 2 * 60 * 60 * 1000;
+  const CHUNK_MEMORY_MAX_BYTES = 120 * 1024 * 1024;
+  const MAX_UPLOAD_CHUNKS = 2000;
   interface MemoryChunkSession {
     chunks: Map<number, Buffer>;
     totalChunks: number;
@@ -3152,14 +3180,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         const dirPath = path.resolve(CHUNKS_ROOT_DIR, entry.name);
         if (!dirPath.startsWith(CHUNKS_ROOT_DIR + path.sep)) continue;
         const stat = await fs.promises.stat(dirPath).catch(() => null);
-        if (stat && now - stat.mtimeMs > 45 * 60 * 1000) {
+        if (stat && now - stat.mtimeMs > 3 * 60 * 60 * 1000) {
           await fs.promises.rm(dirPath, { recursive: true, force: true }).catch(() => {});
         }
       }
     } catch {
       // Ignore local cleanup errors
     }
-    // Best-effort cleanup of abandoned temporary chunk folders in Supabase Storage (> 60 minutes old)
+    // Best-effort cleanup of abandoned temporary chunk folders in Supabase Storage (> 4 hours old)
     try {
       const writeCtx = resolveWriteClient();
       if (writeCtx) {
@@ -3170,20 +3198,20 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         for (const folder of folders || []) {
           if (!folder?.name) continue;
           const folderUpdatedMs = folder.updated_at ? Date.parse(folder.updated_at) : 0;
-          if (folderUpdatedMs && now - folderUpdatedMs < 60 * 60 * 1000) continue;
+          if (folderUpdatedMs && now - folderUpdatedMs < 4 * 60 * 60 * 1000) continue;
           const { data: parts } = await writeCtx.client.storage
             .from(SUPABASE_MEDIA_BUCKET)
-            .list(`_chunks/${folder.name}`, { limit: 200 });
+            .list(`_chunks/${folder.name}`, { limit: 1000 });
           for (const part of parts || []) {
             if (!part?.name) continue;
             const partMs = part.updated_at ? Date.parse(part.updated_at) : 0;
-            if (!partMs || now - partMs > 60 * 60 * 1000) {
+            if (!partMs || now - partMs > 4 * 60 * 60 * 1000) {
               stalePaths.push(`_chunks/${folder.name}/${part.name}`);
             }
           }
         }
         if (stalePaths.length > 0) {
-          await removeSupabaseStoragePaths(stalePaths.slice(0, 200));
+          await removeSupabaseStoragePaths(stalePaths.slice(0, 500));
         }
       }
     } catch {
@@ -3236,7 +3264,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const rawRequested = typeof body.requestedFilename === 'string' ? path.basename(body.requestedFilename.trim()) : '';
     if (
       rawRequested &&
-      /^[a-f0-9-]{8,64}\.(mp3|m4a|wav|aac|ogg|opus|flac|amr|webm|mp4|mov|jpg|jpeg|png|webp)$/i.test(rawRequested)
+      /^[a-f0-9-]{8,64}\.(mp3|mpga|mp2|m4a|wav|wave|bwf|aac|ogg|opus|flac|amr|webm|mp4|mov|jpg|jpeg|png|webp)$/i.test(rawRequested)
     ) {
       const existingUrl = getSupabasePublicMediaUrl(rawRequested);
       const alreadyExists = existingUrl
@@ -3316,7 +3344,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   app.get('/api/upload/status', requireFirebaseAuth, uploadRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
     const sessionInfo = resolveUserChunkSessionInfo(req.uid, req.query.uploadSessionId);
     const totalChunks = Number(req.query.totalChunks || 0);
-    if (!sessionInfo || !Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > 200) {
+    if (!sessionInfo || !Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > MAX_UPLOAD_CHUNKS) {
       res.status(400).json({ ok: false, error: 'Valid uploadSessionId and totalChunks required.' });
       return;
     }
@@ -3350,16 +3378,21 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
     if (writeCtx && uploadedSet.size < totalChunks) {
       try {
-        const { data: cloudParts } = await writeCtx.client.storage
-          .from(SUPABASE_MEDIA_BUCKET)
-          .list(`_chunks/${sessionInfo.key}`, { limit: 200 });
-        for (const p of cloudParts || []) {
-          const m = String(p?.name || '').match(/^part_(\d+)$/);
-          if (!m) continue;
-          const idx = Number(m[1]);
-          if (Number.isInteger(idx) && idx >= 0 && idx < totalChunks) {
-            uploadedSet.add(idx);
+        const PAGE_SIZE = 500;
+        for (let offset = 0; offset < totalChunks; offset += PAGE_SIZE) {
+          const { data: cloudParts } = await writeCtx.client.storage
+            .from(SUPABASE_MEDIA_BUCKET)
+            .list(`_chunks/${sessionInfo.key}`, { limit: PAGE_SIZE, offset });
+          if (!Array.isArray(cloudParts) || cloudParts.length === 0) break;
+          for (const p of cloudParts) {
+            const m = String(p?.name || '').match(/^part_(\d+)$/);
+            if (!m) continue;
+            const idx = Number(m[1]);
+            if (Number.isInteger(idx) && idx >= 0 && idx < totalChunks) {
+              uploadedSet.add(idx);
+            }
           }
+          if (cloudParts.length < PAGE_SIZE) break;
         }
       } catch {
         // Ignore cloud list error; client will upload any unconfirmed chunk
@@ -3398,7 +3431,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           !Number.isInteger(chunkIndex) ||
           !Number.isInteger(totalChunks) ||
           totalChunks < 1 ||
-          totalChunks > 200 ||
+          totalChunks > MAX_UPLOAD_CHUNKS ||
           chunkIndex < 0 ||
           chunkIndex >= totalChunks
         ) {
@@ -3480,7 +3513,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const sessionDir = sessionInfo.dir;
     const memSession = uploadChunkMemoryCache.get(sessionInfo.key);
     const totalChunks = Number(body.totalChunks);
-    if (!Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > 200) {
+    if (!Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > MAX_UPLOAD_CHUNKS) {
       res.status(400).json({ error: 'Invalid chunk count for completion.' });
       return;
     }
@@ -3701,7 +3734,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           return;
         }
         const requestedName = path.basename(String(req.body?.filename || '').trim());
-        if (!requestedName || !/^[a-zA-Z0-9._\-]+\.(mp3|m4a|wav|aac|ogg|opus|flac|amr|webm|jpg|jpeg|png|webp)$/i.test(requestedName)) {
+        if (!requestedName || !/^[a-zA-Z0-9._\-]+\.(mp3|mpga|mp2|m4a|wav|wave|bwf|aac|ogg|opus|flac|amr|webm|jpg|jpeg|png|webp)$/i.test(requestedName)) {
           res.status(400).json({ error: 'Invalid media filename for storage restore.' });
           return;
         }

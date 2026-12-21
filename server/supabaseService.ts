@@ -973,14 +973,30 @@ const STORAGE_MIME_MAP: Record<string, string> = {
   '.webp': 'image/webp',
   '.gif': 'image/gif',
   '.svg': 'image/svg+xml',
+  '.avif': 'image/avif',
+  '.ico': 'image/x-icon',
   '.mp3': 'audio/mpeg',
+  '.mpga': 'audio/mpeg',
+  '.mp2': 'audio/mpeg',
   '.m4a': 'audio/mp4',
+  '.aac': 'audio/aac',
   '.wav': 'audio/wav',
+  '.wave': 'audio/wav',
+  '.bwf': 'audio/wav',
+  '.flac': 'audio/flac',
   '.ogg': 'audio/ogg',
+  '.opus': 'audio/ogg',
+  '.amr': 'audio/amr',
   '.mp4': 'video/mp4',
+  '.m4v': 'video/mp4',
+  '.mov': 'video/quicktime',
   '.webm': 'video/webm',
+  '.mkv': 'video/x-matroska',
+  '.avi': 'video/x-msvideo',
+  '.mpg': 'video/mpeg',
 };
 
+const MAX_BUCKET_FILE_SIZE_BYTES = 200 * 1024 * 1024;
 let ensuredBucketOk = false;
 
 export function getSupabasePublicMediaUrl(filename: string): string | null {
@@ -1005,9 +1021,16 @@ export async function ensureSupabaseMediaBucket(
     }
     const { error: createErr } = await writer.storage.createBucket(SUPABASE_MEDIA_BUCKET, {
       public: true,
+      fileSizeLimit: MAX_BUCKET_FILE_SIZE_BYTES,
     });
     if (createErr && !String(createErr.message || '').toLowerCase().includes('already exists')) {
-      return { ok: false, error: createErr.message };
+      // Retry without explicit fileSizeLimit in case the Supabase plan caps per-object size below 200 MB
+      const { error: fallbackErr } = await writer.storage.createBucket(SUPABASE_MEDIA_BUCKET, {
+        public: true,
+      });
+      if (fallbackErr && !String(fallbackErr.message || '').toLowerCase().includes('already exists')) {
+        return { ok: false, error: fallbackErr.message || createErr.message };
+      }
     }
     ensuredBucketOk = true;
     return { ok: true };
@@ -1033,18 +1056,44 @@ export async function putBufferToSupabaseStorage(
   const bucketRes = await ensureSupabaseMediaBucket(options);
   if (!bucketRes.ok) return { ok: false, error: bucketRes.error };
   const ext = path.extname(cleanName).toLowerCase();
-  const contentType = mimeType && mimeType !== 'application/octet-stream'
-    ? mimeType
-    : STORAGE_MIME_MAP[ext] || 'application/octet-stream';
-  const { error } = await writeCtx.client.storage
-    .from(SUPABASE_MEDIA_BUCKET)
-    .upload(cleanName, buffer, {
-      contentType,
-      upsert: true,
-      cacheControl: '31536000',
-    });
-  if (error) return { ok: false, error: error.message };
-  return { ok: true, publicUrl: getSupabasePublicMediaUrl(cleanName) || undefined };
+  const normalizedRawMime = (mimeType || '').split(';')[0].trim().toLowerCase();
+  const contentType =
+    normalizedRawMime === 'audio/mp3' || normalizedRawMime === 'audio/x-mpeg' || normalizedRawMime === 'audio/x-mp3' || normalizedRawMime === 'audio/mpeg3' || normalizedRawMime === 'audio/x-mpeg-3'
+      ? 'audio/mpeg'
+      : normalizedRawMime === 'audio/x-wav' || normalizedRawMime === 'audio/wave' || normalizedRawMime === 'audio/vnd.wave' || normalizedRawMime === 'audio/x-pn-wav' || normalizedRawMime === 'audio/x-wave'
+        ? 'audio/wav'
+        : normalizedRawMime && normalizedRawMime !== 'application/octet-stream'
+          ? normalizedRawMime
+          : STORAGE_MIME_MAP[ext] || 'application/octet-stream';
+
+  let lastError = 'Upload to Supabase Storage failed.';
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const { error } = await writeCtx.client.storage
+        .from(SUPABASE_MEDIA_BUCKET)
+        .upload(cleanName, buffer, {
+          contentType,
+          upsert: true,
+          cacheControl: '31536000',
+        });
+      if (!error) {
+        return { ok: true, publicUrl: getSupabasePublicMediaUrl(cleanName) || undefined };
+      }
+      lastError = error.message || lastError;
+      if (/bucket not found/i.test(lastError)) {
+        ensuredBucketOk = false;
+        await ensureSupabaseMediaBucket(options);
+      } else if (/mime type|not allowed|too large|exceeded|unauthorized|permission|row-level security/i.test(lastError)) {
+        break;
+      }
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : String(err);
+    }
+    if (attempt < 3) {
+      await new Promise((r) => setTimeout(r, 800 * attempt));
+    }
+  }
+  return { ok: false, error: lastError };
 }
 
 export async function getBufferFromSupabaseStorage(
@@ -1154,15 +1203,28 @@ export async function putSupabaseStorageObjectAtPath(
   if (!writeCtx) return { ok: false, error: 'Supabase write access not configured.' };
   const bucketRes = await ensureSupabaseMediaBucket(options);
   if (!bucketRes.ok) return { ok: false, error: bucketRes.error };
-  try {
-    const { error } = await writeCtx.client.storage
-      .from(SUPABASE_MEDIA_BUCKET)
-      .upload(safePath, buffer, { contentType: mimeType, upsert: true, cacheControl: '300' });
-    if (error) return { ok: false, error: error.message };
-    return { ok: true };
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  let lastError = 'Chunk staging failed.';
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const { error } = await writeCtx.client.storage
+        .from(SUPABASE_MEDIA_BUCKET)
+        .upload(safePath, buffer, { contentType: mimeType, upsert: true, cacheControl: '300' });
+      if (!error) return { ok: true };
+      lastError = error.message || lastError;
+      if (/bucket not found/i.test(lastError)) {
+        ensuredBucketOk = false;
+        await ensureSupabaseMediaBucket(options);
+      } else if (/unauthorized|permission|row-level security/i.test(lastError)) {
+        break;
+      }
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : String(err);
+    }
+    if (attempt < 3) {
+      await new Promise((r) => setTimeout(r, 600 * attempt));
+    }
   }
+  return { ok: false, error: lastError };
 }
 
 export async function getSupabaseStorageObjectAtPath(
