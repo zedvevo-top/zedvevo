@@ -707,6 +707,118 @@ function writeFollowedIdsLocal(uid: string, ids: Set<string>): void {
   }
 }
 
+function getLocalLikesKey(uid: string): string {
+  return `zedvevo_likes_v1_${uid}`;
+}
+
+function readLocalLikes(uid: string): UnifiedLike[] {
+  try {
+    const raw = localStorage.getItem(getLocalLikesKey(uid));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as UnifiedLike[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalLikes(uid: string, items: UnifiedLike[]): void {
+  try {
+    localStorage.setItem(getLocalLikesKey(uid), JSON.stringify(items.slice(0, 500)));
+  } catch {
+    // Ignore storage quota error
+  }
+}
+
+function getLocalStreamHistoryKey(uid: string): string {
+  return `zedvevo_stream_history_v1_${uid}`;
+}
+
+function readLocalStreamingHistory(uid: string): StreamingHistoryEntry[] {
+  try {
+    const raw = localStorage.getItem(getLocalStreamHistoryKey(uid));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as StreamingHistoryEntry[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalStreamingHistory(uid: string, items: StreamingHistoryEntry[]): void {
+  try {
+    localStorage.setItem(getLocalStreamHistoryKey(uid), JSON.stringify(items.slice(0, 120)));
+  } catch {
+    // Ignore storage quota error
+  }
+}
+
+type ServerEngagementBucket = 'song' | 'video' | 'album' | 'podcast' | 'podcast_episode' | 'feed' | 'fb_post';
+interface ServerEngagementEntry {
+  plays?: number;
+  views?: number;
+  downloads?: number;
+  likes?: number;
+  commentsCount?: number;
+}
+type ServerEngagementCounts = Partial<Record<ServerEngagementBucket, Record<string, ServerEngagementEntry>>>;
+
+// Stores the first raw base like count seen for each item so applying the server likes delta is idempotent
+// across React StrictMode remounts, realtime merges, and overlapping hydration calls.
+const engagementBaseLikes = new Map<string, number>();
+
+function applyServerLikesDelta(bucket: ServerEngagementBucket, id: string, currentLikes: number, serverDelta: number): number {
+  const key = `${bucket}:${id}`;
+  if (!engagementBaseLikes.has(key)) {
+    engagementBaseLikes.set(key, Number.isFinite(currentLikes) ? currentLikes : 0);
+  }
+  const base = engagementBaseLikes.get(key) ?? currentLikes;
+  return Math.max(0, base + serverDelta);
+}
+
+async function sendEngagementMetric(payload: {
+  targetType: ServerEngagementBucket;
+  targetId: string;
+  action: 'play' | 'view' | 'like' | 'unlike' | 'download' | 'comment';
+  baseCount?: number;
+  comment?: FeedComment;
+}): Promise<ServerEngagementEntry | null> {
+  try {
+    const res = await fetch('/api/metrics/engagement', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json().catch(() => null)) as { ok?: boolean; entry?: ServerEngagementEntry } | null;
+    return data?.entry || null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchServerComments(postId: string, kind: 'feed' | 'fb_post'): Promise<FeedComment[]> {
+  try {
+    const res = await fetch(
+      `/api/metrics/comments/${encodeURIComponent(postId)}?kind=${kind}`,
+      { cache: 'no-store' }
+    );
+    if (!res.ok) return [];
+    const data = (await res.json().catch(() => null)) as { comments?: FeedComment[] } | null;
+    return Array.isArray(data?.comments) ? data!.comments! : [];
+  } catch {
+    return [];
+  }
+}
+
+function mergeCommentsById(a: FeedComment[], b: FeedComment[]): FeedComment[] {
+  const map = new Map<string, FeedComment>();
+  for (const item of [...a, ...b]) {
+    if (item?.id) map.set(item.id, item);
+  }
+  return Array.from(map.values()).sort((x, y) => toMillis(x.createdAt) - toMillis(y.createdAt));
+}
+
 function buildImmediateFallbackProfile(user: User, cachedProfiles: PublicProfile[]): PublicProfile {
   const fromCatalog = cachedProfiles.find((p) => p.uid === user.uid);
   if (fromCatalog) return fromCatalog;
@@ -1620,7 +1732,9 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [jingleSettings, setJingleSettings] = useState<JingleSettings>(DEFAULT_JINGLE_SETTINGS);
   const [audioProcessingJobs, setAudioProcessingJobs] = useState<AudioProcessingJob[]>([]);
   const [downloadRecords, setDownloadRecords] = useState<DownloadRecord[]>([]);
-  const [streamingHistory, setStreamingHistory] = useState<StreamingHistoryEntry[]>([]);
+  const [streamingHistory, setStreamingHistory] = useState<StreamingHistoryEntry[]>(() =>
+    readLocalStreamingHistory('guest')
+  );
   const [watchHistory, setWatchHistory] = useState<WatchHistoryEntry[]>(() => readGuestWatchHistoryLocal());
   const [likedVideoBookmarks, setLikedVideoBookmarks] = useState<VideoBookmark[]>([]);
   const [dislikedVideoBookmarks, setDislikedVideoBookmarks] = useState<VideoBookmark[]>([]);
@@ -2359,6 +2473,18 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const merged = new Set<string>([...localFollowing, ...profileFollowing]);
         if (merged.size > 0) {
           setFollowedArtistIds(merged);
+        }
+        const savedLikes = readLocalLikes(user.uid);
+        if (savedLikes.length > 0) {
+          setUnifiedLikes(savedLikes);
+        }
+        const savedHistory = readLocalStreamingHistory(user.uid);
+        const guestHistory = readLocalStreamingHistory('guest');
+        const combinedHist = [...savedHistory, ...guestHistory].filter(
+          (item, idx, arr) => item?.id && arr.findIndex((x) => x.trackId === item.trackId) === idx
+        );
+        if (combinedHist.length > 0) {
+          setStreamingHistory(combinedHist.slice(0, 100));
         }
         return;
       }
@@ -4660,24 +4786,63 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return updated;
       });
 
-      if (auth.currentUser) {
-        const now = Date.now();
-        const cooldownMs = 20 * 60 * 1000;
-        const lastCounted = playedTrackCooldownRef.current[normalized.id] || 0;
-        if (now - lastCounted > cooldownMs) {
-          playedTrackCooldownRef.current[normalized.id] = now;
-          try {
-            localStorage.setItem('zedvevo_play_cooldown', JSON.stringify(playedTrackCooldownRef.current));
-          } catch {
-            // Ignore storage quota error
-          }
+      const activeUid = auth.currentUser?.uid || 'guest';
+      const now = Date.now();
+      const nowIso = new Date(now).toISOString();
+      const histId = `hist_${activeUid}_${normalized.id}`.slice(0, 128);
+      const histEntry: StreamingHistoryEntry = {
+        id: histId,
+        userId: activeUid,
+        trackId: normalized.id,
+        mediaKind: 'track',
+        title: normalized.title,
+        artistName: normalized.artistName,
+        coverUrl: normalized.coverUrl,
+        playedAt: nowIso,
+      };
+      setStreamingHistory((prev) => {
+        const next = [histEntry, ...prev.filter((h) => h.trackId !== normalized.id)].slice(0, 100);
+        writeLocalStreamingHistory(activeUid, next);
+        return next;
+      });
+
+      const cooldownMs = 20 * 60 * 1000;
+      const lastCounted = playedTrackCooldownRef.current[normalized.id] || 0;
+      if (now - lastCounted > cooldownMs) {
+        playedTrackCooldownRef.current[normalized.id] = now;
+        try {
+          localStorage.setItem('zedvevo_play_cooldown', JSON.stringify(playedTrackCooldownRef.current));
+        } catch {
+          // Ignore storage quota error
+        }
+        const nextPlays = Math.max(0, Number(normalized.plays || 0)) + 1;
+        setRawPublicTracks((prev) =>
+          prev.map((t) => (t.id === normalized.id ? { ...t, plays: Math.max(Number(t.plays || 0) + 1, nextPlays) } : t))
+        );
+        setAllTracksAdmin((prev) =>
+          prev.map((t) => (t.id === normalized.id ? { ...t, plays: Math.max(Number(t.plays || 0) + 1, nextPlays) } : t))
+        );
+        setMyTracks((prev) =>
+          prev.map((t) => (t.id === normalized.id ? { ...t, plays: Math.max(Number(t.plays || 0) + 1, nextPlays) } : t))
+        );
+        setCurrentTrack((prev) =>
+          prev && prev.id === normalized.id ? { ...prev, plays: Math.max(Number(prev.plays || 0) + 1, nextPlays) } : prev
+        );
+        void sendEngagementMetric({
+          targetType: 'song',
+          targetId: normalized.id,
+          action: 'play',
+          baseCount: Number(normalized.plays || 0),
+        });
+        if (auth.currentUser) {
           updateDoc(doc(db, 'musicTracks', normalized.id), {
             plays: increment(1),
             updatedAt: serverTimestamp(),
           }).catch(() => {});
         }
+      }
 
-        const histId = `hist_${auth.currentUser.uid}_${normalized.id}`.slice(0, 128);
+      if (auth.currentUser) {
         setDoc(doc(db, 'streamingHistory', histId), {
           id: histId,
           userId: auth.currentUser.uid,
@@ -4980,6 +5145,18 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       mediaType: 'song',
     });
 
+    const nowIso = new Date().toISOString();
+    const localTrackRecord = {
+      ...fullPayload,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    } as unknown as MusicTrack;
+    setMyTracks((prev) => [localTrackRecord, ...prev.filter((t) => t.id !== id)]);
+    setAllTracksAdmin((prev) => [localTrackRecord, ...prev.filter((t) => t.id !== id)]);
+    if (data.isPublished) {
+      setRawPublicTracks((prev) => [localTrackRecord, ...prev.filter((t) => t.id !== id)]);
+    }
+
     try {
       try {
         await setDoc(doc(db, 'musicTracks', id), fullPayload);
@@ -4987,102 +5164,115 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         if (!isPermissionDeniedFirestoreError(firstErr)) throw firstErr;
         await setDoc(doc(db, 'musicTracks', id), corePayload);
       }
-      const nowIso = new Date().toISOString();
-      void syncOwnItemToSupabase('music_tracks', {
-        ...fullPayload,
-        createdAt: nowIso,
-        updatedAt: nowIso,
+    } catch (error) {
+      if (!FIRESTORE_CATALOG_DISCONNECTED) {
+        handleFirestoreError(error, OperationType.CREATE, `musicTracks/${id}`);
+      }
+    }
+
+    void syncOwnItemToSupabase('music_tracks', {
+      ...fullPayload,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
+    void registerShareMetadata({
+      type: 'song',
+      id,
+      slug,
+      title: `${data.title.trim()} — ${currentProfile.displayName}`,
+      description: data.description?.trim() || metaFields.seoDescription,
+      imageUrl: data.ogImageUrl || metaFields.ogImageUrl,
+      ogImageUrl: data.ogImageUrl || metaFields.ogImageUrl,
+      mobileThumbnailUrl: data.mobileThumbnailUrl || metaFields.mobileThumbnailUrl,
+      imageAlt: data.imageAlt || metaFields.imageAlt,
+      seoTitle: data.seoTitle || metaFields.seoTitle,
+      seoDescription: data.seoDescription || metaFields.seoDescription,
+      duration: data.duration,
+      genre: data.genre.trim(),
+      releaseDate,
+      authorName: currentProfile.displayName,
+      isPublished: data.isPublished,
+      originalAudioUrl: data.originalAudioUrl || data.audioUrl,
+      brandedAudioUrl: data.brandedAudioUrl,
+      jingleId: resolvedJingleId,
+      jingleUrl: resolvedJingleUrl,
+      jingleTitle: resolvedJingleTitle,
+      audioHash: data.audioHash,
+    });
+    if (data.isPublished) {
+      const rawImg = data.ogImageUrl || metaFields.ogImageUrl || data.coverUrl || '';
+      const absImg = rawImg
+        ? rawImg.startsWith('http')
+          ? rawImg
+          : `${window.location.origin}${rawImg.startsWith('/') ? '' : '/'}${rawImg}`
+        : undefined;
+      void triggerMetaAutoPublish({
+        mediaId: id,
+        mediaType: 'song',
+        title: data.title.trim(),
+        artistName: currentProfile.displayName,
+        linkUrl: buildPublicShareUrl('song', slug),
+        imageUrl: absImg,
       });
-      void registerShareMetadata({
-        type: 'song',
-        id,
-        slug,
-        title: `${data.title.trim()} — ${currentProfile.displayName}`,
-        description: data.description?.trim() || metaFields.seoDescription,
-        imageUrl: data.ogImageUrl || metaFields.ogImageUrl,
-        ogImageUrl: data.ogImageUrl || metaFields.ogImageUrl,
-        mobileThumbnailUrl: data.mobileThumbnailUrl || metaFields.mobileThumbnailUrl,
-        imageAlt: data.imageAlt || metaFields.imageAlt,
-        seoTitle: data.seoTitle || metaFields.seoTitle,
-        seoDescription: data.seoDescription || metaFields.seoDescription,
-        duration: data.duration,
-        genre: data.genre.trim(),
-        releaseDate,
-        authorName: currentProfile.displayName,
-        isPublished: data.isPublished,
+    }
+
+    const jobId = makeId('job');
+    setDoc(
+      doc(db, 'audioProcessingJobs', jobId),
+      cleanObject({
+        id: jobId,
+        trackId: id,
+        trackTitle: data.title.trim(),
+        artistId: firebaseUser.uid,
+        artistName: currentProfile.displayName,
         originalAudioUrl: data.originalAudioUrl || data.audioUrl,
         brandedAudioUrl: data.brandedAudioUrl,
-        jingleId: resolvedJingleId,
-        jingleUrl: resolvedJingleUrl,
-        jingleTitle: resolvedJingleTitle,
-        audioHash: data.audioHash,
-      });
-      if (data.isPublished) {
-        const rawImg = data.ogImageUrl || metaFields.ogImageUrl || data.coverUrl || '';
-        const absImg = rawImg
-          ? rawImg.startsWith('http')
-            ? rawImg
-            : `${window.location.origin}${rawImg.startsWith('/') ? '' : '/'}${rawImg}`
-          : undefined;
-        void triggerMetaAutoPublish({
-          mediaId: id,
-          mediaType: 'song',
-          title: data.title.trim(),
-          artistName: currentProfile.displayName,
-          linkUrl: buildPublicShareUrl('song', slug),
-          imageUrl: absImg,
-        });
-      }
-
-      const jobId = makeId('job');
-      await setDoc(
-        doc(db, 'audioProcessingJobs', jobId),
-        cleanObject({
-          id: jobId,
-          trackId: id,
-          trackTitle: data.title.trim(),
-          artistId: firebaseUser.uid,
-          artistName: currentProfile.displayName,
-          originalAudioUrl: data.originalAudioUrl || data.audioUrl,
-          brandedAudioUrl: data.brandedAudioUrl,
-          jingleUrl: resolvedJingleUrl || jingleSettings.jingleUrl,
-          status: data.jingleStatus === 'completed' || resolvedJingleUrl ? 'completed' : 'pending_jingle',
-          message:
-            resolvedJingleTitle
-              ? `Assigned official Zedvevo jingle: ${resolvedJingleTitle}.`
-              : 'Track published cleanly.',
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        })
-      ).catch(() => {});
-
-      if (data.albumId) {
-        const albumSnap = await getDoc(doc(db, 'albums', data.albumId));
-        if (albumSnap.exists()) {
-          const existingTrackIds = (albumSnap.data() as AlbumItem).trackIds || [];
-          if (!existingTrackIds.includes(id)) {
-            await updateDoc(doc(db, 'albums', data.albumId), {
-              trackIds: [...existingTrackIds, id],
-              updatedAt: serverTimestamp(),
-            });
-          }
-        }
-      }
-
-      const notifId = makeId('notif');
-      await setDoc(doc(db, 'notifications', notifId), {
-        id: notifId,
-        userId: firebaseUser.uid,
-        title: data.isPublished ? 'Song Published' : 'Song Saved as Draft',
-        message: `"${data.title.trim()}" uploaded${resolvedJingleUrl ? ' with automatic Zedvevo audio jingle.' : '.'}`,
-        type: 'release',
-        read: false,
+        jingleUrl: resolvedJingleUrl || jingleSettings.jingleUrl,
+        status: data.jingleStatus === 'completed' || resolvedJingleUrl ? 'completed' : 'pending_jingle',
+        message:
+          resolvedJingleTitle
+            ? `Assigned official Zedvevo jingle: ${resolvedJingleTitle}.`
+            : 'Track published cleanly.',
         createdAt: serverTimestamp(),
-      });
-      return id;
-    } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, `musicTracks/${id}`);
+        updatedAt: serverTimestamp(),
+      })
+    ).catch(() => {});
+
+    if (data.albumId) {
+      setRawPublicAlbums((prev) =>
+        prev.map((a) =>
+          a.id === data.albumId && !a.trackIds.includes(id)
+            ? { ...a, trackIds: [...a.trackIds, id] }
+            : a
+        )
+      );
+      getDoc(doc(db, 'albums', data.albumId))
+        .then((albumSnap) => {
+          if (albumSnap.exists()) {
+            const existingTrackIds = (albumSnap.data() as AlbumItem).trackIds || [];
+            if (!existingTrackIds.includes(id)) {
+              return updateDoc(doc(db, 'albums', data.albumId!), {
+                trackIds: [...existingTrackIds, id],
+                updatedAt: serverTimestamp(),
+              });
+            }
+          }
+          return undefined;
+        })
+        .catch(() => {});
     }
+
+    const notifId = makeId('notif');
+    setDoc(doc(db, 'notifications', notifId), {
+      id: notifId,
+      userId: firebaseUser.uid,
+      title: data.isPublished ? 'Song Published' : 'Song Saved as Draft',
+      message: `"${data.title.trim()}" uploaded${resolvedJingleUrl ? ' with automatic Zedvevo audio jingle.' : '.'}`,
+      type: 'release',
+      read: false,
+      createdAt: serverTimestamp(),
+    }).catch(() => {});
+    return id;
   };
 
   const deleteTrack = async (trackId: string) => {
@@ -5091,15 +5281,21 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (target && target.artistId !== firebaseUser.uid && !isAdmin) {
       throw new Error('You do not have permission to delete this track.');
     }
+    setRawPublicTracks((prev) => prev.filter((t) => t.id !== trackId));
+    setMyTracks((prev) => prev.filter((t) => t.id !== trackId));
+    setAllTracksAdmin((prev) => prev.filter((t) => t.id !== trackId));
+    if (currentTrackRef.current?.id === trackId) {
+      closePlayer();
+      setCurrentTrack(null);
+    }
+    setQueue((prev) => prev.filter((t) => t.id !== trackId));
+    void mirrorDeleteToSupabase('music_tracks', trackId);
     try {
       await deleteDoc(doc(db, 'musicTracks', trackId));
-      if (currentTrackRef.current?.id === trackId) {
-        closePlayer();
-        setCurrentTrack(null);
-      }
-      setQueue((prev) => prev.filter((t) => t.id !== trackId));
     } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `musicTracks/${trackId}`);
+      if (!FIRESTORE_CATALOG_DISCONNECTED) {
+        handleFirestoreError(error, OperationType.DELETE, `musicTracks/${trackId}`);
+      }
     }
   };
 
@@ -5317,6 +5513,16 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       thumbnailVariants: data.thumbnailVariants || derived || undefined,
       imageAlt: data.imageAlt || `${data.title.trim()} by ${currentProfile.displayName} album cover`,
     });
+    const nowIso = new Date().toISOString();
+    const localAlbum = {
+      ...fullPayload,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    } as unknown as AlbumItem;
+    setMyAlbums((prev) => [localAlbum, ...prev.filter((a) => a.id !== id)]);
+    if (data.isPublished) {
+      setRawPublicAlbums((prev) => [localAlbum, ...prev.filter((a) => a.id !== id)]);
+    }
     try {
       try {
         await setDoc(doc(db, 'albums', id), fullPayload);
@@ -5324,23 +5530,29 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         if (!isPermissionDeniedFirestoreError(firstErr)) throw firstErr;
         await setDoc(doc(db, 'albums', id), corePayload);
       }
-      const nowIso = new Date().toISOString();
-      void syncOwnItemToSupabase('albums', {
-        ...fullPayload,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      });
-      return id;
     } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, `albums/${id}`);
+      if (!FIRESTORE_CATALOG_DISCONNECTED) {
+        handleFirestoreError(error, OperationType.CREATE, `albums/${id}`);
+      }
     }
+    void syncOwnItemToSupabase('albums', {
+      ...fullPayload,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
+    return id;
   };
 
   const deleteAlbum = async (albumId: string) => {
+    setMyAlbums((prev) => prev.filter((a) => a.id !== albumId));
+    setRawPublicAlbums((prev) => prev.filter((a) => a.id !== albumId));
+    void mirrorDeleteToSupabase('albums', albumId);
     try {
       await deleteDoc(doc(db, 'albums', albumId));
     } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `albums/${albumId}`);
+      if (!FIRESTORE_CATALOG_DISCONNECTED) {
+        handleFirestoreError(error, OperationType.DELETE, `albums/${albumId}`);
+      }
     }
   };
 
@@ -5521,6 +5733,14 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       publicUrl: data.publicUrl || metaFields.publicUrl,
       mediaType: 'video',
     });
+    const nowIso = new Date().toISOString();
+    const localVideo = {
+      ...fullPayload,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    } as unknown as VideoItem;
+    setMyVideos((prev) => [localVideo, ...prev.filter((v) => v.id !== id)]);
+    setRawPublicVideos((prev) => [localVideo, ...prev.filter((v) => v.id !== id)]);
     try {
       try {
         await setDoc(doc(db, 'videos', id), fullPayload);
@@ -5528,56 +5748,57 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         if (!isPermissionDeniedFirestoreError(firstErr)) throw firstErr;
         await setDoc(doc(db, 'videos', id), corePayload);
       }
-      const nowIso = new Date().toISOString();
-      void syncOwnItemToSupabase('videos', {
-        ...fullPayload,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      });
-      void registerShareMetadata({
-        type: 'video',
-        id,
-        slug,
-        title: data.title.trim(),
-        description: data.description?.trim() || metaFields.seoDescription,
-        imageUrl: data.ogImageUrl || metaFields.ogImageUrl,
-        ogImageUrl: data.ogImageUrl || metaFields.ogImageUrl,
-        mobileThumbnailUrl: data.mobileThumbnailUrl || metaFields.mobileThumbnailUrl,
-        imageAlt: data.imageAlt || metaFields.imageAlt,
-        seoTitle: data.seoTitle || metaFields.seoTitle,
-        seoDescription: data.seoDescription || metaFields.seoDescription,
-        category: data.category,
-        duration: data.duration,
-        releaseDate,
-        authorName: artistLabel,
-        youtubeId: data.youtubeId,
-        isPublished: true,
-      });
-      const rawVidImg = data.ogImageUrl || metaFields.ogImageUrl || data.thumbnailUrl || '';
-      const absVidImg = rawVidImg
-        ? rawVidImg.startsWith('http')
-          ? rawVidImg
-          : `${window.location.origin}${rawVidImg.startsWith('/') ? '' : '/'}${rawVidImg}`
-        : undefined;
-      const absVidUrl =
-        data.sourceType === 'device' && data.videoUrl
-          ? data.videoUrl.startsWith('http')
-            ? data.videoUrl
-            : `${window.location.origin}${data.videoUrl.startsWith('/') ? '' : '/'}${data.videoUrl}`
-          : undefined;
-      void triggerMetaAutoPublish({
-        mediaId: id,
-        mediaType: 'video',
-        title: data.title.trim(),
-        artistName: artistLabel,
-        linkUrl: buildPublicShareUrl('video', slug),
-        imageUrl: absVidImg,
-        videoUrl: absVidUrl,
-      });
-      return id;
     } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, `videos/${id}`);
+      if (!FIRESTORE_CATALOG_DISCONNECTED) {
+        handleFirestoreError(error, OperationType.CREATE, `videos/${id}`);
+      }
     }
+    void syncOwnItemToSupabase('videos', {
+      ...fullPayload,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
+    void registerShareMetadata({
+      type: 'video',
+      id,
+      slug,
+      title: data.title.trim(),
+      description: data.description?.trim() || metaFields.seoDescription,
+      imageUrl: data.ogImageUrl || metaFields.ogImageUrl,
+      ogImageUrl: data.ogImageUrl || metaFields.ogImageUrl,
+      mobileThumbnailUrl: data.mobileThumbnailUrl || metaFields.mobileThumbnailUrl,
+      imageAlt: data.imageAlt || metaFields.imageAlt,
+      seoTitle: data.seoTitle || metaFields.seoTitle,
+      seoDescription: data.seoDescription || metaFields.seoDescription,
+      category: data.category,
+      duration: data.duration,
+      releaseDate,
+      authorName: artistLabel,
+      youtubeId: data.youtubeId,
+      isPublished: true,
+    });
+    const rawVidImg = data.ogImageUrl || metaFields.ogImageUrl || data.thumbnailUrl || '';
+    const absVidImg = rawVidImg
+      ? rawVidImg.startsWith('http')
+        ? rawVidImg
+        : `${window.location.origin}${rawVidImg.startsWith('/') ? '' : '/'}${rawVidImg}`
+      : undefined;
+    const absVidUrl =
+      data.sourceType === 'device' && data.videoUrl
+        ? data.videoUrl.startsWith('http')
+          ? data.videoUrl
+          : `${window.location.origin}${data.videoUrl.startsWith('/') ? '' : '/'}${data.videoUrl}`
+        : undefined;
+    void triggerMetaAutoPublish({
+      mediaId: id,
+      mediaType: 'video',
+      title: data.title.trim(),
+      artistName: artistLabel,
+      linkUrl: buildPublicShareUrl('video', slug),
+      imageUrl: absVidImg,
+      videoUrl: absVidUrl,
+    });
+    return id;
   };
 
   const updateVideoDetails = async (
@@ -5645,6 +5866,36 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       mediaType: 'video',
     });
 
+    const nowIso = new Date().toISOString();
+    const mergedVideo = existingVid
+      ? ({
+          ...existingVid,
+          ...(cleanObject({
+            title: updates.title,
+            thumbnailUrl: updates.thumbnailUrl,
+            category: updates.category,
+            description: updates.description,
+            channelName: updates.channelName,
+            downloadPermitted: updates.downloadPermitted,
+            isPublished: updates.isPublished,
+            slug,
+            ogImageUrl: updates.ogImageUrl || metaFields.ogImageUrl,
+            mobileThumbnailUrl: updates.mobileThumbnailUrl || metaFields.mobileThumbnailUrl,
+            thumbnailVariants: updates.thumbnailVariants || metaFields.thumbnailVariants,
+            imageAlt: updates.imageAlt || metaFields.imageAlt,
+            seoTitle: updates.seoTitle || metaFields.seoTitle,
+            seoDescription: updates.seoDescription || metaFields.seoDescription,
+            publicUrl: updates.publicUrl || metaFields.publicUrl,
+          }) as Partial<VideoItem>),
+          updatedAt: nowIso as unknown as VideoItem['updatedAt'],
+        })
+      : null;
+    if (mergedVideo) {
+      setRawPublicVideos((prev) => prev.map((v) => (v.id === videoId ? mergedVideo : v)));
+      setMyVideos((prev) => prev.map((v) => (v.id === videoId ? mergedVideo : v)));
+      void syncOwnItemToSupabase('videos', { ...(mergedVideo as unknown as Record<string, unknown>), id: videoId });
+    }
+
     try {
       try {
         await updateDoc(doc(db, 'videos', videoId), fullUpdates);
@@ -5652,30 +5903,32 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         if (!isPermissionDeniedFirestoreError(firstErr)) throw firstErr;
         await updateDoc(doc(db, 'videos', videoId), coreUpdates);
       }
-      void registerShareMetadata({
-        type: 'video',
-        id: videoId,
-        slug,
-        title: nextTitle,
-        description: nextDesc || metaFields.seoDescription,
-        imageUrl: metaFields.ogImageUrl,
-        ogImageUrl: metaFields.ogImageUrl,
-        mobileThumbnailUrl: metaFields.mobileThumbnailUrl,
-        imageAlt: metaFields.imageAlt,
-        seoTitle: metaFields.seoTitle,
-        seoDescription: metaFields.seoDescription,
-        category: nextCat,
-        duration: existingVid?.duration,
-        releaseDate: existingVid?.releaseDate,
-        views: existingVid?.views,
-        likes: existingVid?.likes,
-        authorName: nextArtist,
-        youtubeId: existingVid?.youtubeId,
-        isPublished: updates.isPublished ?? existingVid?.isPublished ?? true,
-      });
     } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `videos/${videoId}`);
+      if (!FIRESTORE_CATALOG_DISCONNECTED) {
+        handleFirestoreError(error, OperationType.UPDATE, `videos/${videoId}`);
+      }
     }
+    void registerShareMetadata({
+      type: 'video',
+      id: videoId,
+      slug,
+      title: nextTitle,
+      description: nextDesc || metaFields.seoDescription,
+      imageUrl: metaFields.ogImageUrl,
+      ogImageUrl: metaFields.ogImageUrl,
+      mobileThumbnailUrl: metaFields.mobileThumbnailUrl,
+      imageAlt: metaFields.imageAlt,
+      seoTitle: metaFields.seoTitle,
+      seoDescription: metaFields.seoDescription,
+      category: nextCat,
+      duration: existingVid?.duration,
+      releaseDate: existingVid?.releaseDate,
+      views: existingVid?.views,
+      likes: existingVid?.likes,
+      authorName: nextArtist,
+      youtubeId: existingVid?.youtubeId,
+      isPublished: updates.isPublished ?? existingVid?.isPublished ?? true,
+    });
   };
 
   const createFeedPost = async (data: {
@@ -5706,30 +5959,39 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    const nowIso = new Date().toISOString();
+    const localPost = {
+      ...payload,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    } as unknown as FeedPost;
+    setFeedPosts((prev) => [localPost, ...prev.filter((p) => p.id !== id)]);
     try {
       await setDoc(doc(db, 'feedPosts', id), payload);
-      const nowIso = new Date().toISOString();
-      void syncOwnItemToSupabase('feed_posts', {
-        ...payload,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      });
-      void registerShareMetadata({
-        type: 'post',
-        id,
-        slug,
-        title: `${currentProfile.displayName} on Zedvevo`,
-        description: data.content.trim().slice(0, 180),
-        imageUrl: data.mediaType === 'image' ? data.mediaUrl : currentProfile.avatarUrl,
-        authorName: currentProfile.displayName,
-        isPublished: true,
-      });
     } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, `feedPosts/${id}`);
+      if (!FIRESTORE_CATALOG_DISCONNECTED) {
+        handleFirestoreError(error, OperationType.CREATE, `feedPosts/${id}`);
+      }
     }
+    void syncOwnItemToSupabase('feed_posts', {
+      ...payload,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
+    void registerShareMetadata({
+      type: 'post',
+      id,
+      slug,
+      title: `${currentProfile.displayName} on Zedvevo`,
+      description: data.content.trim().slice(0, 180),
+      imageUrl: data.mediaType === 'image' ? data.mediaUrl : currentProfile.avatarUrl,
+      authorName: currentProfile.displayName,
+      isPublished: true,
+    });
   };
 
   const fetchPostComments = async (postId: string): Promise<FeedComment[]> => {
+    const serverComments = await fetchServerComments(postId, 'feed');
     try {
       const q = query(
         collection(db, 'feedPosts', postId, 'comments'),
@@ -5737,11 +5999,10 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         limit(60)
       );
       const snap = await getDocs(q);
-      return snap.docs
-        .map((d) => d.data() as FeedComment)
-        .sort((a, b) => toMillis(a.createdAt) - toMillis(b.createdAt));
-    } catch (error) {
-      handleFirestoreError(error, OperationType.LIST, `feedPosts/${postId}/comments`);
+      const fsComments = snap.docs.map((d) => d.data() as FeedComment);
+      return mergeCommentsById(fsComments, serverComments);
+    } catch {
+      return serverComments;
     }
   };
 
@@ -5752,19 +6013,37 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   ) => {
     if (!firebaseUser || !currentProfile) throw new Error('Sign in required to comment.');
     const commentId = makeId('cmt');
+    const nowIso = new Date().toISOString();
+    const targetPost = feedPosts.find((p) => p.id === postId);
+    const commentObj: FeedComment = {
+      id: commentId,
+      postId,
+      userId: firebaseUser.uid,
+      userName: currentProfile.displayName,
+      ...(currentProfile.avatarUrl ? { userAvatar: currentProfile.avatarUrl } : {}),
+      content: content.trim(),
+      ...(replyTo?.parentCommentId ? { parentCommentId: replyTo.parentCommentId } : {}),
+      ...(replyTo?.replyToUserName ? { replyToUserName: replyTo.replyToUserName } : {}),
+      createdAt: nowIso,
+    };
+    setFeedPosts((prev) =>
+      prev.map((p) =>
+        p.id === postId ? { ...p, commentsCount: Math.max(0, Number(p.commentsCount || 0)) + 1 } : p
+      )
+    );
+    void sendEngagementMetric({
+      targetType: 'feed',
+      targetId: postId,
+      action: 'comment',
+      baseCount: Number(targetPost?.commentsCount || 0),
+      comment: commentObj,
+    });
     try {
       const batch = writeBatch(db);
       batch.set(
         doc(db, 'feedPosts', postId, 'comments', commentId),
         cleanObject({
-          id: commentId,
-          postId,
-          userId: firebaseUser.uid,
-          userName: currentProfile.displayName,
-          userAvatar: currentProfile.avatarUrl,
-          content: content.trim(),
-          parentCommentId: replyTo?.parentCommentId,
-          replyToUserName: replyTo?.replyToUserName,
+          ...commentObj,
           createdAt: serverTimestamp(),
         })
       );
@@ -5774,7 +6053,6 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       });
       await batch.commit();
 
-      const targetPost = feedPosts.find((p) => p.id === postId);
       if (replyTo?.replyToUserId && replyTo.replyToUserId !== firebaseUser.uid) {
         const notifId = makeId('notif');
         setDoc(doc(db, 'notifications', notifId), {
@@ -5798,8 +6076,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           createdAt: serverTimestamp(),
         }).catch(() => {});
       }
-    } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, `feedPosts/${postId}/comments/${commentId}`);
+    } catch {
+      // Comment is already recorded in state and server engagement ledger
     }
   };
 
@@ -6482,6 +6760,68 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const likeRef = doc(db, 'likes', likeId);
     const legacyTrackRef = targetType === 'song' ? doc(db, 'trackLikes', `${cleanTargetId}_${firebaseUser.uid}`) : null;
 
+    const alreadyLikedLocal =
+      unifiedLikes.some((l) => l.targetType === targetType && l.targetId === cleanTargetId) ||
+      (targetType === 'song' && legacyLikedTrackIds.has(cleanTargetId));
+    const delta = alreadyLikedLocal ? -1 : 1;
+
+    // Optimistically record like state locally and on the server engagement ledger immediately
+    setUnifiedLikes((prev) => {
+      const next = alreadyLikedLocal
+        ? prev.filter((l) => !(l.targetType === targetType && l.targetId === cleanTargetId))
+        : [
+            {
+              id: likeId,
+              targetType,
+              targetId: cleanTargetId,
+              userId: firebaseUser.uid,
+              ...(meta?.title ? { title: meta.title.slice(0, 190) } : {}),
+              ...(meta?.subtitle ? { subtitle: meta.subtitle.slice(0, 150) } : {}),
+              ...(meta?.imageUrl ? { imageUrl: meta.imageUrl } : {}),
+              createdAt: new Date().toISOString(),
+            } satisfies UnifiedLike,
+            ...prev.filter((l) => !(l.targetType === targetType && l.targetId === cleanTargetId)),
+          ];
+      writeLocalLikes(firebaseUser.uid, next);
+      return next;
+    });
+    if (targetType === 'song' && alreadyLikedLocal && legacyLikedTrackIds.has(cleanTargetId)) {
+      setLegacyLikedTrackIds((prev) => {
+        const next = new Set(prev);
+        next.delete(cleanTargetId);
+        return next;
+      });
+    }
+    const bumpLikes = <T extends { id: string; likes?: number }>(list: T[]) =>
+      list.map((item) =>
+        item.id === cleanTargetId
+          ? { ...item, likes: Math.max(0, Number(item.likes || 0) + delta) }
+          : item
+      );
+    if (targetType === 'song') {
+      setRawPublicTracks(bumpLikes);
+      setAllTracksAdmin(bumpLikes);
+      setMyTracks(bumpLikes);
+    } else if (targetType === 'album') {
+      setRawPublicAlbums(bumpLikes);
+      setMyAlbums(bumpLikes);
+    } else if (targetType === 'video') {
+      setRawPublicVideos(bumpLikes);
+      setMyVideos(bumpLikes);
+    } else if (targetType === 'podcast') {
+      setRawPodcasts(bumpLikes);
+    } else if (targetType === 'podcast_episode') {
+      setRawPodcastEpisodes(bumpLikes);
+    } else if (targetType === 'feed') {
+      setFeedPosts(bumpLikes);
+    }
+
+    void sendEngagementMetric({
+      targetType,
+      targetId: cleanTargetId,
+      action: alreadyLikedLocal ? 'unlike' : 'like',
+    });
+
     try {
       const [existingUnified, existingLegacy] = await Promise.all([
         getDoc(likeRef),
@@ -6531,8 +6871,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         });
       }
       await batch.commit();
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `likes/${likeId}`);
+    } catch {
+      // Already recorded locally and in server engagement ledger
     } finally {
       likePendingRef.current.delete(lockKey);
     }
@@ -6635,6 +6975,23 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       document.body.removeChild(link);
       setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000);
 
+      const nextDownloads = Math.max(0, Number(track.downloads || 0)) + 1;
+      setRawPublicTracks((prev) =>
+        prev.map((t) => (t.id === track.id ? { ...t, downloads: Math.max(Number(t.downloads || 0) + 1, nextDownloads) } : t))
+      );
+      setAllTracksAdmin((prev) =>
+        prev.map((t) => (t.id === track.id ? { ...t, downloads: Math.max(Number(t.downloads || 0) + 1, nextDownloads) } : t))
+      );
+      setMyTracks((prev) =>
+        prev.map((t) => (t.id === track.id ? { ...t, downloads: Math.max(Number(t.downloads || 0) + 1, nextDownloads) } : t))
+      );
+      void sendEngagementMetric({
+        targetType: 'song',
+        targetId: track.id,
+        action: 'download',
+        baseCount: Number(track.downloads || 0),
+      });
+
       if (auth.currentUser) {
         updateDoc(doc(db, 'musicTracks', track.id), {
           downloads: increment(1),
@@ -6695,6 +7052,19 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     jobId?: string;
     expiresAt?: string;
   }) => {
+    if (payload.mediaType === 'song' && payload.mediaId) {
+      const existing = tracks.find((t) => t.id === payload.mediaId);
+      const nextDownloads = Math.max(0, Number(existing?.downloads || 0)) + 1;
+      setRawPublicTracks((prev) =>
+        prev.map((t) => (t.id === payload.mediaId ? { ...t, downloads: Math.max(Number(t.downloads || 0) + 1, nextDownloads) } : t))
+      );
+      void sendEngagementMetric({
+        targetType: 'song',
+        targetId: payload.mediaId,
+        action: 'download',
+        baseCount: Number(existing?.downloads || 0),
+      });
+    }
     if (!auth.currentUser) return;
     if (payload.mediaType === 'song' && payload.mediaId) {
       updateDoc(doc(db, 'musicTracks', payload.mediaId), {
@@ -7064,11 +7434,43 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const recordVideoView = async (videoId: string) => {
-    if (!auth.currentUser) return;
-    updateDoc(doc(db, 'videos', videoId), {
-      views: increment(1),
-      updatedAt: serverTimestamp(),
-    }).catch(() => {});
+    if (!videoId) return;
+    const now = Date.now();
+    const cooldownKey = 'zedvevo_video_view_cooldown';
+    let lastMap: Record<string, number> = {};
+    try {
+      const raw = localStorage.getItem(cooldownKey);
+      if (raw) lastMap = JSON.parse(raw) as Record<string, number>;
+    } catch {
+      lastMap = {};
+    }
+    if (now - (lastMap[videoId] || 0) < 10 * 60 * 1000) return;
+    lastMap[videoId] = now;
+    try {
+      localStorage.setItem(cooldownKey, JSON.stringify(lastMap));
+    } catch {
+      // Ignore storage error
+    }
+    const existing = rawPublicVideos.find((v) => v.id === videoId);
+    const nextViews = Math.max(0, Number(existing?.views || 0)) + 1;
+    setRawPublicVideos((prev) =>
+      prev.map((v) => (v.id === videoId ? { ...v, views: Math.max(Number(v.views || 0) + 1, nextViews) } : v))
+    );
+    setMyVideos((prev) =>
+      prev.map((v) => (v.id === videoId ? { ...v, views: Math.max(Number(v.views || 0) + 1, nextViews) } : v))
+    );
+    void sendEngagementMetric({
+      targetType: 'video',
+      targetId: videoId,
+      action: 'view',
+      baseCount: Number(existing?.views || 0),
+    });
+    if (auth.currentUser) {
+      updateDoc(doc(db, 'videos', videoId), {
+        views: increment(1),
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+    }
   };
 
   const likePost = async (postId: string) => {
@@ -7093,6 +7495,47 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const likeId = `feed_${cleanTargetId}_${firebaseUser.uid}`.slice(0, 155);
     const likeRef = doc(db, 'likes', likeId);
     const engRef = doc(db, 'facebook_post_engagement', cleanTargetId);
+
+    const alreadyLikedLocal = unifiedLikes.some(
+      (l) => l.targetType === 'feed' && l.targetId === cleanTargetId
+    );
+    const delta = alreadyLikedLocal ? -1 : 1;
+    setUnifiedLikes((prev) => {
+      const next = alreadyLikedLocal
+        ? prev.filter((l) => !(l.targetType === 'feed' && l.targetId === cleanTargetId))
+        : [
+            {
+              id: likeId,
+              targetType: 'feed',
+              targetId: cleanTargetId,
+              userId: firebaseUser.uid,
+              title: (post.customDisplayName || post.pageName || 'Facebook Page').slice(0, 190),
+              subtitle: (post.message || post.story || 'Facebook Page update').slice(0, 150),
+              ...(post.thumbnailUrl || post.pagePictureUrl
+                ? { imageUrl: post.thumbnailUrl || post.pagePictureUrl }
+                : {}),
+              createdAt: new Date().toISOString(),
+            } satisfies UnifiedLike,
+            ...prev.filter((l) => !(l.targetType === 'feed' && l.targetId === cleanTargetId)),
+          ];
+      writeLocalLikes(firebaseUser.uid, next);
+      return next;
+    });
+    setFbEngagementByPost((prev) => {
+      const cur = prev[cleanTargetId] || { likesCount: 0, commentsCount: 0 };
+      return {
+        ...prev,
+        [cleanTargetId]: {
+          ...cur,
+          likesCount: Math.max(0, cur.likesCount + delta),
+        },
+      };
+    });
+    void sendEngagementMetric({
+      targetType: 'fb_post',
+      targetId: cleanTargetId,
+      action: alreadyLikedLocal ? 'unlike' : 'like',
+    });
 
     try {
       const [likeSnap, engSnap] = await Promise.all([getDoc(likeRef), getDoc(engRef)]);
@@ -7135,8 +7578,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }
       }
       await batch.commit();
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `facebook_post_engagement/${cleanTargetId}`);
+    } catch {
+      // Already recorded locally and in server engagement ledger
     } finally {
       likePendingRef.current.delete(lockKey);
     }
@@ -7144,6 +7587,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const fetchFacebookPostComments = async (postId: string): Promise<FeedComment[]> => {
     const cleanId = postId.replace(/[^a-zA-Z0-9_.-]/g, '_').slice(0, 128);
+    const serverComments = await fetchServerComments(cleanId, 'fb_post');
     try {
       const q = query(
         collection(db, 'facebook_post_engagement', cleanId, 'comments'),
@@ -7151,11 +7595,10 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         limit(60)
       );
       const snap = await getDocs(q);
-      return snap.docs
-        .map((d) => d.data() as FeedComment)
-        .sort((a, b) => toMillis(a.createdAt) - toMillis(b.createdAt));
+      const fsComments = snap.docs.map((d) => d.data() as FeedComment);
+      return mergeCommentsById(fsComments, serverComments);
     } catch {
-      return [];
+      return serverComments;
     }
   };
 
@@ -7172,6 +7615,33 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const trimmed = content.trim();
     if (!trimmed) return;
     const commentId = makeId('fbc');
+    const nowIso = new Date().toISOString();
+    const commentObj: FeedComment = {
+      id: commentId,
+      postId: cleanId,
+      userId: firebaseUser.uid,
+      userName: currentProfile.displayName,
+      ...(currentProfile.avatarUrl ? { userAvatar: currentProfile.avatarUrl } : {}),
+      content: trimmed.slice(0, 1000),
+      ...(replyTo?.parentCommentId ? { parentCommentId: replyTo.parentCommentId } : {}),
+      ...(replyTo?.replyToUserName ? { replyToUserName: replyTo.replyToUserName } : {}),
+      createdAt: nowIso,
+    };
+    const curEng = fbEngagementByPost[cleanId] || { likesCount: 0, commentsCount: 0 };
+    setFbEngagementByPost((prev) => ({
+      ...prev,
+      [cleanId]: {
+        likesCount: (prev[cleanId]?.likesCount || 0),
+        commentsCount: (prev[cleanId]?.commentsCount || 0) + 1,
+      },
+    }));
+    void sendEngagementMetric({
+      targetType: 'fb_post',
+      targetId: cleanId,
+      action: 'comment',
+      baseCount: curEng.commentsCount,
+      comment: commentObj,
+    });
     const engRef = doc(db, 'facebook_post_engagement', cleanId);
     try {
       const engSnap = await getDoc(engRef);
@@ -7193,20 +7663,13 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       batch.set(
         doc(db, 'facebook_post_engagement', cleanId, 'comments', commentId),
         cleanObject({
-          id: commentId,
-          postId: cleanId,
-          userId: firebaseUser.uid,
-          userName: currentProfile.displayName,
-          userAvatar: currentProfile.avatarUrl,
-          content: trimmed.slice(0, 1000),
-          parentCommentId: replyTo?.parentCommentId,
-          replyToUserName: replyTo?.replyToUserName,
+          ...commentObj,
           createdAt: serverTimestamp(),
         })
       );
       await batch.commit();
-    } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, `facebook_post_engagement/${cleanId}/comments/${commentId}`);
+    } catch {
+      // Already recorded locally and in server engagement ledger
     }
   };
 
@@ -10930,7 +11393,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
     };
 
-    void fetchAllSupabaseCatalog()
+    const supabaseHydrationPromise = fetchAllSupabaseCatalog()
       .then((snap) => {
         if (!active) return;
         if (snap.public_profiles?.length) {
@@ -11030,6 +11493,129 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       .finally(() => {
         if (active) setLoadingCatalog(false);
       });
+
+    // Complement Supabase catalog with raw Firestore-backed public catalog so videos, award categories,
+    // and nominees that have not yet been mirrored to Supabase appear properly.
+    const firestoreCatalogPromise = fetch('/api/public/catalog?raw=1', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .catch(() => null);
+
+    // Fetch server-recorded engagement metrics in parallel and apply once after catalogs settle
+    // so counts are never overwritten by a slower catalog fetch or double-counted.
+    const engagementPromise = fetch('/api/metrics/engagement', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .catch(() => null);
+
+    void Promise.allSettled([supabaseHydrationPromise, firestoreCatalogPromise, engagementPromise]).then(
+      ([, catRes, engRes]) => {
+        if (!active) return;
+
+        const cat = catRes.status === 'fulfilled' ? catRes.value : null;
+        if (cat && typeof cat === 'object') {
+          const c = cat as {
+            artistProfiles?: ArtistProfile[];
+            profiles?: PublicProfile[];
+            tracks?: MusicTrack[];
+            albums?: AlbumItem[];
+            playlists?: PlaylistItem[];
+            videos?: VideoItem[];
+            podcasts?: PodcastShow[];
+            podcastEpisodes?: PodcastEpisode[];
+            awardsCampaigns?: AwardsCampaign[];
+            awardCategories?: AwardCategory[];
+            awardNominees?: AwardNominee[];
+          };
+          const mergeMissing = <T extends object>(prev: T[], incoming: T[], keyField = 'id'): T[] => {
+            const map = new Map<string, T>();
+            for (const item of prev) {
+              const rec = item as Record<string, unknown>;
+              const k = String(rec[keyField] || '');
+              if (k) map.set(k, item);
+            }
+            for (const item of incoming) {
+              const incRec = item as Record<string, unknown>;
+              const k = String(incRec[keyField] || '');
+              if (!k) continue;
+              const existing = map.get(k);
+              if (!existing) {
+                map.set(k, item);
+              } else {
+                const exRec = existing as Record<string, unknown>;
+                const merged: Record<string, unknown> = { ...incRec, ...exRec };
+                for (const numKey of ['plays', 'views', 'downloads', 'commentsCount', 'votesCount']) {
+                  if (typeof incRec[numKey] === 'number' || typeof exRec[numKey] === 'number') {
+                    merged[numKey] = Math.max(Number(incRec[numKey] || 0), Number(exRec[numKey] || 0));
+                  }
+                }
+                map.set(k, merged as T);
+              }
+            }
+            return Array.from(map.values());
+          };
+          if (c.profiles?.length) setProfiles((prev) => mergeMissing(prev, c.profiles!, 'uid'));
+          if (c.artistProfiles?.length) setArtistProfiles((prev) => mergeMissing(prev, c.artistProfiles!, 'uid'));
+          if (c.tracks?.length) setRawPublicTracks((prev) => mergeMissing(prev, c.tracks!));
+          if (c.albums?.length) setRawPublicAlbums((prev) => mergeMissing(prev, c.albums!));
+          if (c.playlists?.length) setRawPublicPlaylists((prev) => mergeMissing(prev, c.playlists!));
+          if (c.videos?.length) setRawPublicVideos((prev) => mergeMissing(prev, c.videos!));
+          if (c.podcasts?.length) setRawPodcasts((prev) => mergeMissing(prev, c.podcasts!));
+          if (c.podcastEpisodes?.length) setRawPodcastEpisodes((prev) => mergeMissing(prev, c.podcastEpisodes!));
+          if (c.awardsCampaigns?.length) setAwardsCampaigns((prev) => mergeMissing(prev, c.awardsCampaigns!));
+          if (c.awardCategories?.length) setAwardCategories((prev) => mergeMissing(prev, c.awardCategories!));
+          if (c.awardNominees?.length) setAwardNominees((prev) => mergeMissing(prev, c.awardNominees!));
+        }
+
+        const engData = engRes.status === 'fulfilled' ? engRes.value : null;
+        if (engData?.counts) {
+          const counts = engData.counts as ServerEngagementCounts;
+          const applyEng = <T extends { id: string; plays?: number; views?: number; downloads?: number; likes?: number; commentsCount?: number }>(
+            bucketName: ServerEngagementBucket,
+            prev: T[],
+            bucket?: Record<string, ServerEngagementEntry>
+          ): T[] => {
+            if (!bucket) return prev;
+            return prev.map((item) => {
+              const rec = bucket[item.id];
+              if (!rec) return item;
+              return {
+                ...item,
+                ...(typeof rec.plays === 'number' ? { plays: Math.max(Number(item.plays || 0), rec.plays) } : {}),
+                ...(typeof rec.views === 'number' ? { views: Math.max(Number(item.views || 0), rec.views) } : {}),
+                ...(typeof rec.downloads === 'number' ? { downloads: Math.max(Number(item.downloads || 0), rec.downloads) } : {}),
+                ...(typeof rec.likes === 'number'
+                  ? { likes: applyServerLikesDelta(bucketName, item.id, Number(item.likes || 0), rec.likes) }
+                  : {}),
+                ...(typeof rec.commentsCount === 'number'
+                  ? { commentsCount: Math.max(Number(item.commentsCount || 0), rec.commentsCount) }
+                  : {}),
+              };
+            });
+          };
+          if (counts.song) setRawPublicTracks((prev) => applyEng('song', prev, counts.song));
+          if (counts.album) setRawPublicAlbums((prev) => applyEng('album', prev, counts.album));
+          if (counts.video) setRawPublicVideos((prev) => applyEng('video', prev, counts.video));
+          if (counts.podcast) setRawPodcasts((prev) => applyEng('podcast', prev, counts.podcast));
+          if (counts.podcast_episode) setRawPodcastEpisodes((prev) => applyEng('podcast_episode', prev, counts.podcast_episode));
+          if (counts.feed) setFeedPosts((prev) => applyEng('feed', prev, counts.feed));
+          if (counts.fb_post) {
+            setFbEngagementByPost((prev) => {
+              const next = { ...prev };
+              for (const [id, rec] of Object.entries(counts.fb_post!)) {
+                const cur = next[id] || { likesCount: 0, commentsCount: 0 };
+                next[id] = {
+                  likesCount:
+                    typeof rec.likes === 'number'
+                      ? applyServerLikesDelta('fb_post', id, cur.likesCount, rec.likes)
+                      : cur.likesCount,
+                  commentsCount: Math.max(cur.commentsCount, Number(rec.commentsCount || 0)),
+                };
+              }
+              return next;
+            });
+          }
+        }
+      }
+    );
 
     const unsubscribe = subscribeSupabaseRealtime(
       ({ table, eventType, id, record }) => {

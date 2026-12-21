@@ -171,6 +171,7 @@ const YT_SETTINGS_FILE = path.resolve(DATA_DIR, 'youtube-settings.json');
 const YT_CONFIG_FILE = path.resolve(DATA_DIR, 'youtube-config.enc.json');
 const SHARE_META_FILE = path.resolve(DATA_DIR, 'share-meta.json');
 const SITE_METRICS_FILE = path.resolve(DATA_DIR, 'site-metrics.json');
+const ENGAGEMENT_LEDGER_FILE = path.resolve(DATA_DIR, 'engagement-ledger.json');
 const JINGLE_SETTINGS_FILE = path.resolve(DATA_DIR, 'jingle-settings.json');
 const ADSTERRA_CONFIG_FILE = path.resolve(DATA_DIR, 'adsterra-config.enc.json');
 const SUPABASE_CONFIG_FILE = path.resolve(DATA_DIR, 'supabase-config.enc.json');
@@ -10335,54 +10336,87 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
   let publicCatalogCache: { ts: number; data: Record<string, unknown> } | null = null;
 
-  app.get('/api/public/catalog', safeAsync(async (_req: Request, res: Response) => {
+  app.get('/api/public/catalog', safeAsync(async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store, max-age=0');
+    let basePayload: Record<string, unknown>;
     if (publicCatalogCache && Date.now() - publicCatalogCache.ts < 15_000) {
-      res.json(publicCatalogCache.data);
+      basePayload = publicCatalogCache.data;
+    } else {
+      const [
+        artistProfiles,
+        publicProfiles,
+        tracks,
+        albums,
+        playlists,
+        videos,
+        podcasts,
+        podcastEpisodes,
+        awardsCampaigns,
+        awardCategories,
+        awardNominees,
+      ] = await Promise.all([
+        queryPublicFirestoreCollectionRest('artist_profiles', 200).catch(() => []),
+        queryPublicFirestoreCollectionRest('publicProfiles', 200).catch(() => []),
+        queryPublicFirestoreCollectionRest('musicTracks', 200).catch(() => []),
+        queryPublicFirestoreCollectionRest('albums', 100).catch(() => []),
+        queryPublicFirestoreCollectionRest('playlists', 100).catch(() => []),
+        queryPublicFirestoreCollectionRest('videos', 150).catch(() => []),
+        queryPublicFirestoreCollectionRest('podcasts', 60).catch(() => []),
+        queryPublicFirestoreCollectionRest('podcast_episodes', 100).catch(() => []),
+        queryPublicFirestoreCollectionRest('awards_campaigns', 40).catch(() => []),
+        queryPublicFirestoreCollectionRest('award_categories', 100).catch(() => []),
+        queryPublicFirestoreCollectionRest('award_nominees', 200).catch(() => []),
+      ]);
+      basePayload = {
+        ok: true,
+        ts: Date.now(),
+        artistProfiles: artistProfiles || [],
+        profiles: publicProfiles || [],
+        tracks: tracks || [],
+        albums: albums || [],
+        playlists: playlists || [],
+        videos: videos || [],
+        podcasts: podcasts || [],
+        podcastEpisodes: podcastEpisodes || [],
+        awardsCampaigns: awardsCampaigns || [],
+        awardCategories: awardCategories || [],
+        awardNominees: awardNominees || [],
+      };
+      publicCatalogCache = { ts: Date.now(), data: basePayload };
+    }
+    if (req.query.raw === '1') {
+      res.json(basePayload);
       return;
     }
-    const [
-      artistProfiles,
-      publicProfiles,
-      tracks,
-      albums,
-      playlists,
-      videos,
-      podcasts,
-      podcastEpisodes,
-      awardsCampaigns,
-      awardCategories,
-      awardNominees,
-    ] = await Promise.all([
-      queryPublicFirestoreCollectionRest('artist_profiles', 200).catch(() => []),
-      queryPublicFirestoreCollectionRest('publicProfiles', 200).catch(() => []),
-      queryPublicFirestoreCollectionRest('musicTracks', 200).catch(() => []),
-      queryPublicFirestoreCollectionRest('albums', 100).catch(() => []),
-      queryPublicFirestoreCollectionRest('playlists', 100).catch(() => []),
-      queryPublicFirestoreCollectionRest('videos', 150).catch(() => []),
-      queryPublicFirestoreCollectionRest('podcasts', 60).catch(() => []),
-      queryPublicFirestoreCollectionRest('podcast_episodes', 100).catch(() => []),
-      queryPublicFirestoreCollectionRest('awards_campaigns', 40).catch(() => []),
-      queryPublicFirestoreCollectionRest('award_categories', 100).catch(() => []),
-      queryPublicFirestoreCollectionRest('award_nominees', 200).catch(() => []),
-    ]);
-    const payload = {
-      ok: true,
-      ts: Date.now(),
-      artistProfiles: artistProfiles || [],
-      profiles: publicProfiles || [],
-      tracks: tracks || [],
-      albums: albums || [],
-      playlists: playlists || [],
-      videos: videos || [],
-      podcasts: podcasts || [],
-      podcastEpisodes: podcastEpisodes || [],
-      awardsCampaigns: awardsCampaigns || [],
-      awardCategories: awardCategories || [],
-      awardNominees: awardNominees || [],
-    };
-    publicCatalogCache = { ts: Date.now(), data: payload };
-    res.json(payload);
+    const engStore = readEngagementLedger();
+    const mergeEng = (
+      bucket: keyof EngagementLedgerCounts,
+      rows: unknown
+    ) =>
+      (Array.isArray(rows) ? (rows as Array<Record<string, unknown>>) : []).map((row) => {
+        const rid = String(row.id || row.uid || '').trim();
+        const rec = rid ? engStore.counts[bucket]?.[rid] : undefined;
+        if (!rec) return row;
+        const next: Record<string, unknown> = { ...row };
+        if (typeof rec.plays === 'number') next.plays = Math.max(Number(row.plays || 0), rec.plays);
+        if (typeof rec.views === 'number') next.views = Math.max(Number(row.views || 0), rec.views);
+        if (typeof rec.downloads === 'number') next.downloads = Math.max(Number(row.downloads || 0), rec.downloads);
+        if (typeof rec.likes === 'number') {
+          next.likes = Math.max(0, Number(row.likes || 0) + rec.likes);
+        }
+        if (typeof rec.commentsCount === 'number') {
+          next.commentsCount = Math.max(Number(row.commentsCount || 0), rec.commentsCount);
+        }
+        return next;
+      });
+    res.json({
+      ...basePayload,
+      tracks: mergeEng('song', basePayload.tracks),
+      albums: mergeEng('album', basePayload.albums),
+      videos: mergeEng('video', basePayload.videos),
+      podcasts: mergeEng('podcast', basePayload.podcasts),
+      podcastEpisodes: mergeEng('podcast_episode', basePayload.podcastEpisodes),
+    });
   }));
 
   app.get('/api/media/migration-audit', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
@@ -11702,6 +11736,240 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const formatted = pruneAndFormatSiteMetrics(store);
     writeSiteMetricsStore(store);
     res.json(formatted);
+  });
+
+  type EngagementBucket = 'song' | 'video' | 'album' | 'podcast' | 'podcast_episode' | 'feed' | 'fb_post';
+  interface EngagementEntry {
+    plays?: number;
+    views?: number;
+    downloads?: number;
+    likes?: number;
+    commentsCount?: number;
+    updatedAt?: string;
+  }
+  type EngagementLedgerCounts = Record<EngagementBucket, Record<string, EngagementEntry>>;
+  interface EngagementComment {
+    id: string;
+    postId: string;
+    userId: string;
+    userName: string;
+    userAvatar?: string;
+    content: string;
+    parentCommentId?: string;
+    replyToUserName?: string;
+    createdAt: string;
+  }
+  interface EngagementLedgerStore {
+    counts: EngagementLedgerCounts;
+    comments: Record<string, EngagementComment[]>;
+    updatedAt: string;
+  }
+
+  const ENGAGEMENT_BUCKETS = new Set<string>([
+    'song',
+    'video',
+    'album',
+    'podcast',
+    'podcast_episode',
+    'feed',
+    'fb_post',
+  ]);
+  const ENGAGEMENT_ACTIONS = new Set<string>([
+    'play',
+    'view',
+    'like',
+    'unlike',
+    'download',
+    'comment',
+  ]);
+  const engagementWriteCooldown = new Map<string, number>();
+
+  function createEmptyEngagementStore(): EngagementLedgerStore {
+    return {
+      counts: {
+        song: {},
+        video: {},
+        album: {},
+        podcast: {},
+        podcast_episode: {},
+        feed: {},
+        fb_post: {},
+      },
+      comments: {},
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  let inMemoryEngagement: EngagementLedgerStore | null = null;
+
+  function readEngagementLedger(): EngagementLedgerStore {
+    if (inMemoryEngagement) return inMemoryEngagement;
+    try {
+      if (fs.existsSync(ENGAGEMENT_LEDGER_FILE)) {
+        const parsed = JSON.parse(fs.readFileSync(ENGAGEMENT_LEDGER_FILE, 'utf8')) as Partial<EngagementLedgerStore>;
+        const empty = createEmptyEngagementStore();
+        const counts = empty.counts;
+        if (parsed.counts && typeof parsed.counts === 'object') {
+          for (const bucket of Object.keys(counts) as EngagementBucket[]) {
+            const rawBucket = (parsed.counts as Record<string, unknown>)[bucket];
+            if (rawBucket && typeof rawBucket === 'object') {
+              counts[bucket] = rawBucket as Record<string, EngagementEntry>;
+            }
+          }
+        }
+        inMemoryEngagement = {
+          counts,
+          comments: parsed.comments && typeof parsed.comments === 'object' ? parsed.comments : {},
+          updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
+        };
+        return inMemoryEngagement;
+      }
+    } catch {
+      // Fallback to empty store
+    }
+    inMemoryEngagement = createEmptyEngagementStore();
+    return inMemoryEngagement;
+  }
+
+  function writeEngagementLedger(store: EngagementLedgerStore): void {
+    store.updatedAt = new Date().toISOString();
+    inMemoryEngagement = store;
+    try {
+      ensureDataDir();
+      const tmp = `${ENGAGEMENT_LEDGER_FILE}.${process.pid}.${Date.now()}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(store));
+      fs.renameSync(tmp, ENGAGEMENT_LEDGER_FILE);
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  app.get('/api/metrics/engagement', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    const store = readEngagementLedger();
+    res.json({
+      ok: true,
+      counts: store.counts,
+      updatedAt: store.updatedAt,
+    });
+  });
+
+  app.get('/api/metrics/comments/:postId', (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    const postId = String(req.params.postId || '').replace(/[^a-zA-Z0-9_.\-]/g, '_').slice(0, 128);
+    if (!postId) {
+      res.status(400).json({ ok: false, error: 'Invalid post ID.' });
+      return;
+    }
+    const store = readEngagementLedger();
+    const bucketKey = req.query.kind === 'fb_post' ? `fb_post:${postId}` : `feed:${postId}`;
+    res.json({
+      ok: true,
+      comments: Array.isArray(store.comments[bucketKey]) ? store.comments[bucketKey] : [],
+    });
+  });
+
+  app.post('/api/metrics/engagement', (req: Request, res: Response) => {
+    const body = (req.body || {}) as {
+      targetType?: string;
+      targetId?: string;
+      action?: string;
+      baseCount?: number;
+      comment?: Partial<EngagementComment>;
+    };
+    const targetType = String(body.targetType || '').trim();
+    const targetId = String(body.targetId || '').replace(/[^a-zA-Z0-9_.\-]/g, '_').slice(0, 128);
+    const action = String(body.action || '').trim();
+    if (!ENGAGEMENT_BUCKETS.has(targetType) || !targetId || !ENGAGEMENT_ACTIONS.has(action)) {
+      res.status(400).json({ ok: false, error: 'Invalid engagement payload.' });
+      return;
+    }
+
+    // Light anti-spam cooldown for plays/views/downloads per IP+item
+    if (action === 'play' || action === 'view' || action === 'download') {
+      const ipHint = (req.headers['x-forwarded-for'] || req.ip || 'anon').toString().split(',')[0].trim();
+      const coolKey = `${ipHint}:${targetType}:${targetId}:${action}`;
+      const lastTs = engagementWriteCooldown.get(coolKey) || 0;
+      const minGapMs = action === 'download' ? 5_000 : 15_000;
+      if (Date.now() - lastTs < minGapMs) {
+        const store = readEngagementLedger();
+        const existing = store.counts[targetType as EngagementBucket][targetId] || {};
+        res.json({ ok: true, throttled: true, entry: existing });
+        return;
+      }
+      if (engagementWriteCooldown.size > 5000) engagementWriteCooldown.clear();
+      engagementWriteCooldown.set(coolKey, Date.now());
+    }
+
+    const store = readEngagementLedger();
+    const bucket = store.counts[targetType as EngagementBucket];
+    const current: EngagementEntry = bucket[targetId] ? { ...bucket[targetId] } : {};
+    const baseCount =
+      typeof body.baseCount === 'number' && Number.isFinite(body.baseCount) && body.baseCount >= 0
+        ? Math.floor(body.baseCount)
+        : 0;
+    const nowIso = new Date().toISOString();
+
+    let savedComment: EngagementComment | undefined;
+    if (action === 'play') {
+      current.plays = Math.max(current.plays || 0, baseCount) + 1;
+    } else if (action === 'view') {
+      current.views = Math.max(current.views || 0, baseCount) + 1;
+    } else if (action === 'download') {
+      current.downloads = Math.max(current.downloads || 0, baseCount) + 1;
+    } else if (action === 'like') {
+      current.likes = (current.likes || 0) + 1;
+    } else if (action === 'unlike') {
+      current.likes = (current.likes || 0) - 1;
+    } else if (action === 'comment') {
+      const c = body.comment;
+      const content = typeof c?.content === 'string' ? c.content.trim().slice(0, 1000) : '';
+      if (content) {
+        const commentKey = targetType === 'fb_post' ? `fb_post:${targetId}` : `feed:${targetId}`;
+        const existingList = Array.isArray(store.comments[commentKey]) ? store.comments[commentKey] : [];
+        const id =
+          typeof c?.id === 'string' && c.id.trim()
+            ? c.id.replace(/[^a-zA-Z0-9_.\-]/g, '_').slice(0, 100)
+            : `cmt_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+        if (!existingList.some((x) => x.id === id)) {
+          savedComment = {
+            id,
+            postId: targetId,
+            userId: typeof c?.userId === 'string' ? c.userId.slice(0, 128) : 'guest',
+            userName: typeof c?.userName === 'string' && c.userName.trim() ? c.userName.trim().slice(0, 120) : 'Listener',
+            ...(typeof c?.userAvatar === 'string' && c.userAvatar.trim()
+              ? { userAvatar: c.userAvatar.trim().slice(0, 1024) }
+              : {}),
+            content,
+            ...(typeof c?.parentCommentId === 'string' && c.parentCommentId.trim()
+              ? { parentCommentId: c.parentCommentId.trim().slice(0, 100) }
+              : {}),
+            ...(typeof c?.replyToUserName === 'string' && c.replyToUserName.trim()
+              ? { replyToUserName: c.replyToUserName.trim().slice(0, 120) }
+              : {}),
+            createdAt: nowIso,
+          };
+          const nextList = [...existingList, savedComment].slice(-150);
+          store.comments[commentKey] = nextList;
+          const postKeys = Object.keys(store.comments);
+          if (postKeys.length > 500) {
+            delete store.comments[postKeys[0]];
+          }
+          current.commentsCount = Math.max(current.commentsCount || 0, baseCount) + 1;
+        }
+      }
+    }
+
+    current.updatedAt = nowIso;
+    bucket[targetId] = current;
+    writeEngagementLedger(store);
+    publicCatalogCache = null;
+
+    res.json({
+      ok: true,
+      entry: current,
+      ...(savedComment ? { comment: savedComment } : {}),
+    });
   });
 
   // =========================================================================
