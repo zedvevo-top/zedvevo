@@ -4060,7 +4060,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // Auth Actions
   const formatFirebaseAuthError = (err: unknown): string => {
     const code = (err as { code?: string } | null)?.code || '';
-    if (code === 'auth/operation-not-allowed') {
+    if (code === 'auth/operation-not-allowed' || code === 'auth/configuration-not-found') {
       return 'Email & password sign-in is currently unavailable. Please contact support.';
     }
     if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
@@ -4078,8 +4078,20 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (code === 'auth/weak-password') {
       return 'Password must be at least 6 characters.';
     }
+    if (code === 'auth/missing-password') {
+      return 'Please enter your password.';
+    }
     if (code === 'auth/invalid-email') {
       return 'Please enter a valid email address.';
+    }
+    if (code === 'auth/network-request-failed') {
+      return 'Network error while connecting to the sign-in service. Check your connection and try again.';
+    }
+    if (code === 'auth/unauthorized-domain' || code === 'auth/unauthorized-continue-uri') {
+      return 'This domain is not authorized for email auth links yet. Try resetting your password from the main app domain.';
+    }
+    if (code) {
+      return `Unable to complete sign in (${code}). Please check your details and try again.`;
     }
     return 'Unable to complete sign in. Please check your details and try again.';
   };
@@ -4087,7 +4099,9 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const signInWithEmail = async (email: string, password: string) => {
     try {
       const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
-      await bootstrapVerifiedUserDocs(cred.user);
+      if (!FIRESTORE_CATALOG_DISCONNECTED) {
+        await bootstrapVerifiedUserDocs(cred.user).catch(() => {});
+      }
       setIsAuthModalOpen(false);
     } catch (err) {
       throw new Error(formatFirebaseAuthError(err));
@@ -4202,8 +4216,12 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const sendPasswordReset = async (email: string) => {
+    const cleanEmail = email.trim();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      throw new Error('Please enter a valid email address.');
+    }
     try {
-      await sendPasswordResetEmail(auth, email.trim());
+      await sendPasswordResetEmail(auth, cleanEmail);
     } catch (err) {
       throw new Error(formatFirebaseAuthError(err));
     }
@@ -5042,11 +5060,58 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     });
 
     try {
-      try {
-        await updateDoc(doc(db, 'musicTracks', trackId), fullUpdates);
-      } catch (firstErr) {
-        if (!isPermissionDeniedFirestoreError(firstErr)) throw firstErr;
-        await updateDoc(doc(db, 'musicTracks', trackId), coreUpdates);
+      const nowIso = new Date().toISOString();
+      if (existingTrack) {
+        const mergedTrack: MusicTrack = {
+          ...existingTrack,
+          ...(cleanObject({
+            title: updates.title,
+            featuring: updates.featuring,
+            producer: updates.producer,
+            album: updates.album,
+            albumId: updates.albumId,
+            genre: updates.genre,
+            coverUrl: updates.coverUrl,
+            lyrics: updates.lyrics,
+            description: updates.description,
+            downloadPermitted: updates.downloadPermitted,
+            isPublished: updates.isPublished,
+            slug,
+            ogImageUrl: updates.ogImageUrl || metaFields.ogImageUrl,
+            mobileThumbnailUrl: updates.mobileThumbnailUrl || metaFields.mobileThumbnailUrl,
+            thumbnailVariants: updates.thumbnailVariants || metaFields.thumbnailVariants,
+            imageAlt: updates.imageAlt || metaFields.imageAlt,
+            seoTitle: updates.seoTitle || metaFields.seoTitle,
+            seoDescription: updates.seoDescription || metaFields.seoDescription,
+            publicUrl: updates.publicUrl || metaFields.publicUrl,
+          }) as Partial<MusicTrack>),
+          updatedAt: nowIso as unknown as MusicTrack['updatedAt'],
+        };
+        setRawPublicTracks((prev) => prev.map((t) => (t.id === trackId ? mergedTrack : t)));
+        setAllTracksAdmin((prev) => prev.map((t) => (t.id === trackId ? mergedTrack : t)));
+        setMyTracks((prev) => prev.map((t) => (t.id === trackId ? mergedTrack : t)));
+        if (FIRESTORE_CATALOG_DISCONNECTED) {
+          const res = await pushCollectionsToSupabase({
+            music_tracks: [{ ...(mergedTrack as unknown as Record<string, unknown>), id: trackId }],
+          });
+          if (!res.ok) {
+            throw new Error(res.error || 'Could not save track changes to Supabase.');
+          }
+        } else {
+          try {
+            await updateDoc(doc(db, 'musicTracks', trackId), fullUpdates);
+          } catch (firstErr) {
+            if (!isPermissionDeniedFirestoreError(firstErr)) throw firstErr;
+            await updateDoc(doc(db, 'musicTracks', trackId), coreUpdates);
+          }
+        }
+      } else if (!FIRESTORE_CATALOG_DISCONNECTED) {
+        try {
+          await updateDoc(doc(db, 'musicTracks', trackId), fullUpdates);
+        } catch (firstErr) {
+          if (!isPermissionDeniedFirestoreError(firstErr)) throw firstErr;
+          await updateDoc(doc(db, 'musicTracks', trackId), coreUpdates);
+        }
       }
       void registerShareMetadata({
         type: 'song',
@@ -7808,105 +7873,205 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     id: string
   ) => {
     try {
-      await deleteDoc(doc(db, collectionName, id));
-      void mirrorDeleteToSupabase(FIRESTORE_TO_SUPABASE_TABLE[collectionName], id);
+      if (collectionName === 'musicTracks') {
+        setRawPublicTracks((prev) => prev.filter((x) => x.id !== id));
+        setAllTracksAdmin((prev) => prev.filter((x) => x.id !== id));
+        setMyTracks((prev) => prev.filter((x) => x.id !== id));
+      } else if (collectionName === 'videos') {
+        setRawPublicVideos((prev) => prev.filter((x) => x.id !== id));
+        setMyVideos((prev) => prev.filter((x) => x.id !== id));
+      } else if (collectionName === 'feedPosts') {
+        setFeedPosts((prev) => prev.filter((x) => x.id !== id));
+      } else if (collectionName === 'albums') {
+        setRawPublicAlbums((prev) => prev.filter((x) => x.id !== id));
+        setMyAlbums((prev) => prev.filter((x) => x.id !== id));
+      } else if (collectionName === 'playlists') {
+        setRawPublicPlaylists((prev) => prev.filter((x) => x.id !== id));
+        setMyPlaylists((prev) => prev.filter((x) => x.id !== id));
+      }
+      if (!FIRESTORE_CATALOG_DISCONNECTED) {
+        await deleteDoc(doc(db, collectionName, id));
+      }
+      await mirrorDeleteToSupabase(FIRESTORE_TO_SUPABASE_TABLE[collectionName], id);
       logAdminAction(`Deleted ${collectionName} Item`, collectionName, id);
     } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `${collectionName}/${id}`);
+      if (!FIRESTORE_CATALOG_DISCONNECTED) {
+        handleFirestoreError(error, OperationType.DELETE, `${collectionName}/${id}`);
+      } else {
+        throw error;
+      }
     }
   };
 
   const adminVerifyArtist = async (uid: string, verified: boolean) => {
     try {
+      const nowIso = new Date().toISOString();
       const pubRec = profiles.find((p) => p.uid === uid);
-      if (pubRec) {
+      const userRec = allUsers.find((u) => u.uid === uid);
+      const artRec = artistProfiles.find((a) => a.uid === uid);
+      const nextPub: PublicProfile = pubRec
+        ? { ...pubRec, verified }
+        : {
+            uid,
+            displayName: userRec?.displayName || artRec?.artistName || 'Zedvevo Member',
+            role: userRec?.role || 'artist',
+            verified,
+            followersCount: artRec?.followersCount ?? 0,
+            followingCount: artRec?.followingCount ?? 0,
+          };
+      setProfiles((prev) =>
+        prev.some((p) => p.uid === uid) ? prev.map((p) => (p.uid === uid ? nextPub : p)) : [nextPub, ...prev]
+      );
+      if (artRec) {
+        setArtistProfiles((prev) => prev.map((a) => (a.uid === uid ? { ...a, verified } : a)));
+      }
+      if (FIRESTORE_CATALOG_DISCONNECTED) {
+        const res = await pushCollectionsToSupabase({
+          public_profiles: [{ ...(nextPub as unknown as Record<string, unknown>), id: uid, uid, updatedAt: nowIso }],
+          ...(artRec
+            ? {
+                artist_profiles: [
+                  { ...(artRec as unknown as Record<string, unknown>), id: uid, uid, verified, updatedAt: nowIso },
+                ],
+              }
+            : {}),
+        });
+        if (!res.ok) throw new Error(res.error || 'Could not update verification in Supabase.');
+      } else if (pubRec) {
         await updateDoc(doc(db, 'publicProfiles', uid), { verified, updatedAt: serverTimestamp() });
       } else {
-        const userRec = allUsers.find((u) => u.uid === uid);
-        const artRec = artistProfiles.find((a) => a.uid === uid);
         await setDoc(doc(db, 'publicProfiles', uid), {
-          uid,
-          displayName: userRec?.displayName || artRec?.artistName || 'Zedvevo Member',
-          role: userRec?.role || 'listener',
-          verified,
-          followersCount: artRec?.followersCount ?? 0,
-          followingCount: artRec?.followingCount ?? 0,
+          ...nextPub,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
       }
       logAdminAction(verified ? 'Verified Creator' : 'Unverified Creator', 'user', uid);
     } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `publicProfiles/${uid}`);
+      if (!FIRESTORE_CATALOG_DISCONNECTED) {
+        handleFirestoreError(error, OperationType.UPDATE, `publicProfiles/${uid}`);
+      } else {
+        throw error;
+      }
     }
   };
 
   const adminSetProfileFeatured = async (uid: string, featured: boolean) => {
     try {
+      const nowIso = new Date().toISOString();
       const pubRec = profiles.find((p) => p.uid === uid);
-      if (pubRec) {
+      const userRec = allUsers.find((u) => u.uid === uid);
+      const artRec = artistProfiles.find((a) => a.uid === uid);
+      const nextPub: PublicProfile = pubRec
+        ? { ...pubRec, featured }
+        : {
+            uid,
+            displayName: userRec?.displayName || artRec?.artistName || 'Zedvevo Member',
+            role: userRec?.role || 'artist',
+            verified: artRec?.verified ?? false,
+            featured,
+            followersCount: artRec?.followersCount ?? 0,
+            followingCount: artRec?.followingCount ?? 0,
+          };
+      setProfiles((prev) =>
+        prev.some((p) => p.uid === uid) ? prev.map((p) => (p.uid === uid ? nextPub : p)) : [nextPub, ...prev]
+      );
+      if (FIRESTORE_CATALOG_DISCONNECTED) {
+        const res = await pushCollectionsToSupabase({
+          public_profiles: [{ ...(nextPub as unknown as Record<string, unknown>), id: uid, uid, updatedAt: nowIso }],
+        });
+        if (!res.ok) throw new Error(res.error || 'Could not update featured state in Supabase.');
+      } else if (pubRec) {
         await updateDoc(doc(db, 'publicProfiles', uid), { featured, updatedAt: serverTimestamp() });
       } else {
-        const userRec = allUsers.find((u) => u.uid === uid);
-        const artRec = artistProfiles.find((a) => a.uid === uid);
         await setDoc(doc(db, 'publicProfiles', uid), {
-          uid,
-          displayName: userRec?.displayName || artRec?.artistName || 'Zedvevo Member',
-          role: userRec?.role || 'listener',
-          verified: artRec?.verified ?? false,
-          featured,
-          followersCount: artRec?.followersCount ?? 0,
-          followingCount: artRec?.followingCount ?? 0,
+          ...nextPub,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
       }
       logAdminAction(featured ? 'Featured Creator' : 'Unfeatured Creator', 'user', uid);
     } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `publicProfiles/${uid}`);
+      if (!FIRESTORE_CATALOG_DISCONNECTED) {
+        handleFirestoreError(error, OperationType.UPDATE, `publicProfiles/${uid}`);
+      } else {
+        throw error;
+      }
     }
   };
 
   const adminUpdateProfileMedia = async (uid: string, media: { avatarUrl?: string; coverUrl?: string }) => {
     if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
     try {
+      const nowIso = new Date().toISOString();
       const pubRec = profiles.find((p) => p.uid === uid);
       const userRec = allUsers.find((u) => u.uid === uid);
       const artRec = artistProfiles.find((a) => a.uid === uid);
-      const updates: Record<string, unknown> = { updatedAt: serverTimestamp() };
-      if (typeof media.avatarUrl === 'string') updates.avatarUrl = media.avatarUrl.trim();
-      if (typeof media.coverUrl === 'string') updates.coverUrl = media.coverUrl.trim();
+      const avatarPatch = typeof media.avatarUrl === 'string' ? media.avatarUrl.trim() : undefined;
+      const coverPatch = typeof media.coverUrl === 'string' ? media.coverUrl.trim() : undefined;
 
-      if (pubRec) {
-        await updateDoc(doc(db, 'publicProfiles', uid), updates);
-      } else {
-        await setDoc(
-          doc(db, 'publicProfiles', uid),
-          cleanObject({
+      const nextPub: PublicProfile = pubRec
+        ? {
+            ...pubRec,
+            ...(avatarPatch !== undefined ? { avatarUrl: avatarPatch } : {}),
+            ...(coverPatch !== undefined ? { coverUrl: coverPatch } : {}),
+          }
+        : {
             uid,
             displayName: userRec?.displayName || artRec?.artistName || 'Zedvevo Member',
             role: userRec?.role || 'artist',
             verified: artRec?.verified ?? false,
             followersCount: artRec?.followersCount ?? 0,
             followingCount: artRec?.followingCount ?? 0,
-            avatarUrl: typeof media.avatarUrl === 'string' ? media.avatarUrl.trim() : artRec?.avatarUrl,
-            coverUrl: typeof media.coverUrl === 'string' ? media.coverUrl.trim() : undefined,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          })
-        );
+            avatarUrl: avatarPatch ?? artRec?.avatarUrl,
+            coverUrl: coverPatch,
+          };
+
+      const nextArt = artRec && avatarPatch !== undefined ? { ...artRec, avatarUrl: avatarPatch } : artRec;
+
+      setProfiles((prev) =>
+        prev.some((p) => p.uid === uid) ? prev.map((p) => (p.uid === uid ? nextPub : p)) : [nextPub, ...prev]
+      );
+      if (nextArt) {
+        setArtistProfiles((prev) => prev.map((a) => (a.uid === uid ? nextArt : a)));
       }
 
-      if (artRec && typeof media.avatarUrl === 'string') {
-        await updateDoc(doc(db, 'artist_profiles', uid), {
-          avatarUrl: media.avatarUrl.trim(),
-          updatedAt: serverTimestamp(),
-        }).catch(() => {});
+      if (FIRESTORE_CATALOG_DISCONNECTED) {
+        const res = await pushCollectionsToSupabase({
+          public_profiles: [{ ...(nextPub as unknown as Record<string, unknown>), id: uid, uid, updatedAt: nowIso }],
+          ...(nextArt
+            ? { artist_profiles: [{ ...(nextArt as unknown as Record<string, unknown>), id: uid, uid, updatedAt: nowIso }] }
+            : {}),
+        });
+        if (!res.ok) throw new Error(res.error || 'Could not save artist media to Supabase.');
+      } else {
+        const updates: Record<string, unknown> = { updatedAt: serverTimestamp() };
+        if (avatarPatch !== undefined) updates.avatarUrl = avatarPatch;
+        if (coverPatch !== undefined) updates.coverUrl = coverPatch;
+        if (pubRec) {
+          await updateDoc(doc(db, 'publicProfiles', uid), updates);
+        } else {
+          await setDoc(doc(db, 'publicProfiles', uid), {
+            ...cleanObject(nextPub as unknown as Record<string, unknown>),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        if (artRec && avatarPatch !== undefined) {
+          await updateDoc(doc(db, 'artist_profiles', uid), {
+            avatarUrl: avatarPatch,
+            updatedAt: serverTimestamp(),
+          }).catch(() => {});
+        }
       }
 
       logAdminAction('Updated Profile Photo/Cover', 'user', uid);
     } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `publicProfiles/${uid}`);
+      if (!FIRESTORE_CATALOG_DISCONNECTED) {
+        handleFirestoreError(error, OperationType.UPDATE, `publicProfiles/${uid}`);
+      } else {
+        throw error;
+      }
     }
   };
 
@@ -8313,23 +8478,37 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     targetTab: 'home' | 'music' | 'videos' | 'podcasts' | 'feed' | 'awards';
   }) => {
     const id = makeId('banner');
+    const nowIso = new Date().toISOString();
+    const bannerRecord: HeroBanner = {
+      id,
+      title: data.title.trim(),
+      subtitle: data.subtitle.trim(),
+      badge: data.badge.trim(),
+      imageUrl: data.imageUrl,
+      targetTab: data.targetTab,
+      active: true,
+      createdAt: nowIso as unknown as HeroBanner['createdAt'],
+    };
     try {
-      await setDoc(
-        doc(db, 'heroBanners', id),
-        cleanObject({
-          id,
-          title: data.title.trim(),
-          subtitle: data.subtitle.trim(),
-          badge: data.badge.trim(),
-          imageUrl: data.imageUrl,
-          targetTab: data.targetTab,
-          active: true,
-          createdAt: serverTimestamp(),
-        })
-      );
+      setHeroBanners((prev) => [bannerRecord, ...prev]);
+      if (FIRESTORE_CATALOG_DISCONNECTED) {
+        const res = await pushCollectionsToSupabase({
+          hero_banners: [{ ...(bannerRecord as unknown as Record<string, unknown>), id, updatedAt: nowIso }],
+        });
+        if (!res.ok) throw new Error(res.error || 'Could not save hero banner to Supabase.');
+      } else {
+        await setDoc(
+          doc(db, 'heroBanners', id),
+          cleanObject({ ...bannerRecord, createdAt: serverTimestamp() })
+        );
+      }
       logAdminAction('Created Hero Banner', 'heroBanner', id, data.title);
     } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, `heroBanners/${id}`);
+      if (!FIRESTORE_CATALOG_DISCONNECTED) {
+        handleFirestoreError(error, OperationType.CREATE, `heroBanners/${id}`);
+      } else {
+        throw error;
+      }
     }
   };
 
@@ -8348,20 +8527,52 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         active: typeof updates.active === 'boolean' ? updates.active : undefined,
       });
       if (Object.keys(payload).length === 0) return;
-      await updateDoc(doc(db, 'heroBanners', id), payload);
+      const existing = heroBanners.find((b) => b.id === id);
+      const nextBanner: HeroBanner = {
+        ...(existing || {
+          id,
+          title: 'Zedvevo',
+          subtitle: '',
+          badge: 'Featured',
+          imageUrl: '',
+          targetTab: 'music',
+          active: true,
+        }),
+        ...(payload as Partial<HeroBanner>),
+      };
+      setHeroBanners((prev) => prev.map((b) => (b.id === id ? nextBanner : b)));
+      if (FIRESTORE_CATALOG_DISCONNECTED) {
+        const res = await pushCollectionsToSupabase({
+          hero_banners: [{ ...(nextBanner as unknown as Record<string, unknown>), id, updatedAt: new Date().toISOString() }],
+        });
+        if (!res.ok) throw new Error(res.error || 'Could not update hero banner in Supabase.');
+      } else {
+        await updateDoc(doc(db, 'heroBanners', id), payload);
+      }
       logAdminAction('Updated Hero Banner', 'heroBanner', id);
     } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `heroBanners/${id}`);
+      if (!FIRESTORE_CATALOG_DISCONNECTED) {
+        handleFirestoreError(error, OperationType.UPDATE, `heroBanners/${id}`);
+      } else {
+        throw error;
+      }
     }
   };
 
   const adminDeleteHeroBanner = async (id: string) => {
     try {
-      await deleteDoc(doc(db, 'heroBanners', id));
-      void mirrorDeleteToSupabase('hero_banners', id);
+      setHeroBanners((prev) => prev.filter((b) => b.id !== id));
+      if (!FIRESTORE_CATALOG_DISCONNECTED) {
+        await deleteDoc(doc(db, 'heroBanners', id));
+      }
+      await mirrorDeleteToSupabase('hero_banners', id);
       logAdminAction('Deleted Hero Banner', 'heroBanner', id);
     } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `heroBanners/${id}`);
+      if (!FIRESTORE_CATALOG_DISCONNECTED) {
+        handleFirestoreError(error, OperationType.DELETE, `heroBanners/${id}`);
+      } else {
+        throw error;
+      }
     }
   };
 
@@ -8551,26 +8762,41 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }) => {
     if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
     const id = makeId('pod');
+    const nowIso = new Date().toISOString();
+    const record: PodcastShow = {
+      id,
+      title: data.title.trim(),
+      hostName: data.hostName.trim(),
+      hostBio: data.hostBio?.trim(),
+      hostAvatarUrl: data.hostAvatarUrl,
+      description: data.description?.trim(),
+      coverUrl: data.coverUrl,
+      category: data.category.trim(),
+      featured: Boolean(data.featured),
+      exclusive: Boolean(data.exclusive),
+      isPublished: data.isPublished,
+      scheduledAt: data.scheduledAt,
+      likes: 0,
+      plays: 0,
+      episodesCount: 0,
+      createdBy: firebaseUser.uid,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    if (FIRESTORE_CATALOG_DISCONNECTED) {
+      setRawPodcasts((prev) => [record, ...prev]);
+      const res = await pushCollectionsToSupabase({
+        podcasts: [{ ...(record as unknown as Record<string, unknown>), id }],
+      });
+      if (!res.ok) throw new Error(res.error || 'Could not save podcast show to Supabase.');
+      logAdminAction('Created Podcast Show', 'podcast', id, data.title);
+      return id;
+    }
     try {
       await setDoc(
         doc(db, 'podcasts', id),
         cleanObject({
-          id,
-          title: data.title.trim(),
-          hostName: data.hostName.trim(),
-          hostBio: data.hostBio?.trim(),
-          hostAvatarUrl: data.hostAvatarUrl,
-          description: data.description?.trim(),
-          coverUrl: data.coverUrl,
-          category: data.category.trim(),
-          featured: Boolean(data.featured),
-          exclusive: Boolean(data.exclusive),
-          isPublished: data.isPublished,
-          scheduledAt: data.scheduledAt,
-          likes: 0,
-          plays: 0,
-          episodesCount: 0,
-          createdBy: firebaseUser.uid,
+          ...record,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         })
@@ -8583,6 +8809,17 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const adminUpdatePodcast = async (podcastId: string, updates: Partial<PodcastShow>) => {
+    if (FIRESTORE_CATALOG_DISCONNECTED) {
+      const existing = rawPodcasts.find((p) => p.id === podcastId);
+      const next = { ...(existing || { id: podcastId }), ...updates, id: podcastId, updatedAt: new Date().toISOString() };
+      setRawPodcasts((prev) => prev.map((p) => (p.id === podcastId ? (next as PodcastShow) : p)));
+      const res = await pushCollectionsToSupabase({
+        podcasts: [next as unknown as Record<string, unknown>],
+      });
+      if (!res.ok) throw new Error(res.error || 'Could not update podcast show in Supabase.');
+      logAdminAction('Updated Podcast Show', 'podcast', podcastId);
+      return;
+    }
     try {
       await updateDoc(
         doc(db, 'podcasts', podcastId),
@@ -8595,6 +8832,12 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const adminDeletePodcast = async (podcastId: string) => {
+    if (FIRESTORE_CATALOG_DISCONNECTED) {
+      setRawPodcasts((prev) => prev.filter((p) => p.id !== podcastId));
+      await mirrorDeleteToSupabase('podcasts', podcastId);
+      logAdminAction('Deleted Podcast Show', 'podcast', podcastId);
+      return;
+    }
     try {
       await deleteDoc(doc(db, 'podcasts', podcastId));
       void mirrorDeleteToSupabase('podcasts', podcastId);
@@ -8727,39 +8970,53 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // Weekly Top 5 Songs Publishing
   const adminSaveWeeklyTop5 = async (entries: WeeklyTopSongEntry[]) => {
     if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
-    const batch = writeBatch(db);
-    // Delete previous period slots not in current update cleanly or overwrite ranks 1..5
     const periodId = entries[0]?.periodId || weeklyPeriodInfo.periodId;
+    const nowIso = new Date().toISOString();
+    const docs: WeeklyTopSongEntry[] = entries.slice(0, 5).map((entry, idx) => {
+      const rank = idx + 1;
+      const docId = `top5_${periodId}_r${rank}`;
+      return {
+        id: docId,
+        periodId,
+        weekStart: entry.weekStart || weeklyPeriodInfo.weekStart,
+        weekEnd: entry.weekEnd || weeklyPeriodInfo.weekEnd,
+        rank,
+        trackId: entry.trackId,
+        title: entry.title,
+        artistId: entry.artistId,
+        artistName: entry.artistName,
+        coverUrl: entry.coverUrl || '/assets/zedvevo-logo.svg',
+        weeklyStreams: Math.max(0, Math.round(entry.weeklyStreams)),
+        totalStreams: Math.max(0, Math.round(entry.totalStreams)),
+        weeklyLikes: Math.max(0, Math.round(entry.weeklyLikes)),
+        uniqueListeners: Math.max(0, Math.round(entry.uniqueListeners)),
+        score: Number(entry.score || 0),
+        featured: Boolean(entry.featured),
+        isOverride: Boolean(entry.isOverride),
+        updatedAt: nowIso,
+      };
+    });
+    if (FIRESTORE_CATALOG_DISCONNECTED) {
+      const prevIds = weeklyTopSongsStored.filter((old) => old.periodId === periodId).map((o) => o.id);
+      setWeeklyTopSongsStored((prev) => [...docs, ...prev.filter((o) => o.periodId !== periodId)]);
+      for (const oldId of prevIds) {
+        if (!docs.some((d) => d.id === oldId)) {
+          await mirrorDeleteToSupabase('weekly_top_songs', oldId);
+        }
+      }
+      const res = await pushCollectionsToSupabase({
+        weekly_top_songs: docs.map((d) => ({ ...(d as unknown as Record<string, unknown>), id: d.id })),
+      });
+      if (!res.ok) throw new Error(res.error || 'Could not save Weekly Top 5 to Supabase.');
+      logAdminAction('Published Top 5 Songs of the Week', 'weekly_top_songs', periodId);
+      return;
+    }
+    const batch = writeBatch(db);
     weeklyTopSongsStored
       .filter((old) => old.periodId === periodId)
       .forEach((old) => batch.delete(doc(db, 'weekly_top_songs', old.id)));
-
-    entries.slice(0, 5).forEach((entry, idx) => {
-      const rank = idx + 1;
-      const docId = `top5_${periodId}_r${rank}`;
-      batch.set(
-        doc(db, 'weekly_top_songs', docId),
-        cleanObject({
-          id: docId,
-          periodId,
-          weekStart: entry.weekStart || weeklyPeriodInfo.weekStart,
-          weekEnd: entry.weekEnd || weeklyPeriodInfo.weekEnd,
-          rank,
-          trackId: entry.trackId,
-          title: entry.title,
-          artistId: entry.artistId,
-          artistName: entry.artistName,
-          coverUrl: entry.coverUrl || '/assets/zedvevo-logo.svg',
-          weeklyStreams: Math.max(0, Math.round(entry.weeklyStreams)),
-          totalStreams: Math.max(0, Math.round(entry.totalStreams)),
-          weeklyLikes: Math.max(0, Math.round(entry.weeklyLikes)),
-          uniqueListeners: Math.max(0, Math.round(entry.uniqueListeners)),
-          score: Number(entry.score || 0),
-          featured: Boolean(entry.featured),
-          isOverride: Boolean(entry.isOverride),
-          updatedAt: serverTimestamp(),
-        })
-      );
+    docs.forEach((d) => {
+      batch.set(doc(db, 'weekly_top_songs', d.id), cleanObject({ ...d, updatedAt: serverTimestamp() }));
     });
     await batch.commit();
     logAdminAction('Published Top 5 Songs of the Week', 'weekly_top_songs', periodId);
@@ -8767,6 +9024,33 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const adminSaveSettings = async (settings: Partial<AdminSettings>) => {
     if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    if (FIRESTORE_CATALOG_DISCONNECTED) {
+      const base: AdminSettings = applyFallbackAdSettings(
+        { ...DEFAULT_SETTINGS, ...adminSettings },
+        fallbackAdsterraStateRef.current
+      );
+      const nextSettings: AdminSettings = {
+        ...base,
+        ...settings,
+        socialLinks: { ...(base.socialLinks || {}), ...(settings.socialLinks || {}) },
+        adsterraConfig: settings.adsterraConfig
+          ? mergeAdsterraConfigs(base.adsterraConfig, settings.adsterraConfig)
+          : base.adsterraConfig,
+      };
+      setAdminSettings(nextSettings);
+      const res = await pushCollectionsToSupabase({
+        app_settings: [
+          {
+            id: 'admin_settings',
+            ...(nextSettings as unknown as Record<string, unknown>),
+            updatedAt: new Date().toISOString(),
+          },
+        ],
+      });
+      if (!res.ok) throw new Error(res.error || 'Could not save settings to Supabase.');
+      logAdminAction('Saved Platform Branding & System Operations', 'app_settings', 'admin_settings');
+      return;
+    }
     try {
       const serverSnap = await getDocFromServer(doc(db, 'adminSettings', 'global')).catch(() => null);
       const baseSettings: AdminSettings = applyFallbackAdSettings(
@@ -9291,6 +9575,26 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       new Set(['description', 'bannerUrl'])
     );
 
+    if (FIRESTORE_CATALOG_DISCONNECTED) {
+      const existing = awardsCampaigns.find((c) => c.id === id);
+      const nextCampaign = {
+        ...(existing || {}),
+        ...payload,
+        id,
+        createdAt: existing?.createdAt || new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      } as unknown as AwardsCampaign;
+      setAwardsCampaigns((prev) =>
+        prev.some((c) => c.id === id) ? prev.map((c) => (c.id === id ? nextCampaign : c)) : [nextCampaign, ...prev]
+      );
+      const res = await pushCollectionsToSupabase({
+        awards_campaigns: [{ ...(nextCampaign as unknown as Record<string, unknown>), id }],
+      });
+      if (!res.ok) throw new Error(res.error || 'Could not save awards campaign to Supabase.');
+      logAdminAction(isEdit ? 'Updated Awards Campaign' : 'Created Awards Campaign', 'awards_campaign', id, data.title);
+      return id;
+    }
+
     try {
       if (isEdit) {
         const updatePayload = { ...payload };
@@ -9313,6 +9617,17 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const adminSetCampaignStatus = async (campaignId: string, status: AwardsCampaign['status']) => {
     if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    if (FIRESTORE_CATALOG_DISCONNECTED) {
+      const existing = awardsCampaigns.find((c) => c.id === campaignId);
+      const next = { ...(existing || { id: campaignId }), id: campaignId, status, updatedAt: new Date().toISOString() } as AwardsCampaign;
+      setAwardsCampaigns((prev) => prev.map((c) => (c.id === campaignId ? next : c)));
+      const res = await pushCollectionsToSupabase({
+        awards_campaigns: [{ ...(next as unknown as Record<string, unknown>), id: campaignId }],
+      });
+      if (!res.ok) throw new Error(res.error || 'Could not update campaign status in Supabase.');
+      logAdminAction(`Set Campaign Status: ${status}`, 'awards_campaign', campaignId);
+      return;
+    }
     try {
       await updateDoc(doc(db, 'awards_campaigns', campaignId), {
         status,
@@ -9326,6 +9641,21 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const adminSetCampaignNominationsOpen = async (campaignId: string, open: boolean) => {
     if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    if (FIRESTORE_CATALOG_DISCONNECTED) {
+      const existing = awardsCampaigns.find((c) => c.id === campaignId);
+      const next = { ...(existing || { id: campaignId }), id: campaignId, registrationEnabled: Boolean(open), updatedAt: new Date().toISOString() } as AwardsCampaign;
+      setAwardsCampaigns((prev) => prev.map((c) => (c.id === campaignId ? next : c)));
+      const res = await pushCollectionsToSupabase({
+        awards_campaigns: [{ ...(next as unknown as Record<string, unknown>), id: campaignId }],
+      });
+      if (!res.ok) throw new Error(res.error || 'Could not update campaign nominations in Supabase.');
+      logAdminAction(
+        open ? 'Opened Campaign Nominations' : 'Closed Campaign Nominations',
+        'awards_campaign',
+        campaignId
+      );
+      return;
+    }
     try {
       await updateDoc(doc(db, 'awards_campaigns', campaignId), {
         registrationEnabled: Boolean(open),
@@ -9351,108 +9681,202 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
     const cleanUid = uid.trim();
     if (!cleanUid) throw new Error('Invalid artist ID.');
-    const payload = cleanObjectDeep(
-      {
-        ...updates,
-        updatedAt: serverTimestamp(),
-      },
-      new Set(['bio', 'location', 'country', 'city', 'genre', 'contactEmail', 'contactPhone', 'username', 'coverUrl'])
+    const nowIso = new Date().toISOString();
+    const existingPub = profiles.find((p) => p.uid === cleanUid);
+    const existingArt = artistProfiles.find((a) => a.uid === cleanUid);
+    const existingUser = allUsers.find((u) => u.uid === cleanUid);
+
+    const nextName = typeof updates.displayName === 'string' ? updates.displayName.trim() : '';
+    const nextAvatar = typeof updates.avatarUrl === 'string' ? updates.avatarUrl.trim() : '';
+
+    const mergedProfile: PublicProfile = {
+      ...(existingPub || {
+        uid: cleanUid,
+        displayName: nextName || existingArt?.artistName || existingUser?.displayName || 'Zedvevo Artist',
+        role: existingUser?.role || 'artist',
+        verified: Boolean(existingArt?.verified ?? false),
+        followersCount: existingArt?.followersCount ?? 0,
+        followingCount: existingArt?.followingCount ?? 0,
+      }),
+      ...updates,
+      uid: cleanUid,
+      ...(nextName ? { displayName: nextName } : {}),
+    };
+
+    const mergedArtist: ArtistProfile = {
+      ...(existingArt || {
+        uid: cleanUid,
+        artistName: nextName || mergedProfile.displayName,
+        genre: updates.genre ?? mergedProfile.genre ?? '',
+        country: updates.country ?? mergedProfile.country ?? '',
+        city: updates.city ?? mergedProfile.city ?? '',
+        followersCount: mergedProfile.followersCount ?? 0,
+        followingCount: mergedProfile.followingCount ?? 0,
+        verified: Boolean(mergedProfile.verified),
+      }),
+      uid: cleanUid,
+      ...(nextName ? { artistName: nextName } : {}),
+      ...(nextAvatar ? { avatarUrl: nextAvatar } : {}),
+      ...(updates.bio !== undefined ? { bio: updates.bio } : {}),
+      ...(updates.genre !== undefined ? { genre: updates.genre } : {}),
+      ...(updates.country !== undefined ? { country: updates.country } : {}),
+      ...(updates.city !== undefined ? { city: updates.city } : {}),
+      ...(updates.verified !== undefined ? { verified: updates.verified } : {}),
+    };
+
+    const matchingTracks = [...allTracksAdmin, ...rawPublicTracks].filter(
+      (t, idx, arr) => t.artistId === cleanUid && arr.findIndex((x) => x.id === t.id) === idx
     );
+    const matchingAlbums = rawPublicAlbums.filter((a) => a.artistId === cleanUid);
+    const matchingVideos = rawPublicVideos.filter((v) => v.artistId === cleanUid);
+
+    const changedTracks: MusicTrack[] = [];
+    const changedAlbums: AlbumItem[] = [];
+    const changedVideos: VideoItem[] = [];
+
+    if (nextName) {
+      for (const t of matchingTracks) {
+        if (t.artistName !== nextName) changedTracks.push({ ...t, artistName: nextName });
+      }
+      for (const a of matchingAlbums) {
+        if (a.artistName !== nextName) changedAlbums.push({ ...a, artistName: nextName });
+      }
+      for (const v of matchingVideos) {
+        if (v.artistName !== nextName || (nextAvatar && v.authorAvatarUrl !== nextAvatar)) {
+          changedVideos.push({
+            ...v,
+            artistName: nextName,
+            ...(nextAvatar ? { authorAvatarUrl: nextAvatar } : {}),
+          });
+        }
+      }
+    }
+
     try {
-      await updateDoc(doc(db, 'publicProfiles', cleanUid), payload);
-      // Best-effort sync to artist_profiles mirror doc
-      try {
-        const mirrorPayload = cleanObjectDeep({
-          artistName: updates.displayName,
-          genre: updates.genre,
-          country: updates.country,
-          city: updates.city,
-          bio: updates.bio,
-          avatarUrl: updates.avatarUrl,
-          verified: updates.verified,
-          updatedAt: serverTimestamp(),
-        });
-        await updateDoc(doc(db, 'artist_profiles', cleanUid), mirrorPayload);
-      } catch {
-        // Ignore if mirror doc does not exist yet
+      // Update React state immediately so Admin and public views reflect new names & images right away
+      setProfiles((prev) =>
+        prev.some((p) => p.uid === cleanUid)
+          ? prev.map((p) => (p.uid === cleanUid ? mergedProfile : p))
+          : [mergedProfile, ...prev]
+      );
+      setArtistProfiles((prev) =>
+        prev.some((a) => a.uid === cleanUid)
+          ? prev.map((a) => (a.uid === cleanUid ? mergedArtist : a))
+          : [mergedArtist, ...prev]
+      );
+      if (changedTracks.length > 0) {
+        const trackMap = new Map(changedTracks.map((t) => [t.id, t]));
+        setRawPublicTracks((prev) => prev.map((t) => trackMap.get(t.id) || t));
+        setAllTracksAdmin((prev) => prev.map((t) => trackMap.get(t.id) || t));
+      }
+      if (changedAlbums.length > 0) {
+        const albumMap = new Map(changedAlbums.map((a) => [a.id, a]));
+        setRawPublicAlbums((prev) => prev.map((a) => albumMap.get(a.id) || a));
+      }
+      if (changedVideos.length > 0) {
+        const videoMap = new Map(changedVideos.map((v) => [v.id, v]));
+        setRawPublicVideos((prev) => prev.map((v) => videoMap.get(v.id) || v));
       }
 
-      const nextName = typeof updates.displayName === 'string' ? updates.displayName.trim() : '';
-      const nextAvatar = typeof updates.avatarUrl === 'string' ? updates.avatarUrl.trim() : '';
-      let updatedTracks = 0;
-      let updatedAlbums = 0;
-      let updatedVideos = 0;
-
-      if (nextName) {
-        const matchingTracks = allTracksAdmin.filter((t) => t.artistId === cleanUid);
-        const matchingAlbums = rawPublicAlbums.filter((a) => a.artistId === cleanUid);
-        const matchingVideos = rawPublicVideos.filter((v) => v.artistId === cleanUid);
-
-        const batch = writeBatch(db);
-        let ops = 0;
-        for (const t of matchingTracks) {
-          if (t.artistName !== nextName) {
+      if (FIRESTORE_CATALOG_DISCONNECTED) {
+        const res = await pushCollectionsToSupabase({
+          public_profiles: [
+            { ...(mergedProfile as unknown as Record<string, unknown>), id: cleanUid, uid: cleanUid, updatedAt: nowIso },
+          ],
+          artist_profiles: [
+            { ...(mergedArtist as unknown as Record<string, unknown>), id: cleanUid, uid: cleanUid, updatedAt: nowIso },
+          ],
+          ...(changedTracks.length > 0
+            ? {
+                music_tracks: changedTracks.map((t) => ({
+                  ...(t as unknown as Record<string, unknown>),
+                  id: t.id,
+                  updatedAt: nowIso,
+                })),
+              }
+            : {}),
+          ...(changedAlbums.length > 0
+            ? {
+                albums: changedAlbums.map((a) => ({
+                  ...(a as unknown as Record<string, unknown>),
+                  id: a.id,
+                  updatedAt: nowIso,
+                })),
+              }
+            : {}),
+          ...(changedVideos.length > 0
+            ? {
+                videos: changedVideos.map((v) => ({
+                  ...(v as unknown as Record<string, unknown>),
+                  id: v.id,
+                  updatedAt: nowIso,
+                })),
+              }
+            : {}),
+        });
+        if (!res.ok) {
+          throw new Error(res.error || 'Could not save artist profile to Supabase.');
+        }
+      } else {
+        const payload = cleanObjectDeep(
+          { ...updates, updatedAt: serverTimestamp() },
+          new Set(['bio', 'location', 'country', 'city', 'genre', 'contactEmail', 'contactPhone', 'username', 'coverUrl'])
+        );
+        await updateDoc(doc(db, 'publicProfiles', cleanUid), payload);
+        await updateDoc(
+          doc(db, 'artist_profiles', cleanUid),
+          cleanObjectDeep({
+            artistName: updates.displayName,
+            genre: updates.genre,
+            country: updates.country,
+            city: updates.city,
+            bio: updates.bio,
+            avatarUrl: updates.avatarUrl,
+            verified: updates.verified,
+            updatedAt: serverTimestamp(),
+          })
+        ).catch(() => {});
+        if (changedTracks.length + changedAlbums.length + changedVideos.length > 0) {
+          const batch = writeBatch(db);
+          for (const t of changedTracks) {
             batch.update(doc(db, 'musicTracks', t.id), { artistName: nextName, updatedAt: serverTimestamp() });
-            updatedTracks += 1;
-            ops += 1;
           }
-        }
-        for (const a of matchingAlbums) {
-          if (a.artistName !== nextName) {
+          for (const a of changedAlbums) {
             batch.update(doc(db, 'albums', a.id), { artistName: nextName, updatedAt: serverTimestamp() });
-            updatedAlbums += 1;
-            ops += 1;
           }
-        }
-        for (const v of matchingVideos) {
-          const patch: Record<string, unknown> = { updatedAt: serverTimestamp() };
-          let changed = false;
-          if (v.artistName !== nextName) {
-            patch.artistName = nextName;
-            changed = true;
+          for (const v of changedVideos) {
+            batch.update(doc(db, 'videos', v.id), {
+              artistName: nextName,
+              ...(nextAvatar ? { authorAvatarUrl: nextAvatar } : {}),
+              updatedAt: serverTimestamp(),
+            });
           }
-          if (nextAvatar && v.authorAvatarUrl !== nextAvatar) {
-            patch.authorAvatarUrl = nextAvatar;
-            changed = true;
-          }
-          if (changed) {
-            batch.update(doc(db, 'videos', v.id), patch);
-            updatedVideos += 1;
-            ops += 1;
-          }
-        }
-        if (ops > 0 && ops <= 450) {
           await batch.commit().catch(() => {});
         }
       }
 
-      setProfiles((prev) =>
-        prev.map((p) => (p.uid === cleanUid ? { ...p, ...updates } : p))
-      );
-      setArtistProfiles((prev) =>
-        prev.map((a) =>
-          a.uid === cleanUid
-            ? {
-                ...a,
-                ...(nextName ? { artistName: nextName } : {}),
-                ...(nextAvatar ? { avatarUrl: nextAvatar } : {}),
-                ...(updates.bio !== undefined ? { bio: updates.bio } : {}),
-                ...(updates.genre !== undefined ? { genre: updates.genre } : {}),
-                ...(updates.verified !== undefined ? { verified: updates.verified } : {}),
-              }
-            : a
-        )
-      );
       logAdminAction('Updated Artist Profile', 'publicProfile', cleanUid, nextName || cleanUid);
-      return { updatedTracks, updatedAlbums, updatedVideos };
+      return {
+        updatedTracks: changedTracks.length,
+        updatedAlbums: changedAlbums.length,
+        updatedVideos: changedVideos.length,
+      };
     } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `publicProfiles/${cleanUid}`);
+      if (!FIRESTORE_CATALOG_DISCONNECTED) {
+        handleFirestoreError(error, OperationType.UPDATE, `publicProfiles/${cleanUid}`);
+      }
       throw error;
     }
   };
 
   const adminDeleteAwardsCampaign = async (campaignId: string) => {
     if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    if (FIRESTORE_CATALOG_DISCONNECTED) {
+      setAwardsCampaigns((prev) => prev.filter((c) => c.id !== campaignId));
+      await mirrorDeleteToSupabase('awards_campaigns', campaignId);
+      logAdminAction('Deleted Awards Campaign', 'awards_campaign', campaignId);
+      return;
+    }
     try {
       await deleteDoc(doc(db, 'awards_campaigns', campaignId));
       void mirrorDeleteToSupabase('awards_campaigns', campaignId);
@@ -9491,6 +9915,25 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
 
     const payload = cleanObjectDeep(raw, new Set(['description']));
+    if (FIRESTORE_CATALOG_DISCONNECTED) {
+      const existing = awardCategories.find((c) => c.id === id);
+      const nextCat = {
+        ...(existing || {}),
+        ...payload,
+        id,
+        createdAt: existing?.createdAt || new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      } as unknown as AwardCategory;
+      setAwardCategories((prev) =>
+        prev.some((c) => c.id === id) ? prev.map((c) => (c.id === id ? nextCat : c)) : [...prev, nextCat]
+      );
+      const res = await pushCollectionsToSupabase({
+        award_categories: [{ ...(nextCat as unknown as Record<string, unknown>), id }],
+      });
+      if (!res.ok) throw new Error(res.error || 'Could not save award category to Supabase.');
+      logAdminAction(isEdit ? 'Updated Award Category' : 'Created Award Category', 'award_category', id, data.name);
+      return id;
+    }
     try {
       if (isEdit) {
         const updatePayload = { ...payload };
@@ -9514,6 +9957,12 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const adminDeleteAwardCategory = async (categoryId: string) => {
     if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    if (FIRESTORE_CATALOG_DISCONNECTED) {
+      setAwardCategories((prev) => prev.filter((c) => c.id !== categoryId));
+      await mirrorDeleteToSupabase('award_categories', categoryId);
+      logAdminAction('Deleted Award Category', 'award_category', categoryId);
+      return;
+    }
     try {
       await deleteDoc(doc(db, 'award_categories', categoryId));
       void mirrorDeleteToSupabase('award_categories', categoryId);
@@ -9552,6 +10001,25 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       updatedAt: serverTimestamp(),
     };
     const payload = cleanObjectDeep(raw, new Set(['bio', 'photoUrl', 'promoImageUrl', 'location', 'phoneNumber', 'email']));
+    if (FIRESTORE_CATALOG_DISCONNECTED) {
+      const existing = awardNominees.find((n) => n.id === id);
+      const nextNom = {
+        ...(existing || {}),
+        ...payload,
+        id,
+        createdAt: existing?.createdAt || new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      } as unknown as AwardNominee;
+      setAwardNominees((prev) =>
+        prev.some((n) => n.id === id) ? prev.map((n) => (n.id === id ? nextNom : n)) : [nextNom, ...prev]
+      );
+      const res = await pushCollectionsToSupabase({
+        award_nominees: [{ ...(nextNom as unknown as Record<string, unknown>), id }],
+      });
+      if (!res.ok) throw new Error(res.error || 'Could not save award nominee to Supabase.');
+      logAdminAction(isEdit ? 'Updated Award Nominee' : 'Added Award Nominee', 'award_nominee', id, data.name);
+      return id;
+    }
     try {
       if (isEdit) {
         const updatePayload = { ...payload };
@@ -9733,7 +10201,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const adminSaveAwardSettings = async (updates: Partial<AwardSettings>) => {
     if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
-    const next: Record<string, unknown> = cleanObjectDeep({
+    const nextIso = new Date().toISOString();
+    const nextObj: AwardSettings = {
       id: 'global',
       defaultNominationFeeZmw: Math.max(0, Number(updates.defaultNominationFeeZmw ?? awardSettings.defaultNominationFeeZmw ?? 20)),
       defaultVotePriceZmw: Math.max(0, Number(updates.defaultVotePriceZmw ?? awardSettings.defaultVotePriceZmw ?? 5)),
@@ -9741,6 +10210,25 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       allowFreeNominationsDefault: Boolean(updates.allowFreeNominationsDefault ?? awardSettings.allowFreeNominationsDefault),
       allowFreeVotingDefault: Boolean(updates.allowFreeVotingDefault ?? awardSettings.allowFreeVotingDefault),
       updatedBy: firebaseUser.email || firebaseUser.uid,
+      updatedAt: nextIso,
+    };
+    if (FIRESTORE_CATALOG_DISCONNECTED) {
+      setAwardSettings(nextObj);
+      const res = await pushCollectionsToSupabase({
+        app_settings: [
+          {
+            ...(nextObj as unknown as Record<string, unknown>),
+            id: 'award_settings',
+          },
+        ],
+      });
+      if (!res.ok) throw new Error(res.error || 'Could not save award settings to Supabase.');
+      logAdminAction('Saved Global Award Settings', 'app_settings', 'award_settings');
+      return;
+    }
+    const next: Record<string, unknown> = cleanObjectDeep({
+      id: 'global',
+      ...nextObj,
       updatedAt: serverTimestamp(),
     });
     try {

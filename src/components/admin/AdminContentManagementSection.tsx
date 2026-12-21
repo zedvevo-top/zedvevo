@@ -1113,7 +1113,7 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
             <div>
               <h3 className="text-lg font-black text-[#071B3A]">Content Edit History & Version Snapshots</h3>
               <p className="text-sm text-[#334155]">
-                Every save logs an entry in Firestore Admin Audit Logs and keeps a restorable snapshot here.
+                Every save logs an entry in Admin Audit Logs and keeps a restorable snapshot here.
               </p>
             </div>
           </div>
