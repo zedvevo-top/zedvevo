@@ -108,7 +108,6 @@ import {
   FacebookFeedPost,
   FacebookPostEngagement,
   MetaPublicConfig,
-  SocialLinks,
 } from '../types';
 import {
   computeFileSha256,
@@ -135,7 +134,6 @@ import {
   ShareContentType,
   JingleProcessingResult,
   fetchAdminAwardsLedger,
-  syncAwardsLedgerApi,
 } from '../services/uploadService';
 import { getAudioFromVault } from '../utils/audioVault';
 import {
@@ -147,7 +145,12 @@ import {
 } from '../utils/mediaMetadata';
 import { fetchMetaPublicConfig, logDownloadEvent, triggerMetaAutoPublish } from '../services/downloadMetaService';
 import { triggerAdsterraPopunderOnDownload } from '../utils/adsterraPopunder';
-import { clearStaleLocalDataCaches, purgeStaleBrowserCaches, broadcastLiveDataSync } from '../utils/refreshHelper';
+import {
+  fetchAllSupabaseCatalog,
+  subscribeSupabaseRealtime,
+  type SupabaseRealtimeStatus,
+  type SupabaseTableName,
+} from '../lib/supabase';
 
 function isPermissionDeniedFirestoreError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
@@ -378,7 +381,6 @@ export const SUPER_ADMIN_EMAILS = new Set([
   'topkuchalo@gmail.com',
   'aluyetaxizambia@gmail.com',
   'bantuplayservice@gmail.com',
-  'zedvevopro@gmail.com',
 ]);
 
 export function makeContentSlug(title: string, id: string): string {
@@ -572,47 +574,13 @@ interface CachedCatalogSnapshot {
 }
 
 function readCatalogCache(): CachedCatalogSnapshot {
-  if (typeof window === 'undefined') return {};
   try {
-    const raw = window.localStorage.getItem(CATALOG_CACHE_KEY);
+    const raw = localStorage.getItem(CATALOG_CACHE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as CachedCatalogSnapshot;
-    if (!parsed || typeof parsed !== 'object') return {};
-    const maxAgeMs = 24 * 60 * 60 * 1000;
-    if (typeof parsed.ts === 'number' && Date.now() - parsed.ts > maxAgeMs) {
-      window.localStorage.removeItem(CATALOG_CACHE_KEY);
-      return {};
-    }
-    return parsed;
+    return parsed && typeof parsed === 'object' ? parsed : {};
   } catch {
     return {};
-  }
-}
-
-function writeCatalogCache(snapshot: CachedCatalogSnapshot): void {
-  if (typeof window === 'undefined') return;
-  try {
-    const payload: CachedCatalogSnapshot = {
-      ts: Date.now(),
-      adminSettings: snapshot.adminSettings,
-      profiles: snapshot.profiles?.slice(0, 120),
-      artistProfiles: snapshot.artistProfiles?.slice(0, 120),
-      tracks: snapshot.tracks?.slice(0, 100),
-      albums: snapshot.albums?.slice(0, 60),
-      playlists: snapshot.playlists?.slice(0, 50),
-      videos: snapshot.videos?.slice(0, 80),
-      feedPosts: snapshot.feedPosts?.slice(0, 60),
-      podcasts: snapshot.podcasts?.slice(0, 40),
-      podcastEpisodes: snapshot.podcastEpisodes?.slice(0, 60),
-      heroBanners: snapshot.heroBanners?.slice(0, 20),
-      officialZedvevoVideos: snapshot.officialZedvevoVideos?.slice(0, 40),
-      awardsCampaigns: snapshot.awardsCampaigns?.slice(0, 20),
-      awardCategories: snapshot.awardCategories?.slice(0, 80),
-      awardNominees: snapshot.awardNominees?.slice(0, 120),
-    };
-    window.localStorage.setItem(CATALOG_CACHE_KEY, JSON.stringify(payload));
-  } catch {
-    // Ignore storage quota errors safely
   }
 }
 
@@ -625,29 +593,23 @@ interface CachedAuthSession {
 }
 
 function readAuthProfileCache(expectedUid?: string): CachedAuthSession | null {
-  if (typeof window === 'undefined') return null;
   try {
-    const raw = window.localStorage.getItem(AUTH_PROFILE_CACHE_KEY);
+    const raw = localStorage.getItem(AUTH_PROFILE_CACHE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<CachedAuthSession>;
-    if (!parsed || typeof parsed.uid !== 'string') return null;
+    const parsed = JSON.parse(raw) as CachedAuthSession;
+    if (!parsed || typeof parsed !== 'object' || !parsed.uid) return null;
     if (expectedUid && parsed.uid !== expectedUid) return null;
-    return {
-      uid: parsed.uid,
-      profile: parsed.profile || null,
-      isAdmin: Boolean(parsed.isAdmin),
-    };
+    return parsed;
   } catch {
     return null;
   }
 }
 
 function writeAuthProfileCache(uid: string, profile: PublicProfile | null, isAdmin: boolean): void {
-  if (typeof window === 'undefined' || !uid) return;
   try {
-    window.localStorage.setItem(AUTH_PROFILE_CACHE_KEY, JSON.stringify({ uid, profile, isAdmin }));
+    localStorage.setItem(AUTH_PROFILE_CACHE_KEY, JSON.stringify({ uid, profile, isAdmin }));
   } catch {
-    // Ignore storage quota errors
+    // Ignore storage error
   }
 }
 
@@ -984,15 +946,11 @@ interface ZedvevoContextType {
       Pick<
         MusicTrack,
         | 'title'
-        | 'artistName'
         | 'featuring'
         | 'producer'
         | 'album'
         | 'albumId'
         | 'genre'
-        | 'duration'
-        | 'durationSec'
-        | 'releaseDate'
         | 'coverUrl'
         | 'ogImageUrl'
         | 'mobileThumbnailUrl'
@@ -1001,15 +959,9 @@ interface ZedvevoContextType {
         | 'seoTitle'
         | 'seoDescription'
         | 'publicUrl'
-        | 'audioUrl'
-        | 'originalAudioUrl'
-        | 'brandedAudioUrl'
         | 'lyrics'
         | 'description'
         | 'downloadPermitted'
-        | 'featured'
-        | 'editorsPick'
-        | 'exclusive'
         | 'isPublished'
       >
     >
@@ -1050,7 +1002,6 @@ interface ZedvevoContextType {
     seoDescription?: string;
     publicUrl?: string;
     videoUrl?: string;
-    allowedDownloadUrl?: string;
     youtubeId?: string;
     sourceType: 'device' | 'youtube';
     category: 'music' | 'interview' | 'documentary' | 'short' | 'live';
@@ -1075,7 +1026,6 @@ interface ZedvevoContextType {
         | 'publicUrl'
         | 'category'
         | 'description'
-        | 'artistName'
         | 'channelName'
         | 'downloadPermitted'
         | 'isPublished'
@@ -1320,25 +1270,6 @@ interface ZedvevoContextType {
   adminVerifyArtist: (uid: string, verified: boolean) => Promise<void>;
   adminSetProfileFeatured: (uid: string, featured: boolean) => Promise<void>;
   adminUpdateProfileMedia: (uid: string, media: { avatarUrl?: string; coverUrl?: string }) => Promise<void>;
-  adminUpdateArtistProfile: (
-    uid: string,
-    updates: {
-      displayName?: string;
-      username?: string;
-      avatarUrl?: string;
-      coverUrl?: string;
-      bio?: string;
-      genre?: string;
-      country?: string;
-      city?: string;
-      location?: string;
-      contactEmail?: string;
-      contactPhone?: string;
-      socialLinks?: SocialLinks;
-      verified?: boolean;
-      featured?: boolean;
-    }
-  ) => Promise<{ updatedTracks: number; updatedAlbums: number; updatedVideos: number }>;
   adminSetUserSuspended: (uid: string, suspended: boolean) => Promise<void>;
   adminSetUserRole: (uid: string, role: AccountRole) => Promise<void>;
   adminGrantAdminAccess: (uid: string, email: string) => Promise<void>;
@@ -1440,7 +1371,6 @@ interface ZedvevoContextType {
   // Local Awards Admin Actions
   adminSaveAwardsCampaign: (data: Partial<AwardsCampaign> & { title: string }) => Promise<string>;
   adminSetCampaignStatus: (campaignId: string, status: AwardsCampaign['status']) => Promise<void>;
-  adminSetCampaignNominationsOpen: (campaignId: string, open: boolean) => Promise<void>;
   adminDeleteAwardsCampaign: (campaignId: string) => Promise<void>;
   adminSaveAwardCategory: (data: Partial<AwardCategory> & { campaignId: string; name: string }) => Promise<string>;
   adminDeleteAwardCategory: (categoryId: string) => Promise<void>;
@@ -1456,6 +1386,10 @@ interface ZedvevoContextType {
   adminDeleteAwardNominee: (nomineeId: string) => Promise<void>;
   adminAnnounceAwardWinners: (campaignId: string, categoryWinnersMap?: Record<string, string>) => Promise<void>;
   adminSaveAwardSettings: (updates: Partial<AwardSettings>) => Promise<void>;
+
+  // Supabase Realtime & Sync
+  supabaseRealtimeStatus: SupabaseRealtimeStatus;
+  buildSupabaseSnapshot: () => Partial<Record<SupabaseTableName, Record<string, unknown>[]>>;
 }
 
 const ZedvevoContext = createContext<ZedvevoContextType | undefined>(undefined);
@@ -1607,6 +1541,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [awardTransactions, setAwardTransactions] = useState<AwardTransaction[]>([]);
   const [adminLogs, setAdminLogs] = useState<AdminLog[]>([]);
   const [adminsList, setAdminsList] = useState<AdminRecord[]>([]);
+  const [supabaseRealtimeStatus, setSupabaseRealtimeStatus] =
+    useState<SupabaseRealtimeStatus>('CONNECTING');
   const [downloadProgress, setDownloadProgress] = useState<Record<string, number>>({});
   const [recentTrackIds, setRecentTrackIds] = useState<string[]>(() => {
     try {
@@ -1711,13 +1647,92 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     playbackRateRef.current = playbackRate;
   }, [playbackRate]);
 
-  // Ensure fast interactive render while live Firestore streams immediately supply fresh data (never stale cache)
+  // Ensure instant 0.01s interactive render even while live Firestore streams sync in the background
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setLoadingCatalog(false);
-    }, 250);
+    }, 10);
     return () => window.clearTimeout(timer);
   }, []);
+
+  // Persist lightweight catalog snapshot for instant 0.1s hydration on subsequent loads
+  useEffect(() => {
+    const saveTimer = window.setTimeout(() => {
+      try {
+        const snapshot: CachedCatalogSnapshot = {
+          ts: Date.now(),
+          adminSettings: {
+            appName: adminSettings.appName,
+            appDescription: adminSettings.appDescription,
+            logoUrl: adminSettings.logoUrl,
+            faviconUrl: adminSettings.faviconUrl,
+            heroBannerUrl: adminSettings.heroBannerUrl,
+            primaryColor: adminSettings.primaryColor,
+            secondaryColor: adminSettings.secondaryColor,
+            accentColor: adminSettings.accentColor,
+            playerBrandName: adminSettings.playerBrandName,
+            playerLogoUrl: adminSettings.playerLogoUrl,
+            playerPrimaryColor: adminSettings.playerPrimaryColor,
+            playerAccentColor: adminSettings.playerAccentColor,
+            playerAutoplayDefault: adminSettings.playerAutoplayDefault,
+            playerDefaultDownloadsEnabled: adminSettings.playerDefaultDownloadsEnabled,
+            playerShowDownloadMenu: adminSettings.playerShowDownloadMenu,
+            playerShowHomeSection: adminSettings.playerShowHomeSection,
+            playerRecommendationCategories: adminSettings.playerRecommendationCategories,
+            showHeroBanner: adminSettings.showHeroBanner,
+            showMostViewedHome: adminSettings.showMostViewedHome,
+            showSiteViewsCounter: adminSettings.showSiteViewsCounter,
+            enableYouTubeDiscovery: adminSettings.enableYouTubeDiscovery,
+            defaultDownloadsEnabled: adminSettings.defaultDownloadsEnabled,
+            homepageSections: adminSettings.homepageSections,
+            navLabels: adminSettings.navLabels,
+            adsterraPublisherId: adminSettings.adsterraPublisherId,
+            adsterraPopunderUrl: adminSettings.adsterraPopunderUrl,
+            adsterraConfig: adminSettings.adsterraConfig,
+            adNetworksConfig: adminSettings.adNetworksConfig,
+          },
+          profiles: profiles.slice(0, 60),
+          artistProfiles: artistProfiles.slice(0, 60),
+          tracks: rawPublicTracks.slice(0, 60),
+          albums: rawPublicAlbums.slice(0, 40),
+          playlists: rawPublicPlaylists.slice(0, 40),
+          videos: rawPublicVideos.slice(0, 60),
+          feedPosts: feedPosts.slice(0, 40),
+          podcasts: rawPodcasts.slice(0, 30),
+          podcastEpisodes: rawPodcastEpisodes.slice(0, 40),
+          heroBanners: heroBanners.slice(0, 12),
+          advertisements: advertisements.slice(0, 20),
+          officialZedvevoVideos: officialZedvevoVideos.slice(0, 30),
+          youtubeDiscoverVideos: youtubeDiscoverVideos.slice(0, 30),
+          awardsCampaigns: awardsCampaigns.slice(0, 15),
+          awardCategories: awardCategories.slice(0, 60),
+          awardNominees: awardNominees.slice(0, 120),
+        };
+        localStorage.setItem(CATALOG_CACHE_KEY, JSON.stringify(snapshot));
+      } catch {
+        // Ignore storage quota errors
+      }
+    }, 200);
+    return () => window.clearTimeout(saveTimer);
+  }, [
+    adminSettings,
+    profiles,
+    artistProfiles,
+    rawPublicTracks,
+    rawPublicAlbums,
+    rawPublicPlaylists,
+    rawPublicVideos,
+    feedPosts,
+    rawPodcasts,
+    rawPodcastEpisodes,
+    heroBanners,
+    advertisements,
+    officialZedvevoVideos,
+    youtubeDiscoverVideos,
+    awardsCampaigns,
+    awardCategories,
+    awardNominees,
+  ]);
 
   // Apply dynamic iOS Navy & White theme variables + video player colors, SEO metadata, page title & favicon
   useEffect(() => {
@@ -1764,23 +1779,21 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         resolvedTitle = `${activeVideo.title} – ${activeVideo.channelTitle || 'Zedvevo Videos'} | Zedvevo Videos`;
         resolvedDescription = activeVideo.description || `Watch ${activeVideo.title} on Zedvevo Videos.`;
         resolvedOgType = 'video.other';
-        const videoKey = encodeURIComponent(activeVideo.youtubeId);
-        resolvedImage = `${window.location.origin}/api/og/video/${videoKey}.jpg`;
-        resolvedImageAlt = `${activeVideo.title} — Zedvevo`;
-        resolvedUrl = `${window.location.origin}/video/${videoKey}`;
+        resolvedImage = activeVideo.thumbnailUrl || resolvedImage;
+        resolvedImageAlt = `${activeVideo.title} thumbnail`;
+        resolvedUrl = `${window.location.origin}/video/${encodeURIComponent(activeVideo.youtubeId)}`;
       }
     } else if (currentTrack && currentTrack.mediaKind !== 'podcast_episode') {
       const art = resolveTrackArtwork(currentTrack);
-      const songKey = encodeURIComponent(currentTrack.slug || currentTrack.id);
       resolvedTitle = currentTrack.seoTitle || `${currentTrack.title} – ${currentTrack.artistName} | Zedvevo`;
       resolvedDescription =
         currentTrack.seoDescription ||
         currentTrack.description ||
         `Listen to "${currentTrack.title}" by ${currentTrack.artistName} on Zedvevo.`;
       resolvedOgType = 'music.song';
-      resolvedImage = `${window.location.origin}/api/og/song/${songKey}.jpg`;
+      resolvedImage = art.og1200.startsWith('http') ? art.og1200 : `${window.location.origin}${art.og1200.startsWith('/') ? '' : '/'}${art.og1200}`;
       resolvedImageAlt = art.alt;
-      resolvedUrl = `${window.location.origin}/song/${songKey}`;
+      resolvedUrl = `${window.location.origin}/song/${encodeURIComponent(currentTrack.slug || currentTrack.id)}`;
     }
 
     document.title = resolvedTitle;
@@ -1887,7 +1900,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (options?.random) params.set('random', 'true');
       if (excludeIds.length > 0) params.set('exclude', excludeIds.join(','));
 
-      const res = await fetch(`/api/youtube/discover?${params.toString()}`, { cache: 'no-store' });
+      const res = await fetch(`/api/youtube/discover?${params.toString()}`);
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(data.error || 'Could not load videos right now.');
@@ -2115,7 +2128,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const token = await auth.currentUser.getIdToken().catch(() => '');
         if (token) headers.Authorization = `Bearer ${token}`;
       }
-      const res = await fetch('/api/integrations/status', { headers, cache: 'no-store' });
+      const res = await fetch('/api/integrations/status', { headers });
       if (res.ok) {
         const data = await res.json();
         setIntegrationsStatus(data);
@@ -2127,7 +2140,6 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const lastYoutubeSyncVersionRef = useRef<number | undefined>(undefined);
   const signupInProgressRef = useRef<boolean>(false);
-  const lastLiveSyncAtRef = useRef<number>(0);
 
   useEffect(() => {
     void refreshIntegrationsStatus();
@@ -2137,53 +2149,6 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   useEffect(() => {
     fetchOfficialChannelVideos().catch(() => {});
     void searchYouTubeDiscover('Zambian music video official', false, { random: true });
-  }, []);
-
-  // Re-sync live server data across browsers/tabs immediately when window regains focus, comes online, or receives a sync event
-  useEffect(() => {
-    if (typeof window === 'undefined') return undefined;
-    const runLiveResync = () => {
-      const now = Date.now();
-      if (now - lastLiveSyncAtRef.current < 3000) return;
-      lastLiveSyncAtRef.current = now;
-      void purgeStaleBrowserCaches(true);
-      void refreshIntegrationsStatus();
-      refreshOfficialYouTubeStatus().catch(() => {});
-      fetchOfficialChannelVideos(true).catch(() => {});
-      fetchMetaPublicConfig()
-        .then((cfg) => {
-          if (cfg) setMetaPublicConfig(cfg);
-        })
-        .catch(() => {});
-      void fetchJinglesConfigApi().then((cfg) => {
-        if (cfg) {
-          setJingleSettings((prev) => ({
-            ...DEFAULT_JINGLE_SETTINGS,
-            ...prev,
-            ...cfg,
-            jingles: Array.isArray(cfg.jingles) && cfg.jingles.length > 0 ? cfg.jingles : prev.jingles || [],
-          }));
-        }
-      });
-    };
-
-    const onCustomSync = () => runLiveResync();
-    window.addEventListener('zedvevo:data-refresh', onCustomSync);
-
-    let channel: BroadcastChannel | null = null;
-    try {
-      if ('BroadcastChannel' in window) {
-        channel = new window.BroadcastChannel('zedvevo_live_sync');
-        channel.onmessage = () => runLiveResync();
-      }
-    } catch {
-      // Ignore unsupported BroadcastChannel
-    }
-
-    return () => {
-      window.removeEventListener('zedvevo:data-refresh', onCustomSync);
-      channel?.close();
-    };
   }, []);
 
   useEffect(() => {
@@ -2288,103 +2253,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setFirebaseAdminDiagnosticMode(isAdmin);
   }, [isAdmin]);
 
-  // Persist compact public catalog snapshot (debounced) for instant ~0.01s SWR hydration on next visit
+  // Public Catalog Live Listeners
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      const hasData =
-        rawPublicTracks.length > 0 ||
-        rawPublicVideos.length > 0 ||
-        rawPublicAlbums.length > 0 ||
-        artistProfiles.length > 0 ||
-        feedPosts.length > 0 ||
-        awardNominees.length > 0 ||
-        officialZedvevoVideos.length > 0;
-      if (!hasData) return;
-      writeCatalogCache({
-        adminSettings,
-        profiles,
-        artistProfiles,
-        tracks: rawPublicTracks,
-        albums: rawPublicAlbums,
-        playlists: rawPublicPlaylists,
-        videos: rawPublicVideos,
-        feedPosts,
-        podcasts: rawPodcasts,
-        podcastEpisodes: rawPodcastEpisodes,
-        heroBanners,
-        officialZedvevoVideos,
-        awardsCampaigns,
-        awardCategories,
-        awardNominees,
-      });
-    }, 350);
-    return () => window.clearTimeout(timer);
-  }, [
-    adminSettings,
-    profiles,
-    artistProfiles,
-    rawPublicTracks,
-    rawPublicAlbums,
-    rawPublicPlaylists,
-    rawPublicVideos,
-    feedPosts,
-    rawPodcasts,
-    rawPodcastEpisodes,
-    heroBanners,
-    officialZedvevoVideos,
-    awardsCampaigns,
-    awardCategories,
-    awardNominees,
-  ]);
-
-  // Public Catalog Live Listeners (hydrated instantly from SWR snapshot on frame 0, then /api/public/catalog for fresh browsers, then kept live by onSnapshot)
-  useEffect(() => {
-    let cancelled = false;
-    if (!hasAnyCachedCatalog) {
-      fetch('/api/public/catalog', { cache: 'no-store' })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((data) => {
-          if (cancelled || !data || !data.ok) return;
-          if (Array.isArray(data.artistProfiles) && data.artistProfiles.length > 0) {
-            setArtistProfiles((prev) => (prev.length > 0 ? prev : data.artistProfiles));
-          }
-          if (Array.isArray(data.profiles) && data.profiles.length > 0) {
-            setProfiles((prev) => (prev.length > 0 ? prev : data.profiles));
-          }
-          if (Array.isArray(data.tracks) && data.tracks.length > 0) {
-            setRawPublicTracks((prev) => (prev.length > 0 ? prev : data.tracks));
-          }
-          if (Array.isArray(data.albums) && data.albums.length > 0) {
-            setRawPublicAlbums((prev) => (prev.length > 0 ? prev : data.albums));
-          }
-          if (Array.isArray(data.playlists) && data.playlists.length > 0) {
-            setRawPublicPlaylists((prev) => (prev.length > 0 ? prev : data.playlists));
-          }
-          if (Array.isArray(data.videos) && data.videos.length > 0) {
-            setRawPublicVideos((prev) => (prev.length > 0 ? prev : data.videos));
-          }
-          if (Array.isArray(data.podcasts) && data.podcasts.length > 0) {
-            setRawPodcasts((prev) => (prev.length > 0 ? prev : data.podcasts));
-          }
-          if (Array.isArray(data.podcastEpisodes) && data.podcastEpisodes.length > 0) {
-            setRawPodcastEpisodes((prev) => (prev.length > 0 ? prev : data.podcastEpisodes));
-          }
-          if (Array.isArray(data.awardsCampaigns) && data.awardsCampaigns.length > 0) {
-            setAwardsCampaigns((prev) => (prev.length > 0 ? prev : data.awardsCampaigns));
-          }
-          if (Array.isArray(data.awardCategories) && data.awardCategories.length > 0) {
-            setAwardCategories((prev) => (prev.length > 0 ? prev : data.awardCategories));
-          }
-          if (Array.isArray(data.awardNominees) && data.awardNominees.length > 0) {
-            setAwardNominees((prev) => (prev.length > 0 ? prev : data.awardNominees));
-          }
-          setLoadingCatalog(false);
-        })
-        .catch(() => {
-          // Non-fatal: Firestore onSnapshot listeners below keep data live
-        });
-    }
-
     const unsubs: Array<() => void> = [];
 
     unsubs.push(
@@ -2553,7 +2423,6 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     });
 
     return () => {
-      cancelled = true;
       unsubs.forEach((u) => u());
     };
   }, []);
@@ -3577,9 +3446,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         );
         const loadAdminAwardsLedger = async () => {
           try {
-            await syncAwardsLedgerApi().catch(() => null);
             const res = await fetchAdminAwardsLedger();
-            if (res && !disposed) {
+            if (res) {
               if (res.registrations?.length) setAwardRegistrations(res.registrations);
               if (res.votes?.length) setAwardVotes(res.votes);
               if (res.transactions?.length) setAwardTransactions(res.transactions);
@@ -3598,7 +3466,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           (err) => reportFirestoreListenerError(err, OperationType.LIST, 'socialConnections')
         )
       );
-    }, 50);
+    }, 900);
 
     return () => {
       disposed = true;
@@ -4833,9 +4701,9 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         type: 'song',
         id,
         slug,
-        title: data.title.trim(),
+        title: `${data.title.trim()} — ${currentProfile.displayName}`,
         description: data.description?.trim() || metaFields.seoDescription,
-        imageUrl: data.coverUrl || data.ogImageUrl || metaFields.ogImageUrl,
+        imageUrl: data.ogImageUrl || metaFields.ogImageUrl,
         ogImageUrl: data.ogImageUrl || metaFields.ogImageUrl,
         mobileThumbnailUrl: data.mobileThumbnailUrl || metaFields.mobileThumbnailUrl,
         imageAlt: data.imageAlt || metaFields.imageAlt,
@@ -4843,8 +4711,6 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         seoDescription: data.seoDescription || metaFields.seoDescription,
         duration: data.duration,
         genre: data.genre.trim(),
-        featuring: data.featuring?.trim(),
-        producer: data.producer?.trim(),
         releaseDate,
         authorName: currentProfile.displayName,
         isPublished: data.isPublished,
@@ -4947,15 +4813,11 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       Pick<
         MusicTrack,
         | 'title'
-        | 'artistName'
         | 'featuring'
         | 'producer'
         | 'album'
         | 'albumId'
         | 'genre'
-        | 'duration'
-        | 'durationSec'
-        | 'releaseDate'
         | 'coverUrl'
         | 'ogImageUrl'
         | 'mobileThumbnailUrl'
@@ -4964,31 +4826,19 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         | 'seoTitle'
         | 'seoDescription'
         | 'publicUrl'
-        | 'audioUrl'
-        | 'originalAudioUrl'
-        | 'brandedAudioUrl'
         | 'lyrics'
         | 'description'
         | 'downloadPermitted'
-        | 'featured'
-        | 'editorsPick'
-        | 'exclusive'
         | 'isPublished'
       >
     >
   ) => {
     const existingTrack = [...allTracksAdmin, ...myTracks, ...tracks].find((t) => t.id === trackId);
-    const nextTitle = (updates.title ?? existingTrack?.title ?? 'Zedvevo Track').trim().slice(0, 160);
-    const nextArtist = (updates.artistName ?? existingTrack?.artistName ?? currentProfile?.displayName ?? 'Zedvevo Artist').trim().slice(0, 120);
-    const nextGenre = (updates.genre ?? existingTrack?.genre ?? 'Music').trim().slice(0, 60);
+    const nextTitle = (updates.title ?? existingTrack?.title ?? 'Zedvevo Track').trim();
+    const nextArtist = existingTrack?.artistName || currentProfile?.displayName || 'Zedvevo Artist';
+    const nextGenre = (updates.genre ?? existingTrack?.genre ?? 'Music').trim();
     const nextCover = (updates.coverUrl ?? existingTrack?.coverUrl ?? '').trim();
-    const nextDesc = (updates.description ?? existingTrack?.description ?? '').trim().slice(0, 2000);
-    const nextReleaseDate = (updates.releaseDate ?? existingTrack?.releaseDate ?? new Date().toISOString().slice(0, 10)).trim().slice(0, 40);
-    const nextDuration = updates.duration !== undefined ? updates.duration.trim().slice(0, 16) : existingTrack?.duration;
-    const nextDurationSec =
-      typeof updates.durationSec === 'number' && Number.isFinite(updates.durationSec)
-        ? Math.max(0, Math.min(86400, Math.round(updates.durationSec)))
-        : undefined;
+    const nextDesc = (updates.description ?? existingTrack?.description ?? '').trim();
     const slug = existingTrack?.slug || makeContentSlug(nextTitle, trackId);
     const metaFields = buildSongMetadataFields({
       id: trackId,
@@ -5004,26 +4854,16 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     });
 
     const coreUpdates = cleanObject({
-      title: updates.title !== undefined ? nextTitle : undefined,
-      artistName: updates.artistName !== undefined ? nextArtist : undefined,
-      featuring: updates.featuring !== undefined ? updates.featuring.trim().slice(0, 160) : undefined,
-      producer: updates.producer !== undefined ? updates.producer.trim().slice(0, 120) : undefined,
-      album: updates.album !== undefined ? updates.album.trim().slice(0, 120) : undefined,
-      albumId: updates.albumId !== undefined ? updates.albumId.trim().slice(0, 128) : undefined,
-      genre: updates.genre !== undefined ? nextGenre : undefined,
-      duration: updates.duration !== undefined ? nextDuration : undefined,
-      durationSec: nextDurationSec,
-      releaseDate: updates.releaseDate !== undefined ? nextReleaseDate : undefined,
-      coverUrl: updates.coverUrl !== undefined ? nextCover : undefined,
-      audioUrl: updates.audioUrl !== undefined ? updates.audioUrl.trim() : undefined,
-      originalAudioUrl: updates.originalAudioUrl !== undefined ? updates.originalAudioUrl.trim() : undefined,
-      brandedAudioUrl: updates.brandedAudioUrl !== undefined ? updates.brandedAudioUrl.trim() : undefined,
-      lyrics: updates.lyrics !== undefined ? updates.lyrics.slice(0, 8000) : undefined,
-      description: updates.description !== undefined ? nextDesc : undefined,
+      title: updates.title,
+      featuring: updates.featuring,
+      producer: updates.producer,
+      album: updates.album,
+      albumId: updates.albumId,
+      genre: updates.genre,
+      coverUrl: updates.coverUrl,
+      lyrics: updates.lyrics,
+      description: updates.description,
       downloadPermitted: updates.downloadPermitted,
-      featured: updates.featured,
-      editorsPick: updates.editorsPick,
-      exclusive: updates.exclusive,
       isPublished: updates.isPublished,
       slug,
       updatedAt: serverTimestamp(),
@@ -5036,7 +4876,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       imageAlt: updates.imageAlt || metaFields.imageAlt,
       seoTitle: updates.seoTitle || metaFields.seoTitle,
       seoDescription: updates.seoDescription || metaFields.seoDescription,
-      publicUrl: updates.publicUrl || existingTrack?.publicUrl || metaFields.publicUrl,
+      publicUrl: updates.publicUrl || metaFields.publicUrl,
       mediaType: 'song',
     });
 
@@ -5051,41 +4891,22 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         type: 'song',
         id: trackId,
         slug,
-        title: nextTitle,
+        title: `${nextTitle} — ${nextArtist}`,
         description: nextDesc || metaFields.seoDescription,
-        imageUrl: nextCover || metaFields.ogImageUrl,
-        ogImageUrl: updates.ogImageUrl || metaFields.ogImageUrl,
+        imageUrl: metaFields.ogImageUrl,
+        ogImageUrl: metaFields.ogImageUrl,
         mobileThumbnailUrl: metaFields.mobileThumbnailUrl,
         imageAlt: metaFields.imageAlt,
         seoTitle: metaFields.seoTitle,
         seoDescription: metaFields.seoDescription,
         genre: nextGenre,
-        duration: nextDuration,
-        featuring: updates.featuring !== undefined ? updates.featuring.trim() : existingTrack?.featuring,
-        producer: updates.producer !== undefined ? updates.producer.trim() : existingTrack?.producer,
-        releaseDate: nextReleaseDate,
+        duration: existingTrack?.duration,
+        releaseDate: existingTrack?.releaseDate,
         plays: existingTrack?.plays,
         likes: existingTrack?.likes,
         authorName: nextArtist,
         isPublished: updates.isPublished ?? existingTrack?.isPublished ?? true,
       });
-      if (isAdmin) {
-        const changedKeys = Object.keys(updates).filter((k) => (updates as Record<string, unknown>)[k] !== undefined);
-        const beforeTitle = existingTrack?.title || '';
-        const beforeArtist = existingTrack?.artistName || '';
-        logAdminAction(
-          'Edited Song Details',
-          'musicTrack',
-          trackId,
-          JSON.stringify({
-            fields: changedKeys,
-            before: { title: beforeTitle, artistName: beforeArtist },
-            after: { title: nextTitle, artistName: nextArtist },
-          }).slice(0, 950)
-        );
-      }
-      purgeStaleBrowserCaches(false).catch(() => {});
-      broadcastLiveDataSync('track-updated');
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `musicTracks/${trackId}`);
     }
@@ -5228,7 +5049,6 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     seoDescription?: string;
     publicUrl?: string;
     videoUrl?: string;
-    allowedDownloadUrl?: string;
     youtubeId?: string;
     sourceType: 'device' | 'youtube';
     category: 'music' | 'interview' | 'documentary' | 'short' | 'live';
@@ -5263,7 +5083,6 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       channelName: data.channelName?.trim() || 'Zedvevo Videos',
       thumbnailUrl: data.thumbnailUrl,
       videoUrl: data.videoUrl,
-      allowedDownloadUrl: data.allowedDownloadUrl,
       youtubeId: data.youtubeId,
       sourceType: data.sourceType,
       category: data.category,
@@ -5302,7 +5121,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         slug,
         title: data.title.trim(),
         description: data.description?.trim() || metaFields.seoDescription,
-        imageUrl: data.thumbnailUrl || data.ogImageUrl || metaFields.ogImageUrl,
+        imageUrl: data.ogImageUrl || metaFields.ogImageUrl,
         ogImageUrl: data.ogImageUrl || metaFields.ogImageUrl,
         mobileThumbnailUrl: data.mobileThumbnailUrl || metaFields.mobileThumbnailUrl,
         imageAlt: data.imageAlt || metaFields.imageAlt,
@@ -5358,7 +5177,6 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         | 'publicUrl'
         | 'category'
         | 'description'
-        | 'artistName'
         | 'channelName'
         | 'downloadPermitted'
         | 'isPublished'
@@ -5367,7 +5185,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   ) => {
     const existingVid = [...myVideos, ...videos].find((v) => v.id === videoId);
     const nextTitle = (updates.title ?? existingVid?.title ?? 'Zedvevo Video').trim();
-    const nextArtist = (updates.artistName ?? updates.channelName ?? existingVid?.artistName ?? existingVid?.channelName ?? currentProfile?.displayName ?? 'Zedvevo Videos').trim();
+    const nextArtist = updates.channelName ?? existingVid?.artistName ?? existingVid?.channelName ?? currentProfile?.displayName ?? 'Zedvevo Videos';
     const nextCat = updates.category ?? existingVid?.category ?? 'music';
     const nextThumb = (updates.thumbnailUrl ?? existingVid?.thumbnailUrl ?? '').trim();
     const nextDesc = (updates.description ?? existingVid?.description ?? '').trim();
@@ -5387,7 +5205,6 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     const coreUpdates = cleanObject({
       title: updates.title,
-      artistName: updates.artistName !== undefined ? updates.artistName.trim().slice(0, 120) : undefined,
       thumbnailUrl: updates.thumbnailUrl,
       category: updates.category,
       description: updates.description,
@@ -5422,8 +5239,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         slug,
         title: nextTitle,
         description: nextDesc || metaFields.seoDescription,
-        imageUrl: nextThumb || metaFields.ogImageUrl,
-        ogImageUrl: updates.ogImageUrl || metaFields.ogImageUrl,
+        imageUrl: metaFields.ogImageUrl,
+        ogImageUrl: metaFields.ogImageUrl,
         mobileThumbnailUrl: metaFields.mobileThumbnailUrl,
         imageAlt: metaFields.imageAlt,
         seoTitle: metaFields.seoTitle,
@@ -6144,6 +5961,20 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (!sourceUrl) {
       throw new Error('No downloadable audio source is available for this track yet.');
     }
+
+    triggerAdsterraPopunderOnDownload({
+      mediaType: 'song',
+      adsterraConfig: adminSettings.adsterraConfig,
+      adNetworksConfig: adminSettings.adNetworksConfig,
+      legacyPopunderUrl: adminSettings.adsterraPopunderUrl,
+      advertisements,
+      mediaId: track.id,
+      mediaTitle: track.title,
+      format: 'mp3',
+      logFn: (evt) => {
+        void logDownloadEvent(evt);
+      },
+    });
 
     const assignedJingleUrl = track.jingleUrl || resolveAssignedJingleForTrack(track)?.url || '';
     const downloadEndpoint = getBrandedDownloadUrl(sourceUrl, track.title, track.artistName, {
@@ -7287,8 +7118,6 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           mobileThumbnailUrl: processedYtThumb?.mobileThumbnailUrl,
           thumbnailVariants: processedYtThumb?.thumbnailVariants,
           youtubeId: result.youtubeId,
-          allowedDownloadUrl: result.allowedDownloadUrl,
-          videoUrl: result.allowedDownloadUrl,
           sourceType: 'youtube',
           category: params.category,
           duration: params.duration,
@@ -7493,15 +7322,14 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const logAdminAction = async (action: string, targetType: string, targetId?: string, details?: string) => {
     if (!firebaseUser || !isAdmin) return;
     const id = makeId('log');
-    const safeDetails = typeof details === 'string' ? details.slice(0, 990) : undefined;
     const payload = cleanObject({
       id,
       adminId: firebaseUser.uid,
       adminEmail: firebaseUser.email || 'admin',
-      action: action.slice(0, 120),
-      targetType: targetType.slice(0, 60),
-      targetId: typeof targetId === 'string' ? targetId.slice(0, 128) : undefined,
-      details: safeDetails,
+      action,
+      targetType,
+      targetId,
+      details,
       createdAt: serverTimestamp(),
     });
     setDoc(doc(db, 'adminLogs', id), payload).catch(() => {});
@@ -7899,206 +7727,6 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       logAdminAction('Updated Profile Photo/Cover', 'user', uid);
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `publicProfiles/${uid}`);
-    }
-  };
-
-  const adminUpdateArtistProfile = async (
-    uid: string,
-    updates: {
-      displayName?: string;
-      username?: string;
-      avatarUrl?: string;
-      coverUrl?: string;
-      bio?: string;
-      genre?: string;
-      country?: string;
-      city?: string;
-      location?: string;
-      contactEmail?: string;
-      contactPhone?: string;
-      socialLinks?: SocialLinks;
-      verified?: boolean;
-      featured?: boolean;
-    }
-  ): Promise<{ updatedTracks: number; updatedAlbums: number; updatedVideos: number }> => {
-    if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
-    const pubRec = profiles.find((p) => p.uid === uid);
-    const userRec = allUsers.find((u) => u.uid === uid);
-    const artRec = artistProfiles.find((a) => a.uid === uid);
-    const previousName = (pubRec?.displayName || artRec?.artistName || userRec?.displayName || 'Zedvevo Artist').trim();
-    const nextDisplayName = (updates.displayName ?? previousName).trim().slice(0, 120);
-    if (!nextDisplayName) throw new Error('Artist display name cannot be empty.');
-    const nameChanged = nextDisplayName !== previousName;
-
-    const cleanProfilePatch = cleanObject({
-      displayName: nextDisplayName,
-      username: updates.username !== undefined ? updates.username.trim().replace(/^@+/, '').slice(0, 60) : undefined,
-      avatarUrl: updates.avatarUrl !== undefined ? updates.avatarUrl.trim() : undefined,
-      coverUrl: updates.coverUrl !== undefined ? updates.coverUrl.trim() : undefined,
-      bio: updates.bio !== undefined ? updates.bio.trim().slice(0, 1000) : undefined,
-      genre: updates.genre !== undefined ? updates.genre.trim().slice(0, 80) : undefined,
-      country: updates.country !== undefined ? updates.country.trim().slice(0, 80) : undefined,
-      city: updates.city !== undefined ? updates.city.trim().slice(0, 80) : undefined,
-      location: updates.location !== undefined ? updates.location.trim().slice(0, 120) : undefined,
-      contactEmail: updates.contactEmail !== undefined ? updates.contactEmail.trim().slice(0, 254) : undefined,
-      contactPhone: updates.contactPhone !== undefined ? updates.contactPhone.trim().slice(0, 40) : undefined,
-      socialLinks: updates.socialLinks,
-      verified: updates.verified,
-      featured: updates.featured,
-      updatedAt: serverTimestamp(),
-    });
-
-    try {
-      if (pubRec) {
-        await updateDoc(doc(db, 'publicProfiles', uid), cleanProfilePatch);
-      } else {
-        await setDoc(
-          doc(db, 'publicProfiles', uid),
-          cleanObject({
-            uid,
-            role: userRec?.role || 'artist',
-            followersCount: artRec?.followersCount ?? 0,
-            followingCount: artRec?.followingCount ?? 0,
-            verified: updates.verified ?? artRec?.verified ?? false,
-            ...cleanProfilePatch,
-            createdAt: serverTimestamp(),
-          })
-        );
-      }
-
-      const artistPatch = cleanObject({
-        artistName: nextDisplayName,
-        genre: updates.genre !== undefined ? updates.genre.trim().slice(0, 80) : undefined,
-        country: updates.country !== undefined ? updates.country.trim().slice(0, 80) : undefined,
-        city: updates.city !== undefined ? updates.city.trim().slice(0, 80) : undefined,
-        bio: updates.bio !== undefined ? updates.bio.trim().slice(0, 1000) : undefined,
-        avatarUrl: updates.avatarUrl !== undefined ? updates.avatarUrl.trim() : undefined,
-        verified: updates.verified,
-        updatedAt: serverTimestamp(),
-      });
-      if (artRec) {
-        await updateDoc(doc(db, 'artist_profiles', uid), artistPatch).catch(() => {});
-      }
-
-      if (userRec && nameChanged) {
-        await updateDoc(doc(db, 'users', uid), {
-          displayName: nextDisplayName,
-          updatedAt: serverTimestamp(),
-        }).catch(() => {});
-      }
-
-      let updatedTracks = 0;
-      let updatedAlbums = 0;
-      let updatedVideos = 0;
-
-      if (nameChanged) {
-        const ownedTracksMap = new Map<string, MusicTrack>();
-        for (const t of [...allTracksAdmin, ...tracks]) {
-          if (t.artistId === uid) ownedTracksMap.set(t.id, t);
-        }
-        const ownedTracks = Array.from(ownedTracksMap.values());
-        await Promise.all(
-          ownedTracks.map(async (track) => {
-            try {
-              const slug = track.slug || makeContentSlug(track.title, track.id);
-              const metaFields = buildSongMetadataFields({
-                id: track.id,
-                slug,
-                title: track.title,
-                artistName: nextDisplayName,
-                genre: track.genre,
-                description: track.description,
-                coverUrl: track.coverUrl,
-                ogImageUrl: track.ogImageUrl,
-                mobileThumbnailUrl: track.mobileThumbnailUrl,
-                thumbnailVariants: track.thumbnailVariants,
-              });
-              await updateDoc(doc(db, 'musicTracks', track.id), {
-                artistName: nextDisplayName,
-                seoTitle: metaFields.seoTitle,
-                seoDescription: metaFields.seoDescription,
-                imageAlt: metaFields.imageAlt,
-                updatedAt: serverTimestamp(),
-              });
-              void registerShareMetadata({
-                type: 'song',
-                id: track.id,
-                slug,
-                title: `${track.title} — ${nextDisplayName}`,
-                description: track.description || metaFields.seoDescription,
-                imageUrl: metaFields.ogImageUrl,
-                ogImageUrl: metaFields.ogImageUrl,
-                mobileThumbnailUrl: metaFields.mobileThumbnailUrl,
-                imageAlt: metaFields.imageAlt,
-                seoTitle: metaFields.seoTitle,
-                seoDescription: metaFields.seoDescription,
-                genre: track.genre,
-                duration: track.duration,
-                releaseDate: track.releaseDate,
-                plays: track.plays,
-                likes: track.likes,
-                authorName: nextDisplayName,
-                isPublished: track.isPublished,
-              });
-              updatedTracks += 1;
-            } catch {
-              // continue cascading remaining tracks
-            }
-          })
-        );
-
-        const ownedAlbums = albums.filter((a) => a.artistId === uid);
-        await Promise.all(
-          ownedAlbums.map(async (alb) => {
-            try {
-              await updateDoc(doc(db, 'albums', alb.id), {
-                artistName: nextDisplayName,
-                updatedAt: serverTimestamp(),
-              });
-              updatedAlbums += 1;
-            } catch {
-              // continue
-            }
-          })
-        );
-
-        const ownedVideos = videos.filter((v) => v.artistId === uid);
-        await Promise.all(
-          ownedVideos.map(async (vid) => {
-            try {
-              await updateDoc(doc(db, 'videos', vid.id), {
-                artistName: nextDisplayName,
-                updatedAt: serverTimestamp(),
-              });
-              updatedVideos += 1;
-            } catch {
-              // continue
-            }
-          })
-        );
-      }
-
-      logAdminAction(
-        'Edited Artist Profile',
-        'artist_profile',
-        uid,
-        JSON.stringify({
-          before: { displayName: previousName, verified: pubRec?.verified ?? artRec?.verified ?? false },
-          after: {
-            displayName: nextDisplayName,
-            verified: updates.verified ?? pubRec?.verified ?? artRec?.verified ?? false,
-          },
-          cascaded: { updatedTracks, updatedAlbums, updatedVideos },
-        }).slice(0, 950)
-      );
-
-      purgeStaleBrowserCaches(false).catch(() => {});
-      broadcastLiveDataSync('artist-updated');
-
-      return { updatedTracks, updatedAlbums, updatedVideos };
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `publicProfiles/${uid}`);
-      throw error;
     }
   };
 
@@ -9001,9 +8629,6 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         'instagram',
         'facebook',
         'tiktok',
-        'whatsapp',
-        'helpLabel',
-        'helpMessage',
       ]);
 
       const mergedSocialLinks = cleanObjectDeep(
@@ -9377,8 +9002,6 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         );
       }
       logAdminAction('Saved Platform Branding & System Operations', 'adminSettings', 'global');
-      purgeStaleBrowserCaches(false).catch(() => {});
-      broadcastLiveDataSync('settings-saved');
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, 'adminSettings/global');
     }
@@ -9517,19 +9140,6 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   };
 
-  const adminSetCampaignNominationsOpen = async (campaignId: string, open: boolean) => {
-    if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
-    try {
-      await updateDoc(doc(db, 'awards_campaigns', campaignId), {
-        registrationEnabled: open,
-        updatedAt: serverTimestamp(),
-      });
-      logAdminAction(`${open ? 'Opened' : 'Closed'} Campaign Nominations`, 'awards_campaign', campaignId);
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `awards_campaigns/${campaignId}`);
-    }
-  };
-
   const adminDeleteAwardsCampaign = async (campaignId: string) => {
     if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
     try {
@@ -9606,14 +9216,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
     const isEdit = Boolean(data.id);
     const id = data.id || makeId('nom');
-    const prevNom = isEdit ? awardNominees.find((n) => n.id === id) : undefined;
     const socialLinksClean = cleanObjectDeep((data.socialLinks || {}) as Record<string, unknown>);
-    const nextStatus = data.status || 'approved';
-    const hasExplicitVoteCount = data.voteCount !== undefined && data.voteCount !== null;
-    const nextVoteCount = hasExplicitVoteCount
-      ? Math.max(0, Math.round(Number(data.voteCount) || 0))
-      : Math.max(0, Math.round(Number(prevNom?.voteCount ?? 0)));
-
     const raw: Record<string, unknown> = {
       id,
       campaignId: data.campaignId,
@@ -9626,13 +9229,13 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       phoneNumber: (data.phoneNumber ?? '').trim().slice(0, 40),
       email: (data.email ?? '').trim().slice(0, 254),
       socialLinks: socialLinksClean,
-      status: nextStatus,
+      status: data.status || 'approved',
       paymentStatus: data.paymentStatus || (isEdit ? undefined : 'admin_added'),
       registrationReference: data.registrationReference,
       amountPaidZmw: data.amountPaidZmw !== undefined ? Math.max(0, Number(data.amountPaidZmw)) : undefined,
-      ...(isEdit && !hasExplicitVoteCount ? {} : { voteCount: nextVoteCount }),
+      voteCount: Math.max(0, Math.round(Number(data.voteCount ?? 0))),
       isWinner: Boolean(data.isWinner),
-      submittedByUid: data.submittedByUid || prevNom?.submittedByUid || firebaseUser.uid,
+      submittedByUid: data.submittedByUid || firebaseUser.uid,
       updatedAt: serverTimestamp(),
     };
     const payload = cleanObjectDeep(raw, new Set(['bio', 'photoUrl', 'promoImageUrl', 'location', 'phoneNumber', 'email']));
@@ -9640,71 +9243,27 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (isEdit) {
         const updatePayload = { ...payload };
         delete updatePayload.id;
-        const batch = writeBatch(db);
-        batch.update(doc(db, 'award_nominees', id), updatePayload);
-
-        if (prevNom) {
-          const wasApproved = prevNom.status === 'approved';
-          const nowApproved = nextStatus === 'approved';
-          if (wasApproved !== nowApproved) {
-            const deltaNom = nowApproved ? 1 : -1;
-            const prevCampCount = awardsCampaigns.find((c) => c.id === data.campaignId)?.totalNominees ?? 0;
-            const prevCatCount = awardCategories.find((c) => c.id === data.categoryId)?.nomineeCount ?? 0;
-            batch.update(doc(db, 'awards_campaigns', data.campaignId), {
-              totalNominees: Math.max(0, prevCampCount + deltaNom),
-              updatedAt: serverTimestamp(),
-            });
-            batch.update(doc(db, 'award_categories', data.categoryId), {
-              nomineeCount: Math.max(0, prevCatCount + deltaNom),
-              updatedAt: serverTimestamp(),
-            });
-          }
-          if (hasExplicitVoteCount && nextVoteCount !== (prevNom.voteCount ?? 0)) {
-            const updatedNoms = awardNominees.map((n) =>
-              n.id === id ? { ...n, voteCount: nextVoteCount } : n
-            );
-            const categoryTotal = updatedNoms
-              .filter((n) => n.categoryId === data.categoryId)
-              .reduce((sum, n) => sum + (Number(n.voteCount) || 0), 0);
-            const campaignTotal = updatedNoms
-              .filter((n) => n.campaignId === data.campaignId)
-              .reduce((sum, n) => sum + (Number(n.voteCount) || 0), 0);
-            batch.update(doc(db, 'award_categories', data.categoryId), {
-              totalVotes: categoryTotal,
-              updatedAt: serverTimestamp(),
-            });
-            batch.update(doc(db, 'awards_campaigns', data.campaignId), {
-              totalVotes: campaignTotal,
-              updatedAt: serverTimestamp(),
-            });
-          }
-        }
-        await batch.commit();
+        await updateDoc(doc(db, 'award_nominees', id), updatePayload);
         logAdminAction('Updated Award Nominee', 'award_nominee', id, data.name);
       } else {
         const batch = writeBatch(db);
         batch.set(doc(db, 'award_nominees', id), {
           ...payload,
-          voteCount: nextVoteCount,
           createdAt: serverTimestamp(),
         });
         if (payload.status === 'approved') {
           batch.update(doc(db, 'awards_campaigns', data.campaignId), {
             totalNominees: increment(1),
-            ...(nextVoteCount > 0 ? { totalVotes: increment(nextVoteCount) } : {}),
             updatedAt: serverTimestamp(),
           });
           batch.update(doc(db, 'award_categories', data.categoryId), {
             nomineeCount: increment(1),
-            ...(nextVoteCount > 0 ? { totalVotes: increment(nextVoteCount) } : {}),
             updatedAt: serverTimestamp(),
           });
         }
         await batch.commit();
         logAdminAction('Added Award Nominee', 'award_nominee', id, data.name);
       }
-      purgeStaleBrowserCaches(false).catch(() => {});
-      broadcastLiveDataSync('nominee-saved');
       return id;
     } catch (error) {
       handleFirestoreError(error, isEdit ? OperationType.UPDATE : OperationType.CREATE, `award_nominees/${id}`);
@@ -9714,33 +9273,12 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const adminSetAwardNomineeStatus = async (nomineeId: string, status: AwardNominee['status']) => {
     if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
-    const target = awardNominees.find((n) => n.id === nomineeId);
     try {
-      const batch = writeBatch(db);
-      batch.update(doc(db, 'award_nominees', nomineeId), {
+      await updateDoc(doc(db, 'award_nominees', nomineeId), {
         status,
         updatedAt: serverTimestamp(),
       });
-      if (target && target.status !== status) {
-        const wasApproved = target.status === 'approved';
-        const nowApproved = status === 'approved';
-        if (wasApproved !== nowApproved) {
-          const delta = nowApproved ? 1 : -1;
-          const prevCampCount = awardsCampaigns.find((c) => c.id === target.campaignId)?.totalNominees ?? 0;
-          const prevCatCount = awardCategories.find((c) => c.id === target.categoryId)?.nomineeCount ?? 0;
-          batch.update(doc(db, 'awards_campaigns', target.campaignId), {
-            totalNominees: Math.max(0, prevCampCount + delta),
-            updatedAt: serverTimestamp(),
-          });
-          batch.update(doc(db, 'award_categories', target.categoryId), {
-            nomineeCount: Math.max(0, prevCatCount + delta),
-            updatedAt: serverTimestamp(),
-          });
-        }
-      }
-      await batch.commit();
       logAdminAction(`Set Nominee Status: ${status}`, 'award_nominee', nomineeId);
-      broadcastLiveDataSync('nominee-status-updated');
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `award_nominees/${nomineeId}`);
     }
@@ -9749,9 +9287,6 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const adminAdjustAwardNomineeVotes = async (nomineeId: string, voteCount: number) => {
     if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
     const target = awardNominees.find((n) => n.id === nomineeId);
-    if (target?.source === 'server_ledger') {
-      await syncAwardsLedgerApi().catch(() => null);
-    }
     const nextVotes = Math.max(0, Math.round(Number(voteCount) || 0));
     try {
       const batch = writeBatch(db);
@@ -9783,7 +9318,6 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
       await batch.commit();
       logAdminAction('Adjusted Nominee Votes', 'award_nominee', nomineeId, `Votes set to ${nextVotes}`);
-      broadcastLiveDataSync('nominee-votes-adjusted');
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `award_nominees/${nomineeId}`);
     }
@@ -9798,9 +9332,6 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
     const qty = Math.max(1, Math.min(1000, Math.round(Number(params.voteQuantity) || 1)));
     const target = awardNominees.find((n) => n.id === params.nomineeId);
-    if (!target || target.source === 'server_ledger') {
-      await syncAwardsLedgerApi().catch(() => null);
-    }
     const nextVoteCount = Math.max(0, Number(target?.voteCount ?? 0) + qty);
     const paymentReference = `ZED-ADMIN-VOTE-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
     try {
@@ -9819,7 +9350,6 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       });
       await batch.commit();
       logAdminAction('Admin Free Vote', 'award_nominee', params.nomineeId, `+${qty} votes (${paymentReference})`);
-      broadcastLiveDataSync('nominee-vote');
       return { paymentReference, nextVoteCount };
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `award_nominees/${params.nomineeId}`);
@@ -9829,35 +9359,9 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const adminDeleteAwardNominee = async (nomineeId: string) => {
     if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
-    const target = awardNominees.find((n) => n.id === nomineeId);
     try {
-      const batch = writeBatch(db);
-      batch.delete(doc(db, 'award_nominees', nomineeId));
-      if (target) {
-        const remaining = awardNominees.filter((n) => n.id !== nomineeId);
-        const categoryApproved = remaining.filter((n) => n.categoryId === target.categoryId && n.status === 'approved').length;
-        const campaignApproved = remaining.filter((n) => n.campaignId === target.campaignId && n.status === 'approved').length;
-        const categoryVotes = remaining
-          .filter((n) => n.categoryId === target.categoryId)
-          .reduce((sum, n) => sum + (Number(n.voteCount) || 0), 0);
-        const campaignVotes = remaining
-          .filter((n) => n.campaignId === target.campaignId)
-          .reduce((sum, n) => sum + (Number(n.voteCount) || 0), 0);
-
-        batch.update(doc(db, 'award_categories', target.categoryId), {
-          nomineeCount: categoryApproved,
-          totalVotes: categoryVotes,
-          updatedAt: serverTimestamp(),
-        });
-        batch.update(doc(db, 'awards_campaigns', target.campaignId), {
-          totalNominees: campaignApproved,
-          totalVotes: campaignVotes,
-          updatedAt: serverTimestamp(),
-        });
-      }
-      await batch.commit();
+      await deleteDoc(doc(db, 'award_nominees', nomineeId));
       logAdminAction('Deleted Award Nominee', 'award_nominee', nomineeId);
-      broadcastLiveDataSync('nominee-deleted');
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `award_nominees/${nomineeId}`);
     }
@@ -9908,7 +9412,6 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
       await batch.commit();
       logAdminAction('Published Award Winners', 'awards_campaign', campaignId, `${winnerNomineeIds.size} winners`);
-      broadcastLiveDataSync('nominee-winners-published');
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `awards_campaigns/${campaignId}`);
     }
@@ -9929,10 +9432,273 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     try {
       await setDoc(doc(db, 'award_settings', 'global'), next);
       logAdminAction('Saved Global Award Settings', 'award_settings', 'global');
-      broadcastLiveDataSync('award-settings-saved');
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, 'award_settings/global');
     }
+  };
+
+  // Supabase Real-Time Sync & Automatic Catalog Fallback across all 17 live tables
+  useEffect(() => {
+    let active = true;
+    const mergeById = <T extends { id?: string; uid?: string }>(
+      prev: T[],
+      incoming: T[],
+      keyField: 'id' | 'uid' = 'id'
+    ): T[] => {
+      if (!incoming.length) return prev;
+      const map = new Map<string, T>();
+      for (const item of prev) {
+        const k = String(item[keyField] || '');
+        if (k) map.set(k, item);
+      }
+      for (const item of incoming) {
+        const k = String(item[keyField] || '');
+        if (!k) continue;
+        if (!map.has(k)) {
+          map.set(k, item);
+        } else {
+          const existing = map.get(k) as Record<string, unknown>;
+          const next = item as Record<string, unknown>;
+          const existingTs = Date.parse(String(existing.updatedAt || existing.createdAt || '')) || 0;
+          const nextTs = Date.parse(String(next.updatedAt || next.createdAt || '')) || 0;
+          if (nextTs >= existingTs) map.set(k, item);
+        }
+      }
+      return Array.from(map.values());
+    };
+
+    const applyUpsert = <T extends { id?: string; uid?: string }>(
+      setter: React.Dispatch<React.SetStateAction<T[]>>,
+      record: T,
+      keyField: 'id' | 'uid' = 'id'
+    ) => {
+      const k = String(record[keyField] || '');
+      if (!k) return;
+      setter((prev) => {
+        const idx = prev.findIndex((item) => String(item[keyField] || '') === k);
+        if (idx === -1) return [record, ...prev];
+        const next = prev.slice();
+        next[idx] = { ...prev[idx], ...record };
+        return next;
+      });
+    };
+
+    const applyDelete = <T extends { id?: string; uid?: string }>(
+      setter: React.Dispatch<React.SetStateAction<T[]>>,
+      id: string,
+      keyField: 'id' | 'uid' = 'id'
+    ) => {
+      setter((prev) => prev.filter((item) => String(item[keyField] || '') !== id));
+    };
+
+    const applySettingRow = (id: string, record: Record<string, unknown>) => {
+      if (id === 'admin_settings') {
+        setAdminSettings((prev) => ({ ...prev, ...(record as Partial<AdminSettings>) }));
+      } else if (id === 'jingle_settings') {
+        setJingleSettings((prev) => ({ ...prev, ...(record as Partial<JingleSettings>) }));
+      } else if (id === 'award_settings') {
+        setAwardSettings((prev) => ({ ...prev, ...(record as Partial<AwardSettings>) }));
+      }
+    };
+
+    void fetchAllSupabaseCatalog()
+      .then((snap) => {
+        if (!active) return;
+        if (snap.public_profiles?.length) {
+          setProfiles((prev) => mergeById(prev, snap.public_profiles as unknown as PublicProfile[], 'uid'));
+        }
+        if (snap.artist_profiles?.length) {
+          setArtistProfiles((prev) =>
+            mergeById(prev, snap.artist_profiles as unknown as ArtistProfile[], 'uid')
+          );
+        }
+        if (snap.music_tracks?.length) {
+          setRawPublicTracks((prev) => mergeById(prev, snap.music_tracks as unknown as MusicTrack[]));
+        }
+        if (snap.albums?.length) {
+          setRawPublicAlbums((prev) => mergeById(prev, snap.albums as unknown as AlbumItem[]));
+        }
+        if (snap.playlists?.length) {
+          setRawPublicPlaylists((prev) => mergeById(prev, snap.playlists as unknown as PlaylistItem[]));
+        }
+        if (snap.podcasts?.length) {
+          setRawPodcasts((prev) => mergeById(prev, snap.podcasts as unknown as PodcastShow[]));
+        }
+        if (snap.podcast_episodes?.length) {
+          setRawPodcastEpisodes((prev) =>
+            mergeById(prev, snap.podcast_episodes as unknown as PodcastEpisode[])
+          );
+        }
+        if (snap.weekly_top_songs?.length) {
+          setWeeklyTopSongsStored((prev) =>
+            mergeById(prev, snap.weekly_top_songs as unknown as WeeklyTopSongEntry[])
+          );
+        }
+        if (snap.advertisements?.length) {
+          setAdvertisements((prev) =>
+            mergeById(prev, snap.advertisements as unknown as AdvertisementItem[])
+          );
+        }
+        if (snap.advertising_campaigns?.length) {
+          setAds((prev) => mergeById(prev, snap.advertising_campaigns as unknown as AdCampaign[]));
+        }
+        if (snap.videos?.length) {
+          setRawPublicVideos((prev) => mergeById(prev, snap.videos as unknown as VideoItem[]));
+        }
+        if (snap.feed_posts?.length) {
+          setFeedPosts((prev) => mergeById(prev, snap.feed_posts as unknown as FeedPost[]));
+        }
+        if (snap.hero_banners?.length) {
+          setHeroBanners((prev) => mergeById(prev, snap.hero_banners as unknown as HeroBanner[]));
+        }
+        if (snap.awards_campaigns?.length) {
+          setAwardsCampaigns((prev) =>
+            mergeById(prev, snap.awards_campaigns as unknown as AwardsCampaign[])
+          );
+        }
+        if (snap.award_categories?.length) {
+          setAwardCategories((prev) =>
+            mergeById(prev, snap.award_categories as unknown as AwardCategory[])
+          );
+        }
+        if (snap.award_nominees?.length) {
+          setAwardNominees((prev) => mergeById(prev, snap.award_nominees as unknown as AwardNominee[]));
+        }
+        if (snap.app_settings?.length) {
+          for (const row of snap.app_settings) {
+            const rid = String(row.id || '');
+            if (rid) applySettingRow(rid, row);
+          }
+        }
+      })
+      .catch(() => {
+        // Non-blocking: Firestore remains active
+      });
+
+    const unsubscribe = subscribeSupabaseRealtime(
+      ({ table, eventType, id, record }) => {
+        if (!active) return;
+        const isDel = eventType === 'DELETE' || !record;
+        switch (table) {
+          case 'public_profiles':
+            if (isDel) applyDelete(setProfiles, id, 'uid');
+            else applyUpsert(setProfiles, { ...(record as unknown as PublicProfile), uid: String((record as { uid?: string }).uid || id) }, 'uid');
+            break;
+          case 'artist_profiles':
+            if (isDel) applyDelete(setArtistProfiles, id, 'uid');
+            else applyUpsert(setArtistProfiles, { ...(record as unknown as ArtistProfile), uid: String((record as { uid?: string }).uid || id) }, 'uid');
+            break;
+          case 'music_tracks':
+            if (isDel) applyDelete(setRawPublicTracks, id);
+            else applyUpsert(setRawPublicTracks, record as unknown as MusicTrack);
+            break;
+          case 'albums':
+            if (isDel) applyDelete(setRawPublicAlbums, id);
+            else applyUpsert(setRawPublicAlbums, record as unknown as AlbumItem);
+            break;
+          case 'playlists':
+            if (isDel) applyDelete(setRawPublicPlaylists, id);
+            else applyUpsert(setRawPublicPlaylists, record as unknown as PlaylistItem);
+            break;
+          case 'podcasts':
+            if (isDel) applyDelete(setRawPodcasts, id);
+            else applyUpsert(setRawPodcasts, record as unknown as PodcastShow);
+            break;
+          case 'podcast_episodes':
+            if (isDel) applyDelete(setRawPodcastEpisodes, id);
+            else applyUpsert(setRawPodcastEpisodes, record as unknown as PodcastEpisode);
+            break;
+          case 'weekly_top_songs':
+            if (isDel) applyDelete(setWeeklyTopSongsStored, id);
+            else applyUpsert(setWeeklyTopSongsStored, record as unknown as WeeklyTopSongEntry);
+            break;
+          case 'advertisements':
+            if (isDel) applyDelete(setAdvertisements, id);
+            else applyUpsert(setAdvertisements, record as unknown as AdvertisementItem);
+            break;
+          case 'advertising_campaigns':
+            if (isDel) applyDelete(setAds, id);
+            else applyUpsert(setAds, record as unknown as AdCampaign);
+            break;
+          case 'videos':
+            if (isDel) applyDelete(setRawPublicVideos, id);
+            else applyUpsert(setRawPublicVideos, record as unknown as VideoItem);
+            break;
+          case 'feed_posts':
+            if (isDel) applyDelete(setFeedPosts, id);
+            else applyUpsert(setFeedPosts, record as unknown as FeedPost);
+            break;
+          case 'hero_banners':
+            if (isDel) applyDelete(setHeroBanners, id);
+            else applyUpsert(setHeroBanners, record as unknown as HeroBanner);
+            break;
+          case 'awards_campaigns':
+            if (isDel) applyDelete(setAwardsCampaigns, id);
+            else applyUpsert(setAwardsCampaigns, record as unknown as AwardsCampaign);
+            break;
+          case 'award_categories':
+            if (isDel) applyDelete(setAwardCategories, id);
+            else applyUpsert(setAwardCategories, record as unknown as AwardCategory);
+            break;
+          case 'award_nominees':
+            if (isDel) applyDelete(setAwardNominees, id);
+            else applyUpsert(setAwardNominees, record as unknown as AwardNominee);
+            break;
+          case 'app_settings':
+            if (!isDel && record) applySettingRow(id, record);
+            break;
+          default:
+            break;
+        }
+      },
+      (status) => {
+        if (active) setSupabaseRealtimeStatus(status);
+      }
+    );
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
+
+  const buildSupabaseSnapshot = (): Partial<Record<SupabaseTableName, Record<string, unknown>[]>> => {
+    const dedupe = <T extends { id?: string; uid?: string }>(lists: T[][], keyField: 'id' | 'uid' = 'id') => {
+      const map = new Map<string, Record<string, unknown>>();
+      for (const list of lists) {
+        for (const item of list) {
+          if (!item || typeof item !== 'object') continue;
+          const k = String(item[keyField] || '').trim();
+          if (!k) continue;
+          map.set(k, { ...(item as unknown as Record<string, unknown>), id: String((item as { id?: string }).id || k) });
+        }
+      }
+      return Array.from(map.values());
+    };
+
+    return {
+      public_profiles: dedupe([profiles], 'uid'),
+      artist_profiles: dedupe([artistProfiles], 'uid'),
+      music_tracks: dedupe([rawPublicTracks, myTracks, allTracksAdmin, tracks]),
+      albums: dedupe([rawPublicAlbums, myAlbums, albums]),
+      playlists: dedupe([rawPublicPlaylists, myPlaylists, playlists]),
+      podcasts: dedupe([rawPodcasts]),
+      podcast_episodes: dedupe([rawPodcastEpisodes]),
+      weekly_top_songs: dedupe([weeklyTopSongsStored, weeklyTop5]),
+      advertisements: dedupe([advertisements]),
+      advertising_campaigns: dedupe([ads]),
+      videos: dedupe([rawPublicVideos, myVideos, videos]),
+      feed_posts: dedupe([feedPosts]),
+      hero_banners: dedupe([heroBanners]),
+      awards_campaigns: dedupe([awardsCampaigns]),
+      award_categories: dedupe([awardCategories]),
+      award_nominees: dedupe([awardNominees]),
+      app_settings: [
+        { id: 'admin_settings', ...(adminSettings as unknown as Record<string, unknown>) },
+        { id: 'jingle_settings', ...(jingleSettings as unknown as Record<string, unknown>) },
+        { id: 'award_settings', ...(awardSettings as unknown as Record<string, unknown>) },
+      ],
+    };
   };
 
   return (
@@ -10151,7 +9917,6 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         adminVerifyArtist,
         adminSetProfileFeatured,
         adminUpdateProfileMedia,
-        adminUpdateArtistProfile,
         adminSetUserSuspended,
         adminSetUserRole,
         adminGrantAdminAccess,
@@ -10185,7 +9950,6 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         adminUpdateWithdrawalStatus,
         adminSaveAwardsCampaign,
         adminSetCampaignStatus,
-        adminSetCampaignNominationsOpen,
         adminDeleteAwardsCampaign,
         adminSaveAwardCategory,
         adminDeleteAwardCategory,
@@ -10196,6 +9960,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         adminDeleteAwardNominee,
         adminAnnounceAwardWinners,
         adminSaveAwardSettings,
+        supabaseRealtimeStatus,
+        buildSupabaseSnapshot,
       }}
     >
       {children}

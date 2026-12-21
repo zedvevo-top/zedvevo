@@ -78,6 +78,15 @@ import {
   updateLedgerRegistrationStatus,
   updateLedgerTransactionStatus,
 } from './server/awardsLedger.ts';
+import {
+  deleteRowFromSupabase,
+  getServerSupabaseConfig,
+  getSupabaseAdminStatus,
+  isValidSupabaseTable,
+  pushBatchToSupabase,
+  SUPABASE_TABLES,
+  type SupabaseTableName,
+} from './server/supabaseService.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -14288,6 +14297,97 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   if (typeof options.postApiFallback === 'function') {
     options.postApiFallback(app);
   }
+
+  app.get(
+    '/api/supabase/status',
+    safeAsync(async (_req: Request, res: Response) => {
+      const cfg = getServerSupabaseConfig();
+      res.json({
+        ok: true,
+        configured: cfg.configured,
+        writeConfigured: cfg.writeConfigured,
+        writeKeyKind: cfg.writeKeyKind,
+        url: cfg.url,
+        tables: [...SUPABASE_TABLES],
+      });
+    })
+  );
+
+  app.get(
+    '/api/admin/supabase/status',
+    requireFirebaseAuth,
+    adminRateLimiter,
+    safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+      if (!isVerifiedAdminRequest(req)) {
+        res.status(403).json({ error: 'Only verified administrators can inspect Supabase status.' });
+        return;
+      }
+      const status = await getSupabaseAdminStatus();
+      res.json(status);
+    })
+  );
+
+  app.post(
+    '/api/admin/supabase/push',
+    requireFirebaseAuth,
+    adminRateLimiter,
+    safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+      if (!isVerifiedAdminRequest(req)) {
+        res.status(403).json({ error: 'Only verified administrators can push data to Supabase.' });
+        return;
+      }
+      const body = (req.body || {}) as {
+        collections?: Record<string, unknown>;
+      };
+      const rawCollections =
+        body.collections && typeof body.collections === 'object' && !Array.isArray(body.collections)
+          ? body.collections
+          : null;
+      if (!rawCollections) {
+        res.status(400).json({ error: 'Request must include a collections object.' });
+        return;
+      }
+      const sanitized: Partial<Record<SupabaseTableName, Record<string, unknown>[]>> = {};
+      for (const [tableName, items] of Object.entries(rawCollections)) {
+        if (!isValidSupabaseTable(tableName)) continue;
+        if (!Array.isArray(items)) continue;
+        sanitized[tableName] = items
+          .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object' && !Array.isArray(item)))
+          .slice(0, 1000);
+      }
+      const result = await pushBatchToSupabase(sanitized);
+      if (!result.ok && result.totalPushed === 0 && result.error) {
+        res.status(503).json(result);
+        return;
+      }
+      res.json(result);
+    })
+  );
+
+  app.post(
+    '/api/admin/supabase/delete',
+    requireFirebaseAuth,
+    adminRateLimiter,
+    safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+      if (!isVerifiedAdminRequest(req)) {
+        res.status(403).json({ error: 'Only verified administrators can delete rows from Supabase.' });
+        return;
+      }
+      const body = (req.body || {}) as { table?: string; id?: string };
+      const table = typeof body.table === 'string' ? body.table.trim() : '';
+      const id = typeof body.id === 'string' ? body.id.trim() : '';
+      if (!isValidSupabaseTable(table) || !id) {
+        res.status(400).json({ error: 'Valid table name and record id are required.' });
+        return;
+      }
+      const result = await deleteRowFromSupabase(table, id);
+      if (!result.ok) {
+        res.status(503).json(result);
+        return;
+      }
+      res.json(result);
+    })
+  );
 
   app.use('/api', (_req: Request, res: Response) => {
     res.status(404).json({ error: 'API endpoint not found.' });

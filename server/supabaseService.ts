@@ -1,0 +1,667 @@
+import fs from 'fs';
+import path from 'path';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+
+export const SUPABASE_TABLES = [
+  'public_profiles',
+  'artist_profiles',
+  'music_tracks',
+  'albums',
+  'playlists',
+  'podcasts',
+  'podcast_episodes',
+  'weekly_top_songs',
+  'advertisements',
+  'advertising_campaigns',
+  'videos',
+  'feed_posts',
+  'hero_banners',
+  'awards_campaigns',
+  'award_categories',
+  'award_nominees',
+  'app_settings',
+] as const;
+
+export type SupabaseTableName = (typeof SUPABASE_TABLES)[number];
+
+const SUPABASE_TABLE_SET = new Set<string>(SUPABASE_TABLES);
+
+export function isValidSupabaseTable(name: string): name is SupabaseTableName {
+  return SUPABASE_TABLE_SET.has(name);
+}
+
+interface AppletSupabaseConfigFile {
+  url?: string;
+  publishableKey?: string;
+  realtimeEnabled?: boolean;
+}
+
+function readSupabaseConfigFile(): AppletSupabaseConfigFile {
+  const candidates = [
+    path.resolve(process.cwd(), 'supabase-applet-config.json'),
+    path.resolve(process.cwd(), '..', 'supabase-applet-config.json'),
+  ];
+  for (const filePath of candidates) {
+    try {
+      if (fs.existsSync(filePath)) {
+        const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as AppletSupabaseConfigFile;
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch {
+      // Try next candidate
+    }
+  }
+  return {};
+}
+
+export type SupabaseWriteKeyKind =
+  | 'sb_secret'
+  | 'service_role_jwt'
+  | 'publishable_key'
+  | 'anon_jwt'
+  | 'missing'
+  | 'unknown';
+
+function sanitizeApiKey(raw: string): string {
+  const trimmed = raw.trim().replace(/^['"]|['"]$/g, '').trim();
+  // Guard against accidentally pasted trailing URL (e.g. "sb_secret_xxxhttps://...supabase.co")
+  return trimmed.replace(/https?:\/\/\S+$/i, '').trim();
+}
+
+function classifyWriteKey(key: string): SupabaseWriteKeyKind {
+  if (!key) return 'missing';
+  if (key.startsWith('sb_secret_')) return 'sb_secret';
+  if (key.startsWith('sb_publishable_')) return 'publishable_key';
+  if (key.startsWith('eyJ') && key.split('.').length === 3) {
+    try {
+      const payloadJson = Buffer.from(key.split('.')[1], 'base64url').toString('utf8');
+      const payload = JSON.parse(payloadJson) as { role?: string };
+      if (payload.role === 'service_role') return 'service_role_jwt';
+      if (payload.role === 'anon') return 'anon_jwt';
+    } catch {
+      // Fall through to unknown
+    }
+  }
+  return 'unknown';
+}
+
+export function getServerSupabaseConfig() {
+  const fileCfg = readSupabaseConfigFile();
+  const url = (
+    process.env.SUPABASE_URL ||
+    process.env.VITE_SUPABASE_URL ||
+    fileCfg.url ||
+    ''
+  )
+    .trim()
+    .replace(/\/+$/, '');
+  const publishableKey = sanitizeApiKey(
+    process.env.SUPABASE_PUBLISHABLE_KEY ||
+      process.env.VITE_SUPABASE_ANON_KEY ||
+      fileCfg.publishableKey ||
+      ''
+  );
+  const secretKey = sanitizeApiKey(
+    process.env.SUPABASE_SECRET_KEY ||
+      process.env.SUPABASE_SERVICE_ROLE_KEY ||
+      ''
+  );
+  const writeKeyKind = classifyWriteKey(secretKey);
+  return {
+    url,
+    publishableKey,
+    secretKey,
+    writeKeyKind,
+    configured: Boolean(url && publishableKey),
+    writeConfigured: Boolean(url && secretKey),
+  };
+}
+
+let cachedReadClient: SupabaseClient | null = null;
+let cachedReadSig = '';
+let cachedWriteClient: SupabaseClient | null = null;
+let cachedWriteSig = '';
+
+export function getSupabaseReadClient(): SupabaseClient | null {
+  const cfg = getServerSupabaseConfig();
+  const key = cfg.secretKey || cfg.publishableKey;
+  if (!cfg.url || !key) return null;
+  const sig = `${cfg.url}|${key.slice(0, 12)}|${Boolean(cfg.secretKey)}`;
+  if (cachedReadClient && cachedReadSig === sig) return cachedReadClient;
+  cachedReadClient = createClient(cfg.url, key, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  cachedReadSig = sig;
+  return cachedReadClient;
+}
+
+export function getSupabaseWriteClient(): SupabaseClient | null {
+  const cfg = getServerSupabaseConfig();
+  if (!cfg.url || !cfg.secretKey) return null;
+  const sig = `${cfg.url}|${cfg.secretKey.slice(0, 12)}`;
+  if (cachedWriteClient && cachedWriteSig === sig) return cachedWriteClient;
+  cachedWriteClient = createClient(cfg.url, cfg.secretKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  cachedWriteSig = sig;
+  return cachedWriteClient;
+}
+
+function asString(v: unknown, fallback = ''): string {
+  return typeof v === 'string' ? v : v === undefined || v === null ? fallback : String(v);
+}
+
+function asBool(v: unknown, fallback = false): boolean {
+  return typeof v === 'boolean' ? v : fallback;
+}
+
+function asNumber(v: unknown, fallback = 0): number {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function asIsoTimestamp(v: unknown): string {
+  if (typeof v === 'string' && v.trim()) {
+    const ms = Date.parse(v);
+    if (!Number.isNaN(ms)) return new Date(ms).toISOString();
+  }
+  if (v && typeof v === 'object') {
+    const obj = v as { toDate?: () => Date; seconds?: number; _seconds?: number };
+    if (typeof obj.toDate === 'function') {
+      try {
+        return obj.toDate().toISOString();
+      } catch {
+        // Fallback below
+      }
+    }
+    const sec = typeof obj.seconds === 'number' ? obj.seconds : typeof obj._seconds === 'number' ? obj._seconds : null;
+    if (sec !== null) return new Date(sec * 1000).toISOString();
+  }
+  return new Date().toISOString();
+}
+
+function sanitizeJsonPayload(raw: Record<string, unknown>, id: string): Record<string, unknown> {
+  const cleaned = JSON.parse(
+    JSON.stringify(raw, (_key, value) => {
+      if (value === undefined) return undefined;
+      if (value && typeof value === 'object') {
+        const obj = value as { toDate?: () => Date; seconds?: number; _seconds?: number };
+        if (typeof obj.toDate === 'function') {
+          try {
+            return obj.toDate().toISOString();
+          } catch {
+            return new Date().toISOString();
+          }
+        }
+        if (typeof obj.seconds === 'number' && Object.keys(obj).length <= 2) {
+          return new Date(obj.seconds * 1000).toISOString();
+        }
+      }
+      return value;
+    })
+  ) as Record<string, unknown>;
+  if (!cleaned.id) cleaned.id = id;
+  return cleaned;
+}
+
+export function mapRecordToSupabaseRow(
+  table: SupabaseTableName,
+  raw: Record<string, unknown>
+): Record<string, unknown> | null {
+  const id = asString(raw.id || raw.uid || '').trim();
+  if (!id) return null;
+  const payload = sanitizeJsonPayload(raw, id);
+  const createdAt = asIsoTimestamp(raw.createdAt || raw.created_at);
+  const updatedAt = asIsoTimestamp(raw.updatedAt || raw.updated_at || raw.createdAt || raw.created_at);
+
+  switch (table) {
+    case 'public_profiles':
+      return {
+        id,
+        display_name: asString(raw.displayName || raw.name, 'Zedvevo User').slice(0, 200),
+        role: asString(raw.role, 'listener').slice(0, 60),
+        verified: asBool(raw.verified, false),
+        featured: asBool(raw.featured, false),
+        payload,
+        created_at: createdAt,
+        updated_at: updatedAt,
+      };
+    case 'artist_profiles':
+      return {
+        id,
+        artist_name: asString(raw.artistName || raw.displayName, 'Artist').slice(0, 200),
+        followers_count: Math.max(0, Math.round(asNumber(raw.followersCount, 0))),
+        payload,
+        created_at: createdAt,
+        updated_at: updatedAt,
+      };
+    case 'music_tracks':
+      return {
+        id,
+        title: asString(raw.title, 'Untitled Track').slice(0, 240),
+        artist_id: asString(raw.artistId, '').slice(0, 160) || null,
+        artist_name: asString(raw.artistName, 'Unknown Artist').slice(0, 200),
+        genre: asString(raw.genre, 'General').slice(0, 100),
+        is_published: asBool(raw.isPublished, true),
+        featured: asBool(raw.featured, false),
+        payload,
+        created_at: createdAt,
+        updated_at: updatedAt,
+      };
+    case 'albums':
+      return {
+        id,
+        title: asString(raw.title, 'Untitled Album').slice(0, 240),
+        artist_id: asString(raw.artistId, '').slice(0, 160) || null,
+        artist_name: asString(raw.artistName, 'Unknown Artist').slice(0, 200),
+        genre: asString(raw.genre, 'General').slice(0, 100),
+        is_published: asBool(raw.isPublished, true),
+        featured: asBool(raw.featured, false),
+        payload,
+        created_at: createdAt,
+        updated_at: updatedAt,
+      };
+    case 'playlists':
+      return {
+        id,
+        title: asString(raw.title, 'Playlist').slice(0, 240),
+        is_public: asBool(raw.isPublic, true),
+        is_editorial: asBool(raw.isEditorial, false),
+        payload,
+        created_at: createdAt,
+        updated_at: updatedAt,
+      };
+    case 'podcasts':
+      return {
+        id,
+        title: asString(raw.title, 'Podcast').slice(0, 240),
+        host_name: asString(raw.hostName, 'Zedvevo').slice(0, 200),
+        is_published: asBool(raw.isPublished, true),
+        payload,
+        created_at: createdAt,
+        updated_at: updatedAt,
+      };
+    case 'podcast_episodes':
+      return {
+        id,
+        podcast_id: asString(raw.podcastId, '').slice(0, 160) || null,
+        title: asString(raw.title, 'Episode').slice(0, 240),
+        is_published: asBool(raw.isPublished, true),
+        payload,
+        created_at: createdAt,
+        updated_at: updatedAt,
+      };
+    case 'weekly_top_songs':
+      return {
+        id,
+        rank: Math.max(0, Math.round(asNumber(raw.rank, 0))),
+        track_id: asString(raw.trackId, '').slice(0, 160) || null,
+        payload,
+        updated_at: updatedAt,
+      };
+    case 'advertisements':
+      return {
+        id,
+        title: asString(raw.title, 'Advertisement').slice(0, 240),
+        placement: asString(raw.placement, 'home_between_sections').slice(0, 120),
+        active: asBool(raw.active, true),
+        payload,
+        created_at: createdAt,
+        updated_at: updatedAt,
+      };
+    case 'advertising_campaigns':
+      return {
+        id,
+        title: asString(raw.title, 'Campaign').slice(0, 240),
+        active: asBool(raw.active, true),
+        payload,
+        created_at: createdAt,
+        updated_at: updatedAt,
+      };
+    case 'videos':
+      return {
+        id,
+        title: asString(raw.title, 'Untitled Video').slice(0, 240),
+        artist_id: asString(raw.artistId, '').slice(0, 160) || null,
+        artist_name: asString(raw.artistName, 'Zedvevo').slice(0, 200),
+        youtube_id: asString(raw.youtubeId, '').slice(0, 80) || null,
+        category: asString(raw.category, 'music').slice(0, 80),
+        is_published: asBool(raw.isPublished, true),
+        featured: asBool(raw.featured, false),
+        payload,
+        created_at: createdAt,
+        updated_at: updatedAt,
+      };
+    case 'feed_posts':
+      return {
+        id,
+        payload,
+        created_at: createdAt,
+        updated_at: updatedAt,
+      };
+    case 'hero_banners':
+      return {
+        id,
+        title: asString(raw.title, 'Hero Banner').slice(0, 240),
+        active: asBool(raw.active, true),
+        payload,
+        created_at: createdAt,
+        updated_at: updatedAt,
+      };
+    case 'awards_campaigns':
+      return {
+        id,
+        title: asString(raw.title, 'Awards Campaign').slice(0, 240),
+        status: asString(raw.status, 'active').slice(0, 80),
+        payload,
+        created_at: createdAt,
+        updated_at: updatedAt,
+      };
+    case 'award_categories':
+      return {
+        id,
+        campaign_id: asString(raw.campaignId, '').slice(0, 160) || null,
+        name: asString(raw.name || raw.title, 'Category').slice(0, 200),
+        payload,
+        updated_at: updatedAt,
+      };
+    case 'award_nominees':
+      return {
+        id,
+        campaign_id: asString(raw.campaignId, '').slice(0, 160) || null,
+        category_id: asString(raw.categoryId, '').slice(0, 160) || null,
+        name: asString(raw.name || raw.artistName, 'Nominee').slice(0, 200),
+        status: asString(raw.status, 'approved').slice(0, 80),
+        payload,
+        updated_at: updatedAt,
+      };
+    case 'app_settings':
+      return {
+        id,
+        payload,
+        updated_at: updatedAt,
+      };
+    default:
+      return null;
+  }
+}
+
+export interface SupabaseStatusSnapshot {
+  ok: boolean;
+  configured: boolean;
+  writeConfigured: boolean;
+  writeKeyKind: SupabaseWriteKeyKind;
+  writeKeyValid: boolean;
+  writeKeyMessage?: string;
+  url: string;
+  tableCounts: Record<SupabaseTableName, number>;
+  totalRows: number;
+  storageBuckets: string[];
+  error?: string;
+}
+
+async function probeWriteKeyCapability(
+  url: string,
+  secretKey: string,
+  kind: SupabaseWriteKeyKind
+): Promise<{ valid: boolean; message: string }> {
+  if (!secretKey) {
+    return {
+      valid: false,
+      message: 'Add SUPABASE_SECRET_KEY (sb_secret_... or service_role JWT) in Settings -> Secrets.',
+    };
+  }
+  if (kind === 'publishable_key' || kind === 'anon_jwt') {
+    return {
+      valid: false,
+      message:
+        'SUPABASE_SECRET_KEY is currently set to a publishable/anon key (which cannot bypass RLS). Replace it with your Secret Key (starts with sb_secret_ or legacy service_role JWT).',
+    };
+  }
+  try {
+    const res = await fetch(`${url}/rest/v1/`, {
+      headers: {
+        apikey: secretKey,
+        Authorization: `Bearer ${secretKey}`,
+      },
+    });
+    if (res.ok) {
+      return { valid: true, message: 'Write key verified with full admin database access.' };
+    }
+    const text = await res.text().catch(() => '');
+    let parsedMsg = text.slice(0, 180);
+    try {
+      const j = JSON.parse(text) as { message?: string; hint?: string };
+      parsedMsg = [j.message, j.hint].filter(Boolean).join(' — ') || parsedMsg;
+    } catch {
+      // Keep raw snippet
+    }
+    return {
+      valid: false,
+      message: `Supabase rejected the secret key (HTTP ${res.status}): ${parsedMsg}`,
+    };
+  } catch (err) {
+    return {
+      valid: false,
+      message: `Unable to verify secret key: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+}
+
+export async function getSupabaseAdminStatus(): Promise<SupabaseStatusSnapshot> {
+  const cfg = getServerSupabaseConfig();
+  const tableCounts = {} as Record<SupabaseTableName, number>;
+  for (const t of SUPABASE_TABLES) tableCounts[t] = 0;
+
+  if (!cfg.configured) {
+    return {
+      ok: false,
+      configured: false,
+      writeConfigured: false,
+      writeKeyKind: cfg.writeKeyKind,
+      writeKeyValid: false,
+      writeKeyMessage: 'Supabase URL or publishable key is not configured.',
+      url: cfg.url,
+      tableCounts,
+      totalRows: 0,
+      storageBuckets: [],
+      error: 'Supabase URL or publishable key is not configured.',
+    };
+  }
+
+  const client = getSupabaseReadClient();
+  if (!client) {
+    return {
+      ok: false,
+      configured: true,
+      writeConfigured: cfg.writeConfigured,
+      writeKeyKind: cfg.writeKeyKind,
+      writeKeyValid: false,
+      writeKeyMessage: 'Failed to initialize Supabase client.',
+      url: cfg.url,
+      tableCounts,
+      totalRows: 0,
+      storageBuckets: [],
+      error: 'Failed to create Supabase client.',
+    };
+  }
+
+  const [writeProbe, bucketsResult] = await Promise.all([
+    probeWriteKeyCapability(cfg.url, cfg.secretKey, cfg.writeKeyKind),
+    client.storage.listBuckets().catch(() => ({ data: null, error: null })),
+  ]);
+
+  let totalRows = 0;
+  await Promise.all(
+    SUPABASE_TABLES.map(async (table) => {
+      try {
+        const { count, error } = await client
+          .from(table)
+          .select('id', { count: 'exact', head: true });
+        if (!error && typeof count === 'number') {
+          tableCounts[table] = count;
+          totalRows += count;
+        }
+      } catch {
+        // Keep 0 on transient read failure
+      }
+    })
+  );
+
+  const storageBuckets =
+    !bucketsResult?.error && Array.isArray(bucketsResult?.data)
+      ? bucketsResult.data.map((b) => String(b.name || '')).filter(Boolean)
+      : [];
+
+  return {
+    ok: true,
+    configured: true,
+    writeConfigured: cfg.writeConfigured,
+    writeKeyKind: cfg.writeKeyKind,
+    writeKeyValid: writeProbe.valid,
+    writeKeyMessage: writeProbe.message,
+    url: cfg.url,
+    tableCounts,
+    totalRows,
+    storageBuckets,
+  };
+}
+
+export interface SupabaseTablePushResult {
+  table: SupabaseTableName;
+  attempted: number;
+  pushed: number;
+  error?: string;
+}
+
+function formatSupabaseError(error: { code?: string; message?: string; details?: string; hint?: string }): string {
+  const parts = [
+    error.code ? `[${error.code}]` : '',
+    error.message || 'Unknown Supabase error',
+    error.hint ? `(${error.hint})` : '',
+  ].filter(Boolean);
+  return parts.join(' ').slice(0, 260);
+}
+
+export async function pushBatchToSupabase(
+  collections: Partial<Record<SupabaseTableName, Record<string, unknown>[]>>
+): Promise<{
+  ok: boolean;
+  results: SupabaseTablePushResult[];
+  totalPushed: number;
+  writeKeyKind: SupabaseWriteKeyKind;
+  error?: string;
+}> {
+  const cfg = getServerSupabaseConfig();
+  const writer = getSupabaseWriteClient();
+  if (!writer) {
+    return {
+      ok: false,
+      results: [],
+      totalPushed: 0,
+      writeKeyKind: cfg.writeKeyKind,
+      error:
+        'Server write key missing. Add SUPABASE_SECRET_KEY (or SUPABASE_SERVICE_ROLE_KEY) in Settings -> Secrets to allow RLS-safe pushes.',
+    };
+  }
+
+  const probe = await probeWriteKeyCapability(cfg.url, cfg.secretKey, cfg.writeKeyKind);
+  if (!probe.valid) {
+    return {
+      ok: false,
+      results: SUPABASE_TABLES.filter((t) => Array.isArray(collections[t]) && collections[t]!.length > 0).map(
+        (table) => ({
+          table,
+          attempted: collections[table]!.length,
+          pushed: 0,
+          error: probe.message,
+        })
+      ),
+      totalPushed: 0,
+      writeKeyKind: cfg.writeKeyKind,
+      error: probe.message,
+    };
+  }
+
+  const results: SupabaseTablePushResult[] = [];
+  let totalPushed = 0;
+  let globalFirstError: string | undefined;
+
+  for (const [rawTable, rawItems] of Object.entries(collections)) {
+    if (!isValidSupabaseTable(rawTable) || !Array.isArray(rawItems)) continue;
+    const rows = rawItems
+      .slice(0, 1000)
+      .map((item) =>
+        item && typeof item === 'object' ? mapRecordToSupabaseRow(rawTable, item) : null
+      )
+      .filter((r): r is Record<string, unknown> => r !== null);
+
+    if (rows.length === 0) {
+      results.push({ table: rawTable, attempted: 0, pushed: 0 });
+      continue;
+    }
+
+    let pushed = 0;
+    let firstError: string | undefined;
+    const chunkSize = 100;
+    for (let i = 0; i < rows.length; i += chunkSize) {
+      const chunk = rows.slice(i, i + chunkSize);
+      const { error } = await writer.from(rawTable).upsert(chunk, { onConflict: 'id' });
+      if (error) {
+        // Fallback: if schema has a column mismatch, retry with core (id, payload, updated_at)
+        if (error.code === 'PGRST204' || error.code === '42703') {
+          const minimalChunk = chunk.map((r) => ({
+            id: r.id,
+            payload: r.payload,
+            updated_at: r.updated_at,
+          }));
+          const retry = await writer.from(rawTable).upsert(minimalChunk, { onConflict: 'id' });
+          if (!retry.error) {
+            pushed += chunk.length;
+            continue;
+          }
+          const formatted = formatSupabaseError(retry.error);
+          firstError = firstError || formatted;
+          globalFirstError = globalFirstError || `${rawTable}: ${formatted}`;
+          continue;
+        }
+        const formatted = formatSupabaseError(error);
+        firstError = firstError || formatted;
+        globalFirstError = globalFirstError || `${rawTable}: ${formatted}`;
+      } else {
+        pushed += chunk.length;
+      }
+    }
+    totalPushed += pushed;
+    results.push({
+      table: rawTable,
+      attempted: rows.length,
+      pushed,
+      ...(firstError ? { error: firstError } : {}),
+    });
+  }
+
+  return {
+    ok: results.every((r) => !r.error),
+    results,
+    totalPushed,
+    writeKeyKind: cfg.writeKeyKind,
+    ...(globalFirstError ? { error: globalFirstError } : {}),
+  };
+}
+
+export async function deleteRowFromSupabase(
+  table: SupabaseTableName,
+  id: string
+): Promise<{ ok: boolean; error?: string }> {
+  if (!isValidSupabaseTable(table) || !id.trim()) {
+    return { ok: false, error: 'Invalid table or ID.' };
+  }
+  const writer = getSupabaseWriteClient();
+  if (!writer) {
+    return { ok: false, error: 'SUPABASE_SECRET_KEY not configured on server.' };
+  }
+  const { error } = await writer.from(table).delete().eq('id', id.trim());
+  if (error) return { ok: false, error: error.message };
+  return { ok: true };
+}

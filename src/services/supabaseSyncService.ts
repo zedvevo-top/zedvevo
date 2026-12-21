@@ -1,0 +1,97 @@
+import { auth } from '../firebase';
+import type { SupabaseTableName } from '../lib/supabase';
+
+export interface SupabaseAdminStatusResponse {
+  ok: boolean;
+  configured: boolean;
+  writeConfigured: boolean;
+  writeKeyKind?: string;
+  writeKeyValid?: boolean;
+  writeKeyMessage?: string;
+  url: string;
+  tableCounts: Record<SupabaseTableName, number>;
+  totalRows: number;
+  storageBuckets: string[];
+  error?: string;
+}
+
+export interface SupabasePushTableResult {
+  table: SupabaseTableName;
+  attempted: number;
+  pushed: number;
+  error?: string;
+}
+
+export interface SupabasePushResponse {
+  ok: boolean;
+  results: SupabasePushTableResult[];
+  totalPushed: number;
+  writeKeyKind?: string;
+  error?: string;
+}
+
+async function getAuthHeaders(): Promise<Record<string, string>> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (auth.currentUser) {
+    const token = await auth.currentUser.getIdToken();
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
+}
+
+export async function fetchSupabaseAdminStatus(): Promise<SupabaseAdminStatusResponse> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/admin/supabase/status', { headers });
+  const data = (await res.json().catch(() => ({}))) as SupabaseAdminStatusResponse & { error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || 'Unable to load Supabase status.');
+  }
+  return data;
+}
+
+export async function pushCollectionsToSupabase(
+  collections: Partial<Record<SupabaseTableName, Record<string, unknown>[]>>
+): Promise<SupabasePushResponse> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/admin/supabase/push', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ collections }),
+  });
+  const data = (await res.json().catch(() => ({}))) as SupabasePushResponse & { error?: string };
+  if (!res.ok && !Array.isArray(data.results)) {
+    throw new Error(data.error || 'Failed to push data to Supabase.');
+  }
+  return data;
+}
+
+export async function mirrorSingleItemToSupabase(
+  table: SupabaseTableName,
+  record: Record<string, unknown>
+): Promise<void> {
+  if (!auth.currentUser) return;
+  try {
+    const headers = await getAuthHeaders();
+    await fetch('/api/admin/supabase/push', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ collections: { [table]: [record] } }),
+    });
+  } catch {
+    // Non-blocking real-time mirror
+  }
+}
+
+export async function mirrorDeleteToSupabase(table: SupabaseTableName, id: string): Promise<void> {
+  if (!auth.currentUser || !id) return;
+  try {
+    const headers = await getAuthHeaders();
+    await fetch('/api/admin/supabase/delete', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ table, id }),
+    });
+  } catch {
+    // Non-blocking real-time mirror
+  }
+}

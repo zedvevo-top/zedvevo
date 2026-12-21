@@ -45,7 +45,7 @@ import {
   Tv,
   Share2,
   Globe,
-  MessageCircle,
+  Database,
 } from 'lucide-react';
 import { useZedvevo, DEFAULT_HOMEPAGE_SECTIONS, SUPER_ADMIN_EMAILS, toMillis } from '../../context/ZedvevoContext';
 import type { AdProvider } from '../../types';
@@ -58,7 +58,7 @@ import { AdminDownloadsSection } from '../admin/AdminDownloadsSection';
 import { AdminMetaSection } from '../admin/AdminMetaSection';
 import { AdminFacebookPagesSection } from '../admin/AdminFacebookPagesSection';
 import { AdminSharingSection } from '../admin/AdminSharingSection';
-import { AdminContentManagementSection } from '../admin/AdminContentManagementSection';
+import { AdminSupabaseSection } from '../admin/AdminSupabaseSection';
 import heroStageImg from '../../assets/images/hero_zedvevo_stage_1797167434927.jpg';
 import {
   uploadDeviceFile,
@@ -198,8 +198,6 @@ export const AdminDashboard: React.FC = () => {
     | 'podcasts'
     | 'top5'
     | 'ads'
-    | 'adsterra_monetisation'
-    | 'content_management'
     | 'branding'
     | 'homepage'
     | 'jingle'
@@ -211,6 +209,7 @@ export const AdminDashboard: React.FC = () => {
     | 'reports'
     | 'users'
     | 'finance'
+    | 'supabase'
     | 'logs'
   >('overview');
   const [statusMessage, setStatusMessage] = useState('');
@@ -308,8 +307,6 @@ export const AdminDashboard: React.FC = () => {
     video?: VideoItem;
   } | null>(null);
   const [adminMediaTitle, setAdminMediaTitle] = useState('');
-  const [adminMediaArtist, setAdminMediaArtist] = useState('');
-  const [adminMediaFeaturing, setAdminMediaFeaturing] = useState('');
   const [adminMediaDesc, setAdminMediaDesc] = useState('');
   const [adminMediaThumbFile, setAdminMediaThumbFile] = useState<File | null>(null);
   const [adminMediaSaving, setAdminMediaSaving] = useState(false);
@@ -488,10 +485,6 @@ export const AdminDashboard: React.FC = () => {
   const [socialInstagram, setSocialInstagram] = useState(adminSettings.socialLinks?.instagram || '');
   const [socialFacebook, setSocialFacebook] = useState(adminSettings.socialLinks?.facebook || '');
   const [socialTiktok, setSocialTiktok] = useState(adminSettings.socialLinks?.tiktok || '');
-  const [helpEnabled, setHelpEnabled] = useState(adminSettings.socialLinks?.helpEnabled !== false);
-  const [helpWhatsapp, setHelpWhatsapp] = useState(adminSettings.socialLinks?.whatsapp || '');
-  const [helpLabel, setHelpLabel] = useState(adminSettings.socialLinks?.helpLabel || 'Help');
-  const [helpMessage, setHelpMessage] = useState(adminSettings.socialLinks?.helpMessage || '');
 
   // Homepage Manager state
   const [sections, setSections] = useState<HomepageSectionConfig[]>(
@@ -559,10 +552,6 @@ export const AdminDashboard: React.FC = () => {
     setSocialInstagram(adminSettings.socialLinks?.instagram || '');
     setSocialFacebook(adminSettings.socialLinks?.facebook || '');
     setSocialTiktok(adminSettings.socialLinks?.tiktok || '');
-    setHelpEnabled(adminSettings.socialLinks?.helpEnabled !== false);
-    setHelpWhatsapp(adminSettings.socialLinks?.whatsapp || '');
-    setHelpLabel(adminSettings.socialLinks?.helpLabel || 'Help');
-    setHelpMessage(adminSettings.socialLinks?.helpMessage || '');
     if (adminSettings.navLabels) setNavLabels(adminSettings.navLabels);
     if (adminSettings.homepageSections?.length) setSections(adminSettings.homepageSections);
     setSongFee(String(adminSettings.songPublishFeeZmw));
@@ -741,25 +730,22 @@ export const AdminDashboard: React.FC = () => {
           const uploaded = await uploadDeviceFile(adminMediaThumbFile);
           rawUrl = uploaded.url;
         }
-        const nextArtist = adminMediaArtist.trim() || t.artistName;
         const processed = await processMediaThumbnailApi({
           mediaType: 'song',
           sourceImageUrl: rawUrl || undefined,
           title: adminMediaTitle.trim() || t.title,
-          artistName: nextArtist,
+          artistName: t.artistName,
           genre: t.genre,
         }).catch(() => null);
         await updateTrackDetails(t.id, {
           title: adminMediaTitle.trim() || t.title,
-          artistName: nextArtist,
-          featuring: adminMediaFeaturing.trim(),
           description: adminMediaDesc.trim(),
           coverUrl: processed?.coverUrl || rawUrl,
           ogImageUrl: processed?.ogImageUrl,
           mobileThumbnailUrl: processed?.mobileThumbnailUrl,
           thumbnailVariants: processed?.thumbnailVariants,
         });
-        showSuccess(`Updated "${adminMediaTitle.trim() || t.title}" by ${nextArtist}.`);
+        showSuccess(`Updated artwork & metadata for "${adminMediaTitle.trim() || t.title}".`);
       } else if (adminEditingMedia.kind === 'video' && adminEditingMedia.video) {
         const v = adminEditingMedia.video;
         let rawUrl = v.thumbnailUrl;
@@ -767,19 +753,17 @@ export const AdminDashboard: React.FC = () => {
           const uploaded = await uploadDeviceFile(adminMediaThumbFile);
           rawUrl = uploaded.url;
         }
-        const nextArtist = adminMediaArtist.trim() || v.artistName || v.channelName;
         const processed = await processMediaThumbnailApi({
           mediaType: 'video',
           sourceImageUrl: rawUrl || undefined,
           sourceVideoUrl: v.videoUrl,
           youtubeId: v.youtubeId,
           title: adminMediaTitle.trim() || v.title,
-          artistName: nextArtist,
+          artistName: v.artistName || v.channelName,
           genre: v.category,
         }).catch(() => null);
         await updateVideoDetails(v.id, {
           title: adminMediaTitle.trim() || v.title,
-          artistName: nextArtist,
           description: adminMediaDesc.trim(),
           thumbnailUrl: processed?.thumbnailUrl || rawUrl,
           ogImageUrl: processed?.ogImageUrl,
@@ -1457,13 +1441,9 @@ export const AdminDashboard: React.FC = () => {
           instagram: socialInstagram.trim(),
           facebook: socialFacebook.trim(),
           tiktok: socialTiktok.trim(),
-          whatsapp: helpWhatsapp.trim(),
-          helpEnabled,
-          helpLabel: helpLabel.trim() || 'Help',
-          helpMessage: helpMessage.trim(),
         },
       });
-      showSuccess('Branding, theme colors, SEO metadata, social links, Help button, and navigation labels saved live.');
+      showSuccess('Branding, theme colors, SEO metadata, social links, and navigation labels saved to Firebase.');
     } catch (err) {
       showError(err, 'Failed to save branding, SEO, and theme settings.');
     } finally {
@@ -1582,8 +1562,6 @@ export const AdminDashboard: React.FC = () => {
     { id: 'reports', label: openReportsCount > 0 ? `Reports (${openReportsCount})` : 'Moderation & Reports', icon: Flag },
     { id: 'podcasts', label: 'Podcasts', icon: Podcast },
     { id: 'top5', label: 'Weekly Top 5', icon: TrendingUp },
-    { id: 'adsterra_monetisation', label: 'Adsterra Monetisation', icon: DollarSign },
-    { id: 'content_management', label: 'Content Management', icon: Music },
     { id: 'ads', label: 'Ads & Analytics', icon: Megaphone },
     { id: 'branding', label: 'Branding & Theme', icon: Palette },
     { id: 'homepage', label: 'Homepage & Banners', icon: Layout },
@@ -1594,6 +1572,7 @@ export const AdminDashboard: React.FC = () => {
     { id: 'sharing', label: 'WhatsApp & Previews', icon: Globe },
     { id: 'content', label: 'Music, Videos & Feed', icon: Music },
     { id: 'finance', label: 'Payments & Lipila', icon: DollarSign },
+    { id: 'supabase', label: 'Supabase Sync', icon: Database },
     { id: 'logs', label: 'Audit Logs', icon: History },
   ] as const;
 
@@ -3647,21 +3626,6 @@ export const AdminDashboard: React.FC = () => {
         </div>
       )}
 
-      {/* ADSTERRA MONETISATION CENTRE */}
-      {tab === 'adsterra_monetisation' && (
-        <div className="space-y-6">
-          <AdminAdsterraSection onSuccess={showSuccess} onError={showError} showRevenueDashboard />
-        </div>
-      )}
-
-      {/* ADVANCED CONTENT MANAGEMENT (ARTISTS & SONGS) */}
-      {tab === 'content_management' && (
-        <AdminContentManagementSection
-          onSuccess={showSuccess}
-          onError={(msg) => showError(msg, msg)}
-        />
-      )}
-
       {/* BRANDING & APPEARANCE */}
       {tab === 'branding' && (
         <form onSubmit={handleSaveBranding} className="ios-card p-6 md:p-8 space-y-6">
@@ -3670,7 +3634,7 @@ export const AdminDashboard: React.FC = () => {
               <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
                 <Palette className="w-5 h-5 text-[#236BCE]" /> Brand Identity, Logos, SEO &amp; Social Links
               </h3>
-              <p className="text-sm text-[#334155] mt-0.5 leading-relaxed">
+              <p className="text-xs text-[#5A6B82]">
                 Upload custom platform logo, favicon, hero banner, background image, and configure SEO metadata, social links, and iOS Navy colors live.
               </p>
             </div>
@@ -3681,7 +3645,7 @@ export const AdminDashboard: React.FC = () => {
                 setSecondaryColor('#102D52');
                 setAccentColor('#236BCE');
               }}
-              className="px-3.5 py-2 rounded-xl border border-[#236BCE] bg-[#EFF6FF] text-xs font-extrabold text-[#071B3A] hover:bg-[#DBEAFE]"
+              className="text-xs font-bold text-[#236BCE] hover:underline"
             >
               Reset iOS Navy Colors
             </button>
@@ -3689,245 +3653,192 @@ export const AdminDashboard: React.FC = () => {
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div>
-              <label className="block text-xs font-extrabold text-[#071B3A] mb-1.5">App Name</label>
+              <label className="block text-xs font-bold text-[#071B3A] mb-1">App Name</label>
               <input
                 type="text"
                 value={appName}
                 onChange={(e) => setAppName(e.target.value)}
-                className="w-full bg-white border border-[#94A3B8] rounded-xl px-3.5 py-2.5 text-sm font-medium text-[#071B3A] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
               />
             </div>
             <div>
-              <label className="block text-xs font-extrabold text-[#071B3A] mb-1.5">Tagline / Subtitle</label>
+              <label className="block text-xs font-bold text-[#071B3A] mb-1">Tagline / Subtitle</label>
               <input
                 type="text"
                 value={appDescription}
                 onChange={(e) => setAppDescription(e.target.value)}
-                className="w-full bg-white border border-[#94A3B8] rounded-xl px-3.5 py-2.5 text-sm font-medium text-[#071B3A] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
               />
             </div>
             <div>
-              <label className="block text-xs font-extrabold text-[#071B3A] mb-1.5">Top Announcement Bar (Optional)</label>
+              <label className="block text-xs font-bold text-[#071B3A] mb-1">Top Announcement Bar (Optional)</label>
               <input
                 type="text"
                 value={announcementText}
                 onChange={(e) => setAnnouncementText(e.target.value)}
                 placeholder="e.g. New Podcast Episode Live Now!"
-                className="w-full bg-white border border-[#94A3B8] rounded-xl px-3.5 py-2.5 text-sm font-medium text-[#071B3A] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
               />
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="bg-[#F8FAFC] rounded-2xl p-3.5 border border-[#CBD5E1] flex items-center justify-between gap-2">
-              <span className="text-xs font-extrabold text-[#071B3A]">Primary Navy</span>
-              <input type="color" value={primaryColor} onChange={(e) => setPrimaryColor(e.target.value)} className="w-11 h-8 rounded-lg cursor-pointer border border-[#CBD5E1]" />
+            <div className="bg-[#F5F7FA] rounded-2xl p-3 border border-[#DCE6F2] flex items-center justify-between">
+              <span className="text-xs font-bold text-[#071B3A]">Primary Navy</span>
+              <input type="color" value={primaryColor} onChange={(e) => setPrimaryColor(e.target.value)} className="w-10 h-8 rounded cursor-pointer" />
             </div>
-            <div className="bg-[#F8FAFC] rounded-2xl p-3.5 border border-[#CBD5E1] flex items-center justify-between gap-2">
-              <span className="text-xs font-extrabold text-[#071B3A]">Secondary Navy</span>
-              <input type="color" value={secondaryColor} onChange={(e) => setSecondaryColor(e.target.value)} className="w-11 h-8 rounded-lg cursor-pointer border border-[#CBD5E1]" />
+            <div className="bg-[#F5F7FA] rounded-2xl p-3 border border-[#DCE6F2] flex items-center justify-between">
+              <span className="text-xs font-bold text-[#071B3A]">Secondary Navy</span>
+              <input type="color" value={secondaryColor} onChange={(e) => setSecondaryColor(e.target.value)} className="w-10 h-8 rounded cursor-pointer" />
             </div>
-            <div className="bg-[#F8FAFC] rounded-2xl p-3.5 border border-[#CBD5E1] flex items-center justify-between gap-2">
-              <span className="text-xs font-extrabold text-[#071B3A]">Royal Blue Accent</span>
-              <input type="color" value={accentColor} onChange={(e) => setAccentColor(e.target.value)} className="w-11 h-8 rounded-lg cursor-pointer border border-[#CBD5E1]" />
+            <div className="bg-[#F5F7FA] rounded-2xl p-3 border border-[#DCE6F2] flex items-center justify-between">
+              <span className="text-xs font-bold text-[#071B3A]">Royal Blue Accent</span>
+              <input type="color" value={accentColor} onChange={(e) => setAccentColor(e.target.value)} className="w-10 h-8 rounded cursor-pointer" />
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {[
-              { label: 'Header Logo', hint: 'Recommended horizontal PNG/SVG', val: logoUrl, setter: setLogoUrl, boxClass: 'h-24 w-full bg-[#071B3A]', imgClass: 'max-h-16 max-w-full object-contain p-2' },
-              { label: 'Favicon Icon', hint: 'Square 64×64 PNG/ICO', val: faviconUrl, setter: setFaviconUrl, boxClass: 'h-24 w-full bg-[#EFF6FF]', imgClass: 'w-14 h-14 object-contain' },
-              { label: 'Default Hero Image', hint: '16:9 widescreen banner', val: heroBannerUrl, setter: setHeroBannerUrl, boxClass: 'aspect-video w-full bg-[#071B3A]', imgClass: 'w-full h-full object-cover' },
-              { label: 'Background Overlay', hint: 'Subtle widescreen backdrop', val: backgroundImageUrl, setter: setBackgroundImageUrl, boxClass: 'aspect-video w-full bg-[#071B3A]', imgClass: 'w-full h-full object-cover' },
+              { label: 'Header Logo', val: logoUrl, setter: setLogoUrl },
+              { label: 'Favicon Icon', val: faviconUrl, setter: setFaviconUrl },
+              { label: 'Default Hero Image', val: heroBannerUrl, setter: setHeroBannerUrl },
+              { label: 'Background Overlay', val: backgroundImageUrl, setter: setBackgroundImageUrl },
             ].map((asset) => (
-              <div key={asset.label} className="bg-[#F8FAFC] rounded-2xl p-4 border border-[#CBD5E1] flex flex-col justify-between gap-3">
-                <div className="text-center space-y-0.5">
-                  <p className="text-xs font-extrabold text-[#071B3A]">{asset.label}</p>
-                  <p className="text-[11px] text-[#475569]">{asset.hint}</p>
-                </div>
-                <div className={`${asset.boxClass} rounded-xl overflow-hidden border border-[#CBD5E1] flex items-center justify-center`}>
-                  {asset.val ? (
-                    <SmartImage src={asset.val} alt={asset.label} fallbackType="banner" className={asset.imgClass} />
-                  ) : (
-                    <span className="text-[11px] font-semibold text-[#64748B] px-2 text-center">No image uploaded</span>
-                  )}
-                </div>
-                <div className="space-y-1.5">
-                  <label className="block bg-white border border-[#94A3B8] hover:border-[#236BCE] rounded-xl py-2.5 px-3 text-xs font-extrabold text-[#071B3A] text-center cursor-pointer">
-                    Upload From Device
-                    <input
-                      type="file"
-                      accept={
-                        asset.label === 'Favicon Icon'
-                          ? 'image/jpeg,image/png,image/webp,image/svg+xml,image/x-icon,image/vnd.microsoft.icon,.ico'
-                          : 'image/jpeg,image/png,image/webp,image/svg+xml'
-                      }
-                      onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        e.target.value = '';
-                        if (f) void handleAssetUpload(f, asset.setter, asset.label);
-                      }}
-                      className="hidden"
-                    />
-                  </label>
-                  {asset.val && (
-                    <button type="button" onClick={() => asset.setter('')} className="w-full text-[11px] font-bold text-red-700 hover:underline">
-                      Remove Asset
-                    </button>
-                  )}
-                </div>
+              <div key={asset.label} className="bg-[#F5F7FA] rounded-2xl p-4 border border-[#DCE6F2] space-y-2 text-center">
+                <p className="text-xs font-bold text-[#071B3A]">{asset.label}</p>
+                {asset.val && (
+                  <SmartImage src={asset.val} alt={asset.label} fallbackType="banner" className="w-14 h-14 mx-auto rounded-xl object-cover border border-[#DCE6F2]" />
+                )}
+                <label className="block bg-white border border-[#DCE6F2] hover:border-[#236BCE] rounded-xl py-2 px-3 text-[11px] font-bold text-[#071B3A] cursor-pointer">
+                  Upload From Device
+                  <input
+                    type="file"
+                    accept={
+                      asset.label === 'Favicon Icon'
+                        ? 'image/jpeg,image/png,image/webp,image/svg+xml,image/x-icon,image/vnd.microsoft.icon,.ico'
+                        : 'image/jpeg,image/png,image/webp,image/svg+xml'
+                    }
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = '';
+                      if (f) void handleAssetUpload(f, asset.setter, asset.label);
+                    }}
+                    className="hidden"
+                  />
+                </label>
+                {asset.val && (
+                  <button type="button" onClick={() => asset.setter('')} className="text-[11px] font-semibold text-[#5A6B82] hover:text-[#071B3A]">
+                    Clear
+                  </button>
+                )}
               </div>
             ))}
           </div>
 
-          <div className="space-y-3 pt-3 border-t border-[#CBD5E1]">
-            <p className="text-sm font-black text-[#071B3A]">SEO &amp; OpenGraph Search Metadata</p>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="space-y-3 pt-2 border-t border-[#E8EEF6]">
+            <p className="text-xs font-bold text-[#071B3A]">SEO &amp; OpenGraph Search Metadata</p>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-bold text-[#334155] mb-1">SEO Page Title Override (max 120 chars)</label>
+                <label className="block text-[11px] text-[#5A6B82] mb-1">SEO Page Title Override (max 120 chars)</label>
                 <input
                   type="text"
                   maxLength={120}
                   value={seoMetaTitle}
                   onChange={(e) => setSeoMetaTitle(e.target.value)}
                   placeholder="Zedvevo — Zambian Music, Videos, Podcasts & Creators"
-                  className="w-full bg-white border border-[#94A3B8] rounded-xl px-3.5 py-2.5 text-sm text-[#071B3A]"
+                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-[#334155] mb-1">SEO Keywords (comma-separated)</label>
+                <label className="block text-[11px] text-[#5A6B82] mb-1">SEO Keywords (comma-separated)</label>
                 <input
                   type="text"
                   maxLength={300}
                   value={seoKeywords}
                   onChange={(e) => setSeoKeywords(e.target.value)}
                   placeholder="Zedvevo, Zambian music, Afro music, Lusaka podcasts, ZedvevoVideos"
-                  className="w-full bg-white border border-[#94A3B8] rounded-xl px-3.5 py-2.5 text-sm text-[#071B3A]"
+                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
                 />
               </div>
             </div>
             <div>
-              <label className="block text-xs font-bold text-[#334155] mb-1">SEO Meta Description (max 320 chars)</label>
+              <label className="block text-[11px] text-[#5A6B82] mb-1">SEO Meta Description (max 320 chars)</label>
               <textarea
                 rows={2}
                 maxLength={320}
                 value={seoMetaDescription}
                 onChange={(e) => setSeoMetaDescription(e.target.value)}
                 placeholder="Discover Zambian & African music, music videos, podcasts, and creators on Zedvevo."
-                className="w-full bg-white border border-[#94A3B8] rounded-xl px-3.5 py-2.5 text-sm text-[#071B3A] resize-y"
+                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238] resize-none"
               />
             </div>
           </div>
 
-          <div className="space-y-3 pt-3 border-t border-[#CBD5E1]">
-            <p className="text-sm font-black text-[#071B3A]">Official Social Media Links</p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {[
-                { label: 'Official Website URL', val: socialWebsite, setter: setSocialWebsite, ph: 'https://zedvevo.xyz' },
-                { label: 'YouTube Channel URL', val: socialYoutube, setter: setSocialYoutube, ph: 'https://youtube.com/@...' },
-                { label: 'Instagram Profile URL', val: socialInstagram, setter: setSocialInstagram, ph: 'https://instagram.com/...' },
-                { label: 'Facebook Page URL', val: socialFacebook, setter: setSocialFacebook, ph: 'https://facebook.com/...' },
-                { label: 'TikTok Profile URL', val: socialTiktok, setter: setSocialTiktok, ph: 'https://tiktok.com/@...' },
-              ].map((s) => (
-                <label key={s.label} className="block space-y-1">
-                  <span className="text-xs font-bold text-[#334155]">{s.label}</span>
-                  <input
-                    type="url"
-                    value={s.val}
-                    onChange={(e) => s.setter(e.target.value)}
-                    placeholder={s.ph}
-                    className="w-full bg-white border border-[#94A3B8] rounded-xl px-3.5 py-2.5 text-sm text-[#071B3A]"
-                  />
-                </label>
-              ))}
+          <div className="space-y-3 pt-2 border-t border-[#E8EEF6]">
+            <p className="text-xs font-bold text-[#071B3A]">Official Social Media Links</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+              <input
+                type="url"
+                value={socialWebsite}
+                onChange={(e) => setSocialWebsite(e.target.value)}
+                placeholder="Website (https://zedvevo.xyz)"
+                className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+              />
+              <input
+                type="url"
+                value={socialYoutube}
+                onChange={(e) => setSocialYoutube(e.target.value)}
+                placeholder="YouTube Channel URL"
+                className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+              />
+              <input
+                type="url"
+                value={socialInstagram}
+                onChange={(e) => setSocialInstagram(e.target.value)}
+                placeholder="Instagram URL"
+                className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+              />
+              <input
+                type="url"
+                value={socialFacebook}
+                onChange={(e) => setSocialFacebook(e.target.value)}
+                placeholder="Facebook Page URL"
+                className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+              />
+              <input
+                type="url"
+                value={socialTiktok}
+                onChange={(e) => setSocialTiktok(e.target.value)}
+                placeholder="TikTok URL"
+                className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+              />
             </div>
           </div>
 
-          <div className="space-y-3 pt-4 border-t border-[#CBD5E1]">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <MessageCircle className="w-4 h-4 text-emerald-600" />
-                <div>
-                  <p className="text-sm font-black text-[#071B3A]">Help Button (WhatsApp Support)</p>
-                  <p className="text-xs text-[#5A6B82]">
-                    Configure the floating Help button shown to users. It only appears when enabled and a valid WhatsApp number is set.
-                  </p>
-                </div>
-              </div>
-              <label className="inline-flex items-center gap-2 text-xs font-bold text-[#071B3A] cursor-pointer bg-[#F5F7FA] border border-[#CBD5E1] px-3 py-1.5 rounded-xl">
-                <input
-                  type="checkbox"
-                  checked={helpEnabled}
-                  onChange={(e) => setHelpEnabled(e.target.checked)}
-                  className="w-4 h-4 accent-emerald-600"
-                />
-                <span>{helpEnabled ? 'Visible' : 'Hidden'}</span>
-              </label>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <label className="block space-y-1">
-                <span className="text-xs font-bold text-[#334155]">WhatsApp Number (with country code)</span>
-                <input
-                  type="tel"
-                  value={helpWhatsapp}
-                  onChange={(e) => setHelpWhatsapp(e.target.value)}
-                  placeholder="+260971234567"
-                  className="w-full bg-white border border-[#94A3B8] rounded-xl px-3.5 py-2.5 text-sm text-[#071B3A]"
-                />
-              </label>
-
-              <label className="block space-y-1">
-                <span className="text-xs font-bold text-[#334155]">Button Label</span>
-                <input
-                  type="text"
-                  value={helpLabel}
-                  onChange={(e) => setHelpLabel(e.target.value)}
-                  placeholder="Help"
-                  maxLength={20}
-                  className="w-full bg-white border border-[#94A3B8] rounded-xl px-3.5 py-2.5 text-sm text-[#071B3A]"
-                />
-              </label>
-
-              <label className="block space-y-1 sm:col-span-2">
-                <span className="text-xs font-bold text-[#334155]">Pre-filled WhatsApp Message</span>
-                <textarea
-                  rows={2}
-                  value={helpMessage}
-                  onChange={(e) => setHelpMessage(e.target.value)}
-                  placeholder="Hi Zedvevo Support, I need help with the app."
-                  className="w-full bg-white border border-[#94A3B8] rounded-xl px-3.5 py-2.5 text-sm text-[#071B3A] resize-y"
-                />
-              </label>
-            </div>
-          </div>
-
-          <div className="space-y-2 pt-3 border-t border-[#CBD5E1]">
-            <p className="text-sm font-black text-[#071B3A]">Navigation Labels</p>
+          <div className="space-y-2">
+            <p className="text-xs font-bold text-[#071B3A]">Navigation Labels</p>
             <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-3">
               {(['home', 'music', 'videos', 'podcasts', 'artists', 'library', 'profile'] as const).map((key) => (
                 <div key={key}>
-                  <label className="text-xs font-bold text-[#334155] capitalize block mb-1">{key}</label>
+                  <label className="text-[11px] text-[#5A6B82] capitalize block mb-1">{key}</label>
                   <input
                     type="text"
                     value={navLabels[key] || ''}
                     onChange={(e) => setNavLabels((prev) => ({ ...prev, [key]: e.target.value }))}
-                    className="w-full bg-white border border-[#94A3B8] rounded-xl px-3 py-2 text-xs font-bold text-[#071B3A]"
+                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-2.5 py-1.5 text-xs font-semibold text-[#142238]"
                   />
                 </div>
               ))}
             </div>
           </div>
 
-          <div className="pt-2">
-            <button
-              type="submit"
-              disabled={brandingSaving}
-              className="w-full sm:w-auto bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-extrabold px-7 py-3 rounded-xl text-sm shadow-md"
-            >
-              {brandingSaving ? 'Saving Branding & SEO...' : 'Save Branding, SEO & Appearance'}
-            </button>
-          </div>
+          <button
+            type="submit"
+            disabled={brandingSaving}
+            className="bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold px-6 py-3 rounded-xl text-xs shadow-md"
+          >
+            {brandingSaving ? 'Saving Branding & SEO...' : 'Save Branding, SEO & Appearance'}
+          </button>
         </form>
       )}
 
@@ -3986,16 +3897,16 @@ export const AdminDashboard: React.FC = () => {
                   setter: setSysShowMostViewedHome,
                 },
               ].map((item) => (
-                <div key={item.label} className="p-4 rounded-2xl bg-[#F8FAFC] border border-[#CBD5E1] flex items-center justify-between gap-3">
+                <div key={item.label} className="p-3.5 rounded-2xl bg-[#F5F7FA] border border-[#DCE6F2] flex items-center justify-between gap-3">
                   <div className="min-w-0">
                     <p className="text-xs font-extrabold text-[#071B3A]">{item.label}</p>
-                    <p className="text-xs text-[#334155] leading-snug mt-0.5">{item.desc}</p>
+                    <p className="text-[11px] text-[#5A6B82] truncate">{item.desc}</p>
                   </div>
                   <button
                     type="button"
                     onClick={() => item.setter(!item.value)}
-                    className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold shrink-0 ${
-                      item.value ? 'bg-emerald-600 text-white' : 'bg-white border border-[#94A3B8] text-[#334155]'
+                    className={`px-3 py-1 rounded-xl text-xs font-extrabold shrink-0 ${
+                      item.value ? 'bg-emerald-600 text-white' : 'bg-white border border-[#DCE6F2] text-[#5A6B82]'
                     }`}
                   >
                     {item.value ? 'ON' : 'OFF'}
@@ -4247,8 +4158,8 @@ export const AdminDashboard: React.FC = () => {
               <div className="bg-[#F5F7FA] rounded-2xl p-4 border border-[#DCE6F2] space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="text-xs font-extrabold text-[#071B3A]">Active Official Jingle File</p>
-                    <p className="text-xs text-[#334155] break-all mt-0.5">
+                    <p className="text-xs font-bold text-[#071B3A]">Active Official Jingle File</p>
+                    <p className="text-[11px] text-[#5A6B82] truncate">
                       {jingleUrl ? jingleName || jingleUrl : 'No jingle audio uploaded yet'}
                     </p>
                   </div>
@@ -4258,7 +4169,7 @@ export const AdminDashboard: React.FC = () => {
                 {jingleUrl && <audio controls src={jingleUrl} className="w-full h-10" />}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <label className="bg-[#071B3A] hover:bg-[#102D52] text-white font-extrabold py-2.5 px-3 rounded-xl text-xs text-center cursor-pointer">
+                  <label className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold py-2.5 px-3 rounded-xl text-xs text-center cursor-pointer">
                     {jingleBusy ? 'Uploading...' : 'Upload Jingle (MP3/WAV)'}
                     <input
                       type="file"
@@ -4271,7 +4182,7 @@ export const AdminDashboard: React.FC = () => {
                     type="button"
                     disabled={jingleBusy}
                     onClick={handleGenerateStarterJingle}
-                    className="bg-[#236BCE] hover:bg-[#1D5BB3] text-white font-extrabold py-2.5 px-3 rounded-xl text-xs inline-flex items-center justify-center gap-1.5"
+                    className="bg-[#236BCE] hover:bg-[#1D5BB3] text-white font-bold py-2.5 px-3 rounded-xl text-xs inline-flex items-center justify-center gap-1.5"
                   >
                     <Sparkles className="w-3.5 h-3.5" /> Generate Official Jingle
                   </button>
@@ -4280,11 +4191,11 @@ export const AdminDashboard: React.FC = () => {
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs font-extrabold text-[#071B3A] mb-1">Placement</label>
+                  <label className="block text-xs font-bold text-[#071B3A] mb-1">Placement</label>
                   <select
                     value={jinglePosition}
                     onChange={(e) => setJinglePosition(e.target.value as 'beginning' | 'end' | 'both')}
-                    className="w-full bg-white border border-[#94A3B8] rounded-xl px-3 py-2 text-xs font-bold text-[#071B3A]"
+                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold"
                   >
                     <option value="beginning">Beginning (Intro)</option>
                     <option value="end">End (Outro)</option>
@@ -4292,7 +4203,7 @@ export const AdminDashboard: React.FC = () => {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-extrabold text-[#071B3A] mb-1">Start Offset (sec)</label>
+                  <label className="block text-xs font-bold text-[#071B3A] mb-1">Start Offset (sec)</label>
                   <input
                     type="number"
                     min={0}
@@ -4300,7 +4211,7 @@ export const AdminDashboard: React.FC = () => {
                     step={0.5}
                     value={jingleOffsetSec}
                     onChange={(e) => setJingleOffsetSec(e.target.value)}
-                    className="w-full bg-white border border-[#94A3B8] rounded-xl px-3 py-2 text-xs font-bold text-[#071B3A]"
+                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold"
                   />
                 </div>
                 <div>
@@ -4534,14 +4445,12 @@ export const AdminDashboard: React.FC = () => {
                       onClick={() => {
                         setAdminEditingMedia({ kind: 'song', track: t });
                         setAdminMediaTitle(t.title);
-                        setAdminMediaArtist(t.artistName || '');
-                        setAdminMediaFeaturing(t.featuring || '');
                         setAdminMediaDesc(t.description || '');
                         setAdminMediaThumbFile(null);
                       }}
                       className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-[#EDF3FC] text-[#071B3A] inline-flex items-center gap-1"
                     >
-                      <Edit3 className="w-3 h-3" /> Edit
+                      <Edit3 className="w-3 h-3" /> Artwork
                     </button>
                     <button
                       type="button"
@@ -4730,14 +4639,12 @@ export const AdminDashboard: React.FC = () => {
                           onClick={() => {
                             setAdminEditingMedia({ kind: 'video', video: v });
                             setAdminMediaTitle(v.title);
-                            setAdminMediaArtist(v.artistName || v.channelName || '');
-                            setAdminMediaFeaturing('');
                             setAdminMediaDesc(v.description || '');
                             setAdminMediaThumbFile(null);
                           }}
                           className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-[#EDF3FC] text-[#071B3A] inline-flex items-center gap-1"
                         >
-                          <Edit3 className="w-3 h-3" /> Edit
+                          <Edit3 className="w-3 h-3" /> Thumbnail
                         </button>
                         <button
                           type="button"
@@ -6102,6 +6009,8 @@ export const AdminDashboard: React.FC = () => {
 
       {tab === 'sharing' && <AdminSharingSection onSuccess={showSuccess} onError={(msg) => showError(msg, msg)} />}
 
+      {tab === 'supabase' && <AdminSupabaseSection onSuccess={showSuccess} onError={showError} />}
+
       {/* ADMIN AUDIT LOGS */}
       {tab === 'logs' && (
         <div className="ios-card p-6 space-y-3">
@@ -6132,7 +6041,7 @@ export const AdminDashboard: React.FC = () => {
           <form onSubmit={handleSaveAdminMediaThumb} className="ios-sheet max-w-md w-full p-6 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between">
               <h3 className="font-display text-base font-extrabold text-[#071B3A]">
-                {adminEditingMedia.kind === 'song' ? 'Edit Song Details & Artwork' : 'Edit Video Details & Thumbnail'}
+                {adminEditingMedia.kind === 'song' ? 'Update Song Artwork & SEO' : 'Update Video Thumbnail & SEO'}
               </h3>
               <button
                 type="button"
@@ -6152,31 +6061,6 @@ export const AdminDashboard: React.FC = () => {
                 className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
               />
             </div>
-            <div>
-              <label className="block text-xs font-bold text-[#071B3A] mb-1">
-                {adminEditingMedia.kind === 'song' ? 'Artist Name' : 'Creator / Artist Name'}
-              </label>
-              <input
-                type="text"
-                required
-                value={adminMediaArtist}
-                onChange={(e) => setAdminMediaArtist(e.target.value)}
-                placeholder="e.g. Chamzy Kay"
-                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
-              />
-            </div>
-            {adminEditingMedia.kind === 'song' && (
-              <div>
-                <label className="block text-xs font-bold text-[#071B3A] mb-1">Featured Artists (Optional)</label>
-                <input
-                  type="text"
-                  value={adminMediaFeaturing}
-                  onChange={(e) => setAdminMediaFeaturing(e.target.value)}
-                  placeholder="e.g. Don Chichi & James Jr"
-                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
-                />
-              </div>
-            )}
             <div>
               <label className="block text-xs font-bold text-[#071B3A] mb-1">SEO / Public Description</label>
               <textarea
