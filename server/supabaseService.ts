@@ -65,7 +65,9 @@ export type SupabaseWriteKeyKind =
   | 'unknown';
 
 function sanitizeApiKey(raw: string): string {
-  const trimmed = raw.trim().replace(/^['"]|['"]$/g, '').trim();
+  let trimmed = raw.trim().replace(/^['"]|['"]$/g, '').trim();
+  // Guard against accidentally pasting "SUPABASE_SECRET_KEY=sb_secret_..." as the value
+  trimmed = trimmed.replace(/^[A-Z0-9_]+=/, '').trim().replace(/^['"]|['"]$/g, '').trim();
   // Guard against accidentally pasted trailing URL (e.g. "sb_secret_xxxhttps://...supabase.co")
   return trimmed.replace(/https?:\/\/\S+$/i, '').trim();
 }
@@ -116,21 +118,58 @@ function maskKeyTail(raw: string): string {
   return `••••${trimmed.slice(-4)}`;
 }
 
+const SERVER_SECRET_ENV_NAMES = [
+  'SUPABASE_SECRET_KEY',
+  'SUPABASE_SERVICE_ROLE_KEY',
+  'SUPABASE_SERVICE_KEY',
+  'SUPABASE_SERVICE_ROLE',
+  'SUPABASE_SECRET',
+  'SUPABASE_ADMIN_KEY',
+  'SUPABASE_PRIVATE_KEY',
+] as const;
+
 export function getServerSupabaseConfig() {
   const fileCfg = readSupabaseConfigFile();
-  const envUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim().replace(/\/+$/, '');
+  const envUrl = (
+    process.env.SUPABASE_URL ||
+    process.env.VITE_SUPABASE_URL ||
+    process.env.NEXT_PUBLIC_SUPABASE_URL ||
+    ''
+  )
+    .trim()
+    .replace(/\/+$/, '');
   const url = (runtimeOverride.url || envUrl || fileCfg.url || '').trim().replace(/\/+$/, '');
   const publishableKey = sanitizeApiKey(
     process.env.SUPABASE_PUBLISHABLE_KEY ||
+      process.env.SUPABASE_ANON_KEY ||
       process.env.VITE_SUPABASE_ANON_KEY ||
+      process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+      process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
       fileCfg.publishableKey ||
       ''
   );
-  const envSecretKey = sanitizeApiKey(
-    process.env.SUPABASE_SECRET_KEY ||
-      process.env.SUPABASE_SERVICE_ROLE_KEY ||
-      ''
-  );
+
+  // Check all standard server-only Supabase secret env variable names; prefer a true secret/service_role key
+  let envSecretKey = '';
+  let detectedSecretEnvName: string | null = null;
+  for (const name of SERVER_SECRET_ENV_NAMES) {
+    const rawVal = process.env[name];
+    if (!rawVal || !rawVal.trim()) continue;
+    const cleaned = sanitizeApiKey(rawVal);
+    if (!cleaned) continue;
+    const k = classifyWriteKey(cleaned);
+    if (!envSecretKey) {
+      envSecretKey = cleaned;
+      detectedSecretEnvName = name;
+    }
+    if (k === 'sb_secret' || k === 'service_role_jwt') {
+      envSecretKey = cleaned;
+      detectedSecretEnvName = name;
+      break;
+    }
+  }
+
   const envKeyKind = classifyWriteKey(envSecretKey);
   const savedSecretKey = sanitizeApiKey(runtimeOverride.secretKey || '');
   const savedKeyKind = classifyWriteKey(savedSecretKey);
@@ -154,6 +193,7 @@ export function getServerSupabaseConfig() {
     publishableKey,
     secretKey,
     secretSource,
+    detectedSecretEnvName,
     maskedWriteKey: maskKeyTail(secretKey),
     hasSavedOverride: Boolean(savedSecretKey),
     writeKeyKind,
@@ -644,7 +684,7 @@ export async function pushBatchToSupabase(
       totalPushed: 0,
       writeKeyKind: cfg.writeKeyKind,
       error:
-        'Direct Supabase sign-in or server write key required for writes. Sign into your Supabase account in Admin -> Supabase Sync (no Vercel setup needed).',
+        'Supabase server write key is not loaded yet on this deployment. If you added SUPABASE_SECRET_KEY or SUPABASE_SERVICE_ROLE_KEY in Vercel, make sure Production is checked and click Redeploy — or sign into your Supabase account in Admin -> Supabase Sync.',
     };
   }
 
@@ -742,7 +782,11 @@ export async function deleteRowFromSupabase(
   }
   const writer = getSupabaseWriteClient();
   if (!writer) {
-    return { ok: false, error: 'SUPABASE_SECRET_KEY not configured on server.' };
+    return {
+      ok: false,
+      error:
+        'Supabase server write key is not loaded yet on this deployment. Confirm SUPABASE_SECRET_KEY or SUPABASE_SERVICE_ROLE_KEY is enabled for Production in Vercel and click Redeploy.',
+    };
   }
   const { error } = await writer.from(table).delete().eq('id', id.trim());
   if (error) return { ok: false, error: error.message };

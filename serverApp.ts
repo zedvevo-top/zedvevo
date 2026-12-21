@@ -14451,6 +14451,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         writeConfigured: cfg.writeConfigured,
         writeKeyKind: cfg.writeKeyKind,
         secretSource: cfg.secretSource,
+        detectedSecretEnvName: cfg.detectedSecretEnvName,
+        vercelEnv: process.env.VERCEL_ENV || null,
         url: cfg.url,
         mediaBucket: SUPABASE_MEDIA_BUCKET,
         firebaseCatalogDisconnected: true,
