@@ -918,4 +918,75 @@ export async function migrateLocalUploadsToSupabaseStorage(
   return { ok: errors.length === 0, uploaded, skipped, errors };
 }
 
+export async function syncAdminUserToSupabaseAuth(
+  email: string,
+  password: string
+): Promise<{ ok: boolean; user?: { id: string; email: string }; action?: 'created' | 'updated'; error?: string }> {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail || !cleanEmail.includes('@')) {
+    return { ok: false, error: 'A valid verified administrator email is required.' };
+  }
+  if (!password || password.length < 8) {
+    return { ok: false, error: 'Choose a password with at least 8 characters.' };
+  }
+  const writer = getSupabaseWriteClient();
+  if (!writer) {
+    return {
+      ok: false,
+      error: 'Server write key is not configured on this host. Use Create Account or Reset Password below instead.',
+    };
+  }
+  try {
+    // Check if the verified admin email already exists in Supabase Auth
+    let existingUserId: string | null = null;
+    for (let page = 1; page <= 5; page += 1) {
+      const { data: listed, error: listErr } = await writer.auth.admin.listUsers({
+        page,
+        perPage: 200,
+      });
+      if (listErr) break;
+      const users = listed?.users || [];
+      const match = users.find((u) => (u.email || '').trim().toLowerCase() === cleanEmail);
+      if (match?.id) {
+        existingUserId = match.id;
+        break;
+      }
+      if (users.length < 200) break;
+    }
+
+    if (existingUserId) {
+      const { data, error } = await writer.auth.admin.updateUserById(existingUserId, {
+        password,
+        email_confirm: true,
+      });
+      if (error || !data.user) {
+        return { ok: false, error: error?.message || 'Unable to update Supabase Auth account.' };
+      }
+      return {
+        ok: true,
+        action: 'updated',
+        user: { id: data.user.id, email: data.user.email || cleanEmail },
+      };
+    }
+
+    const { data, error } = await writer.auth.admin.createUser({
+      email: cleanEmail,
+      password,
+      email_confirm: true,
+    });
+    if (error || !data.user) {
+      return { ok: false, error: error?.message || 'Unable to create Supabase Auth account.' };
+    }
+    return {
+      ok: true,
+      action: 'created',
+      user: { id: data.user.id, email: data.user.email || cleanEmail },
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Unable to sync administrator account to Supabase Auth.',
+    };
+  }
+}
 

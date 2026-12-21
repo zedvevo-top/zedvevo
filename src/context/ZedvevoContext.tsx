@@ -440,6 +440,7 @@ export const SUPER_ADMIN_EMAILS = new Set([
   'topkuchalo@gmail.com',
   'aluyetaxizambia@gmail.com',
   'bantuplayservice@gmail.com',
+  'zedvevopro@gmail.com',
 ]);
 
 export function makeContentSlug(title: string, id: string): string {
@@ -3591,6 +3592,12 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const matchingProfile = profiles.find((p) => p.uid === uid);
     if (matchingProfile) {
       setCurrentProfile((prev) => (prev ? { ...prev, ...matchingProfile } : matchingProfile));
+    }
+    const emailIsSuperAdmin = Boolean(
+      firebaseUser.email && SUPER_ADMIN_EMAILS.has(firebaseUser.email.trim().toLowerCase())
+    );
+    if (!isAdmin && (emailIsSuperAdmin || String(matchingProfile?.role || '') === 'admin')) {
+      setIsAdmin(true);
     }
   }, [firebaseUser, isAdmin, profiles, rawPublicTracks, rawPublicAlbums, rawPublicPlaylists, rawPublicVideos]);
 
@@ -8330,14 +8337,6 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         new Set(['jingleUrl'])
       );
 
-      try {
-        await setDoc(doc(db, 'jingleSettings', 'global'), fullMerged);
-      } catch (fsErr) {
-        if (isPermissionDeniedFirestoreError(fsErr)) {
-          await setDoc(doc(db, 'jingleSettings', 'global'), coreMerged).catch(() => {});
-        }
-      }
-
       const nextState: JingleSettings = {
         ...DEFAULT_JINGLE_SETTINGS,
         ...jingleSettings,
@@ -8350,6 +8349,32 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         offsetSec: safeOffset,
         volume: safeVolume,
       };
+
+      if (FIRESTORE_CATALOG_DISCONNECTED) {
+        setJingleSettings(nextState);
+        const res = await pushCollectionsToSupabase({
+          app_settings: [
+            {
+              ...(nextState as unknown as Record<string, unknown>),
+              id: 'jingle_settings',
+              updatedBy: firebaseUser.uid || 'admin',
+              updatedAt: new Date().toISOString(),
+            },
+          ],
+        });
+        if (!res.ok) throw new Error(res.error || 'Could not save jingle settings to Supabase.');
+        logAdminAction('Updated Jingle Settings', 'app_settings', 'jingle_settings');
+        return;
+      }
+
+      try {
+        await setDoc(doc(db, 'jingleSettings', 'global'), fullMerged);
+      } catch (fsErr) {
+        if (isPermissionDeniedFirestoreError(fsErr)) {
+          await setDoc(doc(db, 'jingleSettings', 'global'), coreMerged).catch(() => {});
+        }
+      }
+
       setJingleSettings(nextState);
       logAdminAction('Updated Jingle Settings', 'jingleSettings', 'global');
     } catch (error) {
@@ -8619,7 +8644,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     maxImpressionsPerSession?: number;
   }) => {
     const id = makeId('ad');
-    const fullPayload = cleanObject({
+    const nowIso = new Date().toISOString();
+    const recordObj: AdvertisementItem = {
       id,
       title: data.title.trim(),
       description: data.description?.trim(),
@@ -8643,6 +8669,20 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       impressions: 0,
       clicks: 0,
       active: true,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    if (FIRESTORE_CATALOG_DISCONNECTED) {
+      setAdvertisements((prev) => [recordObj, ...prev]);
+      const res = await pushCollectionsToSupabase({
+        advertisements: [{ ...(recordObj as unknown as Record<string, unknown>), id }],
+      });
+      if (!res.ok) throw new Error(res.error || 'Could not create advertisement in Supabase.');
+      logAdminAction('Created Advertisement', 'advertisement', id, `${data.title} (${data.placement})`);
+      return;
+    }
+    const fullPayload = cleanObject({
+      ...recordObj,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -8682,6 +8722,17 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const adminUpdateAdvertisement = async (adId: string, updates: Partial<AdvertisementItem>) => {
+    if (FIRESTORE_CATALOG_DISCONNECTED) {
+      const existing = advertisements.find((a) => a.id === adId);
+      const next = { ...(existing || { id: adId }), ...updates, id: adId, updatedAt: new Date().toISOString() } as AdvertisementItem;
+      setAdvertisements((prev) => prev.map((a) => (a.id === adId ? next : a)));
+      const res = await pushCollectionsToSupabase({
+        advertisements: [{ ...(next as unknown as Record<string, unknown>), id: adId }],
+      });
+      if (!res.ok) throw new Error(res.error || 'Could not update advertisement in Supabase.');
+      logAdminAction('Updated Advertisement', 'advertisement', adId);
+      return;
+    }
     const cleanUpdates = cleanObjectDeep(
       { ...updates, updatedAt: serverTimestamp() },
       new Set(['publisherId', 'zoneId', 'description', 'targetUrl', 'adCode'])
@@ -8728,6 +8779,17 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const adminToggleAdvertisement = async (adId: string, active: boolean) => {
+    if (FIRESTORE_CATALOG_DISCONNECTED) {
+      const existing = advertisements.find((a) => a.id === adId);
+      const next = { ...(existing || { id: adId }), id: adId, active, updatedAt: new Date().toISOString() } as AdvertisementItem;
+      setAdvertisements((prev) => prev.map((a) => (a.id === adId ? next : a)));
+      const res = await pushCollectionsToSupabase({
+        advertisements: [{ ...(next as unknown as Record<string, unknown>), id: adId }],
+      });
+      if (!res.ok) throw new Error(res.error || 'Could not update advertisement in Supabase.');
+      logAdminAction(active ? 'Activated Advertisement' : 'Paused Advertisement', 'advertisement', adId);
+      return;
+    }
     try {
       await updateDoc(doc(db, 'advertisements', adId), { active, updatedAt: serverTimestamp() });
       logAdminAction(active ? 'Activated Advertisement' : 'Paused Advertisement', 'advertisement', adId);
@@ -8737,6 +8799,12 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const adminDeleteAdvertisement = async (adId: string) => {
+    if (FIRESTORE_CATALOG_DISCONNECTED) {
+      setAdvertisements((prev) => prev.filter((a) => a.id !== adId));
+      await mirrorDeleteToSupabase('advertisements', adId);
+      logAdminAction('Deleted Advertisement', 'advertisement', adId);
+      return;
+    }
     try {
       await deleteDoc(doc(db, 'advertisements', adId));
       void mirrorDeleteToSupabase('advertisements', adId);

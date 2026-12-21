@@ -245,20 +245,42 @@ export async function getSupabaseAuthSessionUser(): Promise<{ id: string; email:
   }
 }
 
+function formatSupabaseAuthError(raw?: string): string {
+  const msg = (raw || '').trim();
+  const lower = msg.toLowerCase();
+  if (lower.includes('invalid login credentials') || lower.includes('invalid credentials')) {
+    return 'Invalid Supabase email or password. Supabase Auth is separate from your app login — tap "Set Up / Sync Password" (if shown), "Create", or "Reset Password" below.';
+  }
+  if (lower.includes('email not confirmed')) {
+    return 'Your Supabase email is not confirmed yet. Check your inbox or tap "Set Up / Sync Password" to confirm it immediately.';
+  }
+  if (lower.includes('user already registered') || lower.includes('already been registered')) {
+    return 'This email already exists in Supabase Auth. Use Sign In, Reset Password, or Set Up / Sync Password.';
+  }
+  if (lower.includes('rate limit') || lower.includes('too many requests')) {
+    return 'Too many attempts. Please wait a minute and try again.';
+  }
+  return msg || 'Unable to connect to Supabase Auth.';
+}
+
 export async function supabaseDirectSignIn(
   email: string,
   password: string
 ): Promise<{ ok: boolean; user?: { id: string; email: string }; error?: string }> {
   const client = getSupabaseAuthClient();
   if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail || !password) {
+    return { ok: false, error: 'Enter your email and password.' };
+  }
   const { data, error } = await client.auth.signInWithPassword({
-    email: email.trim(),
+    email: cleanEmail,
     password,
   });
   if (error || !data.user) {
-    return { ok: false, error: error?.message || 'Unable to sign in to Supabase.' };
+    return { ok: false, error: formatSupabaseAuthError(error?.message) };
   }
-  return { ok: true, user: { id: data.user.id, email: data.user.email || email.trim() } };
+  return { ok: true, user: { id: data.user.id, email: data.user.email || cleanEmail } };
 }
 
 export async function supabaseDirectSignUp(
@@ -267,18 +289,38 @@ export async function supabaseDirectSignUp(
 ): Promise<{ ok: boolean; user?: { id: string; email: string }; needsEmailConfirm?: boolean; error?: string }> {
   const client = getSupabaseAuthClient();
   if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail || !password) {
+    return { ok: false, error: 'Enter your email and password.' };
+  }
   const { data, error } = await client.auth.signUp({
-    email: email.trim(),
+    email: cleanEmail,
     password,
   });
   if (error) {
-    return { ok: false, error: error.message || 'Unable to create Supabase account.' };
+    return { ok: false, error: formatSupabaseAuthError(error.message) };
   }
   return {
     ok: true,
-    user: data.user ? { id: data.user.id, email: data.user.email || email.trim() } : undefined,
+    user: data.user ? { id: data.user.id, email: data.user.email || cleanEmail } : undefined,
     needsEmailConfirm: Boolean(data.user && !data.session),
   };
+}
+
+export async function supabaseDirectResetPassword(
+  email: string
+): Promise<{ ok: boolean; error?: string }> {
+  const client = getSupabaseAuthClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail || !cleanEmail.includes('@')) {
+    return { ok: false, error: 'Enter a valid email address.' };
+  }
+  const { error } = await client.auth.resetPasswordForEmail(cleanEmail);
+  if (error) {
+    return { ok: false, error: formatSupabaseAuthError(error.message) };
+  }
+  return { ok: true };
 }
 
 export async function supabaseDirectSignOut(): Promise<void> {

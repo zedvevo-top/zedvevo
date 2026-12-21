@@ -23,6 +23,7 @@ import {
   fetchSupabaseTableCounts,
   getSupabaseAuthSessionUser,
   getSupabaseConfig,
+  supabaseDirectResetPassword,
   supabaseDirectSignIn,
   supabaseDirectSignOut,
   supabaseDirectSignUp,
@@ -35,6 +36,7 @@ import {
   migrateLocalMediaToSupabase,
   pushCollectionsToSupabase,
   saveSupabaseWriteKey,
+  syncAdminSupabaseAuthAccount,
   type SupabaseAdminStatusResponse,
   type SupabasePushTableResult,
 } from '../../services/supabaseSyncService';
@@ -84,7 +86,7 @@ begin
     execute format('create policy "zedvevo_public_read" on public.%I for select using (true);', t);
     execute format('drop policy if exists "zedvevo_admin_all" on public.%I;', t);
     execute format(
-      'create policy "zedvevo_admin_all" on public.%I for all to authenticated using (lower(auth.jwt() ->> ''email'') in (''songiezkuchalo@gmail.com'',''topkuchalo@gmail.com'')) with check (lower(auth.jwt() ->> ''email'') in (''songiezkuchalo@gmail.com'',''topkuchalo@gmail.com''));',
+      'create policy "zedvevo_admin_all" on public.%I for all to authenticated using (lower(auth.jwt() ->> ''email'') in (''songiezkuchalo@gmail.com'',''topkuchalo@gmail.com'',''aluyetaxizambia@gmail.com'',''bantuplayservice@gmail.com'',''zedvevopro@gmail.com'')) with check (lower(auth.jwt() ->> ''email'') in (''songiezkuchalo@gmail.com'',''topkuchalo@gmail.com'',''aluyetaxizambia@gmail.com'',''bantuplayservice@gmail.com'',''zedvevopro@gmail.com''));',
       t
     );
   end loop;
@@ -101,8 +103,8 @@ create policy "zedvevo_media_public_read" on storage.objects
 drop policy if exists "zedvevo_media_admin_write" on storage.objects;
 create policy "zedvevo_media_admin_write" on storage.objects
   for all to authenticated
-  using (bucket_id = 'zedvevo-media' and lower(auth.jwt() ->> 'email') in ('songiezkuchalo@gmail.com','topkuchalo@gmail.com'))
-  with check (bucket_id = 'zedvevo-media' and lower(auth.jwt() ->> 'email') in ('songiezkuchalo@gmail.com','topkuchalo@gmail.com'));`;
+  using (bucket_id = 'zedvevo-media' and lower(auth.jwt() ->> 'email') in ('songiezkuchalo@gmail.com','topkuchalo@gmail.com','aluyetaxizambia@gmail.com','bantuplayservice@gmail.com','zedvevopro@gmail.com'))
+  with check (bucket_id = 'zedvevo-media' and lower(auth.jwt() ->> 'email') in ('songiezkuchalo@gmail.com','topkuchalo@gmail.com','aluyetaxizambia@gmail.com','bantuplayservice@gmail.com','zedvevopro@gmail.com'));`;
 
 interface AdminSupabaseSectionProps {
   onSuccess: (msg: string) => void;
@@ -129,6 +131,7 @@ export const AdminSupabaseSection: React.FC<AdminSupabaseSectionProps> = ({
   const [sbUser, setSbUser] = useState<{ id: string; email: string } | null>(null);
   const [sbEmail, setSbEmail] = useState(firebaseUser?.email || '');
   const [sbPassword, setSbPassword] = useState('');
+  const [showSbPassword, setShowSbPassword] = useState(false);
   const [sbAuthBusy, setSbAuthBusy] = useState(false);
   const [sbAuthFeedback, setSbAuthFeedback] = useState('');
 
@@ -181,8 +184,76 @@ export const AdminSupabaseSection: React.FC<AdminSupabaseSectionProps> = ({
     void loadStatus();
   }, []);
 
-  const handleSupabaseSignIn = async (mode: 'signin' | 'signup') => {
-    if (!sbEmail.trim() || !sbPassword) {
+  useEffect(() => {
+    if (!sbEmail && firebaseUser?.email) {
+      setSbEmail(firebaseUser.email);
+    }
+  }, [firebaseUser?.email, sbEmail]);
+
+  const handleSupabaseSignIn = async (mode: 'signin' | 'signup' | 'sync' | 'reset') => {
+    const cleanEmail = sbEmail.trim().toLowerCase();
+    if (mode === 'reset') {
+      if (!cleanEmail || !cleanEmail.includes('@')) {
+        setErr('Enter your Supabase email address first to send a password reset link.');
+        return;
+      }
+      setSbAuthBusy(true);
+      setErr('');
+      setSbAuthFeedback('');
+      try {
+        const res = await supabaseDirectResetPassword(cleanEmail);
+        if (!res.ok) throw new Error(res.error || 'Could not send password reset email.');
+        const msg = `Password reset email sent to ${cleanEmail}. Check your inbox or spam folder.`;
+        setSbAuthFeedback(msg);
+        onSuccess(msg);
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : 'Could not send password reset email.';
+        setErr(msg);
+        onError(e, msg);
+      } finally {
+        setSbAuthBusy(false);
+      }
+      return;
+    }
+
+    if (mode === 'sync') {
+      if (!sbPassword || sbPassword.length < 8) {
+        setErr('Enter a password with at least 8 characters to set up or sync your verified admin account in Supabase Auth.');
+        return;
+      }
+      setSbAuthBusy(true);
+      setErr('');
+      setSbAuthFeedback('');
+      try {
+        const syncRes = await syncAdminSupabaseAuthAccount(sbPassword);
+        if (!syncRes.ok || !syncRes.user?.email) {
+          throw new Error(syncRes.error || 'Unable to sync administrator account to Supabase Auth.');
+        }
+        const loginRes = await supabaseDirectSignIn(syncRes.user.email, sbPassword);
+        if (loginRes.ok && loginRes.user) {
+          setSbUser(loginRes.user);
+          setSbEmail(loginRes.user.email);
+          setSbPassword('');
+          const msg = `Supabase Auth account ${syncRes.action === 'created' ? 'created' : 'synced'} and signed in as ${loginRes.user.email}!`;
+          setSbAuthFeedback(msg);
+          onSuccess(msg);
+        } else {
+          setSbEmail(syncRes.user.email);
+          const msg = `Supabase Auth account ${syncRes.action === 'created' ? 'created' : 'updated'} for ${syncRes.user.email}. Now click Sign In.`;
+          setSbAuthFeedback(msg);
+          onSuccess(msg);
+        }
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : 'Unable to sync administrator account.';
+        setErr(msg);
+        onError(e, msg);
+      } finally {
+        setSbAuthBusy(false);
+      }
+      return;
+    }
+
+    if (!cleanEmail || !sbPassword) {
       setErr('Enter your email and password to connect Supabase Auth.');
       return;
     }
@@ -191,20 +262,21 @@ export const AdminSupabaseSection: React.FC<AdminSupabaseSectionProps> = ({
     setSbAuthFeedback('');
     try {
       if (mode === 'signin') {
-        const res = await supabaseDirectSignIn(sbEmail, sbPassword);
+        const res = await supabaseDirectSignIn(cleanEmail, sbPassword);
         if (!res.ok || !res.user) {
           throw new Error(res.error || 'Unable to sign in to Supabase.');
         }
         setSbUser(res.user);
+        setSbEmail(res.user.email);
         setSbPassword('');
-        const msg = `Connected directly to Supabase as ${res.user.email}. You can now push and edit live with no Vercel key required.`;
+        const msg = `Connected directly to Supabase as ${res.user.email}. All edits, uploads, and settings now sync live.`;
         setSbAuthFeedback(msg);
         onSuccess(msg);
       } else {
-        const res = await supabaseDirectSignUp(sbEmail, sbPassword);
+        const res = await supabaseDirectSignUp(cleanEmail, sbPassword);
         if (!res.ok) throw new Error(res.error || 'Unable to create Supabase account.');
         if (res.needsEmailConfirm) {
-          const msg = 'Verification email sent. Confirm your email in your inbox, then click Sign In to Supabase.';
+          const msg = 'Verification email sent. Confirm your email in your inbox, then click Sign In — or tap "Set Up / Sync Password" if available to confirm right away.';
           setSbAuthFeedback(msg);
           onSuccess(msg);
         } else if (res.user) {
@@ -477,47 +549,94 @@ export const AdminSupabaseSection: React.FC<AdminSupabaseSectionProps> = ({
             )}
           </div>
 
+          {status?.writeKeyValid && !sbUser && (
+            <div className="flex items-center gap-2 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>
+                Server write access is already active on this host — you can edit settings &amp; push data right now. Optionally click <strong>Set Up / Sync Password</strong> below to enable direct browser login for <strong>{firebaseUser?.email}</strong> on every host including <strong>zedvevo.xyz</strong>.
+              </span>
+            </div>
+          )}
+
           {sbUser ? (
             <div className="flex items-center gap-2 text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-2.5">
               <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
               Connected directly to Supabase as <span className="font-mono">{sbUser.email}</span>
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <input
-                type="email"
-                value={sbEmail}
-                onChange={(e) => setSbEmail(e.target.value)}
-                placeholder="Admin email (e.g. songiezkuchalo@gmail.com)"
-                className="px-3 py-2.5 rounded-xl bg-white border border-[#DCE6F2] text-xs text-[#071B3A] focus:outline-none focus:ring-2 focus:ring-[#1A73E8]/30"
-              />
-              <input
-                type="password"
-                value={sbPassword}
-                onChange={(e) => setSbPassword(e.target.value)}
-                placeholder="Supabase password"
-                className="px-3 py-2.5 rounded-xl bg-white border border-[#DCE6F2] text-xs text-[#071B3A] focus:outline-none focus:ring-2 focus:ring-[#1A73E8]/30"
-              />
-              <div className="flex gap-2">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleSupabaseSignIn('signin');
+              }}
+              className="space-y-2.5"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input
+                  type="email"
+                  value={sbEmail}
+                  onChange={(e) => setSbEmail(e.target.value)}
+                  placeholder="Admin email (e.g. songiezkuchalo@gmail.com)"
+                  autoComplete="email"
+                  className="px-3 py-2.5 rounded-xl bg-white border border-[#DCE6F2] text-xs text-[#071B3A] focus:outline-none focus:ring-2 focus:ring-[#1A73E8]/30"
+                />
+                <div className="relative">
+                  <input
+                    type={showSbPassword ? 'text' : 'password'}
+                    value={sbPassword}
+                    onChange={(e) => setSbPassword(e.target.value)}
+                    placeholder="Supabase password (8+ chars to sync/set up)"
+                    autoComplete="current-password"
+                    className="w-full pr-10 px-3 py-2.5 rounded-xl bg-white border border-[#DCE6F2] text-xs text-[#071B3A] focus:outline-none focus:ring-2 focus:ring-[#1A73E8]/30"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowSbPassword((prev) => !prev)}
+                    aria-label={showSbPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#5A6B82] hover:text-[#071B3A]"
+                  >
+                    {showSbPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2">
                 <button
-                  type="button"
+                  type="submit"
                   disabled={sbAuthBusy}
-                  onClick={() => void handleSupabaseSignIn('signin')}
-                  className="flex-1 px-3 py-2.5 rounded-xl text-xs font-bold bg-[#1A73E8] hover:bg-[#1557B0] text-white flex items-center justify-center gap-1.5 disabled:opacity-50"
+                  className="px-4 py-2 rounded-xl text-xs font-bold bg-[#1A73E8] hover:bg-[#1557B0] text-white flex items-center justify-center gap-1.5 disabled:opacity-50"
                 >
                   {sbAuthBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <LogIn className="w-3.5 h-3.5" />}
                   Sign In
                 </button>
+                {status?.writeKeyValid && (
+                  <button
+                    type="button"
+                    disabled={sbAuthBusy}
+                    onClick={() => void handleSupabaseSignIn('sync')}
+                    className="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center gap-1.5 disabled:opacity-50"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    Set Up / Sync Password
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={sbAuthBusy}
                   onClick={() => void handleSupabaseSignIn('signup')}
-                  className="px-3 py-2.5 rounded-xl text-xs font-bold border border-[#DCE6F2] bg-white text-[#071B3A] hover:bg-slate-50 disabled:opacity-50"
+                  className="px-3.5 py-2 rounded-xl text-xs font-bold border border-[#DCE6F2] bg-white text-[#071B3A] hover:bg-slate-50 disabled:opacity-50"
                 >
                   Create
                 </button>
+                <button
+                  type="button"
+                  disabled={sbAuthBusy}
+                  onClick={() => void handleSupabaseSignIn('reset')}
+                  className="px-3.5 py-2 rounded-xl text-xs font-bold border border-[#DCE6F2] bg-white text-[#236BCE] hover:bg-slate-50 disabled:opacity-50"
+                >
+                  Reset Password
+                </button>
               </div>
-            </div>
+            </form>
           )}
         </div>
 

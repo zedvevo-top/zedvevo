@@ -246,3 +246,23 @@ export async function migrateLocalMediaToSupabase(): Promise<{
   };
 }
 
+export async function syncAdminSupabaseAuthAccount(
+  password: string
+): Promise<{ ok: boolean; action?: 'created' | 'updated'; user?: { id: string; email: string }; error?: string }> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/admin/supabase/auth-sync', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ password }),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    action?: 'created' | 'updated';
+    user?: { id: string; email: string };
+    error?: string;
+  };
+  if (!res.ok || !data.ok) {
+    return { ok: false, error: data.error || 'Unable to sync administrator account to Supabase Auth.' };
+  }
+  return { ok: true, action: data.action, user: data.user };
+}

@@ -91,6 +91,7 @@ import {
   setRuntimeSupabaseWriteConfig,
   SUPABASE_MEDIA_BUCKET,
   SUPABASE_TABLES,
+  syncAdminUserToSupabaseAuth,
   verifySupabaseWriteKey,
   type SupabaseTableName,
 } from './server/supabaseService.ts';
@@ -14495,6 +14496,31 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         return;
       }
       res.json({ ...result, bucket: SUPABASE_MEDIA_BUCKET });
+    })
+  );
+
+  app.post(
+    '/api/admin/supabase/auth-sync',
+    requireFirebaseAuth,
+    adminRateLimiter,
+    safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+      if (!isVerifiedAdminRequest(req) || !req.userEmail) {
+        res.status(403).json({ error: 'Only verified administrators can sync their Supabase Auth account.' });
+        return;
+      }
+      await hydrateSupabaseSecretConfig(req.authToken);
+      const body = (req.body || {}) as { password?: string };
+      const password = typeof body.password === 'string' ? body.password : '';
+      if (password.length < 8) {
+        res.status(400).json({ error: 'Choose a password with at least 8 characters.' });
+        return;
+      }
+      const result = await syncAdminUserToSupabaseAuth(req.userEmail, password);
+      if (!result.ok) {
+        res.status(400).json(result);
+        return;
+      }
+      res.json(result);
     })
   );
 
