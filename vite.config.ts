@@ -53,6 +53,9 @@ export default defineConfig(() => {
         '@': path.resolve(ROOT_DIR, '.'),
       },
     },
+    build: {
+      chunkSizeWarningLimit: 1500,
+    },
     server: {
       host: '0.0.0.0',
       port: 3000,

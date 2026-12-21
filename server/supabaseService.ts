@@ -68,6 +68,8 @@ function sanitizeApiKey(raw: string): string {
   let trimmed = raw.trim().replace(/^['"]|['"]$/g, '').trim();
   // Guard against accidentally pasting "SUPABASE_SECRET_KEY=sb_secret_..." as the value
   trimmed = trimmed.replace(/^[A-Z0-9_]+=/, '').trim().replace(/^['"]|['"]$/g, '').trim();
+  // Guard against accidentally pasting "Bearer sb_secret_..."
+  trimmed = trimmed.replace(/^Bearer\s+/i, '').trim().replace(/^['"]|['"]$/g, '').trim();
   // Guard against accidentally pasted trailing URL (e.g. "sb_secret_xxxhttps://...supabase.co")
   return trimmed.replace(/https?:\/\/\S+$/i, '').trim();
 }
