@@ -11,6 +11,7 @@ import {
   Loader2,
   Monitor,
   Music2,
+  Plus,
   RotateCcw,
   Save,
   Search,
@@ -18,6 +19,7 @@ import {
   ShieldCheck,
   Smartphone,
   Sparkles,
+  Trash2,
   Upload,
   UserCheck,
   Users,
@@ -46,6 +48,7 @@ interface CropState {
 
 interface SongDraft {
   title: string;
+  artistId: string;
   artistName: string;
   featuring: string;
   producer: string;
@@ -239,6 +242,7 @@ function buildSongDraft(track: MusicTrack): SongDraft {
   const art = resolveTrackArtwork(track);
   return {
     title: track.title || '',
+    artistId: track.artistId || '',
     artistName: track.artistName || '',
     featuring: track.featuring || '',
     producer: track.producer || '',
@@ -318,6 +322,8 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
     firebaseUser,
     updateTrackDetails,
     adminUpdateArtistProfile,
+    adminCreateArtistProfile,
+    adminDeleteArtistProfile,
   } = useZedvevo();
 
   const [mode, setMode] = useState<EditorMode>('songs');
@@ -356,10 +362,30 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
   const [artistMediaUploading, setArtistMediaUploading] = useState<'avatar' | 'cover' | null>(null);
   const [artistMediaProgress, setArtistMediaProgress] = useState(0);
 
+  // Create & delete artist state
+  const [showCreateArtist, setShowCreateArtist] = useState(false);
+  const [newArtistName, setNewArtistName] = useState('');
+  const [newArtistUsername, setNewArtistUsername] = useState('');
+  const [newArtistGenre, setNewArtistGenre] = useState('Zed Beats');
+  const [newArtistCity, setNewArtistCity] = useState('Lusaka');
+  const [newArtistCountry, setNewArtistCountry] = useState('Zambia');
+  const [newArtistBio, setNewArtistBio] = useState('');
+  const [newArtistAvatarFile, setNewArtistAvatarFile] = useState<File | null>(null);
+  const [newArtistAvatarPreview, setNewArtistAvatarPreview] = useState('');
+  const [newArtistCoverFile, setNewArtistCoverFile] = useState<File | null>(null);
+  const [newArtistCoverPreview, setNewArtistCoverPreview] = useState('');
+  const [newArtistVerified, setNewArtistVerified] = useState(true);
+  const [newArtistFeatured, setNewArtistFeatured] = useState(false);
+  const [creatingArtist, setCreatingArtist] = useState(false);
+  const [confirmDeleteArtistUid, setConfirmDeleteArtistUid] = useState<string | null>(null);
+  const [deletingArtistId, setDeletingArtistId] = useState<string | null>(null);
+
   const songArtworkInputRef = useRef<HTMLInputElement>(null);
   const songAudioInputRef = useRef<HTMLInputElement>(null);
   const artistAvatarInputRef = useRef<HTMLInputElement>(null);
   const artistCoverInputRef = useRef<HTMLInputElement>(null);
+  const newArtistAvatarInputRef = useRef<HTMLInputElement>(null);
+  const newArtistCoverInputRef = useRef<HTMLInputElement>(null);
 
   const mergedSongs = useMemo(() => {
     const map = new Map<string, MusicTrack>();
@@ -551,6 +577,8 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
 
   const handleSelectArtist = (artist: ArtistRecord) => {
     clearObjectUrls();
+    setShowCreateArtist(false);
+    setConfirmDeleteArtistUid(null);
     setSelectedArtistUid(artist.uid);
     setArtistDraft(buildArtistDraft(artist));
     setArtistAvatarFile(null);
@@ -558,6 +586,152 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
     setArtistAvatarCrop(DEFAULT_CROP);
     setArtistCoverCrop(DEFAULT_CROP);
     setInlineFeedback(null);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (newArtistAvatarPreview.startsWith('blob:')) URL.revokeObjectURL(newArtistAvatarPreview);
+      if (newArtistCoverPreview.startsWith('blob:')) URL.revokeObjectURL(newArtistCoverPreview);
+    };
+  }, [newArtistAvatarPreview, newArtistCoverPreview]);
+
+  const resetCreateArtistForm = () => {
+    if (newArtistAvatarPreview.startsWith('blob:')) URL.revokeObjectURL(newArtistAvatarPreview);
+    if (newArtistCoverPreview.startsWith('blob:')) URL.revokeObjectURL(newArtistCoverPreview);
+    setNewArtistName('');
+    setNewArtistUsername('');
+    setNewArtistGenre('Zed Beats');
+    setNewArtistCity('Lusaka');
+    setNewArtistCountry('Zambia');
+    setNewArtistBio('');
+    setNewArtistAvatarFile(null);
+    setNewArtistAvatarPreview('');
+    setNewArtistCoverFile(null);
+    setNewArtistCoverPreview('');
+    setNewArtistVerified(true);
+    setNewArtistFeatured(false);
+  };
+
+  const handleOpenCreateArtist = () => {
+    resetCreateArtistForm();
+    setMode('artists');
+    setShowCreateArtist(true);
+    setConfirmDeleteArtistUid(null);
+    setInlineFeedback(null);
+  };
+
+  const handlePickNewArtistImage = (kind: 'avatar' | 'cover', e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setInlineFeedback({ type: 'error', text: 'Please select a valid image file (JPG, PNG, or WebP).' });
+      return;
+    }
+    if (file.size > MAX_IMAGE_BYTES) {
+      setInlineFeedback({ type: 'error', text: 'Image must be 15 MB or smaller.' });
+      return;
+    }
+    const objUrl = URL.createObjectURL(file);
+    if (kind === 'avatar') {
+      if (newArtistAvatarPreview.startsWith('blob:')) URL.revokeObjectURL(newArtistAvatarPreview);
+      setNewArtistAvatarFile(file);
+      setNewArtistAvatarPreview(objUrl);
+    } else {
+      if (newArtistCoverPreview.startsWith('blob:')) URL.revokeObjectURL(newArtistCoverPreview);
+      setNewArtistCoverFile(file);
+      setNewArtistCoverPreview(objUrl);
+    }
+  };
+
+  const handleCreateArtist = async () => {
+    const cleanName = newArtistName.trim();
+    if (!cleanName) {
+      setInlineFeedback({ type: 'error', text: 'Artist display name is required.' });
+      return;
+    }
+    setCreatingArtist(true);
+    setInlineFeedback(null);
+    try {
+      let avatarUrl = '';
+      let coverUrl = '';
+      if (newArtistAvatarFile) {
+        const up = await uploadDeviceFile(newArtistAvatarFile);
+        avatarUrl = up.url;
+      }
+      if (newArtistCoverFile) {
+        const up = await uploadDeviceFile(newArtistCoverFile);
+        coverUrl = up.url;
+      }
+      const createdUid = await adminCreateArtistProfile({
+        displayName: cleanName,
+        username: newArtistUsername.trim().replace(/^@+/, '') || undefined,
+        genre: newArtistGenre.trim() || undefined,
+        city: newArtistCity.trim() || undefined,
+        country: newArtistCountry.trim() || undefined,
+        bio: newArtistBio.trim() || undefined,
+        avatarUrl: avatarUrl || undefined,
+        coverUrl: coverUrl || undefined,
+        verified: newArtistVerified,
+        featured: newArtistFeatured,
+      });
+      resetCreateArtistForm();
+      setShowCreateArtist(false);
+      setSelectedArtistUid(createdUid);
+      setArtistDraft({
+        displayName: cleanName,
+        username: newArtistUsername.trim().replace(/^@+/, ''),
+        avatarUrl,
+        coverUrl,
+        bio: newArtistBio.trim(),
+        genre: newArtistGenre.trim(),
+        country: newArtistCountry.trim(),
+        city: newArtistCity.trim(),
+        location: [newArtistCity.trim(), newArtistCountry.trim()].filter(Boolean).join(', '),
+        contactEmail: '',
+        contactPhone: '',
+        socialLinks: {},
+        verified: newArtistVerified,
+        featured: newArtistFeatured,
+      });
+      void purgeStaleBrowserCaches(true);
+      broadcastLiveDataSync('artist-created');
+      const msg = `Created artist "${cleanName}" and synced to Supabase.`;
+      setInlineFeedback({ type: 'success', text: msg });
+      onSuccess(msg);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to create artist profile.';
+      setInlineFeedback({ type: 'error', text: msg });
+      onError(msg);
+    } finally {
+      setCreatingArtist(false);
+    }
+  };
+
+  const handleDeleteArtist = async (artist: ArtistRecord) => {
+    if (artist.uid === firebaseUser?.uid) {
+      setInlineFeedback({ type: 'error', text: 'You cannot delete your own active admin account.' });
+      return;
+    }
+    setDeletingArtistId(artist.uid);
+    setInlineFeedback(null);
+    try {
+      await adminDeleteArtistProfile(artist.uid);
+      setConfirmDeleteArtistUid(null);
+      setSelectedArtistUid(null);
+      setArtistDraft(null);
+      void purgeStaleBrowserCaches(true);
+      broadcastLiveDataSync('artist-deleted');
+      const msg = `Deleted artist "${artist.displayName}" from Supabase.`;
+      setInlineFeedback({ type: 'success', text: msg });
+      onSuccess(msg);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to delete artist profile.';
+      setInlineFeedback({ type: 'error', text: msg });
+      onError(msg);
+    } finally {
+      setDeletingArtistId(null);
+    }
   };
 
   // Probe existing audio file size via HEAD (best effort, CORS-safe)
@@ -800,6 +974,7 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
       const previousSnapshot = buildSongDraft(selectedSong);
       const nextPayload = {
         title: songDraft.title.trim(),
+        ...(songDraft.artistId.trim() ? { artistId: songDraft.artistId.trim() } : {}),
         artistName: songDraft.artistName.trim(),
         featuring: songDraft.featuring.trim(),
         producer: songDraft.producer.trim(),
@@ -1208,24 +1383,36 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                   className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white border border-[#94A3B8] text-sm font-medium text-[#071B3A] placeholder:text-[#64748B] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
                 />
               </div>
-              <div className="flex flex-wrap gap-1.5">
-                {(mode === 'songs'
-                  ? (['all', 'published', 'hidden', 'featured'] as const)
-                  : (['all', 'featured'] as const)
-                ).map((flt) => (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap gap-1.5">
+                  {(mode === 'songs'
+                    ? (['all', 'published', 'hidden', 'featured'] as const)
+                    : (['all', 'featured'] as const)
+                  ).map((flt) => (
+                    <button
+                      key={flt}
+                      type="button"
+                      onClick={() => setStatusFilter(flt)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-extrabold capitalize transition cursor-pointer ${
+                        statusFilter === flt
+                          ? 'bg-[#071B3A] text-white'
+                          : 'bg-white text-[#334155] border border-[#CBD5E1] hover:bg-[#EFF6FF]'
+                      }`}
+                    >
+                      {flt}
+                    </button>
+                  ))}
+                </div>
+                {mode === 'artists' && (
                   <button
-                    key={flt}
                     type="button"
-                    onClick={() => setStatusFilter(flt)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-extrabold capitalize transition cursor-pointer ${
-                      statusFilter === flt
-                        ? 'bg-[#071B3A] text-white'
-                        : 'bg-white text-[#334155] border border-[#CBD5E1] hover:bg-[#EFF6FF]'
-                    }`}
+                    onClick={handleOpenCreateArtist}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#236BCE] hover:bg-[#1D4ED8] text-white text-xs font-extrabold shadow-sm cursor-pointer"
                   >
-                    {flt}
+                    <Plus className="w-3.5 h-3.5" />
+                    Add Artist
                   </button>
-                ))}
+                )}
               </div>
             </div>
 
@@ -1339,13 +1526,201 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
               </div>
             )}
 
-            {mode === 'artists' && (!selectedArtist || !artistDraft) && (
-              <div className="bg-white rounded-3xl border border-[#CBD5E1] p-10 text-center space-y-2">
+            {mode === 'artists' && showCreateArtist && (
+              <div className="bg-white rounded-3xl border border-[#236BCE]/40 shadow-sm p-5 sm:p-6 space-y-5">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-extrabold uppercase tracking-wider text-[#236BCE]">
+                      New Artist Profile
+                    </div>
+                    <h3 className="text-lg font-black text-[#071B3A]">Add Artist to Zedvevo</h3>
+                    <p className="text-xs text-[#475569] mt-0.5">
+                      Creates a real artist profile in Supabase with optional profile photo and cover artwork.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      resetCreateArtistForm();
+                      setShowCreateArtist(false);
+                    }}
+                    className="p-2 rounded-xl border border-[#CBD5E1] text-[#334155] hover:bg-[#F1F5F9] cursor-pointer"
+                    aria-label="Close new artist form"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="p-4 rounded-2xl border border-[#CBD5E1] bg-[#F8FAFC] space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-extrabold uppercase text-[#071B3A]">Profile Photo</span>
+                      <button
+                        type="button"
+                        onClick={() => newArtistAvatarInputRef.current?.click()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#236BCE] hover:bg-[#1D4ED8] text-white text-xs font-extrabold cursor-pointer"
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        Upload
+                      </button>
+                      <input
+                        ref={newArtistAvatarInputRef}
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => handlePickNewArtistImage('avatar', e)}
+                      />
+                    </div>
+                    <div className="w-24 h-24 mx-auto rounded-full overflow-hidden border border-[#CBD5E1] bg-[#071B3A]">
+                      <ImageWithFallback src={newArtistAvatarPreview} alt="New artist avatar" label="Photo" />
+                    </div>
+                  </div>
+                  <div className="p-4 rounded-2xl border border-[#CBD5E1] bg-[#F8FAFC] space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-extrabold uppercase text-[#071B3A]">Cover Image</span>
+                      <button
+                        type="button"
+                        onClick={() => newArtistCoverInputRef.current?.click()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#236BCE] hover:bg-[#1D4ED8] text-white text-xs font-extrabold cursor-pointer"
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        Upload
+                      </button>
+                      <input
+                        ref={newArtistCoverInputRef}
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => handlePickNewArtistImage('cover', e)}
+                      />
+                    </div>
+                    <div className="aspect-[16/7] w-full rounded-xl overflow-hidden border border-[#CBD5E1] bg-[#071B3A]">
+                      <ImageWithFallback src={newArtistCoverPreview} alt="New artist cover" label="Cover" />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <label className="space-y-1.5 block">
+                    <span className="text-xs font-extrabold uppercase tracking-wide text-[#334155]">Display Name *</span>
+                    <input
+                      type="text"
+                      value={newArtistName}
+                      onChange={(e) => setNewArtistName(e.target.value)}
+                      placeholder="e.g. Slapdee"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#94A3B8] text-sm font-semibold text-[#071B3A]"
+                    />
+                  </label>
+                  <label className="space-y-1.5 block">
+                    <span className="text-xs font-extrabold uppercase tracking-wide text-[#334155]">Username / Handle</span>
+                    <input
+                      type="text"
+                      value={newArtistUsername}
+                      onChange={(e) => setNewArtistUsername(e.target.value)}
+                      placeholder="optional handle"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#94A3B8] text-sm font-medium text-[#071B3A]"
+                    />
+                  </label>
+                  <label className="space-y-1.5 block">
+                    <span className="text-xs font-extrabold uppercase tracking-wide text-[#334155]">Primary Genre</span>
+                    <input
+                      type="text"
+                      value={newArtistGenre}
+                      onChange={(e) => setNewArtistGenre(e.target.value)}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#94A3B8] text-sm font-medium text-[#071B3A]"
+                    />
+                  </label>
+                  <label className="space-y-1.5 block">
+                    <span className="text-xs font-extrabold uppercase tracking-wide text-[#334155]">City</span>
+                    <input
+                      type="text"
+                      value={newArtistCity}
+                      onChange={(e) => setNewArtistCity(e.target.value)}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#94A3B8] text-sm font-medium text-[#071B3A]"
+                    />
+                  </label>
+                  <label className="space-y-1.5 block md:col-span-2">
+                    <span className="text-xs font-extrabold uppercase tracking-wide text-[#334155]">Country</span>
+                    <input
+                      type="text"
+                      value={newArtistCountry}
+                      onChange={(e) => setNewArtistCountry(e.target.value)}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#94A3B8] text-sm font-medium text-[#071B3A]"
+                    />
+                  </label>
+                </div>
+
+                <label className="space-y-1.5 block">
+                  <span className="text-xs font-extrabold uppercase tracking-wide text-[#334155]">Biography</span>
+                  <textarea
+                    rows={3}
+                    value={newArtistBio}
+                    onChange={(e) => setNewArtistBio(e.target.value)}
+                    placeholder="Short artist biography..."
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#94A3B8] text-sm font-medium text-[#071B3A]"
+                  />
+                </label>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label className="flex items-center justify-between gap-3 p-3.5 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] cursor-pointer">
+                    <span className="text-xs font-extrabold text-[#071B3A]">Verified Artist Badge</span>
+                    <input
+                      type="checkbox"
+                      checked={newArtistVerified}
+                      onChange={(e) => setNewArtistVerified(e.target.checked)}
+                      className="w-4 h-4 accent-[#236BCE]"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between gap-3 p-3.5 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] cursor-pointer">
+                    <span className="text-xs font-extrabold text-[#071B3A]">Featured Creator</span>
+                    <input
+                      type="checkbox"
+                      checked={newArtistFeatured}
+                      onChange={(e) => setNewArtistFeatured(e.target.checked)}
+                      className="w-4 h-4 accent-[#236BCE]"
+                    />
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      resetCreateArtistForm();
+                      setShowCreateArtist(false);
+                    }}
+                    className="px-4 py-2 rounded-xl border border-[#CBD5E1] text-xs font-extrabold text-[#334155] hover:bg-[#F1F5F9] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={creatingArtist}
+                    onClick={handleCreateArtist}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white text-xs font-extrabold shadow-md cursor-pointer"
+                  >
+                    {creatingArtist ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+                    {creatingArtist ? 'Creating...' : 'Create Artist'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {mode === 'artists' && !showCreateArtist && (!selectedArtist || !artistDraft) && (
+              <div className="bg-white rounded-3xl border border-[#CBD5E1] p-10 text-center space-y-3">
                 <UserCheck className="w-10 h-10 mx-auto text-[#236BCE]" />
                 <h3 className="text-lg font-black text-[#071B3A]">Select an artist to edit</h3>
                 <p className="text-sm text-[#334155] max-w-md mx-auto">
-                  Choose any artist or creator profile to update display name, handle, bio, profile photo, cover artwork, and verification status.
+                  Choose any artist or creator profile to update display name, handle, bio, profile photo, cover artwork, and verification status — or create a new artist profile.
                 </p>
+                <button
+                  type="button"
+                  onClick={handleOpenCreateArtist}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#236BCE] hover:bg-[#1D4ED8] text-white text-xs font-extrabold shadow-sm cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  Add New Artist
+                </button>
               </div>
             )}
 
@@ -1584,13 +1959,36 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                       />
                     </label>
                     <label className="space-y-1.5 block">
-                      <span className="text-xs font-extrabold uppercase tracking-wide text-[#334155]">Main Artist Name *</span>
+                      <span className="text-xs font-extrabold uppercase tracking-wide text-[#334155]">Main Artist Name * (Admin Only)</span>
                       <input
                         type="text"
                         value={songDraft.artistName}
                         onChange={(e) => setSongDraft({ ...songDraft, artistName: e.target.value })}
                         className="w-full px-3.5 py-2.5 rounded-xl border border-[#94A3B8] text-sm font-semibold text-[#071B3A] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
                       />
+                    </label>
+                    <label className="space-y-1.5 block">
+                      <span className="text-xs font-extrabold uppercase tracking-wide text-[#334155]">Link Artist Profile (Admin Only)</span>
+                      <select
+                        value={songDraft.artistId}
+                        onChange={(e) => {
+                          const nextId = e.target.value;
+                          const matched = mergedArtists.find((a) => a.uid === nextId);
+                          setSongDraft({
+                            ...songDraft,
+                            artistId: nextId,
+                            ...(matched ? { artistName: matched.displayName } : {}),
+                          });
+                        }}
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-[#94A3B8] bg-white text-sm font-semibold text-[#071B3A] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                      >
+                        <option value="">Keep current artist ID</option>
+                        {mergedArtists.map((a) => (
+                          <option key={a.uid} value={a.uid}>
+                            {a.displayName} {a.username ? `(@${a.username})` : ''}
+                          </option>
+                        ))}
+                      </select>
                     </label>
                     <label className="space-y-1.5 block">
                       <span className="text-xs font-extrabold uppercase tracking-wide text-[#334155]">Featured Artists</span>
@@ -1858,7 +2256,7 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
             )}
 
             {/* ARTIST EDITOR */}
-            {mode === 'artists' && selectedArtist && artistDraft && (
+            {mode === 'artists' && !showCreateArtist && selectedArtist && artistDraft && (
               <div className="space-y-5">
                 <div className="bg-white rounded-3xl border border-[#CBD5E1] shadow-sm p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="min-w-0">
@@ -1904,6 +2302,37 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
                       <X className="w-4 h-4" />
                       Cancel
                     </button>
+                    {selectedArtist.uid !== firebaseUser?.uid && (
+                      confirmDeleteArtistUid === selectedArtist.uid ? (
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={deletingArtistId === selectedArtist.uid}
+                            onClick={() => handleDeleteArtist(selectedArtist)}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-xs font-extrabold cursor-pointer"
+                          >
+                            {deletingArtistId === selectedArtist.uid ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                            Confirm Delete
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteArtistUid(null)}
+                            className="px-3 py-2 rounded-xl border border-[#CBD5E1] text-xs font-extrabold text-[#334155] bg-white hover:bg-[#F1F5F9] cursor-pointer"
+                          >
+                            No
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteArtistUid(selectedArtist.uid)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-red-200 text-red-700 bg-red-50 hover:bg-red-100 text-xs font-extrabold cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                          Delete Artist
+                        </button>
+                      )
+                    )}
                     <button
                       type="button"
                       disabled={saving || artistMediaUploading !== null}

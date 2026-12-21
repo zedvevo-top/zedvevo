@@ -152,6 +152,7 @@ import {
   type SupabaseTableName,
 } from '../lib/supabase';
 import {
+  autoFollowAdminsInSupabase,
   mirrorDeleteToSupabase,
   pushCollectionsToSupabase,
   syncOwnItemToSupabase,
@@ -1031,6 +1032,8 @@ interface ZedvevoContextType {
       Pick<
         MusicTrack,
         | 'title'
+        | 'artistId'
+        | 'artistName'
         | 'featuring'
         | 'producer'
         | 'album'
@@ -1464,6 +1467,19 @@ interface ZedvevoContextType {
     uid: string,
     updates: Partial<PublicProfile>
   ) => Promise<{ updatedTracks: number; updatedAlbums: number; updatedVideos: number }>;
+  adminCreateArtistProfile: (data: {
+    displayName: string;
+    username?: string;
+    genre?: string;
+    city?: string;
+    country?: string;
+    bio?: string;
+    avatarUrl?: string;
+    coverUrl?: string;
+    verified?: boolean;
+    featured?: boolean;
+  }) => Promise<string>;
+  adminDeleteArtistProfile: (uid: string) => Promise<void>;
   adminDeleteAwardsCampaign: (campaignId: string) => Promise<void>;
   adminSaveAwardCategory: (data: Partial<AwardCategory> & { campaignId: string; name: string }) => Promise<string>;
   adminDeleteAwardCategory: (categoryId: string) => Promise<void>;
@@ -4250,9 +4266,67 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         photoURL: avatarUrl || undefined,
       }).catch(() => {});
 
-      await bootstrapVerifiedUserDocs(credUser, draft).catch((err) => {
-        reportFirestoreListenerError(err, OperationType.WRITE, `users/${credUser!.uid}`);
-      });
+      // Auto-follow all admin accounts immediately in state and Supabase
+      const localAdminIds = profiles
+        .filter((p) => {
+          const email = String(p.contactEmail || '').trim().toLowerCase();
+          const roleStr = String(p.role || '').trim().toLowerCase();
+          return p.uid !== credUser!.uid && (roleStr === 'admin' || (email && SUPER_ADMIN_EMAILS.has(email)));
+        })
+        .map((p) => p.uid);
+      if (localAdminIds.length > 0) {
+        const initialFollowing = new Set<string>(localAdminIds);
+        setFollowedArtistIds(initialFollowing);
+        writeFollowedIdsLocal(credUser.uid, initialFollowing);
+        setCurrentProfile((prev) =>
+          prev ? { ...prev, followingIds: localAdminIds, followingCount: localAdminIds.length } : prev
+        );
+      }
+
+      if (FIRESTORE_CATALOG_DISCONNECTED) {
+        const artistPayload = isCreatorRole
+          ? {
+              uid: credUser.uid,
+              id: credUser.uid,
+              artistName: chosenName,
+              genre: draft.genre || 'Music',
+              country: draft.country || 'Zambia',
+              city: draft.city || 'Lusaka',
+              bio: draft.bio || '',
+              avatarUrl: avatarUrl || '',
+              verified: false,
+              followersCount: 0,
+              followingCount: localAdminIds.length,
+            }
+          : undefined;
+        const autoRes = await autoFollowAdminsInSupabase({
+          profile: {
+            ...immediateProfile,
+            id: credUser.uid,
+            followingIds: localAdminIds,
+            followingCount: localAdminIds.length,
+          },
+          ...(artistPayload ? { artistProfile: artistPayload } : {}),
+        });
+        if (autoRes.ok && Array.isArray(autoRes.followingIds) && autoRes.followingIds.length > 0) {
+          const syncedFollowing = new Set<string>(autoRes.followingIds);
+          setFollowedArtistIds(syncedFollowing);
+          writeFollowedIdsLocal(credUser.uid, syncedFollowing);
+          setCurrentProfile((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  followingIds: autoRes.followingIds,
+                  followingCount: autoRes.followingCount ?? autoRes.followingIds!.length,
+                }
+              : prev
+          );
+        }
+      } else {
+        await bootstrapVerifiedUserDocs(credUser, draft).catch((err) => {
+          reportFirestoreListenerError(err, OperationType.WRITE, `users/${credUser!.uid}`);
+        });
+      }
     } finally {
       signupInProgressRef.current = false;
     }
@@ -5035,6 +5109,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       Pick<
         MusicTrack,
         | 'title'
+        | 'artistId'
+        | 'artistName'
         | 'featuring'
         | 'producer'
         | 'album'
@@ -5060,7 +5136,16 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   ) => {
     const existingTrack = [...allTracksAdmin, ...myTracks, ...tracks].find((t) => t.id === trackId);
     const nextTitle = (updates.title ?? existingTrack?.title ?? 'Zedvevo Track').trim();
-    const nextArtist = existingTrack?.artistName || currentProfile?.displayName || 'Zedvevo Artist';
+    // Only administrators are permitted to change a song's artist name or artist ID
+    const allowedArtistName =
+      isAdmin && typeof updates.artistName === 'string' && updates.artistName.trim()
+        ? updates.artistName.trim()
+        : undefined;
+    const allowedArtistId =
+      isAdmin && typeof updates.artistId === 'string' && updates.artistId.trim()
+        ? updates.artistId.trim()
+        : undefined;
+    const nextArtist = allowedArtistName || existingTrack?.artistName || currentProfile?.displayName || 'Zedvevo Artist';
     const nextGenre = (updates.genre ?? existingTrack?.genre ?? 'Music').trim();
     const nextCover = (updates.coverUrl ?? existingTrack?.coverUrl ?? '').trim();
     const nextDesc = (updates.description ?? existingTrack?.description ?? '').trim();
@@ -5080,6 +5165,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     const coreUpdates = cleanObject({
       title: updates.title,
+      ...(allowedArtistName ? { artistName: allowedArtistName } : {}),
+      ...(allowedArtistId ? { artistId: allowedArtistId } : {}),
       featuring: updates.featuring,
       producer: updates.producer,
       album: updates.album,
@@ -5115,6 +5202,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           ...existingTrack,
           ...(cleanObject({
             title: updates.title,
+            ...(allowedArtistName ? { artistName: allowedArtistName } : {}),
+            ...(allowedArtistId ? { artistId: allowedArtistId } : {}),
             featuring: updates.featuring,
             producer: updates.producer,
             album: updates.album,
@@ -10193,6 +10282,109 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   };
 
+  const adminCreateArtistProfile = async (data: {
+    displayName: string;
+    username?: string;
+    genre?: string;
+    city?: string;
+    country?: string;
+    bio?: string;
+    avatarUrl?: string;
+    coverUrl?: string;
+    verified?: boolean;
+    featured?: boolean;
+  }): Promise<string> => {
+    if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    const displayName = data.displayName.trim();
+    if (!displayName) throw new Error('Artist name is required.');
+    const uid = makeId('artist');
+    const nowIso = new Date().toISOString();
+    const cleanUsername = (data.username || '').trim().replace(/^@+/, '') || makeContentSlug(displayName, uid).slice(0, 40);
+    const publicProfile: PublicProfile = {
+      uid,
+      displayName,
+      username: cleanUsername,
+      role: 'artist',
+      genre: (data.genre || 'Music').trim(),
+      city: (data.city || 'Lusaka').trim(),
+      country: (data.country || 'Zambia').trim(),
+      location: [(data.city || 'Lusaka').trim(), (data.country || 'Zambia').trim()].filter(Boolean).join(', '),
+      bio: (data.bio || '').trim(),
+      avatarUrl: (data.avatarUrl || '').trim(),
+      coverUrl: (data.coverUrl || '').trim(),
+      verified: Boolean(data.verified),
+      featured: Boolean(data.featured),
+      followersCount: 0,
+      followingCount: 0,
+      followerIds: [],
+      followingIds: [],
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    const artistProfile: ArtistProfile = {
+      uid,
+      artistName: displayName,
+      genre: publicProfile.genre || 'Music',
+      city: publicProfile.city || 'Lusaka',
+      country: publicProfile.country || 'Zambia',
+      bio: publicProfile.bio || '',
+      avatarUrl: publicProfile.avatarUrl || '',
+      verified: Boolean(data.verified),
+      followersCount: 0,
+      followingCount: 0,
+      followerIds: [],
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    setProfiles((prev) => [publicProfile, ...prev.filter((p) => p.uid !== uid)]);
+    setArtistProfiles((prev) => [artistProfile, ...prev.filter((a) => a.uid !== uid)]);
+
+    if (FIRESTORE_CATALOG_DISCONNECTED) {
+      const res = await pushCollectionsToSupabase({
+        public_profiles: [{ ...(publicProfile as unknown as Record<string, unknown>), id: uid }],
+        artist_profiles: [{ ...(artistProfile as unknown as Record<string, unknown>), id: uid }],
+      });
+      if (!res.ok) throw new Error(res.error || 'Could not create artist in Supabase.');
+      logAdminAction('Created Artist Profile', 'artistProfile', uid, displayName);
+      return uid;
+    }
+
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'publicProfiles', uid), { ...publicProfile, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+    batch.set(doc(db, 'artist_profiles', uid), { ...artistProfile, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+    await batch.commit();
+    logAdminAction('Created Artist Profile', 'artistProfile', uid, displayName);
+    return uid;
+  };
+
+  const adminDeleteArtistProfile = async (uid: string): Promise<void> => {
+    if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    const cleanUid = uid.trim();
+    if (!cleanUid) return;
+    if (cleanUid === firebaseUser.uid) {
+      throw new Error('You cannot delete your own active administrator account.');
+    }
+    setProfiles((prev) => prev.filter((p) => p.uid !== cleanUid));
+    setArtistProfiles((prev) => prev.filter((a) => a.uid !== cleanUid));
+
+    if (FIRESTORE_CATALOG_DISCONNECTED) {
+      await Promise.all([
+        mirrorDeleteToSupabase('public_profiles', cleanUid),
+        mirrorDeleteToSupabase('artist_profiles', cleanUid),
+      ]);
+      logAdminAction('Deleted Artist Profile', 'artistProfile', cleanUid);
+      return;
+    }
+    await Promise.all([
+      deleteDoc(doc(db, 'publicProfiles', cleanUid)).catch(() => {}),
+      deleteDoc(doc(db, 'artist_profiles', cleanUid)).catch(() => {}),
+    ]);
+    void mirrorDeleteToSupabase('public_profiles', cleanUid);
+    void mirrorDeleteToSupabase('artist_profiles', cleanUid);
+    logAdminAction('Deleted Artist Profile', 'artistProfile', cleanUid);
+  };
+
   const adminDeleteAwardsCampaign = async (campaignId: string) => {
     if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
     if (FIRESTORE_CATALOG_DISCONNECTED) {
@@ -10378,6 +10570,18 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const adminSetAwardNomineeStatus = async (nomineeId: string, status: AwardNominee['status']) => {
     if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    if (FIRESTORE_CATALOG_DISCONNECTED) {
+      const existing = awardNominees.find((n) => n.id === nomineeId);
+      if (!existing) throw new Error('Nominee not found.');
+      const next: AwardNominee = { ...existing, status, updatedAt: new Date().toISOString() };
+      setAwardNominees((prev) => prev.map((n) => (n.id === nomineeId ? next : n)));
+      const res = await pushCollectionsToSupabase({
+        award_nominees: [{ ...(next as unknown as Record<string, unknown>), id: nomineeId }],
+      });
+      if (!res.ok) throw new Error(res.error || 'Could not update nominee status in Supabase.');
+      logAdminAction(`Set Nominee Status: ${status}`, 'award_nominee', nomineeId);
+      return;
+    }
     try {
       await updateDoc(doc(db, 'award_nominees', nomineeId), {
         status,
@@ -10393,6 +10597,39 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
     const target = awardNominees.find((n) => n.id === nomineeId);
     const nextVotes = Math.max(0, Math.round(Number(voteCount) || 0));
+    const nowIso = new Date().toISOString();
+
+    if (FIRESTORE_CATALOG_DISCONNECTED) {
+      if (!target) throw new Error('Nominee not found.');
+      const updatedNominee: AwardNominee = { ...target, voteCount: nextVotes, updatedAt: nowIso };
+      const updatedNominees = awardNominees.map((n) => (n.id === nomineeId ? updatedNominee : n));
+      setAwardNominees(updatedNominees);
+
+      const categoryTotal = updatedNominees
+        .filter((n) => n.categoryId === target.categoryId)
+        .reduce((sum, n) => sum + (Number(n.voteCount) || 0), 0);
+      const campaignTotal = updatedNominees
+        .filter((n) => n.campaignId === target.campaignId)
+        .reduce((sum, n) => sum + (Number(n.voteCount) || 0), 0);
+
+      const catObj = awardCategories.find((c) => c.id === target.categoryId);
+      const updatedCat = catObj ? { ...catObj, totalVotes: categoryTotal, updatedAt: nowIso } : null;
+      const campObj = awardsCampaigns.find((c) => c.id === target.campaignId);
+      const updatedCamp = campObj ? { ...campObj, totalVotes: campaignTotal, updatedAt: nowIso } : null;
+
+      if (updatedCat) setAwardCategories((prev) => prev.map((c) => (c.id === target.categoryId ? updatedCat : c)));
+      if (updatedCamp) setAwardsCampaigns((prev) => prev.map((c) => (c.id === target.campaignId ? updatedCamp : c)));
+
+      const res = await pushCollectionsToSupabase({
+        award_nominees: [{ ...(updatedNominee as unknown as Record<string, unknown>), id: nomineeId }],
+        ...(updatedCat ? { award_categories: [{ ...(updatedCat as unknown as Record<string, unknown>), id: updatedCat.id }] } : {}),
+        ...(updatedCamp ? { awards_campaigns: [{ ...(updatedCamp as unknown as Record<string, unknown>), id: updatedCamp.id }] } : {}),
+      });
+      if (!res.ok) throw new Error(res.error || 'Could not update nominee votes in Supabase.');
+      logAdminAction('Adjusted Nominee Votes', 'award_nominee', nomineeId, `Votes set to ${nextVotes}`);
+      return;
+    }
+
     try {
       const batch = writeBatch(db);
       batch.update(doc(db, 'award_nominees', nomineeId), {
@@ -10439,6 +10676,13 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const target = awardNominees.find((n) => n.id === params.nomineeId);
     const nextVoteCount = Math.max(0, Number(target?.voteCount ?? 0) + qty);
     const paymentReference = `ZED-ADMIN-VOTE-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+
+    if (FIRESTORE_CATALOG_DISCONNECTED) {
+      await adminAdjustAwardNomineeVotes(params.nomineeId, nextVoteCount);
+      logAdminAction('Admin Free Vote', 'award_nominee', params.nomineeId, `+${qty} votes (${paymentReference})`);
+      return { paymentReference, nextVoteCount };
+    }
+
     try {
       const batch = writeBatch(db);
       batch.update(doc(db, 'award_nominees', params.nomineeId), {
@@ -10464,6 +10708,30 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const adminDeleteAwardNominee = async (nomineeId: string) => {
     if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    const target = awardNominees.find((n) => n.id === nomineeId);
+    const remaining = awardNominees.filter((n) => n.id !== nomineeId);
+    setAwardNominees(remaining);
+
+    if (FIRESTORE_CATALOG_DISCONNECTED) {
+      await mirrorDeleteToSupabase('award_nominees', nomineeId);
+      if (target) {
+        const nowIso = new Date().toISOString();
+        const catTotal = remaining.filter((n) => n.categoryId === target.categoryId).reduce((s, n) => s + (Number(n.voteCount) || 0), 0);
+        const campTotal = remaining.filter((n) => n.campaignId === target.campaignId).reduce((s, n) => s + (Number(n.voteCount) || 0), 0);
+        const catObj = awardCategories.find((c) => c.id === target.categoryId);
+        const campObj = awardsCampaigns.find((c) => c.id === target.campaignId);
+        const updatedCat = catObj ? { ...catObj, totalVotes: catTotal, updatedAt: nowIso } : null;
+        const updatedCamp = campObj ? { ...campObj, totalVotes: campTotal, updatedAt: nowIso } : null;
+        if (updatedCat) setAwardCategories((prev) => prev.map((c) => (c.id === target.categoryId ? updatedCat : c)));
+        if (updatedCamp) setAwardsCampaigns((prev) => prev.map((c) => (c.id === target.campaignId ? updatedCamp : c)));
+        await pushCollectionsToSupabase({
+          ...(updatedCat ? { award_categories: [{ ...(updatedCat as unknown as Record<string, unknown>), id: updatedCat.id }] } : {}),
+          ...(updatedCamp ? { awards_campaigns: [{ ...(updatedCamp as unknown as Record<string, unknown>), id: updatedCamp.id }] } : {}),
+        });
+      }
+      logAdminAction('Deleted Award Nominee', 'award_nominee', nomineeId);
+      return;
+    }
     try {
       await deleteDoc(doc(db, 'award_nominees', nomineeId));
       void mirrorDeleteToSupabase('award_nominees', nomineeId);
@@ -10478,11 +10746,46 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     categoryWinnersMap?: Record<string, string>
   ) => {
     if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    const cats = awardCategories.filter((c) => c.campaignId === campaignId);
+    const noms = awardNominees.filter((n) => n.campaignId === campaignId && n.status === 'approved');
+    const winnerNomineeIds = new Set<string>();
+    const nowIso = new Date().toISOString();
+
+    if (FIRESTORE_CATALOG_DISCONNECTED) {
+      const updatedCats: AwardCategory[] = [];
+      cats.forEach((cat) => {
+        const explicitWinner = categoryWinnersMap?.[cat.id] || cat.winnerNomineeId;
+        const catNominees = noms
+          .filter((n) => n.categoryId === cat.id)
+          .sort((a, b) => (b.voteCount ?? 0) - (a.voteCount ?? 0));
+        const selectedWinnerId = explicitWinner || catNominees[0]?.id;
+        if (selectedWinnerId) {
+          winnerNomineeIds.add(selectedWinnerId);
+          updatedCats.push({ ...cat, winnerNomineeId: selectedWinnerId, updatedAt: nowIso });
+        }
+      });
+      const updatedNoms = awardNominees
+        .filter((n) => n.campaignId === campaignId)
+        .map((nom) => ({ ...nom, isWinner: winnerNomineeIds.has(nom.id), updatedAt: nowIso }));
+      const campObj = awardsCampaigns.find((c) => c.id === campaignId);
+      const updatedCamp = campObj ? { ...campObj, resultsPublished: true, updatedAt: nowIso } : null;
+
+      setAwardCategories((prev) => prev.map((c) => updatedCats.find((u) => u.id === c.id) || c));
+      setAwardNominees((prev) => prev.map((n) => updatedNoms.find((u) => u.id === n.id) || n));
+      if (updatedCamp) setAwardsCampaigns((prev) => prev.map((c) => (c.id === campaignId ? updatedCamp : c)));
+
+      const res = await pushCollectionsToSupabase({
+        award_categories: updatedCats.map((c) => ({ ...(c as unknown as Record<string, unknown>), id: c.id })),
+        award_nominees: updatedNoms.map((n) => ({ ...(n as unknown as Record<string, unknown>), id: n.id })),
+        ...(updatedCamp ? { awards_campaigns: [{ ...(updatedCamp as unknown as Record<string, unknown>), id: campaignId }] } : {}),
+      });
+      if (!res.ok) throw new Error(res.error || 'Could not publish award winners to Supabase.');
+      logAdminAction('Published Award Winners', 'awards_campaign', campaignId, `${winnerNomineeIds.size} winners`);
+      return;
+    }
+
     try {
       const batch = writeBatch(db);
-      const cats = awardCategories.filter((c) => c.campaignId === campaignId);
-      const noms = awardNominees.filter((n) => n.campaignId === campaignId && n.status === 'approved');
-      const winnerNomineeIds = new Set<string>();
 
       cats.forEach((cat) => {
         const explicitWinner = categoryWinnersMap?.[cat.id] || cat.winnerNomineeId;
@@ -11220,6 +11523,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         adminSetCampaignStatus,
         adminSetCampaignNominationsOpen,
         adminUpdateArtistProfile,
+        adminCreateArtistProfile,
+        adminDeleteArtistProfile,
         adminDeleteAwardsCampaign,
         adminSaveAwardCategory,
         adminDeleteAwardCategory,

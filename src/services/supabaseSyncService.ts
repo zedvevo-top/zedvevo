@@ -326,6 +326,45 @@ export async function toggleFollowInSupabase(
   }
 }
 
+export async function autoFollowAdminsInSupabase(payload: {
+  profile?: Record<string, unknown>;
+  artistProfile?: Record<string, unknown>;
+}): Promise<{
+  ok: boolean;
+  followedAdminIds?: string[];
+  followingIds?: string[];
+  followingCount?: number;
+  error?: string;
+}> {
+  if (!auth.currentUser) return { ok: false, error: 'Sign in required.' };
+  try {
+    const headers = await getAuthHeaders();
+    const res = await fetch('/api/supabase/auto-follow-admins', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      followedAdminIds?: string[];
+      followingIds?: string[];
+      followingCount?: number;
+      error?: string;
+    };
+    if (!res.ok || !data.ok) {
+      return { ok: false, error: data.error || 'Could not auto-follow admin accounts.' };
+    }
+    return {
+      ok: true,
+      followedAdminIds: Array.isArray(data.followedAdminIds) ? data.followedAdminIds : [],
+      followingIds: Array.isArray(data.followingIds) ? data.followingIds : [],
+      followingCount: typeof data.followingCount === 'number' ? data.followingCount : undefined,
+    };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Network error.' };
+  }
+}
+
 export async function syncAdminSupabaseAuthAccount(
   password: string
 ): Promise<{ ok: boolean; action?: 'created' | 'updated'; user?: { id: string; email: string }; error?: string }> {

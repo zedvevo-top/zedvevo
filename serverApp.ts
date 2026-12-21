@@ -84,6 +84,7 @@ import {
   getBufferFromSupabaseStorage,
   getServerSupabaseConfig,
   getSupabaseAdminStatus,
+  getSupabaseWriteClient,
   isValidSupabaseTable,
   migrateLocalUploadsToSupabaseStorage,
   pushBatchToSupabase,
@@ -14760,7 +14761,13 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
                   followingCount: Number(existing?.followingCount ?? 0),
                   followerIds: Array.isArray(existing?.followerIds) ? existing.followerIds : [],
                 }
-              : table === 'music_tracks' || table === 'albums' || table === 'videos'
+              : table === 'music_tracks'
+                ? {
+                    artistId: existing?.artistId || req.uid,
+                    artistName: existing?.artistName || record.artistName,
+                    featured: Boolean(existing?.featured ?? false),
+                  }
+              : table === 'albums' || table === 'videos'
                 ? {
                     artistId: req.uid,
                     featured: Boolean(existing?.featured ?? false),
@@ -14966,6 +14973,160 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         followerIds: nextFollowerIds,
         followersCount: targetExisting ? nextFollowersCount : nextArtistFollowersCount,
         followingCount: nextFollowingCount,
+      });
+    })
+  );
+
+  // Automatically sync a newly registered user's profile and follow all admin accounts in Supabase
+  app.post(
+    '/api/supabase/auto-follow-admins',
+    requireFirebaseAuth,
+    safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+      if (!req.uid) {
+        res.status(401).json({ ok: false, error: 'Sign in required.' });
+        return;
+      }
+      await hydrateSupabaseSecretConfig(req.authToken);
+      const writer = getSupabaseWriteClient();
+      if (!writer) {
+        res.status(503).json({
+          ok: false,
+          code: 'write_unconfigured',
+          error: 'Supabase server write key is not loaded yet on this deployment.',
+        });
+        return;
+      }
+
+      const body = (req.body || {}) as { profile?: Record<string, unknown>; artistProfile?: Record<string, unknown> };
+      const incomingProfile = body.profile && typeof body.profile === 'object' ? body.profile : null;
+      const incomingArtist = body.artistProfile && typeof body.artistProfile === 'object' ? body.artistProfile : null;
+
+      const { data: allProfileRows, error: listErr } = await writer
+        .from('public_profiles')
+        .select('id,role,payload')
+        .limit(500);
+      if (listErr) {
+        res.status(503).json({ ok: false, error: listErr.message });
+        return;
+      }
+
+      const rows = Array.isArray(allProfileRows) ? allProfileRows : [];
+      const toUnique = (val: unknown): string[] =>
+        Array.isArray(val)
+          ? Array.from(
+              new Set(
+                val.map((x) => (typeof x === 'string' ? x.trim() : '')).filter((x) => x.length > 0 && x.length <= 160)
+              )
+            )
+          : [];
+
+      const adminRows = rows.filter((r) => {
+        const id = String(r.id || '').trim();
+        if (!id || id === req.uid) return false;
+        const p = (r.payload || {}) as Record<string, unknown>;
+        const role = String(p.role || r.role || '').toLowerCase();
+        const email = String(p.contactEmail || p.email || '').trim().toLowerCase();
+        return role === 'admin' || (email && ADMIN_EMAILS.has(email));
+      });
+
+      const adminUids = adminRows.map((r) => String(r.id)).filter(Boolean);
+      const existingSelfRow = rows.find((r) => String(r.id) === req.uid);
+      const existingSelf = ((existingSelfRow?.payload || {}) as Record<string, unknown>) || {};
+      const nowIso = new Date().toISOString();
+
+      const prevSelfFollowing = toUnique(existingSelf.followingIds);
+      const nextSelfFollowing = Array.from(new Set([...prevSelfFollowing, ...adminUids]));
+      const addedCount = nextSelfFollowing.length - prevSelfFollowing.length;
+      const prevSelfFollowingCount = Math.max(0, Number(existingSelf.followingCount ?? 0) || 0);
+
+      const safeDisplayName = String(
+        existingSelf.displayName ||
+          incomingProfile?.displayName ||
+          (req.userEmail ? req.userEmail.split('@')[0] : 'Zedvevo Member')
+      ).slice(0, 120);
+
+      const selfPayload: Record<string, unknown> = {
+        ...existingSelf,
+        uid: req.uid,
+        id: req.uid,
+        displayName: safeDisplayName,
+        role: existingSelf.role || (typeof incomingProfile?.role === 'string' && incomingProfile.role !== 'admin' ? incomingProfile.role : 'listener'),
+        verified: Boolean(existingSelf.verified ?? false),
+        featured: Boolean(existingSelf.featured ?? false),
+        avatarUrl: existingSelf.avatarUrl || (typeof incomingProfile?.avatarUrl === 'string' ? incomingProfile.avatarUrl : ''),
+        bio: existingSelf.bio || (typeof incomingProfile?.bio === 'string' ? incomingProfile.bio.slice(0, 1000) : ''),
+        genre: existingSelf.genre || (typeof incomingProfile?.genre === 'string' ? incomingProfile.genre.slice(0, 80) : ''),
+        country: existingSelf.country || (typeof incomingProfile?.country === 'string' ? incomingProfile.country.slice(0, 80) : ''),
+        city: existingSelf.city || (typeof incomingProfile?.city === 'string' ? incomingProfile.city.slice(0, 80) : ''),
+        location: existingSelf.location || (typeof incomingProfile?.location === 'string' ? incomingProfile.location.slice(0, 160) : ''),
+        followersCount: Math.max(0, Number(existingSelf.followersCount ?? 0) || 0),
+        followerIds: toUnique(existingSelf.followerIds),
+        followingIds: nextSelfFollowing,
+        followingCount: Math.max(nextSelfFollowing.length, prevSelfFollowingCount + addedCount),
+        createdAt: existingSelf.createdAt || nowIso,
+        updatedAt: nowIso,
+      };
+
+      const profileBatch: Record<string, unknown>[] = [selfPayload];
+      const artistBatch: Record<string, unknown>[] = [];
+
+      if (incomingArtist && ['artist', 'creator', 'label', 'influencer'].includes(String(selfPayload.role || ''))) {
+        const existingArtist = await fetchExistingSupabasePayload('artist_profiles', req.uid);
+        if (!existingArtist) {
+          artistBatch.push({
+            uid: req.uid,
+            id: req.uid,
+            artistName: String(incomingArtist.artistName || safeDisplayName).slice(0, 120),
+            genre: String(incomingArtist.genre || selfPayload.genre || 'Music').slice(0, 80),
+            country: String(incomingArtist.country || selfPayload.country || 'Zambia').slice(0, 80),
+            city: String(incomingArtist.city || selfPayload.city || 'Lusaka').slice(0, 80),
+            bio: String(incomingArtist.bio || selfPayload.bio || '').slice(0, 1000),
+            avatarUrl: String(incomingArtist.avatarUrl || selfPayload.avatarUrl || ''),
+            verified: false,
+            followersCount: 0,
+            followingCount: selfPayload.followingCount,
+            followerIds: [],
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          });
+        }
+      }
+
+      for (const aRow of adminRows) {
+        const aid = String(aRow.id);
+        const ap = { ...((aRow.payload || {}) as Record<string, unknown>) };
+        const prevFollowers = toUnique(ap.followerIds);
+        if (!prevFollowers.includes(req.uid)) {
+          const nextFollowers = Array.from(new Set([...prevFollowers, req.uid]));
+          const prevCount = Math.max(0, Number(ap.followersCount ?? 0) || 0);
+          const nextCount = Array.isArray(ap.followerIds)
+            ? Math.max(nextFollowers.length, prevCount + 1)
+            : Math.max(nextFollowers.length, prevCount + 1);
+          profileBatch.push({
+            ...ap,
+            id: aid,
+            uid: aid,
+            followerIds: nextFollowers,
+            followersCount: nextCount,
+            updatedAt: nowIso,
+          });
+        }
+      }
+
+      const pushRes = await pushBatchToSupabase({
+        public_profiles: profileBatch,
+        ...(artistBatch.length > 0 ? { artist_profiles: artistBatch } : {}),
+      });
+      if (!pushRes.ok) {
+        res.status(503).json({ ok: false, error: pushRes.error || 'Could not auto-follow admin accounts.' });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        followedAdminIds: adminUids,
+        followingIds: nextSelfFollowing,
+        followingCount: selfPayload.followingCount,
       });
     })
   );
