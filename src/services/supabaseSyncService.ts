@@ -14,6 +14,11 @@ export interface SupabaseAdminStatusResponse {
   writeKeyValid?: boolean;
   writeKeyMessage?: string;
   secretSource?: 'env' | 'encrypted_store' | 'none';
+  detectedSecretEnvName?: string | null;
+  publicPrefixedSecretWarning?: boolean;
+  matchingEnvKeyNames?: string[];
+  vercelEnv?: string | null;
+  isServerless?: boolean;
   maskedWriteKey?: string;
   hasSavedOverride?: boolean;
   url: string;
@@ -106,6 +111,7 @@ export async function pushCollectionsToSupabase(
 ): Promise<SupabasePushResponse> {
   // If signed directly into Supabase Auth, write straight to Supabase via RLS (no Vercel secret key needed)
   const sbUser = await getSupabaseAuthSessionUser();
+  let directFailure: SupabasePushResponse | null = null;
   if (sbUser) {
     const results: SupabasePushTableResult[] = [];
     let totalPushed = 0;
@@ -125,14 +131,15 @@ export async function pushCollectionsToSupabase(
       totalPushed += pushed;
       results.push({ table, attempted: items.length, pushed, ...(tableErr ? { error: tableErr } : {}) });
     }
+    directFailure = {
+      ok: results.every((r) => !r.error),
+      results,
+      totalPushed,
+      writeKeyKind: 'supabase_auth_rls',
+      ...(firstError ? { error: firstError } : {}),
+    };
     if (totalPushed > 0 || !auth.currentUser) {
-      return {
-        ok: results.every((r) => !r.error),
-        results,
-        totalPushed,
-        writeKeyKind: 'supabase_auth_rls',
-        ...(firstError ? { error: firstError } : {}),
-      };
+      return directFailure;
     }
   }
 
@@ -144,7 +151,19 @@ export async function pushCollectionsToSupabase(
   });
   const data = (await res.json().catch(() => ({}))) as SupabasePushResponse & { error?: string };
   if (!res.ok && !Array.isArray(data.results)) {
+    if (directFailure?.error) {
+      return {
+        ...directFailure,
+        error: `Direct Supabase Auth write failed (${directFailure.error}). Run the One-Time SQL in Admin → Supabase Sync (with your email in the admin policy) or configure SUPABASE_SECRET_KEY in Vercel Production.`,
+      };
+    }
     throw new Error(data.error || 'Failed to push data to Supabase.');
+  }
+  if (!data.ok && data.totalPushed === 0 && data.writeKeyKind === 'missing' && directFailure?.error) {
+    return {
+      ...directFailure,
+      error: `Direct Supabase Auth write failed (${directFailure.error}). Run the One-Time SQL in Admin → Supabase Sync (making sure ${sbUser?.email || 'your email'} is in the admin policy) or configure SUPABASE_SECRET_KEY in Vercel Production and Redeploy.`,
+    };
   }
   return data;
 }

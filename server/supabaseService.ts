@@ -128,6 +128,28 @@ const SERVER_SECRET_ENV_NAMES = [
   'SUPABASE_PRIVATE_KEY',
 ] as const;
 
+const PUBLIC_CLIENT_ENV_PREFIX_RE =
+  /^(VITE_|NEXT_PUBLIC_|PUBLIC_|REACT_APP_|NUXT_PUBLIC_|EXPO_PUBLIC_|GATSBY_)/i;
+
+export function getMatchingSupabaseEnvKeyNames(): string[] {
+  const names: string[] = [];
+  for (const [key, val] of Object.entries(process.env)) {
+    if (!/SUPABASE|SB_SECRET|SERVICE_ROLE/i.test(key)) continue;
+    if (typeof val !== 'string' || !val.trim()) continue;
+    names.push(key);
+  }
+  return names.sort().slice(0, 15);
+}
+
+export function isServerlessRuntime(): boolean {
+  return Boolean(
+    process.env.VERCEL ||
+      process.env.VERCEL_ENV ||
+      process.env.AWS_LAMBDA_FUNCTION_NAME ||
+      process.env.LAMBDA_TASK_ROOT
+  );
+}
+
 export function getServerSupabaseConfig() {
   const fileCfg = readSupabaseConfigFile();
   const envUrl = (
@@ -170,6 +192,41 @@ export function getServerSupabaseConfig() {
     }
   }
 
+  // Fallback scan: detect a real server-only Supabase secret (sb_secret_ or service_role JWT)
+  // even if stored under an alternate or integration-prefixed non-public env variable name.
+  if (
+    !envSecretKey ||
+    (classifyWriteKey(envSecretKey) !== 'sb_secret' &&
+      classifyWriteKey(envSecretKey) !== 'service_role_jwt')
+  ) {
+    for (const [name, rawVal] of Object.entries(process.env)) {
+      if (PUBLIC_CLIENT_ENV_PREFIX_RE.test(name)) continue;
+      if (!rawVal || typeof rawVal !== 'string' || !rawVal.trim()) continue;
+      if (!/SUPABASE|SECRET|SERVICE/i.test(name)) continue;
+      const cleaned = sanitizeApiKey(rawVal);
+      if (!cleaned) continue;
+      const k = classifyWriteKey(cleaned);
+      if (k === 'sb_secret' || k === 'service_role_jwt') {
+        envSecretKey = cleaned;
+        detectedSecretEnvName = name;
+        break;
+      }
+    }
+  }
+
+  // Detect (without reading/using/exposing) if a secret was accidentally placed under a public client prefix
+  let publicPrefixedSecretWarning = false;
+  for (const [name, rawVal] of Object.entries(process.env)) {
+    if (!PUBLIC_CLIENT_ENV_PREFIX_RE.test(name)) continue;
+    if (!rawVal || typeof rawVal !== 'string' || !rawVal.trim()) continue;
+    const cleaned = sanitizeApiKey(rawVal);
+    const k = classifyWriteKey(cleaned);
+    if (k === 'sb_secret' || k === 'service_role_jwt') {
+      publicPrefixedSecretWarning = true;
+      break;
+    }
+  }
+
   const envKeyKind = classifyWriteKey(envSecretKey);
   const savedSecretKey = sanitizeApiKey(runtimeOverride.secretKey || '');
   const savedKeyKind = classifyWriteKey(savedSecretKey);
@@ -194,6 +251,7 @@ export function getServerSupabaseConfig() {
     secretKey,
     secretSource,
     detectedSecretEnvName,
+    publicPrefixedSecretWarning,
     maskedWriteKey: maskKeyTail(secretKey),
     hasSavedOverride: Boolean(savedSecretKey),
     writeKeyKind,
@@ -479,6 +537,11 @@ export interface SupabaseStatusSnapshot {
   writeKeyValid: boolean;
   writeKeyMessage?: string;
   secretSource: 'env' | 'encrypted_store' | 'none';
+  detectedSecretEnvName?: string | null;
+  publicPrefixedSecretWarning?: boolean;
+  matchingEnvKeyNames?: string[];
+  vercelEnv?: string | null;
+  isServerless?: boolean;
   maskedWriteKey?: string;
   hasSavedOverride: boolean;
   url: string;
@@ -576,6 +639,11 @@ export async function getSupabaseAdminStatus(): Promise<SupabaseStatusSnapshot> 
       writeKeyValid: false,
       writeKeyMessage: 'Supabase URL or publishable key is not configured.',
       secretSource: cfg.secretSource,
+      detectedSecretEnvName: cfg.detectedSecretEnvName,
+      publicPrefixedSecretWarning: cfg.publicPrefixedSecretWarning,
+      matchingEnvKeyNames: getMatchingSupabaseEnvKeyNames(),
+      vercelEnv: process.env.VERCEL_ENV || null,
+      isServerless: isServerlessRuntime(),
       maskedWriteKey: cfg.maskedWriteKey,
       hasSavedOverride: cfg.hasSavedOverride,
       url: cfg.url,
@@ -641,6 +709,11 @@ export async function getSupabaseAdminStatus(): Promise<SupabaseStatusSnapshot> 
     writeKeyValid: writeProbe.valid,
     writeKeyMessage: writeProbe.message,
     secretSource: cfg.secretSource,
+    detectedSecretEnvName: cfg.detectedSecretEnvName,
+    publicPrefixedSecretWarning: cfg.publicPrefixedSecretWarning,
+    matchingEnvKeyNames: getMatchingSupabaseEnvKeyNames(),
+    vercelEnv: process.env.VERCEL_ENV || null,
+    isServerless: isServerlessRuntime(),
     maskedWriteKey: cfg.maskedWriteKey,
     hasSavedOverride: cfg.hasSavedOverride,
     url: cfg.url,

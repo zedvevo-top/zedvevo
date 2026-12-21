@@ -14452,6 +14452,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         writeKeyKind: cfg.writeKeyKind,
         secretSource: cfg.secretSource,
         detectedSecretEnvName: cfg.detectedSecretEnvName,
+        publicPrefixedSecretWarning: cfg.publicPrefixedSecretWarning,
         vercelEnv: process.env.VERCEL_ENV || null,
         url: cfg.url,
         mediaBucket: SUPABASE_MEDIA_BUCKET,
@@ -14516,6 +14517,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         req.userEmail || req.uid || 'admin',
         req.authToken
       );
+      const isServerless = Boolean(
+        process.env.VERCEL ||
+          process.env.VERCEL_ENV ||
+          process.env.AWS_LAMBDA_FUNCTION_NAME ||
+          process.env.LAMBDA_TASK_ROOT
+      );
       const status = await getSupabaseAdminStatus();
       res.json({
         ok: true,
@@ -14523,7 +14530,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         status,
         message: remoteRes.ok
           ? 'Supabase write key verified, encrypted, and saved.'
-          : 'Supabase write key verified and encrypted on this server.',
+          : isServerless
+            ? 'Verified and active for this warm serverless instance only. Add SUPABASE_SECRET_KEY in Vercel → Settings → Environment Variables (Production checked) and Redeploy so it persists across every cold start for all users.'
+            : 'Supabase write key verified and encrypted on this server.',
       });
     })
   );

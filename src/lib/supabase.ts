@@ -336,6 +336,186 @@ export function getSupabasePublicMediaUrl(filename: string): string | null {
   return `${cfg.url}/storage/v1/object/public/${SUPABASE_MEDIA_BUCKET}/${encodeURIComponent(clean)}`;
 }
 
+function asStr(v: unknown, fallback = ''): string {
+  return typeof v === 'string' ? v : v === undefined || v === null ? fallback : String(v);
+}
+
+function asBool(v: unknown, fallback = false): boolean {
+  return typeof v === 'boolean' ? v : fallback;
+}
+
+function asNum(v: unknown, fallback = 0): number {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function asIso(v: unknown): string {
+  if (typeof v === 'string' && v.trim()) {
+    const ms = Date.parse(v);
+    if (!Number.isNaN(ms)) return new Date(ms).toISOString();
+  }
+  return new Date().toISOString();
+}
+
+function mapClientRecordToRow(
+  table: SupabaseTableName,
+  raw: Record<string, unknown>,
+  id: string
+): Record<string, unknown> {
+  const payload = { ...raw, id };
+  const createdAt = asIso(raw.createdAt || raw.created_at);
+  const updatedAt = asIso(raw.updatedAt || raw.updated_at || raw.createdAt || raw.created_at);
+  switch (table) {
+    case 'public_profiles':
+      return {
+        id,
+        display_name: asStr(raw.displayName || raw.name, 'Zedvevo User').slice(0, 200),
+        role: asStr(raw.role, 'listener').slice(0, 60),
+        verified: asBool(raw.verified, false),
+        featured: asBool(raw.featured, false),
+        payload,
+        created_at: createdAt,
+        updated_at: updatedAt,
+      };
+    case 'artist_profiles':
+      return {
+        id,
+        artist_name: asStr(raw.artistName || raw.displayName, 'Artist').slice(0, 200),
+        followers_count: Math.max(0, Math.round(asNum(raw.followersCount, 0))),
+        payload,
+        created_at: createdAt,
+        updated_at: updatedAt,
+      };
+    case 'music_tracks':
+    case 'albums':
+      return {
+        id,
+        title: asStr(raw.title, table === 'albums' ? 'Untitled Album' : 'Untitled Track').slice(0, 240),
+        artist_id: asStr(raw.artistId, '').slice(0, 160) || null,
+        artist_name: asStr(raw.artistName, 'Unknown Artist').slice(0, 200),
+        genre: asStr(raw.genre, 'General').slice(0, 100),
+        is_published: asBool(raw.isPublished, true),
+        featured: asBool(raw.featured, false),
+        payload,
+        created_at: createdAt,
+        updated_at: updatedAt,
+      };
+    case 'playlists':
+      return {
+        id,
+        title: asStr(raw.title, 'Playlist').slice(0, 240),
+        is_public: asBool(raw.isPublic, true),
+        is_editorial: asBool(raw.isEditorial, false),
+        payload,
+        created_at: createdAt,
+        updated_at: updatedAt,
+      };
+    case 'podcasts':
+      return {
+        id,
+        title: asStr(raw.title, 'Podcast').slice(0, 240),
+        host_name: asStr(raw.hostName, 'Zedvevo').slice(0, 200),
+        is_published: asBool(raw.isPublished, true),
+        payload,
+        created_at: createdAt,
+        updated_at: updatedAt,
+      };
+    case 'podcast_episodes':
+      return {
+        id,
+        podcast_id: asStr(raw.podcastId, '').slice(0, 160) || null,
+        title: asStr(raw.title, 'Episode').slice(0, 240),
+        is_published: asBool(raw.isPublished, true),
+        payload,
+        created_at: createdAt,
+        updated_at: updatedAt,
+      };
+    case 'weekly_top_songs':
+      return {
+        id,
+        rank: Math.max(0, Math.round(asNum(raw.rank, 0))),
+        track_id: asStr(raw.trackId, '').slice(0, 160) || null,
+        payload,
+        updated_at: updatedAt,
+      };
+    case 'advertisements':
+      return {
+        id,
+        title: asStr(raw.title, 'Advertisement').slice(0, 240),
+        placement: asStr(raw.placement, 'home_between_sections').slice(0, 120),
+        active: asBool(raw.active, true),
+        payload,
+        created_at: createdAt,
+        updated_at: updatedAt,
+      };
+    case 'advertising_campaigns':
+    case 'hero_banners':
+      return {
+        id,
+        title: asStr(raw.title, table === 'hero_banners' ? 'Hero Banner' : 'Campaign').slice(0, 240),
+        active: asBool(raw.active, true),
+        payload,
+        created_at: createdAt,
+        updated_at: updatedAt,
+      };
+    case 'videos':
+      return {
+        id,
+        title: asStr(raw.title, 'Untitled Video').slice(0, 240),
+        artist_id: asStr(raw.artistId, '').slice(0, 160) || null,
+        artist_name: asStr(raw.artistName, 'Zedvevo').slice(0, 200),
+        youtube_id: asStr(raw.youtubeId, '').slice(0, 80) || null,
+        category: asStr(raw.category, 'music').slice(0, 80),
+        is_published: asBool(raw.isPublished, true),
+        featured: asBool(raw.featured, false),
+        payload,
+        created_at: createdAt,
+        updated_at: updatedAt,
+      };
+    case 'awards_campaigns':
+      return {
+        id,
+        title: asStr(raw.title, 'Awards Campaign').slice(0, 240),
+        status: asStr(raw.status, 'active').slice(0, 80),
+        payload,
+        created_at: createdAt,
+        updated_at: updatedAt,
+      };
+    case 'award_categories':
+      return {
+        id,
+        campaign_id: asStr(raw.campaignId, '').slice(0, 160) || null,
+        name: asStr(raw.name || raw.title, 'Category').slice(0, 200),
+        payload,
+        updated_at: updatedAt,
+      };
+    case 'award_nominees':
+      return {
+        id,
+        campaign_id: asStr(raw.campaignId, '').slice(0, 160) || null,
+        category_id: asStr(raw.categoryId, '').slice(0, 160) || null,
+        name: asStr(raw.name || raw.artistName, 'Nominee').slice(0, 200),
+        status: asStr(raw.status, 'approved').slice(0, 80),
+        payload,
+        updated_at: updatedAt,
+      };
+    case 'feed_posts':
+      return {
+        id,
+        payload,
+        created_at: createdAt,
+        updated_at: updatedAt,
+      };
+    case 'app_settings':
+    default:
+      return {
+        id,
+        payload,
+        updated_at: updatedAt,
+      };
+  }
+}
+
 export async function supabaseDirectUpsert(
   table: SupabaseTableName,
   record: Record<string, unknown>
@@ -346,14 +526,20 @@ export async function supabaseDirectUpsert(
   if (!session) return { ok: false, error: 'Not signed into Supabase Auth.' };
   const id = String(record.id || record.uid || '').trim();
   if (!id) return { ok: false, error: 'Record id missing.' };
-  const nowIso = new Date().toISOString();
-  const row = {
-    id,
-    payload: { ...record, id },
-    updated_at: nowIso,
-  };
+  const row = mapClientRecordToRow(table, record, id);
   const { error } = await client.from(table).upsert([row], { onConflict: 'id' });
-  if (error) return { ok: false, error: error.message };
+  if (error) {
+    if (error.code === 'PGRST204' || error.code === '42703') {
+      const retry = await client
+        .from(table)
+        .upsert([{ id, payload: { ...record, id }, updated_at: asIso(record.updatedAt || record.updated_at) }], {
+          onConflict: 'id',
+        });
+      if (!retry.error) return { ok: true };
+      return { ok: false, error: retry.error.message };
+    }
+    return { ok: false, error: error.message };
+  }
   return { ok: true };
 }
 

@@ -538,6 +538,50 @@ export const AdminSupabaseSection: React.FC<AdminSupabaseSectionProps> = ({
           </div>
         )}
 
+        {status?.publicPrefixedSecretWarning && (
+          <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-300 text-xs text-amber-950 font-semibold flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <span className="break-words">
+              Security warning: A Supabase secret key was detected under a public client prefix (<code className="font-mono">VITE_</code> or <code className="font-mono">NEXT_PUBLIC_</code>). The server ignores it for safety. Rename it to <code className="font-mono">SUPABASE_SECRET_KEY</code> (no public prefix) in Vercel, rotate the exposed key in Supabase, and click Redeploy.
+            </span>
+          </div>
+        )}
+
+        {!writeReady && status && (
+          <div className="p-4 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-2 text-xs text-[#071B3A]">
+            <p className="font-extrabold flex items-center gap-1.5 text-amber-900">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+              Why saves are not persisting globally yet on this host
+              {status.vercelEnv ? ` (${status.vercelEnv})` : ''}
+            </p>
+            <p className="text-[11px] text-[#43556D] leading-relaxed">
+              This deployment does not currently have a verified server write key loaded
+              {status.matchingEnvKeyNames && status.matchingEnvKeyNames.length > 0 ? (
+                <>
+                  . Detected Supabase variable names on this host:{' '}
+                  <span className="font-mono font-bold text-[#071B3A]">
+                    {status.matchingEnvKeyNames.join(', ')}
+                  </span>
+                  {status.writeKeyKind === 'publishable_key' || status.writeKeyKind === 'anon_jwt'
+                    ? ' (the key set is publishable/anon, which cannot write past RLS).'
+                    : '.'}
+                </>
+              ) : (
+                '. No SUPABASE* environment variables were found in this running deployment.'
+              )}
+            </p>
+            <ul className="list-disc pl-5 text-[11px] text-[#43556D] space-y-1">
+              <li>
+                <strong>Permanent fix for all users:</strong> In Vercel → Settings → Environment Variables, set{' '}
+                <code className="font-mono font-bold">SUPABASE_SECRET_KEY</code> to your <code className="font-mono">sb_secret_...</code> key (not <code className="font-mono">sb_publishable_</code>), check <strong>Production</strong>, then open <strong>Deployments → Redeploy</strong>.
+              </li>
+              <li>
+                <strong>Immediate admin writes (no Vercel needed):</strong> Run the One-Time SQL below in Supabase SQL Editor, then sign in right below with your Supabase email &amp; password.
+              </li>
+            </ul>
+          </div>
+        )}
+
         {/* Primary zero-Vercel-setup direct Supabase Auth panel */}
         <div className="p-4 rounded-2xl bg-[#F5F7FA] border border-[#DCE6F2] space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
