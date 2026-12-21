@@ -2001,6 +2001,9 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     user: User,
     explicitDraft?: PendingRegistrationDraft | null
   ): Promise<boolean> => {
+    if (FIRESTORE_CATALOG_DISCONNECTED) {
+      return Boolean(user.email && SUPER_ADMIN_EMAILS.has(user.email.trim().toLowerCase()));
+    }
     const userDocRef = doc(db, 'users', user.uid);
     const pubDocRef = doc(db, 'publicProfiles', user.uid);
     const [userSnap, pubSnap] = await Promise.all([getDoc(userDocRef), getDoc(pubDocRef)]);
@@ -2300,6 +2303,10 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
       // Avoid racing with signUpWithEmail which writes the pending registration draft explicitly
       if (signupInProgressRef.current) {
+        return;
+      }
+
+      if (FIRESTORE_CATALOG_DISCONNECTED) {
         return;
       }
 
@@ -3037,10 +3044,23 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
   }, [authReady, isAdmin]);
 
-  // Authenticated User Listeners
+  // Authenticated User Listeners (disconnected when Supabase is primary to avoid Firebase 429 quota errors)
   useEffect(() => {
     if (!authReady || !firebaseUser) return;
     const uid = firebaseUser.uid;
+    if (FIRESTORE_CATALOG_DISCONNECTED) {
+      if (isAdmin) {
+        void fetchAdminAwardsLedger()
+          .then((res) => {
+            if (!res) return;
+            if (res.registrations?.length) setAwardRegistrations(res.registrations);
+            if (res.votes?.length) setAwardVotes(res.votes);
+            if (res.transactions?.length) setAwardTransactions(res.transactions);
+          })
+          .catch(() => {});
+      }
+      return;
+    }
     const unsubs: Array<() => void> = [];
 
     unsubs.push(
@@ -3556,6 +3576,23 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       unsubs.forEach((u) => u());
     };
   }, [authReady, firebaseUser, isAdmin]);
+
+  // Keep signed-in creator/admin lists hydrated from live Supabase catalog arrays
+  useEffect(() => {
+    if (!FIRESTORE_CATALOG_DISCONNECTED || !firebaseUser) return;
+    const uid = firebaseUser.uid;
+    setMyTracks(rawPublicTracks.filter((t) => t.artistId === uid));
+    setMyAlbums(rawPublicAlbums.filter((a) => a.artistId === uid));
+    setMyPlaylists(rawPublicPlaylists.filter((p) => p.ownerId === uid));
+    setMyVideos(rawPublicVideos.filter((v) => v.artistId === uid));
+    if (isAdmin) {
+      setAllTracksAdmin(rawPublicTracks);
+    }
+    const matchingProfile = profiles.find((p) => p.uid === uid);
+    if (matchingProfile) {
+      setCurrentProfile((prev) => (prev ? { ...prev, ...matchingProfile } : matchingProfile));
+    }
+  }, [firebaseUser, isAdmin, profiles, rawPublicTracks, rawPublicAlbums, rawPublicPlaylists, rawPublicVideos]);
 
   // Filter published Podcasts & Episodes respecting scheduledAt for listeners
   const nowIso = new Date().toISOString();
