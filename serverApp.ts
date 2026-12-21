@@ -2659,11 +2659,20 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   app.set('etag', false);
 
   const SERVER_BUILD_ID = (() => {
+    const deployEnvId = (
+      process.env.VERCEL_DEPLOYMENT_ID ||
+      process.env.VERCEL_GIT_COMMIT_SHA ||
+      ''
+    ).trim();
+    if (deployEnvId) {
+      return `v_${deployEnvId.slice(0, 16)}`;
+    }
     try {
       const distHtml = path.resolve(process.cwd(), 'dist', 'index.html');
       if (fs.existsSync(distHtml)) {
-        const st = fs.statSync(distHtml);
-        return `dist_${Math.trunc(st.mtimeMs)}_${st.size}`;
+        const htmlBytes = fs.readFileSync(distHtml);
+        const hash = crypto.createHash('sha256').update(htmlBytes).digest('hex').slice(0, 12);
+        return `dist_${hash}`;
       }
       const pkgJson = path.resolve(process.cwd(), 'package.json');
       if (fs.existsSync(pkgJson)) {
@@ -2683,6 +2692,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     res.setHeader('Expires', '0');
     res.setHeader('Surrogate-Control', 'no-store');
     res.setHeader('CDN-Cache-Control', 'no-store');
+    res.setHeader('Vercel-CDN-Cache-Control', 'no-store');
     next();
   });
 
@@ -14286,6 +14296,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             Expires: '0',
             'Surrogate-Control': 'no-store',
             'CDN-Cache-Control': 'no-store',
+            'Vercel-CDN-Cache-Control': 'no-store',
           })
           .end(output);
       } catch {

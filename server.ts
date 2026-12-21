@@ -84,6 +84,7 @@ export async function createServerApp() {
             res.setHeader('Expires', '0');
             res.setHeader('Surrogate-Control', 'no-store');
             res.setHeader('CDN-Cache-Control', 'no-store');
+            res.setHeader('Vercel-CDN-Cache-Control', 'no-store');
           } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
             res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
           } else {
@@ -98,6 +99,7 @@ export async function createServerApp() {
       res.setHeader('Expires', '0');
       res.setHeader('Surrogate-Control', 'no-store');
       res.setHeader('CDN-Cache-Control', 'no-store');
+      res.setHeader('Vercel-CDN-Cache-Control', 'no-store');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

@@ -18,7 +18,7 @@ async function checkServerBuildVersionAndResetIfChanged(): Promise<void> {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   versionCheckInFlight = true;
   try {
-    const res = await fetch('/api/version', { cache: 'no-store' });
+    const res = await fetch(`/api/version?_=${Date.now()}`, { cache: 'no-store' });
     if (!res.ok) return;
     const data = (await res.json().catch(() => null)) as { buildId?: string } | null;
     const nextBuildId = typeof data?.buildId === 'string' ? data.buildId : '';
@@ -48,8 +48,23 @@ async function checkServerBuildVersionAndResetIfChanged(): Promise<void> {
   }
 }
 
-// Clear stale Cache Storage on boot while preserving build-matched SWR snapshots for instant ~0.01s first paint
+// Recover automatically if a returning tab requests a hashed JS/CSS chunk replaced by a newer Vercel deployment
 if (typeof window !== 'undefined') {
+  window.addEventListener('vite:preloadError', (event) => {
+    event.preventDefault();
+    const guardKey = 'zedvevo_preload_reload_ts';
+    try {
+      const lastTs = Number(window.sessionStorage.getItem(guardKey) || 0);
+      if (Date.now() - lastTs < 15_000) return;
+      window.sessionStorage.setItem(guardKey, String(Date.now()));
+    } catch {
+      // Proceed without session guard if storage blocked
+    }
+    void purgeStaleBrowserCaches(true, true).finally(() => {
+      window.location.reload();
+    });
+  });
+
   scrollWindowToTop();
   void purgeStaleBrowserCaches(true, false);
   void checkServerBuildVersionAndResetIfChanged();

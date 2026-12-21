@@ -45,6 +45,12 @@ function buildVercelExpressApp() {
           (_req: Request, res: Response) => {
           const indexHtml = resolveDistIndexHtml();
           if (indexHtml) {
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+            res.setHeader('Pragma', 'no-cache');
+            res.setHeader('Expires', '0');
+            res.setHeader('Surrogate-Control', 'no-store');
+            res.setHeader('CDN-Cache-Control', 'no-store');
+            res.setHeader('Vercel-CDN-Cache-Control', 'no-store');
             res.status(200).sendFile(indexHtml);
             return;
           }

@@ -1371,6 +1371,11 @@ interface ZedvevoContextType {
   // Local Awards Admin Actions
   adminSaveAwardsCampaign: (data: Partial<AwardsCampaign> & { title: string }) => Promise<string>;
   adminSetCampaignStatus: (campaignId: string, status: AwardsCampaign['status']) => Promise<void>;
+  adminSetCampaignNominationsOpen: (campaignId: string, open: boolean) => Promise<void>;
+  adminUpdateArtistProfile: (
+    uid: string,
+    updates: Partial<PublicProfile>
+  ) => Promise<{ updatedTracks: number; updatedAlbums: number; updatedVideos: number }>;
   adminDeleteAwardsCampaign: (campaignId: string) => Promise<void>;
   adminSaveAwardCategory: (data: Partial<AwardCategory> & { campaignId: string; name: string }) => Promise<string>;
   adminDeleteAwardCategory: (categoryId: string) => Promise<void>;
@@ -9140,6 +9145,133 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   };
 
+  const adminSetCampaignNominationsOpen = async (campaignId: string, open: boolean) => {
+    if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    try {
+      await updateDoc(doc(db, 'awards_campaigns', campaignId), {
+        registrationEnabled: Boolean(open),
+        updatedAt: serverTimestamp(),
+      });
+      setAwardsCampaigns((prev) =>
+        prev.map((c) => (c.id === campaignId ? { ...c, registrationEnabled: Boolean(open) } : c))
+      );
+      logAdminAction(
+        open ? 'Opened Campaign Nominations' : 'Closed Campaign Nominations',
+        'awards_campaign',
+        campaignId
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `awards_campaigns/${campaignId}`);
+    }
+  };
+
+  const adminUpdateArtistProfile = async (
+    uid: string,
+    updates: Partial<PublicProfile>
+  ): Promise<{ updatedTracks: number; updatedAlbums: number; updatedVideos: number }> => {
+    if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    const cleanUid = uid.trim();
+    if (!cleanUid) throw new Error('Invalid artist ID.');
+    const payload = cleanObjectDeep(
+      {
+        ...updates,
+        updatedAt: serverTimestamp(),
+      },
+      new Set(['bio', 'location', 'country', 'city', 'genre', 'contactEmail', 'contactPhone', 'username', 'coverUrl'])
+    );
+    try {
+      await updateDoc(doc(db, 'publicProfiles', cleanUid), payload);
+      // Best-effort sync to artist_profiles mirror doc
+      try {
+        const mirrorPayload = cleanObjectDeep({
+          artistName: updates.displayName,
+          genre: updates.genre,
+          country: updates.country,
+          city: updates.city,
+          bio: updates.bio,
+          avatarUrl: updates.avatarUrl,
+          verified: updates.verified,
+          updatedAt: serverTimestamp(),
+        });
+        await updateDoc(doc(db, 'artist_profiles', cleanUid), mirrorPayload);
+      } catch {
+        // Ignore if mirror doc does not exist yet
+      }
+
+      const nextName = typeof updates.displayName === 'string' ? updates.displayName.trim() : '';
+      const nextAvatar = typeof updates.avatarUrl === 'string' ? updates.avatarUrl.trim() : '';
+      let updatedTracks = 0;
+      let updatedAlbums = 0;
+      let updatedVideos = 0;
+
+      if (nextName) {
+        const matchingTracks = allTracksAdmin.filter((t) => t.artistId === cleanUid);
+        const matchingAlbums = rawPublicAlbums.filter((a) => a.artistId === cleanUid);
+        const matchingVideos = rawPublicVideos.filter((v) => v.artistId === cleanUid);
+
+        const batch = writeBatch(db);
+        let ops = 0;
+        for (const t of matchingTracks) {
+          if (t.artistName !== nextName) {
+            batch.update(doc(db, 'musicTracks', t.id), { artistName: nextName, updatedAt: serverTimestamp() });
+            updatedTracks += 1;
+            ops += 1;
+          }
+        }
+        for (const a of matchingAlbums) {
+          if (a.artistName !== nextName) {
+            batch.update(doc(db, 'albums', a.id), { artistName: nextName, updatedAt: serverTimestamp() });
+            updatedAlbums += 1;
+            ops += 1;
+          }
+        }
+        for (const v of matchingVideos) {
+          const patch: Record<string, unknown> = { updatedAt: serverTimestamp() };
+          let changed = false;
+          if (v.artistName !== nextName) {
+            patch.artistName = nextName;
+            changed = true;
+          }
+          if (nextAvatar && v.authorAvatarUrl !== nextAvatar) {
+            patch.authorAvatarUrl = nextAvatar;
+            changed = true;
+          }
+          if (changed) {
+            batch.update(doc(db, 'videos', v.id), patch);
+            updatedVideos += 1;
+            ops += 1;
+          }
+        }
+        if (ops > 0 && ops <= 450) {
+          await batch.commit().catch(() => {});
+        }
+      }
+
+      setProfiles((prev) =>
+        prev.map((p) => (p.uid === cleanUid ? { ...p, ...updates } : p))
+      );
+      setArtistProfiles((prev) =>
+        prev.map((a) =>
+          a.uid === cleanUid
+            ? {
+                ...a,
+                ...(nextName ? { artistName: nextName } : {}),
+                ...(nextAvatar ? { avatarUrl: nextAvatar } : {}),
+                ...(updates.bio !== undefined ? { bio: updates.bio } : {}),
+                ...(updates.genre !== undefined ? { genre: updates.genre } : {}),
+                ...(updates.verified !== undefined ? { verified: updates.verified } : {}),
+              }
+            : a
+        )
+      );
+      logAdminAction('Updated Artist Profile', 'publicProfile', cleanUid, nextName || cleanUid);
+      return { updatedTracks, updatedAlbums, updatedVideos };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `publicProfiles/${cleanUid}`);
+      throw error;
+    }
+  };
+
   const adminDeleteAwardsCampaign = async (campaignId: string) => {
     if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
     try {
@@ -9950,6 +10082,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         adminUpdateWithdrawalStatus,
         adminSaveAwardsCampaign,
         adminSetCampaignStatus,
+        adminSetCampaignNominationsOpen,
+        adminUpdateArtistProfile,
         adminDeleteAwardsCampaign,
         adminSaveAwardCategory,
         adminDeleteAwardCategory,
