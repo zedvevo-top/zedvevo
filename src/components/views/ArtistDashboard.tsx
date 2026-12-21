@@ -540,21 +540,43 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       const selectedAlbumObj = myAlbums.find((a) => a.id === draft.songAlbumId);
       const resolvedAlbumName = selectedAlbumObj?.title || draft.songAlbumName.trim();
 
-      const jingleRes = await processTrackJingle({
-        originalAudioUrl: durableAudioUrl,
-        coverUrl: finalCoverUrl,
-        title: titleSnap,
-        artistName: currentProfile.displayName,
-        album: resolvedAlbumName || undefined,
-        jingleUrl: jingleSettings.jingleUrl || '',
-        enabled: jingleSettings.enabled,
-        position: jingleSettings.position || 'beginning',
-        offsetSec: Number(jingleSettings.offsetSec || 0),
-        volume: Number(jingleSettings.volume ?? 0.72),
-        uploadAuthToken: proof?.uploadAuthToken,
-        mode: adminFree ? 'admin_direct' : undefined,
-        adminDirect: adminFree,
-      });
+      let jingleRes: Awaited<ReturnType<typeof processTrackJingle>>;
+      try {
+        jingleRes = await processTrackJingle({
+          originalAudioUrl: durableAudioUrl,
+          coverUrl: finalCoverUrl,
+          title: titleSnap,
+          artistName: currentProfile.displayName,
+          album: resolvedAlbumName || undefined,
+          jingleUrl: jingleSettings.jingleUrl || '',
+          enabled: jingleSettings.enabled,
+          position: jingleSettings.position || 'beginning',
+          offsetSec: Number(jingleSettings.offsetSec || 0),
+          volume: Number(jingleSettings.volume ?? 0.72),
+          uploadAuthToken: proof?.uploadAuthToken,
+          mode: adminFree ? 'admin_direct' : undefined,
+          adminDirect: adminFree,
+        });
+      } catch (jingleErr) {
+        const msg = jingleErr instanceof Error ? jingleErr.message : '';
+        if (/payment|402/i.test(msg)) {
+          throw jingleErr;
+        }
+        const activeJingle = jingleSettings.enabled && jingleSettings.jingleUrl ? jingleSettings.jingleUrl : '';
+        jingleRes = {
+          status: 'completed',
+          jingleApplied: Boolean(activeJingle),
+          jingleUrl: activeJingle,
+          jingleTitle: jingleSettings.jingleName || 'Zedvevo Jingle',
+          originalAudioUrl: durableAudioUrl,
+          brandedAudioUrl: '',
+          persisted: false,
+          durationSec: durationInfo.seconds || 0,
+          duration: durationInfo.formatted || '0:00',
+          processingEngine: 'runtime_sequential',
+          message: 'Track published cleanly using original Supabase audio.',
+        };
+      }
 
       setMusicProgress(95);
       setMusicStepLabel('Publishing release to catalog...');

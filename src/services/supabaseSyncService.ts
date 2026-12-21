@@ -256,17 +256,33 @@ export async function syncOwnItemToSupabase(
     return { ok: false, error: directErr || 'Sign-in required to save to Supabase.' };
   }
   try {
-    const headers = await getAuthHeaders();
-    const res = await fetch('/api/supabase/upsert', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ table, record }),
-    });
-    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-    if (!res.ok || !data.ok) {
-      return { ok: false, error: data.error || directErr || `Update failed (HTTP ${res.status}).` };
+    let lastError = directErr || 'Network error saving to Supabase.';
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        const headers = await getAuthHeaders();
+        const res = await fetch('/api/supabase/upsert', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ table, record }),
+        });
+        const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+        if (res.ok && data.ok) {
+          return { ok: true };
+        }
+        lastError = data.error || directErr || `Update failed (HTTP ${res.status}).`;
+        const transientHttp = res.status === 408 || res.status === 429 || res.status >= 500;
+        if (!transientHttp || attempt >= 3) {
+          return { ok: false, error: lastError };
+        }
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : directErr || 'Network error saving to Supabase.';
+        if (attempt >= 3) {
+          return { ok: false, error: lastError };
+        }
+      }
+      await new Promise((r) => setTimeout(r, 450 * attempt));
     }
-    return { ok: true };
+    return { ok: false, error: lastError };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : directErr || 'Network error saving to Supabase.' };
   }

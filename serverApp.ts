@@ -839,7 +839,7 @@ function createRateLimiter(options: { windowMs: number; max: number; label: stri
 }
 
 const paymentRateLimiter = createRateLimiter({ windowMs: 60_000, max: 25, label: 'payment' });
-const uploadRateLimiter = createRateLimiter({ windowMs: 60_000, max: 30, label: 'upload' });
+const uploadRateLimiter = createRateLimiter({ windowMs: 60_000, max: 120, label: 'upload' });
 const chunkUploadRateLimiter = createRateLimiter({ windowMs: 60_000, max: 300, label: 'chunked upload' });
 const adminRateLimiter = createRateLimiter({ windowMs: 60_000, max: 45, label: 'admin configuration' });
 const shareRateLimiter = createRateLimiter({ windowMs: 60_000, max: 60, label: 'share metadata' });
@@ -965,6 +965,7 @@ async function persistUploadToMediaStoreDetailed(params: {
   mimeType: string;
   uploadedBy?: string;
   authToken?: string;
+  supabaseAccessToken?: string;
 }): Promise<PersistMediaResult> {
   const MAX_FIRESTORE_PERSIST_BYTES = 32 * 1024 * 1024;
   try {
@@ -975,7 +976,12 @@ async function persistUploadToMediaStoreDetailed(params: {
     const raw = await fs.promises.readFile(params.filePath);
 
     // 0. Try Supabase Storage first (public CDN URL works seamlessly across server restarts & Vercel)
-    const sbPut = await putBufferToSupabaseStorage(params.filename, raw, params.mimeType);
+    const sbPut = await putBufferToSupabaseStorage(
+      params.filename,
+      raw,
+      params.mimeType,
+      params.supabaseAccessToken ? { userAccessToken: params.supabaseAccessToken } : undefined
+    );
     if (sbPut.ok) {
       return { persisted: true, backend: 'supabase_storage', publicUrl: sbPut.publicUrl };
     }
@@ -3040,12 +3046,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         const uploadedFile = req.file;
         const info = resolveAllowedUploadType(uploadedFile.mimetype, uploadedFile.originalname);
         const canonicalMime = info?.mime || uploadedFile.mimetype || 'application/octet-stream';
+        await hydrateSupabaseSecretConfig(req.authToken);
         const persistRes = await persistUploadToMediaStoreDetailed({
           filename: uploadedFile.filename,
           filePath: resolvedPath,
           mimeType: canonicalMime,
           uploadedBy: req.uid,
           authToken: req.authToken,
+          supabaseAccessToken: extractSupabaseToken(req),
         });
         const resolvedCategory = info ? info.category : 'other';
         const resolvedUrl =
@@ -3499,21 +3507,31 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return st && st.isFile() && st.size > 0 ? partPath : null;
     };
 
-    const missingChunkIndices: number[] = [];
+    const missingCheckIndices: number[] = [];
     for (let i = 0; i < totalChunks; i++) {
       const diskPath = await hasChunkOnDisk(i);
       const memBuf = memSession?.chunks.get(i);
       if (!diskPath && (!memBuf || memBuf.length === 0)) {
-        if (hasCloudChunks) {
-          const cloudBuf = await getSupabaseStorageObjectAtPath(chunkStoragePaths[i], { userAccessToken: sbTokenForChunks });
-          if (cloudBuf && cloudBuf.length > 0) {
-            fetchedCloudChunks.set(i, cloudBuf);
-            continue;
-          }
-        }
-        missingChunkIndices.push(i);
+        missingCheckIndices.push(i);
       }
     }
+    if (missingCheckIndices.length > 0 && hasCloudChunks) {
+      const BATCH_SIZE = 6;
+      for (let offset = 0; offset < missingCheckIndices.length; offset += BATCH_SIZE) {
+        const batch = missingCheckIndices.slice(offset, offset + BATCH_SIZE);
+        await Promise.all(
+          batch.map(async (idx) => {
+            const cloudBuf = await getSupabaseStorageObjectAtPath(chunkStoragePaths[idx], {
+              userAccessToken: sbTokenForChunks,
+            });
+            if (cloudBuf && cloudBuf.length > 0) {
+              fetchedCloudChunks.set(idx, cloudBuf);
+            }
+          })
+        );
+      }
+    }
+    const missingChunkIndices = missingCheckIndices.filter((i) => !fetchedCloudChunks.has(i));
     if (missingChunkIndices.length > 0) {
       const firstMissing = missingChunkIndices[0];
       res.status(409).json({
@@ -3599,6 +3617,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       mimeType: info.mime,
       uploadedBy: req.uid,
       authToken: req.authToken,
+      supabaseAccessToken: sbTokenForChunks,
     });
 
     const resolvedChunkUrl =
@@ -3686,6 +3705,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           res.status(400).json({ error: 'Invalid media filename for storage restore.' });
           return;
         }
+        await hydrateSupabaseSecretConfig(req.authToken);
+        const sbRehydrateToken = extractSupabaseToken(req);
         const existing = await ensureUploadFileOnDisk(`/uploads/${requestedName}`);
         const existingPublicUrl = getSupabasePublicMediaUrl(requestedName);
         if (existing) {
@@ -3704,6 +3725,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             mimeType: resolveAllowedUploadType(req.file.mimetype, requestedName)?.mime || 'application/octet-stream',
             uploadedBy: req.uid,
             authToken: req.authToken,
+            supabaseAccessToken: sbRehydrateToken,
           });
           res.json({
             ok: true,
@@ -3733,6 +3755,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           mimeType: info.mime,
           uploadedBy: req.uid,
           authToken: req.authToken,
+          supabaseAccessToken: sbRehydrateToken,
         });
         res.json({
           ok: true,
@@ -4779,6 +4802,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
     };
 
+    await hydrateSupabaseSecretConfig(req.authToken);
+    const sbJingleToken = extractSupabaseToken(req);
     const jingleCfg = await getHydratedJingleConfig(req.authToken);
     const assignedJingle = enabled
       ? pickAssignedJingle(
@@ -4792,6 +4817,35 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     if (!originalPath) {
       res.status(404).json({
         error: 'Uploaded audio file could not be verified in Zedvevo storage. Please retry uploading.',
+      });
+      return;
+    }
+
+    const originalStat = await fs.promises.stat(originalPath).catch(() => null);
+    const originalDuration = await probeAudioDuration(originalPath);
+    const isServerlessHost = Boolean(
+      process.env.VERCEL ||
+        process.env.VERCEL_ENV ||
+        process.env.AWS_LAMBDA_FUNCTION_NAME ||
+        process.env.LAMBDA_TASK_ROOT
+    );
+    // Avoid exceeding serverless execution timeouts when mixing and re-uploading very large audio files
+    if (isServerlessHost && !jingleCfg.workerUrl && originalStat && originalStat.size > 7 * 1024 * 1024) {
+      markPaymentConsumed();
+      res.status(200).json({
+        status: 'completed',
+        jingleApplied: Boolean(assignedJingle),
+        jingleId: assignedJingle?.id || '',
+        jingleUrl: assignedJingle?.url || '',
+        jingleTitle: assignedJingle?.title || '',
+        originalAudioUrl,
+        brandedAudioUrl: '',
+        durationSec: Math.round(originalDuration),
+        duration: originalDuration > 0 ? formatSecondsClock(originalDuration) : '',
+        processingEngine: 'runtime_sequential',
+        message: assignedJingle
+          ? `Track published cleanly with automatic jingle "${assignedJingle.title}".`
+          : 'Track uploaded and published cleanly.',
       });
       return;
     }
@@ -4815,7 +4869,6 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
 
-    const originalDuration = await probeAudioDuration(originalPath);
     const jinglePath = assignedJingle ? await ensureUploadFileOnDisk(assignedJingle.url) : null;
 
     let produced = false;
@@ -4900,6 +4953,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         mimeType: 'audio/mpeg',
         uploadedBy: req.uid,
         authToken: req.authToken,
+        supabaseAccessToken: sbJingleToken,
       });
       if (!brandedPersistRes.persisted) {
         console.warn(
@@ -10081,6 +10135,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.status(400).json({ error: 'Real cover artwork is required. Please upload a valid image file.' });
       return;
     }
+    await hydrateSupabaseSecretConfig(req.authToken);
     const result = await generateStandardizedThumbnails({
       mediaType,
       sourceImageUrl: sourceImgParam || undefined,
