@@ -34,14 +34,18 @@ function extractYouTubeIdFromThumbUrl(url?: string): string | null {
   return match ? match[1] : null;
 }
 
-function buildCandidateUrls(src?: string, youtubeId?: string, fallbackSrc?: string): string[] {
+function buildCandidateUrls(src?: string, mobileSrc?: string, youtubeId?: string, fallbackSrc?: string): string[] {
   const candidates: string[] = [];
   const trimmed = (src || '').trim();
+  const trimmedMobile = (mobileSrc || '').trim();
   const trimmedFallback = (fallbackSrc || '').trim();
   const detectedYt = youtubeId || extractYouTubeIdFromThumbUrl(trimmed);
 
   if (trimmed) {
     candidates.push(trimmed);
+  }
+  if (trimmedMobile && !candidates.includes(trimmedMobile)) {
+    candidates.push(trimmedMobile);
   }
   if (detectedYt) {
     const ytVariants = [
@@ -82,18 +86,23 @@ export const SmartImage: React.FC<SmartImageProps> = ({
   onError,
   ...rest
 }) => {
-  const candidates = useMemo(() => buildCandidateUrls(src, youtubeId, fallbackSrc), [src, youtubeId, fallbackSrc]);
+  const candidates = useMemo(() => buildCandidateUrls(src, mobileSrc, youtubeId, fallbackSrc), [src, mobileSrc, youtubeId, fallbackSrc]);
   const [candidateIdx, setCandidateIdx] = useState(0);
+  const [disableSrcSet, setDisableSrcSet] = useState(false);
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     setCandidateIdx(0);
+    setDisableSrcSet(false);
     setLoaded(false);
   }, [src, mobileSrc, fallbackSrc, youtubeId]);
 
   const activeSrc = candidates[candidateIdx] || '';
 
   const computedResponsiveProps = useMemo(() => {
+    if (disableSrcSet) {
+      return { srcSet: undefined, sizes: undefined };
+    }
     if (srcSet) {
       return { srcSet, sizes };
     }
@@ -121,7 +130,7 @@ export const SmartImage: React.FC<SmartImageProps> = ({
       srcSet: `${mob} 480w, ${primaryUrl} ${desktopWidth}w`,
       sizes: defaultSizes,
     };
-  }, [activeSrc, candidateIdx, mobileSrc, variant, fallbackType, sizes, srcSet]);
+  }, [activeSrc, candidateIdx, disableSrcSet, mobileSrc, variant, fallbackType, sizes, srcSet]);
 
   const initials = useMemo(() => {
     const source = (fallbackLabel || alt || 'Z').trim();
@@ -171,6 +180,10 @@ export const SmartImage: React.FC<SmartImageProps> = ({
         if (onLoad) onLoad(e);
       }}
       onError={(e) => {
+        if (computedResponsiveProps.srcSet && !disableSrcSet) {
+          setDisableSrcSet(true);
+          return;
+        }
         FAILED_URL_CACHE.set(activeSrc, Date.now());
         if (candidateIdx + 1 < candidates.length) {
           setCandidateIdx((prev) => prev + 1);

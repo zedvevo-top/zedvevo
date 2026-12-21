@@ -2654,27 +2654,141 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.status(404).json({ error: 'Media file not found on server.' });
       return;
     }
-    const stored = await readUploadFromMediaStore(cleanName);
+    let stored = await readUploadFromMediaStore(cleanName);
+    let isRecoveredFallback = false;
+    if (!stored) {
+      const mvMatch = cleanName.match(/^(mv_[a-zA-Z0-9_-]+)_(cover1000|thumb1280|og1200|mob480)\.(jpg|jpeg|png|webp)$/i);
+      if (mvMatch) {
+        const [, token, variantKey, rawExt] = mvMatch;
+        const lowerExt = rawExt.toLowerCase();
+        const wantWebp = lowerExt === 'webp';
+        const vKeyLower = variantKey.toLowerCase();
+        const pickVariantBuffer = (res: Awaited<ReturnType<typeof optimizeUploadedImageVariants>>) => {
+          if (!res) return null;
+          if (vKeyLower === 'cover1000') return wantWebp ? res.variants.cover1000Webp : res.variants.cover1000Jpg;
+          if (vKeyLower === 'thumb1280') return wantWebp ? res.variants.thumb1280Webp : res.variants.thumb1280Jpg;
+          if (vKeyLower === 'og1200') return wantWebp ? res.variants.og1200Webp : res.variants.og1200Jpg;
+          return wantWebp ? res.variants.mobile480Webp : res.variants.mobile480Jpg;
+        };
+
+        // 1. Recover missing variant from any existing sibling variant (disk or Supabase Storage)
+        const siblingNames = [
+          `${token}_cover1000.jpg`,
+          `${token}_thumb1280.jpg`,
+          `${token}_og1200.jpg`,
+          `${token}_mob480.jpg`,
+          `${token}_cover1000.webp`,
+          `${token}_thumb1280.webp`,
+          `${token}_og1200.webp`,
+          `${token}_mob480.webp`,
+        ].filter((n) => n !== cleanName);
+
+        for (const sib of siblingNames) {
+          const sibStored = await readUploadFromMediaStore(sib).catch(() => null);
+          if (sibStored && sibStored.buffer.length > 0) {
+            const optimized = await optimizeUploadedImageVariants(sibStored.buffer).catch(() => null);
+            const targetBuf = pickVariantBuffer(optimized) || sibStored.buffer;
+            stored = {
+              buffer: targetBuf,
+              mimeType: optimized ? (wantWebp ? 'image/webp' : 'image/jpeg') : sibStored.mimeType,
+            };
+            break;
+          }
+        }
+
+        // 2. If all variants are missing (e.g., ephemeral serverless upload), render real branded cover art
+        if (!stored) {
+          try {
+            let matchedMeta: {
+              type: ShareContentType;
+              title: string;
+              artistName?: string;
+              featuring?: string;
+              producer?: string;
+              genre?: string;
+            } | null = null;
+            for (const tbl of ['music_tracks', 'albums', 'videos'] as const) {
+              const rows = await listSupabaseRows(tbl).catch(() => [] as Record<string, unknown>[]);
+              const hit = rows.find((row) => {
+                const hay = [
+                  row.coverUrl,
+                  row.thumbnailUrl,
+                  row.ogImageUrl,
+                  row.mobileThumbnailUrl,
+                  row.thumbnailVariants ? JSON.stringify(row.thumbnailVariants) : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ');
+                return hay.includes(token);
+              });
+              if (hit) {
+                matchedMeta = {
+                  type: tbl === 'videos' ? 'video' : tbl === 'albums' ? 'album' : 'song',
+                  title: String(hit.title || 'Zedvevo Release'),
+                  artistName: typeof hit.artistName === 'string' ? hit.artistName : 'Zedvevo Artist',
+                  featuring: typeof hit.featuring === 'string' ? hit.featuring : undefined,
+                  producer: typeof hit.producer === 'string' ? hit.producer : undefined,
+                  genre: typeof hit.genre === 'string' ? hit.genre : undefined,
+                };
+                break;
+              }
+            }
+            if (matchedMeta) {
+              const logoBuf = loadDefaultLogoBuffer();
+              const ogBuf = await generateBrandedOgCard({
+                type: matchedMeta.type,
+                title: matchedMeta.title,
+                subtitle: matchedMeta.artistName,
+                featuring: matchedMeta.featuring,
+                producer: matchedMeta.producer,
+                secondary: matchedMeta.genre || (matchedMeta.type === 'video' ? 'ZEDVEVO VIDEO' : 'ZEDVEVO MUSIC'),
+                brandName: 'Zedvevo',
+                domainLabel: 'zedvevo.xyz',
+                logoBuffer: logoBuf,
+                format: 'jpeg',
+                cacheKey: `recover_${token}_${vKeyLower}`,
+              }).catch(() => null);
+              if (ogBuf && ogBuf.length > 0) {
+                const optimized =
+                  vKeyLower === 'og1200' && !wantWebp
+                    ? null
+                    : await optimizeUploadedImageVariants(ogBuf).catch(() => null);
+                const finalBuf = pickVariantBuffer(optimized) || ogBuf;
+                stored = {
+                  buffer: finalBuf,
+                  mimeType: optimized ? (wantWebp ? 'image/webp' : 'image/jpeg') : 'image/jpeg',
+                };
+                isRecoveredFallback = true;
+              }
+            }
+          } catch {
+            // Fall through to 404
+          }
+        }
+      }
+    }
     if (!stored) {
       res.status(404).json({ error: 'Media file not found on server.' });
       return;
     }
-    // Warm local ephemeral cache on this container
-    try {
-      fs.mkdirSync(UPLOADS_DIR, { recursive: true });
-      const diskPath = path.resolve(UPLOADS_DIR, cleanName);
-      if (diskPath.startsWith(UPLOADS_DIR + path.sep)) {
-        fs.promises.writeFile(diskPath, stored.buffer).catch(() => {});
+    // Warm local ephemeral cache on this container (skip caching synthetic fallback forever)
+    if (!isRecoveredFallback) {
+      try {
+        fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+        const diskPath = path.resolve(UPLOADS_DIR, cleanName);
+        if (diskPath.startsWith(UPLOADS_DIR + path.sep)) {
+          fs.promises.writeFile(diskPath, stored.buffer).catch(() => {});
+        }
+      } catch {
+        // Ignore cache write errors
       }
-    } catch {
-      // Ignore cache write errors
     }
     const ext = path.extname(cleanName).toLowerCase();
     const totalLength = stored.buffer.length;
     res.setHeader('Content-Type', stored.mimeType);
     res.setHeader('Accept-Ranges', 'bytes');
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.setHeader('Cache-Control', isRecoveredFallback ? 'public, max-age=300' : 'public, max-age=31536000, immutable');
     if (ext === '.svg') {
       res.setHeader('Content-Security-Policy', 'sandbox');
     }
@@ -3875,22 +3989,21 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
               const webpPath = path.resolve(UPLOADS_DIR, s.webpName);
               await fs.promises.writeFile(jpgPath, s.jpg);
               await fs.promises.writeFile(webpPath, s.webp);
-              await persistUploadToMediaStore({
+              const jpgPersist = await persistUploadToMediaStoreDetailed({
                 filename: s.jpgName,
                 filePath: jpgPath,
                 mimeType: 'image/jpeg',
                 uploadedBy: params.uploadedBy || 'system',
                 authToken: params.authToken,
               });
-              await persistUploadToMediaStore({
+              await persistUploadToMediaStoreDetailed({
                 filename: s.webpName,
                 filePath: webpPath,
                 mimeType: 'image/webp',
                 uploadedBy: params.uploadedBy || 'system',
                 authToken: params.authToken,
               }).catch(() => {});
-              await tryUploadFileToFirebaseStorage(jpgPath, `thumbnails/${s.jpgName}`, 'image/jpeg').catch(() => null);
-              variantUrls[s.key] = `/uploads/${s.jpgName}`;
+              variantUrls[s.key] = jpgPersist.publicUrl || `/uploads/${s.jpgName}`;
             }
             const coverUrl = variantUrls.cover1000;
             const thumbnailUrl = variantUrls.thumb1280;
@@ -3970,15 +4083,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         }
 
         const mime = spec.suffix.endsWith('.png') ? 'image/png' : 'image/jpeg';
-        await persistUploadToMediaStore({
+        const persistRes = await persistUploadToMediaStoreDetailed({
           filename: outName,
           filePath: outPath,
           mimeType: mime,
           uploadedBy: params.uploadedBy || 'system',
           authToken: params.authToken,
         });
-        await tryUploadFileToFirebaseStorage(outPath, `thumbnails/${outName}`, mime).catch(() => null);
-        variantUrls[spec.key] = `/uploads/${outName}`;
+        variantUrls[spec.key] = persistRes.publicUrl || `/uploads/${outName}`;
       }
 
       const coverUrl = variantUrls.cover1000;
