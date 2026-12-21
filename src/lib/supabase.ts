@@ -208,3 +208,123 @@ export function subscribeSupabaseRealtime(
     }
   };
 }
+
+export const SUPABASE_MEDIA_BUCKET = 'zedvevo-media';
+
+let cachedAuthClient: SupabaseClient | null = null;
+
+export function getSupabaseAuthClient(): SupabaseClient | null {
+  if (cachedAuthClient) return cachedAuthClient;
+  const cfg = getSupabaseConfig();
+  if (!cfg.configured) return null;
+  try {
+    cachedAuthClient = createClient(cfg.url, cfg.publishableKey, {
+      auth: {
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: true,
+        storageKey: 'zedvevo-supabase-auth',
+      },
+    });
+    return cachedAuthClient;
+  } catch {
+    return null;
+  }
+}
+
+export async function getSupabaseAuthSessionUser(): Promise<{ id: string; email: string } | null> {
+  const client = getSupabaseAuthClient();
+  if (!client) return null;
+  try {
+    const { data } = await client.auth.getSession();
+    const user = data.session?.user;
+    if (!user?.id) return null;
+    return { id: user.id, email: user.email || '' };
+  } catch {
+    return null;
+  }
+}
+
+export async function supabaseDirectSignIn(
+  email: string,
+  password: string
+): Promise<{ ok: boolean; user?: { id: string; email: string }; error?: string }> {
+  const client = getSupabaseAuthClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const { data, error } = await client.auth.signInWithPassword({
+    email: email.trim(),
+    password,
+  });
+  if (error || !data.user) {
+    return { ok: false, error: error?.message || 'Unable to sign in to Supabase.' };
+  }
+  return { ok: true, user: { id: data.user.id, email: data.user.email || email.trim() } };
+}
+
+export async function supabaseDirectSignUp(
+  email: string,
+  password: string
+): Promise<{ ok: boolean; user?: { id: string; email: string }; needsEmailConfirm?: boolean; error?: string }> {
+  const client = getSupabaseAuthClient();
+  if (!client) return { ok: false, error: 'Supabase is not configured.' };
+  const { data, error } = await client.auth.signUp({
+    email: email.trim(),
+    password,
+  });
+  if (error) {
+    return { ok: false, error: error.message || 'Unable to create Supabase account.' };
+  }
+  return {
+    ok: true,
+    user: data.user ? { id: data.user.id, email: data.user.email || email.trim() } : undefined,
+    needsEmailConfirm: Boolean(data.user && !data.session),
+  };
+}
+
+export async function supabaseDirectSignOut(): Promise<void> {
+  const client = getSupabaseAuthClient();
+  if (!client) return;
+  await client.auth.signOut().catch(() => {});
+}
+
+export function getSupabasePublicMediaUrl(filename: string): string | null {
+  const cfg = getSupabaseConfig();
+  const clean = filename.trim().split('/').pop() || '';
+  if (!cfg.configured || !clean) return null;
+  return `${cfg.url}/storage/v1/object/public/${SUPABASE_MEDIA_BUCKET}/${encodeURIComponent(clean)}`;
+}
+
+export async function supabaseDirectUpsert(
+  table: SupabaseTableName,
+  record: Record<string, unknown>
+): Promise<{ ok: boolean; error?: string }> {
+  const client = getSupabaseAuthClient();
+  if (!client) return { ok: false, error: 'Supabase not configured.' };
+  const session = await getSupabaseAuthSessionUser();
+  if (!session) return { ok: false, error: 'Not signed into Supabase Auth.' };
+  const id = String(record.id || record.uid || '').trim();
+  if (!id) return { ok: false, error: 'Record id missing.' };
+  const nowIso = new Date().toISOString();
+  const row = {
+    id,
+    payload: { ...record, id },
+    updated_at: nowIso,
+  };
+  const { error } = await client.from(table).upsert([row], { onConflict: 'id' });
+  if (error) return { ok: false, error: error.message };
+  return { ok: true };
+}
+
+export async function supabaseDirectDelete(
+  table: SupabaseTableName,
+  id: string
+): Promise<{ ok: boolean; error?: string }> {
+  const client = getSupabaseAuthClient();
+  if (!client) return { ok: false, error: 'Supabase not configured.' };
+  const session = await getSupabaseAuthSessionUser();
+  if (!session) return { ok: false, error: 'Not signed into Supabase Auth.' };
+  const { error } = await client.from(table).delete().eq('id', id.trim());
+  if (error) return { ok: false, error: error.message };
+  return { ok: true };
+}
+

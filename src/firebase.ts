@@ -168,13 +168,10 @@ async function runConnectionProbe(): Promise<void> {
 }
 
 function testConnection() {
-  if (typeof window !== 'undefined' && typeof navigator !== 'undefined' && navigator.onLine === false) {
-    window.addEventListener('online', () => {
-      void runConnectionProbe();
-    }, { once: true });
-    return;
-  }
-  void runConnectionProbe();
+  // Firestore catalog is disconnected in favor of Supabase as the primary real-time database.
+  // Skipping startup getDocFromServer prevents unnecessary Firebase 429 quota errors.
+  void runConnectionProbe;
 }
 
 testConnection();
+

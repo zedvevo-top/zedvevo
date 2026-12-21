@@ -157,6 +157,8 @@ import {
   syncOwnItemToSupabase,
 } from '../services/supabaseSyncService';
 
+const FIRESTORE_CATALOG_DISCONNECTED = true;
+
 const FIRESTORE_TO_SUPABASE_TABLE: Record<
   'musicTracks' | 'videos' | 'feedPosts' | 'albums' | 'playlists',
   SupabaseTableName
@@ -2319,8 +2321,21 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setFirebaseAdminDiagnosticMode(isAdmin);
   }, [isAdmin]);
 
-  // Public Catalog Live Listeners
+  // Public Catalog Live Listeners (disconnected when Supabase is primary to avoid Firebase 429 quota exhaustion)
   useEffect(() => {
+    if (FIRESTORE_CATALOG_DISCONNECTED) {
+      void fetchJinglesConfigApi().then((cfg) => {
+        if (cfg) {
+          setJingleSettings((prev) => ({
+            ...DEFAULT_JINGLE_SETTINGS,
+            ...prev,
+            ...cfg,
+            jingles: Array.isArray(cfg.jingles) && cfg.jingles.length > 0 ? cfg.jingles : prev.jingles || [],
+          }));
+        }
+      });
+      return;
+    }
     const unsubs: Array<() => void> = [];
 
     unsubs.push(
@@ -2864,6 +2879,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   // Role-aware Profiles, Podcasts, Hero Banners, Advertisements listeners
   useEffect(() => {
+    if (FIRESTORE_CATALOG_DISCONNECTED) return;
     if (!authReady) return;
     const unsubs: Array<() => void> = [];
 
@@ -9845,7 +9861,10 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         supabaseHydratedRef.current = true;
       })
       .catch(() => {
-        // Non-blocking: Firestore remains active
+        // Non-blocking fallback
+      })
+      .finally(() => {
+        if (active) setLoadingCatalog(false);
       });
 
     const unsubscribe = subscribeSupabaseRealtime(

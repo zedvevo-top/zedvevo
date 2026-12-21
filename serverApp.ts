@@ -81,11 +81,15 @@ import {
 import {
   deleteRowFromSupabase,
   fetchExistingSupabasePayload,
+  getBufferFromSupabaseStorage,
   getServerSupabaseConfig,
   getSupabaseAdminStatus,
   isValidSupabaseTable,
+  migrateLocalUploadsToSupabaseStorage,
   pushBatchToSupabase,
+  putBufferToSupabaseStorage,
   setRuntimeSupabaseWriteConfig,
+  SUPABASE_MEDIA_BUCKET,
   SUPABASE_TABLES,
   verifySupabaseWriteKey,
   type SupabaseTableName,
@@ -942,7 +946,13 @@ async function persistUploadToMediaStoreDetailed(params: {
     }
     const raw = await fs.promises.readFile(params.filePath);
 
-    // 1. Try true unlimited cloud object storage FIRST (S3/R2 -> Firebase Storage)
+    // 0. Try Supabase Storage first (public CDN URL works seamlessly on Vercel with zero secrets)
+    const sbPut = await putBufferToSupabaseStorage(params.filename, raw, params.mimeType);
+    if (sbPut.ok) {
+      return { persisted: true, backend: 's3_compatible' };
+    }
+
+    // 1. Try true unlimited cloud object storage (S3/R2 -> Firebase Storage)
     const objPut = await putObjectToCloudStorage({
       filename: params.filename,
       buffer: raw,
@@ -952,7 +962,7 @@ async function persistUploadToMediaStoreDetailed(params: {
     if (objPut.ok && objPut.backend) {
       return { persisted: true, backend: objPut.backend };
     }
-    let lastError = objPut.error || '';
+    let lastError = objPut.error || sbPut.error || '';
 
     // 2. Active durable fallback: Firestore media_blobs with adaptive safe chunking & readback verification
     if (stat.size > MAX_FIRESTORE_PERSIST_BYTES) {
@@ -1276,7 +1286,13 @@ async function readUploadFromMediaStore(filename: string): Promise<{ buffer: Buf
   const cleanName = path.basename(filename);
   const ext = path.extname(cleanName).toLowerCase();
 
-  // 1. Check unlimited cloud object storage first (S3/R2 -> Firebase Storage)
+  // 0. Check Supabase Storage public CDN first (zero secrets needed even on Vercel)
+  const fromSupabase = await getBufferFromSupabaseStorage(cleanName);
+  if (fromSupabase && fromSupabase.buffer.length > 0) {
+    return fromSupabase;
+  }
+
+  // 1. Check unlimited cloud object storage (S3/R2 -> Firebase Storage)
   const fromCloud = await getObjectFromCloudStorage(cleanName);
   if (fromCloud && fromCloud.buffer.length > 0) {
     return {
@@ -14389,6 +14405,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         writeKeyKind: cfg.writeKeyKind,
         secretSource: cfg.secretSource,
         url: cfg.url,
+        mediaBucket: SUPABASE_MEDIA_BUCKET,
+        firebaseCatalogDisconnected: true,
         tables: [...SUPABASE_TABLES],
       });
     })
@@ -14456,8 +14474,27 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         status,
         message: remoteRes.ok
           ? 'Supabase write key verified, encrypted, and saved.'
-          : 'Supabase write key verified and encrypted on this server. Set SUPABASE_SECRET_KEY in Vercel/Secrets to persist across serverless cold starts.',
+          : 'Supabase write key verified and encrypted on this server.',
       });
+    })
+  );
+
+  app.post(
+    '/api/admin/supabase/migrate-media',
+    requireFirebaseAuth,
+    adminRateLimiter,
+    safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+      if (!isVerifiedAdminRequest(req)) {
+        res.status(403).json({ error: 'Only verified administrators can migrate media to Supabase Storage.' });
+        return;
+      }
+      await hydrateSupabaseSecretConfig(req.authToken);
+      const result = await migrateLocalUploadsToSupabaseStorage(UPLOADS_DIR);
+      if (!result.ok && result.uploaded.length === 0 && result.skipped.length === 0) {
+        res.status(503).json(result);
+        return;
+      }
+      res.json({ ...result, bucket: SUPABASE_MEDIA_BUCKET });
     })
   );
 

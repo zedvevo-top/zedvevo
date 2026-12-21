@@ -2,6 +2,8 @@ import fs from 'fs';
 import path from 'path';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
+export const SUPABASE_MEDIA_BUCKET = 'zedvevo-media';
+
 export const SUPABASE_TABLES = [
   'public_profiles',
   'artist_profiles',
@@ -480,14 +482,14 @@ async function probeWriteKeyCapability(
   if (!secretKey) {
     return {
       valid: false,
-      message: 'Add SUPABASE_SECRET_KEY (sb_secret_... or service_role JWT) in Settings -> Secrets.',
+      message: 'No server write key set. Reads and Realtime are live; sign into your Supabase account in Admin -> Supabase Sync to write directly without a server key.',
     };
   }
   if (kind === 'publishable_key' || kind === 'anon_jwt') {
     return {
       valid: false,
       message:
-        'SUPABASE_SECRET_KEY is currently set to a publishable/anon key (which cannot bypass RLS). Replace it with your Secret Key (starts with sb_secret_ or legacy service_role JWT).',
+        'Configured key is a publishable/anon key (which cannot bypass RLS). Use your Secret Key (sb_secret_... or service_role JWT) or sign into Supabase Auth directly.',
     };
   }
   try {
@@ -642,7 +644,7 @@ export async function pushBatchToSupabase(
       totalPushed: 0,
       writeKeyKind: cfg.writeKeyKind,
       error:
-        'Server write key missing. Add SUPABASE_SECRET_KEY (or SUPABASE_SERVICE_ROLE_KEY) in Settings -> Secrets to allow RLS-safe pushes.',
+        'Direct Supabase sign-in or server write key required for writes. Sign into your Supabase account in Admin -> Supabase Sync (no Vercel setup needed).',
     };
   }
 
@@ -765,4 +767,155 @@ export async function fetchExistingSupabasePayload(
     ? (payload as Record<string, unknown>)
     : null;
 }
+
+const STORAGE_MIME_MAP: Record<string, string> = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.svg': 'image/svg+xml',
+  '.mp3': 'audio/mpeg',
+  '.m4a': 'audio/mp4',
+  '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+};
+
+let ensuredBucketOk = false;
+
+export function getSupabasePublicMediaUrl(filename: string): string | null {
+  const cfg = getServerSupabaseConfig();
+  const cleanName = path.basename(filename.trim());
+  if (!cfg.configured || !cleanName || cleanName === '.' || cleanName === '..') return null;
+  return `${cfg.url}/storage/v1/object/public/${SUPABASE_MEDIA_BUCKET}/${encodeURIComponent(cleanName)}`;
+}
+
+export async function ensureSupabaseMediaBucket(): Promise<{ ok: boolean; error?: string }> {
+  if (ensuredBucketOk) return { ok: true };
+  const writer = getSupabaseWriteClient();
+  if (!writer) return { ok: false, error: 'Server write key not configured.' };
+  try {
+    const { data: buckets, error: listErr } = await writer.storage.listBuckets();
+    if (!listErr && Array.isArray(buckets) && buckets.some((b) => b.name === SUPABASE_MEDIA_BUCKET)) {
+      ensuredBucketOk = true;
+      return { ok: true };
+    }
+    const { error: createErr } = await writer.storage.createBucket(SUPABASE_MEDIA_BUCKET, {
+      public: true,
+    });
+    if (createErr && !String(createErr.message || '').toLowerCase().includes('already exists')) {
+      return { ok: false, error: createErr.message };
+    }
+    ensuredBucketOk = true;
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+export async function putBufferToSupabaseStorage(
+  filename: string,
+  buffer: Buffer,
+  mimeType?: string
+): Promise<{ ok: boolean; publicUrl?: string; error?: string }> {
+  const cleanName = path.basename(filename.trim());
+  if (!cleanName || cleanName === '.' || cleanName === '..') {
+    return { ok: false, error: 'Invalid filename.' };
+  }
+  const writer = getSupabaseWriteClient();
+  if (!writer) {
+    return { ok: false, error: 'Server write key not configured.' };
+  }
+  const bucketRes = await ensureSupabaseMediaBucket();
+  if (!bucketRes.ok) return { ok: false, error: bucketRes.error };
+  const ext = path.extname(cleanName).toLowerCase();
+  const contentType = mimeType && mimeType !== 'application/octet-stream'
+    ? mimeType
+    : STORAGE_MIME_MAP[ext] || 'application/octet-stream';
+  const { error } = await writer.storage
+    .from(SUPABASE_MEDIA_BUCKET)
+    .upload(cleanName, buffer, {
+      contentType,
+      upsert: true,
+      cacheControl: '31536000',
+    });
+  if (error) return { ok: false, error: error.message };
+  return { ok: true, publicUrl: getSupabasePublicMediaUrl(cleanName) || undefined };
+}
+
+export async function getBufferFromSupabaseStorage(
+  filename: string
+): Promise<{ buffer: Buffer; mimeType: string } | null> {
+  const publicUrl = getSupabasePublicMediaUrl(filename);
+  if (!publicUrl) return null;
+  try {
+    const res = await fetch(publicUrl, { signal: AbortSignal.timeout(15_000) });
+    if (!res.ok) return null;
+    const arr = await res.arrayBuffer();
+    const buffer = Buffer.from(arr);
+    if (buffer.length === 0) return null;
+    const ext = path.extname(filename).toLowerCase();
+    const headerType = res.headers.get('content-type') || '';
+    const mimeType =
+      headerType && headerType !== 'application/octet-stream'
+        ? headerType
+        : STORAGE_MIME_MAP[ext] || 'application/octet-stream';
+    return { buffer, mimeType };
+  } catch {
+    return null;
+  }
+}
+
+export async function migrateLocalUploadsToSupabaseStorage(
+  uploadsDir: string
+): Promise<{ ok: boolean; uploaded: string[]; skipped: string[]; errors: string[] }> {
+  const uploaded: string[] = [];
+  const skipped: string[] = [];
+  const errors: string[] = [];
+  const writer = getSupabaseWriteClient();
+  if (!writer) {
+    return { ok: false, uploaded, skipped, errors: ['Server write key not configured.'] };
+  }
+  if (!fs.existsSync(uploadsDir)) {
+    return { ok: true, uploaded, skipped, errors };
+  }
+  const bucketRes = await ensureSupabaseMediaBucket();
+  if (!bucketRes.ok) {
+    return { ok: false, uploaded, skipped, errors: [bucketRes.error || 'Could not ensure media bucket.'] };
+  }
+  let entries: string[] = [];
+  try {
+    entries = fs.readdirSync(uploadsDir);
+  } catch (err) {
+    return { ok: false, uploaded, skipped, errors: [err instanceof Error ? err.message : String(err)] };
+  }
+  for (const name of entries) {
+    if (!/^[a-zA-Z0-9._\-]+$/.test(name)) continue;
+    const fullPath = path.resolve(uploadsDir, name);
+    if (!fullPath.startsWith(path.resolve(uploadsDir) + path.sep)) continue;
+    try {
+      const stat = fs.statSync(fullPath);
+      if (!stat.isFile() || stat.size <= 0) continue;
+      // Check if already exists publicly to avoid redundant uploads on every restart
+      const existingUrl = getSupabasePublicMediaUrl(name);
+      if (existingUrl) {
+        const head = await fetch(existingUrl, { method: 'HEAD', signal: AbortSignal.timeout(5_000) }).catch(() => null);
+        if (head && head.ok) {
+          skipped.push(name);
+          continue;
+        }
+      }
+      const buf = fs.readFileSync(fullPath);
+      const res = await putBufferToSupabaseStorage(name, buf);
+      if (res.ok) uploaded.push(name);
+      else errors.push(`${name}: ${res.error || 'upload failed'}`);
+    } catch (err) {
+      errors.push(`${name}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  return { ok: errors.length === 0, uploaded, skipped, errors };
+}
+
 

@@ -1,5 +1,10 @@
 import { auth } from '../firebase';
-import type { SupabaseTableName } from '../lib/supabase';
+import {
+  getSupabaseAuthSessionUser,
+  supabaseDirectDelete,
+  supabaseDirectUpsert,
+  type SupabaseTableName,
+} from '../lib/supabase';
 
 export interface SupabaseAdminStatusResponse {
   ok: boolean;
@@ -99,6 +104,38 @@ export async function clearSupabaseWriteKey(): Promise<SupabaseAdminStatusRespon
 export async function pushCollectionsToSupabase(
   collections: Partial<Record<SupabaseTableName, Record<string, unknown>[]>>
 ): Promise<SupabasePushResponse> {
+  // If signed directly into Supabase Auth, write straight to Supabase via RLS (no Vercel secret key needed)
+  const sbUser = await getSupabaseAuthSessionUser();
+  if (sbUser) {
+    const results: SupabasePushTableResult[] = [];
+    let totalPushed = 0;
+    let firstError: string | undefined;
+    for (const [table, items] of Object.entries(collections) as Array<[SupabaseTableName, Record<string, unknown>[] | undefined]>) {
+      if (!Array.isArray(items) || items.length === 0) continue;
+      let pushed = 0;
+      let tableErr: string | undefined;
+      for (const item of items) {
+        const res = await supabaseDirectUpsert(table, item);
+        if (res.ok) pushed += 1;
+        else {
+          tableErr = tableErr || res.error || 'RLS denied direct write.';
+          firstError = firstError || `${table}: ${tableErr}`;
+        }
+      }
+      totalPushed += pushed;
+      results.push({ table, attempted: items.length, pushed, ...(tableErr ? { error: tableErr } : {}) });
+    }
+    if (totalPushed > 0 || !auth.currentUser) {
+      return {
+        ok: results.every((r) => !r.error),
+        results,
+        totalPushed,
+        writeKeyKind: 'supabase_auth_rls',
+        ...(firstError ? { error: firstError } : {}),
+      };
+    }
+  }
+
   const headers = await getAuthHeaders();
   const res = await fetch('/api/admin/supabase/push', {
     method: 'POST',
@@ -116,6 +153,11 @@ export async function mirrorSingleItemToSupabase(
   table: SupabaseTableName,
   record: Record<string, unknown>
 ): Promise<void> {
+  const sbUser = await getSupabaseAuthSessionUser();
+  if (sbUser) {
+    const direct = await supabaseDirectUpsert(table, record);
+    if (direct.ok) return;
+  }
   if (!auth.currentUser) return;
   try {
     const headers = await getAuthHeaders();
@@ -130,7 +172,13 @@ export async function mirrorSingleItemToSupabase(
 }
 
 export async function mirrorDeleteToSupabase(table: SupabaseTableName, id: string): Promise<void> {
-  if (!auth.currentUser || !id) return;
+  if (!id) return;
+  const sbUser = await getSupabaseAuthSessionUser();
+  if (sbUser) {
+    const direct = await supabaseDirectDelete(table, id);
+    if (direct.ok) return;
+  }
+  if (!auth.currentUser) return;
   try {
     const headers = await getAuthHeaders();
     await fetch('/api/admin/supabase/delete', {
@@ -147,7 +195,13 @@ export async function syncOwnItemToSupabase(
   table: SupabaseTableName,
   record: Record<string, unknown>
 ): Promise<void> {
-  if (!auth.currentUser || !record) return;
+  if (!record) return;
+  const sbUser = await getSupabaseAuthSessionUser();
+  if (sbUser) {
+    const direct = await supabaseDirectUpsert(table, record);
+    if (direct.ok) return;
+  }
+  if (!auth.currentUser) return;
   try {
     const headers = await getAuthHeaders();
     await fetch('/api/supabase/upsert', {
@@ -159,3 +213,36 @@ export async function syncOwnItemToSupabase(
     // Non-blocking real-time mirror
   }
 }
+
+export async function migrateLocalMediaToSupabase(): Promise<{
+  ok: boolean;
+  bucket?: string;
+  uploaded: string[];
+  skipped: string[];
+  errors: string[];
+}> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/admin/supabase/migrate-media', {
+    method: 'POST',
+    headers,
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    bucket?: string;
+    uploaded?: string[];
+    skipped?: string[];
+    errors?: string[];
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || 'Could not migrate local media to Supabase Storage.');
+  }
+  return {
+    ok: Boolean(data.ok),
+    bucket: data.bucket,
+    uploaded: Array.isArray(data.uploaded) ? data.uploaded : [],
+    skipped: Array.isArray(data.skipped) ? data.skipped : [],
+    errors: Array.isArray(data.errors) ? data.errors : [],
+  };
+}
+

@@ -126,6 +126,18 @@ if (!process.env.VERCEL && !process.env.VERCEL_ENV) {
   createServerApp().then((app) => {
     const server = app.listen(PORT, '0.0.0.0', () => {
       console.log(`Zedvevo server running on http://0.0.0.0:${PORT}`);
+      void import('./server/supabaseService.ts')
+        .then(({ migrateLocalUploadsToSupabaseStorage }) =>
+          migrateLocalUploadsToSupabaseStorage(path.resolve(process.cwd(), 'uploads'))
+        )
+        .then((res) => {
+          if (res.uploaded.length > 0 || res.errors.length > 0) {
+            console.log(
+              `[supabase-media-sync] uploaded=${res.uploaded.length} skipped=${res.skipped.length} errors=${res.errors.length}`
+            );
+          }
+        })
+        .catch(() => {});
     });
     server.keepAliveTimeout = 65_000;
     server.headersTimeout = 66_000;
