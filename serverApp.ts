@@ -80,19 +80,24 @@ import {
   updateLedgerTransactionStatus,
 } from './server/awardsLedger.ts';
 import {
+  createSignedUploadUrlInSupabase,
   deleteObjectFromSupabaseStorage,
   deleteRowFromSupabase,
   fetchExistingSupabasePayload,
   getBufferFromSupabaseStorage,
   getServerSupabaseConfig,
   getSupabaseAdminStatus,
+  getSupabasePublicMediaUrl,
+  getSupabaseStorageObjectAtPath,
   getSupabaseWriteClient,
   isValidSupabaseTable,
   listSupabaseRows,
   migrateLocalUploadsToSupabaseStorage,
   pushBatchToSupabase,
   putBufferToSupabaseStorage,
+  putSupabaseStorageObjectAtPath,
   readEncryptedServerConfigFromSupabase,
+  removeSupabaseStoragePaths,
   resolveWriteClient,
   setRuntimeSupabaseWriteConfig,
   SUPABASE_MEDIA_BUCKET,
@@ -3164,6 +3169,96 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     return { key, dir };
   }
 
+  // Direct-to-Supabase-Storage signed upload URL (completely bypasses serverless 4.5 MB request body limits)
+  app.post('/api/upload/sign', requireFirebaseAuth, uploadRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const originalName = typeof body.originalName === 'string' && body.originalName.trim() ? body.originalName.trim() : 'media.bin';
+    const rawMime = typeof body.mimeType === 'string' ? body.mimeType : '';
+    const fileSize = Number(body.size || 0);
+    const MAX_DIRECT_BYTES = 200 * 1024 * 1024;
+    if (fileSize > MAX_DIRECT_BYTES) {
+      res.status(413).json({ ok: false, error: 'File exceeds the 200 MB upload limit.' });
+      return;
+    }
+    const info = resolveAllowedUploadType(rawMime, originalName);
+    if (!info) {
+      res.status(400).json({
+        ok: false,
+        error: `Unsupported file format (${rawMime || path.extname(originalName) || 'unknown'}). Allowed: MP3, WAV, FLAC, M4A, AAC, OGG, MP4, MOV, WEBM, JPG, PNG, WEBP, SVG, ICO.`,
+      });
+      return;
+    }
+    await hydrateSupabaseSecretConfig(req.authToken);
+    if (!resolveWriteClient(extractSupabaseToken(req))) {
+      res.status(200).json({ ok: false, fallback: 'chunked' });
+      return;
+    }
+    const filename = `${crypto.randomUUID()}${info.ext}`;
+    const signed = await createSignedUploadUrlInSupabase(filename, { userAccessToken: extractSupabaseToken(req) });
+    if (!signed.ok || !signed.signedUrl) {
+      res.status(200).json({ ok: false, fallback: 'chunked', error: signed.error || 'Direct upload unavailable.' });
+      return;
+    }
+    res.json({
+      ok: true,
+      uploadUrl: signed.signedUrl,
+      token: signed.token,
+      filename,
+      publicUrl: signed.publicUrl || '',
+      originalName: path.basename(originalName),
+      mimeType: info.mime,
+      category: info.category,
+    });
+  }));
+
+  app.post('/api/upload/confirm', requireFirebaseAuth, uploadRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const rawFilename = typeof body.filename === 'string' ? path.basename(body.filename.trim()) : '';
+    const originalName = typeof body.originalName === 'string' && body.originalName.trim() ? path.basename(body.originalName.trim()) : rawFilename;
+    const rawMime = typeof body.mimeType === 'string' ? body.mimeType : '';
+    const reportedSize = Math.max(0, Number(body.size || 0) || 0);
+    if (!rawFilename || rawFilename === '.' || rawFilename === '..' || !/^[a-zA-Z0-9._\-]+$/.test(rawFilename)) {
+      res.status(400).json({ ok: false, error: 'Invalid uploaded filename.' });
+      return;
+    }
+    const info = resolveAllowedUploadType(rawMime, rawFilename);
+    if (!info) {
+      res.status(400).json({ ok: false, error: 'Unsupported uploaded file format.' });
+      return;
+    }
+    const publicUrl = getSupabasePublicMediaUrl(rawFilename);
+    let verifiedSize = reportedSize;
+    if (publicUrl) {
+      try {
+        const headRes = await fetch(publicUrl, { method: 'HEAD', signal: AbortSignal.timeout(8000) });
+        if (!headRes.ok) {
+          res.status(404).json({ ok: false, error: 'Uploaded file was not found in storage. Please retry.' });
+          return;
+        }
+        const lenHeader = Number(headRes.headers.get('content-length') || 0);
+        if (Number.isFinite(lenHeader) && lenHeader > 0) {
+          verifiedSize = lenHeader;
+        }
+      } catch {
+        // Proceed with reported size if transient HEAD check times out right after PUT
+      }
+    }
+    const resolvedUrl =
+      info.category === 'image' && publicUrl ? publicUrl : `/uploads/${rawFilename}`;
+    res.json({
+      ok: true,
+      url: resolvedUrl,
+      ...(publicUrl ? { supabaseUrl: publicUrl } : {}),
+      filename: rawFilename,
+      originalName,
+      mimeType: info.mime,
+      size: verifiedSize,
+      category: info.category,
+      persisted: true,
+      storageBackend: 'supabase_storage',
+    });
+  }));
+
   app.post('/api/upload/chunk', requireFirebaseAuth, chunkUploadRateLimiter, (req: AuthenticatedRequest, res: Response) => {
     chunkUpload.single('chunk')(req, res, async (err: unknown) => {
       try {
@@ -3204,8 +3299,25 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           return;
         }
 
-        // Save in memory cache immediately and write atomically to disk so chunks cannot vanish mid-session.
+        // Save in memory cache immediately, mirror to Supabase Storage when configured (so multi-instance
+        // serverless requests never lose chunks), and write atomically to local disk.
         storeMemoryChunk(sessionInfo.key, chunkIndex, totalChunks, req.file.buffer);
+        let stagedInCloud = false;
+        try {
+          await hydrateSupabaseSecretConfig(req.authToken);
+          const sbChunkPath = `_chunks/${sessionInfo.key}/part_${chunkIndex}`;
+          if (resolveWriteClient(extractSupabaseToken(req))) {
+            const sbPut = await putSupabaseStorageObjectAtPath(
+              sbChunkPath,
+              req.file.buffer,
+              'application/octet-stream',
+              { userAccessToken: extractSupabaseToken(req) }
+            );
+            stagedInCloud = sbPut.ok;
+          }
+        } catch {
+          // Local disk & memory cache remain active fallback
+        }
         try {
           await fs.promises.mkdir(sessionDir, { recursive: true });
           void sweepStaleUploadChunks();
@@ -3220,16 +3332,17 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           await fs.promises.rename(tmpChunkPath, chunkPath);
           const writtenStat = await fs.promises.stat(chunkPath).catch(() => null);
           if (!writtenStat || writtenStat.size !== req.file.buffer.length) {
-            console.warn(`[api-upload-chunk] Disk verify mismatch for ${sessionInfo.key} part_${chunkIndex}; keeping in memory cache.`);
+            console.warn(`[api-upload-chunk] Disk verify mismatch for ${sessionInfo.key} part_${chunkIndex}; keeping in memory/cloud cache.`);
           }
         } catch (diskErr) {
-          console.warn(`[api-upload-chunk] Disk write failed for ${sessionInfo.key} part_${chunkIndex}; keeping in memory cache:`, diskErr);
+          console.warn(`[api-upload-chunk] Disk write failed for ${sessionInfo.key} part_${chunkIndex}; keeping in memory/cloud cache:`, diskErr);
         }
         res.json({
           ok: true,
           chunkIndex,
           totalChunks,
           bytes: req.file.buffer.length,
+          stagedInCloud,
         });
       } catch (chunkErr) {
         console.error('[api-upload-chunk-error]', chunkErr);
@@ -3266,6 +3379,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
 
+    const sbTokenForChunks = extractSupabaseToken(req);
+    await hydrateSupabaseSecretConfig(req.authToken);
+    const hasCloudChunks = Boolean(resolveWriteClient(sbTokenForChunks));
+    const chunkStoragePaths = Array.from({ length: totalChunks }, (_v, idx) => `_chunks/${sessionInfo.key}/part_${idx}`);
+    const fetchedCloudChunks = new Map<number, Buffer>();
+
     const hasChunkOnDisk = async (idx: number): Promise<string | null> => {
       const partPath = path.resolve(sessionDir, `part_${idx}`);
       if (!partPath.startsWith(sessionDir + path.sep)) return null;
@@ -3278,6 +3397,13 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       const diskPath = await hasChunkOnDisk(i);
       const memBuf = memSession?.chunks.get(i);
       if (!diskPath && (!memBuf || memBuf.length === 0)) {
+        if (hasCloudChunks) {
+          const cloudBuf = await getSupabaseStorageObjectAtPath(chunkStoragePaths[i], { userAccessToken: sbTokenForChunks });
+          if (cloudBuf && cloudBuf.length > 0) {
+            fetchedCloudChunks.set(i, cloudBuf);
+            continue;
+          }
+        }
         missingChunkIndices.push(i);
       }
     }
@@ -3304,7 +3430,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     try {
       for (let i = 0; i < totalChunks; i++) {
         const diskPath = await hasChunkOnDisk(i);
-        const buf = diskPath ? await fs.promises.readFile(diskPath) : memSession?.chunks.get(i);
+        let buf: Buffer | undefined = diskPath
+          ? await fs.promises.readFile(diskPath)
+          : memSession?.chunks.get(i) || fetchedCloudChunks.get(i);
+        if ((!buf || buf.length === 0) && hasCloudChunks) {
+          buf = (await getSupabaseStorageObjectAtPath(chunkStoragePaths[i], { userAccessToken: sbTokenForChunks })) || undefined;
+        }
         if (!buf || buf.length === 0) {
           throw Object.assign(new Error(`Upload chunk ${i + 1} of ${totalChunks} was missing on server.`), {
             status: 409,
@@ -3336,6 +3467,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       if (status !== 409) {
         await fs.promises.rm(sessionDir, { recursive: true, force: true }).catch(() => {});
         dropMemoryChunkSession(sessionInfo.key);
+        if (hasCloudChunks) {
+          void removeSupabaseStoragePaths(chunkStoragePaths, { userAccessToken: sbTokenForChunks });
+        }
       }
       res.status(status).json({
         error: assembleErr instanceof Error ? assembleErr.message : 'Failed to assemble uploaded chunks.',
@@ -3348,6 +3482,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
     await fs.promises.rm(sessionDir, { recursive: true, force: true }).catch(() => {});
     dropMemoryChunkSession(sessionInfo.key);
+    if (hasCloudChunks) {
+      void removeSupabaseStoragePaths(chunkStoragePaths, { userAccessToken: sbTokenForChunks });
+    }
 
     const persistRes = await persistUploadToMediaStoreDetailed({
       filename: finalFilename,
@@ -15335,8 +15472,15 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         prevFollowerIds.includes(req.uid) ||
         prevArtistFollowerIds.includes(req.uid);
 
-      const willFollow =
-        requestedAction === 'follow'
+      const isTargetAdmin =
+        String(targetExisting?.role || '').toLowerCase() === 'admin' ||
+        Boolean(targetExisting?.isAdmin) ||
+        ADMIN_EMAILS.has(String(targetExisting?.contactEmail || targetExisting?.email || '').trim().toLowerCase());
+
+      // All registered users automatically follow admin accounts at all times.
+      const willFollow = isTargetAdmin
+        ? true
+        : requestedAction === 'follow'
           ? true
           : requestedAction === 'unfollow'
             ? false
@@ -15472,14 +15616,19 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
       const writer = writeCtx.client;
 
-      const body = (req.body || {}) as { profile?: Record<string, unknown>; artistProfile?: Record<string, unknown> };
+      const body = (req.body || {}) as {
+        profile?: Record<string, unknown>;
+        artistProfile?: Record<string, unknown>;
+        backfillAll?: boolean;
+      };
       const incomingProfile = body.profile && typeof body.profile === 'object' ? body.profile : null;
       const incomingArtist = body.artistProfile && typeof body.artistProfile === 'object' ? body.artistProfile : null;
+      const wantsBackfillAll = Boolean(body.backfillAll && isVerifiedAdminRequest(req));
 
       const { data: allProfileRows, error: listErr } = await writer
         .from('public_profiles')
         .select('id,role,payload')
-        .limit(500);
+        .limit(1000);
       if (listErr) {
         res.status(503).json({ ok: false, error: listErr.message });
         return;
@@ -15495,22 +15644,22 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             )
           : [];
 
-      const adminRows = rows.filter((r) => {
-        const id = String(r.id || '').trim();
-        if (!id || id === req.uid) return false;
+      const isAdminRow = (r: { id?: unknown; role?: unknown; payload?: unknown }): boolean => {
         const p = (r.payload || {}) as Record<string, unknown>;
-        const role = String(p.role || r.role || '').toLowerCase();
+        const role = String(p.role || r.role || '').trim().toLowerCase();
         const email = String(p.contactEmail || p.email || '').trim().toLowerCase();
-        return role === 'admin' || (email && ADMIN_EMAILS.has(email));
-      });
+        return role === 'admin' || Boolean(p.isAdmin) || (Boolean(email) && ADMIN_EMAILS.has(email));
+      };
 
-      const adminUids = adminRows.map((r) => String(r.id)).filter(Boolean);
+      const allAdminRows = rows.filter((r) => String(r.id || '').trim() && isAdminRow(r));
+      const allAdminUids = allAdminRows.map((r) => String(r.id)).filter(Boolean);
+      const otherAdminUids = allAdminUids.filter((id) => id !== req.uid);
       const existingSelfRow = rows.find((r) => String(r.id) === req.uid);
       const existingSelf = ((existingSelfRow?.payload || {}) as Record<string, unknown>) || {};
       const nowIso = new Date().toISOString();
 
       const prevSelfFollowing = toUnique(existingSelf.followingIds);
-      const nextSelfFollowing = Array.from(new Set([...prevSelfFollowing, ...adminUids]));
+      const nextSelfFollowing = Array.from(new Set([...prevSelfFollowing, ...otherAdminUids]));
       const addedCount = nextSelfFollowing.length - prevSelfFollowing.length;
       const prevSelfFollowingCount = Math.max(0, Number(existingSelf.followingCount ?? 0) || 0);
 
@@ -15519,14 +15668,23 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           incomingProfile?.displayName ||
           (req.userEmail ? req.userEmail.split('@')[0] : 'Zedvevo Member')
       ).slice(0, 120);
+      const selfIsAdmin =
+        isVerifiedAdminRequest(req) ||
+        String(existingSelf.role || '').toLowerCase() === 'admin' ||
+        ADMIN_EMAILS.has(String(req.userEmail || '').trim().toLowerCase());
 
       const selfPayload: Record<string, unknown> = {
         ...existingSelf,
         uid: req.uid,
         id: req.uid,
         displayName: safeDisplayName,
-        role: existingSelf.role || (typeof incomingProfile?.role === 'string' && incomingProfile.role !== 'admin' ? incomingProfile.role : 'listener'),
-        verified: Boolean(existingSelf.verified ?? false),
+        role: selfIsAdmin
+          ? 'admin'
+          : existingSelf.role ||
+            (typeof incomingProfile?.role === 'string' && incomingProfile.role !== 'admin'
+              ? incomingProfile.role
+              : 'listener'),
+        verified: Boolean(existingSelf.verified ?? selfIsAdmin),
         featured: Boolean(existingSelf.featured ?? false),
         avatarUrl: existingSelf.avatarUrl || (typeof incomingProfile?.avatarUrl === 'string' ? incomingProfile.avatarUrl : ''),
         bio: existingSelf.bio || (typeof incomingProfile?.bio === 'string' ? incomingProfile.bio.slice(0, 1000) : ''),
@@ -15542,7 +15700,11 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         updatedAt: nowIso,
       };
 
-      const profileBatch: Record<string, unknown>[] = [selfPayload];
+      const profileUpdatesById = new Map<string, Record<string, unknown>>();
+      // Always persist self when new, incoming draft provided, or missing any admin follow
+      if (!existingSelfRow || incomingProfile || addedCount > 0) {
+        profileUpdatesById.set(req.uid, selfPayload);
+      }
       const artistBatch: Record<string, unknown>[] = [];
 
       if (incomingArtist && ['artist', 'creator', 'label', 'influencer'].includes(String(selfPayload.role || ''))) {
@@ -15567,49 +15729,90 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         }
       }
 
-      for (const aRow of adminRows) {
+      const targetFollowersToAddByAdmin = new Map<string, Set<string>>();
+      for (const aid of otherAdminUids) {
+        const set = targetFollowersToAddByAdmin.get(aid) || new Set<string>();
+        set.add(req.uid);
+        targetFollowersToAddByAdmin.set(aid, set);
+      }
+
+      let backfilledUsersCount = 0;
+      if (wantsBackfillAll && allAdminUids.length > 0) {
+        for (const uRow of rows) {
+          const uid = String(uRow.id || '').trim();
+          if (!uid || uid === req.uid) continue;
+          const up = (uRow.payload || {}) as Record<string, unknown>;
+          const neededAdmins = allAdminUids.filter((aid) => aid !== uid);
+          const prevF = toUnique(up.followingIds);
+          const nextF = Array.from(new Set([...prevF, ...neededAdmins]));
+          const diff = nextF.length - prevF.length;
+          if (diff > 0) {
+            backfilledUsersCount += 1;
+            const prevCount = Math.max(0, Number(up.followingCount ?? 0) || 0);
+            profileUpdatesById.set(uid, {
+              ...up,
+              id: uid,
+              uid,
+              followingIds: nextF,
+              followingCount: Math.max(nextF.length, prevCount + diff),
+              updatedAt: nowIso,
+            });
+          }
+          for (const aid of neededAdmins) {
+            const set = targetFollowersToAddByAdmin.get(aid) || new Set<string>();
+            set.add(uid);
+            targetFollowersToAddByAdmin.set(aid, set);
+          }
+        }
+      }
+
+      for (const aRow of allAdminRows) {
         const aid = String(aRow.id);
-        const ap = { ...((aRow.payload || {}) as Record<string, unknown>) };
-        const prevFollowers = toUnique(ap.followerIds);
-        if (!prevFollowers.includes(req.uid)) {
-          const nextFollowers = Array.from(new Set([...prevFollowers, req.uid]));
-          const prevCount = Math.max(0, Number(ap.followersCount ?? 0) || 0);
-          const nextCount = Array.isArray(ap.followerIds)
-            ? Math.max(nextFollowers.length, prevCount + 1)
-            : Math.max(nextFollowers.length, prevCount + 1);
-          profileBatch.push({
-            ...ap,
+        const addSet = targetFollowersToAddByAdmin.get(aid);
+        if (!addSet || addSet.size === 0) continue;
+        const base = profileUpdatesById.get(aid) || { ...((aRow.payload || {}) as Record<string, unknown>) };
+        const prevFollowers = toUnique(base.followerIds);
+        const nextFollowers = Array.from(new Set([...prevFollowers, ...Array.from(addSet)]));
+        const fDiff = nextFollowers.length - prevFollowers.length;
+        if (fDiff > 0) {
+          const prevCount = Math.max(0, Number(base.followersCount ?? 0) || 0);
+          profileUpdatesById.set(aid, {
+            ...base,
             id: aid,
             uid: aid,
             followerIds: nextFollowers,
-            followersCount: nextCount,
+            followersCount: Math.max(nextFollowers.length, prevCount + fDiff),
             updatedAt: nowIso,
           });
         }
       }
 
-      const pushRes = await pushBatchToSupabase(
-        {
-          public_profiles: profileBatch,
+      const profileBatch = Array.from(profileUpdatesById.values());
+      if (profileBatch.length > 0 || artistBatch.length > 0) {
+        const pushRes = await pushBatchToSupabase(
+          {
+            ...(profileBatch.length > 0 ? { public_profiles: profileBatch } : {}),
+            ...(artistBatch.length > 0 ? { artist_profiles: artistBatch } : {}),
+          },
+          { userAccessToken: sbToken }
+        );
+        if (!pushRes.ok) {
+          res.status(503).json({ ok: false, error: pushRes.error || 'Could not auto-follow admin accounts.' });
+          return;
+        }
+        publicCatalogCache = null;
+        broadcastBatchMutation({
+          ...(profileBatch.length > 0 ? { public_profiles: profileBatch } : {}),
           ...(artistBatch.length > 0 ? { artist_profiles: artistBatch } : {}),
-        },
-        { userAccessToken: sbToken }
-      );
-      if (!pushRes.ok) {
-        res.status(503).json({ ok: false, error: pushRes.error || 'Could not auto-follow admin accounts.' });
-        return;
+        }, 'UPDATE');
       }
-      publicCatalogCache = null;
-      broadcastBatchMutation({
-        public_profiles: profileBatch,
-        ...(artistBatch.length > 0 ? { artist_profiles: artistBatch } : {}),
-      }, 'UPDATE');
 
       res.json({
         ok: true,
-        followedAdminIds: adminUids,
+        followedAdminIds: otherAdminUids,
         followingIds: nextSelfFollowing,
         followingCount: selfPayload.followingCount,
+        backfilledUsersCount,
       });
     })
   );

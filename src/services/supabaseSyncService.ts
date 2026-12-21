@@ -368,11 +368,13 @@ export async function toggleFollowInSupabase(
 export async function autoFollowAdminsInSupabase(payload: {
   profile?: Record<string, unknown>;
   artistProfile?: Record<string, unknown>;
+  backfillAll?: boolean;
 }): Promise<{
   ok: boolean;
   followedAdminIds?: string[];
   followingIds?: string[];
   followingCount?: number;
+  backfilledUsersCount?: number;
   error?: string;
 }> {
   if (!auth.currentUser) return { ok: false, error: 'Sign in required.' };

@@ -42,6 +42,8 @@ import {
   processTrackJingle,
   consumeVideoPaymentProof,
   processMediaThumbnailApi,
+  isRetryableUploadError,
+  formatFriendlyUploadError,
 } from '../../services/uploadService';
 import { AccountRole, MusicTrack, PublicProfile, VideoItem, YouTubeChannelVideo } from '../../types';
 import { extractVideoThumbnailFile } from '../../utils/mediaMetadata';
@@ -162,7 +164,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
   const [musicProgress, setMusicProgress] = useState(0);
   const [musicStepLabel, setMusicStepLabel] = useState('');
   const [musicSubmitting, setMusicSubmitting] = useState(false);
-  const [musicStatusMsg, setMusicStatusMsg] = useState<{ type: 'success' | 'warning'; text: string } | null>(null);
+  const [musicStatusMsg, setMusicStatusMsg] = useState<{ type: 'success' | 'warning'; text: string; canRetry?: boolean } | null>(null);
 
   // Edit Track Modal state
   const [editingTrack, setEditingTrack] = useState<MusicTrack | null>(null);
@@ -222,7 +224,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
   const [showAllUploadJobs, setShowAllUploadJobs] = useState(false);
   const [videoProgress, setVideoProgress] = useState(0);
   const [videoSubmitting, setVideoSubmitting] = useState(false);
-  const [videoStatusMsg, setVideoStatusMsg] = useState<{ type: 'success' | 'warning'; text: string } | null>(null);
+  const [videoStatusMsg, setVideoStatusMsg] = useState<{ type: 'success' | 'warning'; text: string; canRetry?: boolean } | null>(null);
 
   // Followers tab data
   const [followersList, setFollowersList] = useState<PublicProfile[]>([]);
@@ -646,14 +648,16 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       triggerPostSaveRefresh({ delayMs: 900, redirectUrl: '/?tab=home', forceReload: true });
     } catch (err) {
       inFlightProofRef.current.delete(lockKey);
-      const msg = err instanceof Error ? err.message : 'Song processing failed.';
+      const retryable = isRetryableUploadError(err);
+      const rawMsg = err instanceof Error ? err.message : 'Song processing failed.';
+      const friendlyMsg = formatFriendlyUploadError(err, 'Song upload was interrupted. Tap Retry to try again.');
       void createUploadRecord({
         id: uploadIdToUse,
         uploadType: 'song',
         title: titleSnap,
         status: 'failed',
         paymentReference: proof?.paymentReference || (adminFree ? 'ADMIN_FREE' : undefined),
-        errorMessage: msg,
+        errorMessage: rawMsg,
       }).catch(() => {});
       void saveUploadProcessingJob({
         id: `job_${uploadIdToUse}`,
@@ -662,13 +666,16 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
         title: titleSnap,
         paymentReference: proof?.paymentReference || (adminFree ? 'ADMIN_FREE' : undefined),
         status: 'failed',
-        message: msg,
+        message: friendlyMsg,
       }).catch(() => {});
       setMusicStatusMsg({
         type: 'warning',
-        text: adminFree
-          ? `Upload/mastering failed: ${msg}. Fix or retry immediately (Admin upload is free).`
-          : `K12 payment verified (Ref: ${proof?.paymentReference}), but upload/mastering failed: ${msg}. Click "Retry Upload (K12 Already Paid)" below — you will NOT be charged again.`,
+        canRetry: retryable || adminFree || Boolean(proof),
+        text: retryable
+          ? friendlyMsg
+          : adminFree
+            ? friendlyMsg
+            : `Payment verified (Ref: ${proof?.paymentReference}). ${friendlyMsg}`,
       });
     } finally {
       setMusicSubmitting(false);
@@ -938,14 +945,16 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       triggerPostSaveRefresh({ delayMs: 900, redirectUrl: '/?tab=home', forceReload: true });
     } catch (err) {
       inFlightProofRef.current.delete(lockKey);
-      const msg = err instanceof Error ? err.message : 'Video upload failed.';
+      const retryable = isRetryableUploadError(err);
+      const rawMsg = err instanceof Error ? err.message : 'Video upload failed.';
+      const friendlyMsg = formatFriendlyUploadError(err, 'Video upload was interrupted. Tap Retry to try again.');
       void createUploadRecord({
         id: uploadIdToUse,
         uploadType: 'video',
         title: titleSnap,
         status: 'failed',
         paymentReference: proof?.paymentReference || (adminFree ? 'ADMIN_FREE' : undefined),
-        errorMessage: msg,
+        errorMessage: rawMsg,
       }).catch(() => {});
       void saveUploadProcessingJob({
         id: `job_${uploadIdToUse}`,
@@ -954,13 +963,16 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
         title: titleSnap,
         paymentReference: proof?.paymentReference || (adminFree ? 'ADMIN_FREE' : undefined),
         status: 'failed',
-        message: msg,
+        message: friendlyMsg,
       }).catch(() => {});
       setVideoStatusMsg({
         type: 'warning',
-        text: adminFree
-          ? `Video upload failed: ${msg}. Retry anytime (Admin uploads are free).`
-          : `K12 payment verified (Ref: ${proof?.paymentReference}), but video upload failed: ${msg}. Click "Retry Upload (K12 Already Paid)" below — you will NOT be charged again.`,
+        canRetry: retryable || adminFree || Boolean(proof),
+        text: retryable
+          ? friendlyMsg
+          : adminFree
+            ? friendlyMsg
+            : `Payment verified (Ref: ${proof?.paymentReference}). ${friendlyMsg}`,
       });
     } finally {
       setVideoSubmitting(false);
@@ -1940,13 +1952,28 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
 
             {musicStatusMsg && (
               <div
-                className={`p-3 rounded-xl text-xs font-semibold ${
+                className={`p-3 rounded-xl text-xs font-semibold flex flex-wrap items-center justify-between gap-2 ${
                   musicStatusMsg.type === 'warning'
                     ? 'bg-amber-50 border border-amber-200 text-amber-800'
                     : 'bg-emerald-50 border border-emerald-200 text-emerald-800'
                 }`}
               >
-                {musicStatusMsg.text}
+                <span className="flex-1 min-w-0">{musicStatusMsg.text}</span>
+                {musicStatusMsg.type === 'warning' && musicStatusMsg.canRetry && (
+                  <button
+                    type="button"
+                    disabled={musicSubmitting}
+                    onClick={() =>
+                      void executeSongProcessingAndPublish(
+                        isAdmin ? null : verifiedSongProof,
+                        { adminDirect: isAdmin }
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold px-3.5 py-2 rounded-xl text-xs shrink-0 transition-colors"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" /> Retry Upload
+                  </button>
+                )}
               </div>
             )}
 
@@ -2172,7 +2199,24 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                       : 'bg-emerald-50 border border-emerald-200 text-emerald-800'
                   }`}
                 >
-                  <p>{videoStatusMsg.text}</p>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="flex-1 min-w-0">{videoStatusMsg.text}</p>
+                    {videoStatusMsg.type === 'warning' && videoStatusMsg.canRetry && (
+                      <button
+                        type="button"
+                        disabled={videoSubmitting}
+                        onClick={() =>
+                          void executeVideoUploadAndPublish(
+                            isAdmin ? null : verifiedVideoProof,
+                            { adminDirect: isAdmin }
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold px-3.5 py-2 rounded-xl text-xs shrink-0 transition-colors"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" /> Retry Upload
+                      </button>
+                    )}
+                  </div>
                   {publishedVideoTarget && (
                     <button
                       type="button"

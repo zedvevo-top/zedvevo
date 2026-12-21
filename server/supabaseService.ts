@@ -1071,6 +1071,117 @@ export async function deleteObjectFromSupabaseStorage(
   }
 }
 
+function sanitizeStorageObjectPath(rawPath: string): string | null {
+  const normalized = rawPath.replace(/\\/g, '/').replace(/^\/+/, '').trim();
+  if (!normalized || normalized.includes('..') || normalized.includes('\0')) return null;
+  const parts = normalized.split('/').filter(Boolean);
+  if (parts.length === 0) return null;
+  if (parts.some((p) => p === '.' || p === '..' || !/^[a-zA-Z0-9._\-]+$/.test(p))) return null;
+  return parts.join('/');
+}
+
+export async function createSignedUploadUrlInSupabase(
+  filename: string,
+  options?: { userAccessToken?: string }
+): Promise<{
+  ok: boolean;
+  signedUrl?: string;
+  token?: string;
+  path?: string;
+  publicUrl?: string;
+  error?: string;
+}> {
+  const cleanName = path.basename(filename.trim());
+  if (!cleanName || cleanName === '.' || cleanName === '..' || !/^[a-zA-Z0-9._\-]+$/.test(cleanName)) {
+    return { ok: false, error: 'Invalid filename.' };
+  }
+  const writeCtx = resolveWriteClient(options?.userAccessToken);
+  if (!writeCtx) {
+    return { ok: false, error: 'Supabase write access not configured.' };
+  }
+  const bucketRes = await ensureSupabaseMediaBucket(options);
+  if (!bucketRes.ok) return { ok: false, error: bucketRes.error };
+  try {
+    const { data, error } = await writeCtx.client.storage
+      .from(SUPABASE_MEDIA_BUCKET)
+      .createSignedUploadUrl(cleanName, { upsert: true });
+    if (error || !data?.signedUrl) {
+      return { ok: false, error: error?.message || 'Failed to create signed upload URL.' };
+    }
+    return {
+      ok: true,
+      signedUrl: data.signedUrl,
+      token: data.token,
+      path: data.path || cleanName,
+      publicUrl: getSupabasePublicMediaUrl(cleanName) || undefined,
+    };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+export async function putSupabaseStorageObjectAtPath(
+  objectPath: string,
+  buffer: Buffer,
+  mimeType = 'application/octet-stream',
+  options?: { userAccessToken?: string }
+): Promise<{ ok: boolean; error?: string }> {
+  const safePath = sanitizeStorageObjectPath(objectPath);
+  if (!safePath) return { ok: false, error: 'Invalid storage object path.' };
+  const writeCtx = resolveWriteClient(options?.userAccessToken);
+  if (!writeCtx) return { ok: false, error: 'Supabase write access not configured.' };
+  const bucketRes = await ensureSupabaseMediaBucket(options);
+  if (!bucketRes.ok) return { ok: false, error: bucketRes.error };
+  try {
+    const { error } = await writeCtx.client.storage
+      .from(SUPABASE_MEDIA_BUCKET)
+      .upload(safePath, buffer, { contentType: mimeType, upsert: true, cacheControl: '300' });
+    if (error) return { ok: false, error: error.message };
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+export async function getSupabaseStorageObjectAtPath(
+  objectPath: string,
+  options?: { userAccessToken?: string }
+): Promise<Buffer | null> {
+  const safePath = sanitizeStorageObjectPath(objectPath);
+  if (!safePath) return null;
+  const writeCtx = resolveWriteClient(options?.userAccessToken);
+  if (!writeCtx) return null;
+  try {
+    const { data, error } = await writeCtx.client.storage
+      .from(SUPABASE_MEDIA_BUCKET)
+      .download(safePath);
+    if (error || !data) return null;
+    const arr = await data.arrayBuffer();
+    const buf = Buffer.from(arr);
+    return buf.length > 0 ? buf : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function removeSupabaseStoragePaths(
+  objectPaths: string[],
+  options?: { userAccessToken?: string }
+): Promise<void> {
+  const safePaths = objectPaths
+    .map((p) => sanitizeStorageObjectPath(p))
+    .filter((p): p is string => Boolean(p));
+  if (safePaths.length === 0) return;
+  const writeCtx = resolveWriteClient(options?.userAccessToken);
+  if (!writeCtx) return;
+  try {
+    await writeCtx.client.storage.from(SUPABASE_MEDIA_BUCKET).remove(safePaths);
+  } catch {
+    // Best-effort cleanup
+  }
+}
+
+
 export async function listSupabaseRows(
   table: SupabaseTableName,
   limit = 500,

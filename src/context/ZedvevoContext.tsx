@@ -2423,6 +2423,39 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         Boolean((existingPubData as { isAdmin?: boolean } | undefined)?.isAdmin);
       setIsAdmin(adminFlag);
       setFirebaseAdminDiagnosticMode(adminFlag);
+
+      // Ensure every registered user always follows all admin accounts (and admins backfill existing users once per session)
+      const syncKey = `${user.uid}:${adminFlag ? 'admin' : 'user'}`;
+      if (!autoFollowSyncedRef.current.has(syncKey)) {
+        autoFollowSyncedRef.current.add(syncKey);
+        void autoFollowAdminsInSupabase({
+          ...(adminFlag ? { backfillAll: true } : {}),
+        })
+          .then((autoRes) => {
+            if (autoRes.ok && Array.isArray(autoRes.followingIds) && autoRes.followingIds.length > 0) {
+              const syncedSet = new Set<string>(autoRes.followingIds);
+              setFollowedArtistIds(syncedSet);
+              writeFollowedIdsLocal(user.uid, syncedSet);
+              setCurrentProfile((prev) =>
+                prev && prev.uid === user.uid
+                  ? {
+                      ...prev,
+                      followingIds: autoRes.followingIds,
+                      followingCount: Math.max(
+                        autoRes.followingIds!.length,
+                        autoRes.followingCount ?? prev.followingCount ?? 0
+                      ),
+                    }
+                  : prev
+              );
+            } else if (!autoRes.ok) {
+              autoFollowSyncedRef.current.delete(syncKey);
+            }
+          })
+          .catch(() => {
+            autoFollowSyncedRef.current.delete(syncKey);
+          });
+      }
       return adminFlag;
     }
 
@@ -2664,6 +2697,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const lastYoutubeSyncVersionRef = useRef<number | undefined>(undefined);
   const signupInProgressRef = useRef<boolean>(false);
+  const autoFollowSyncedRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     void refreshIntegrationsStatus();
@@ -7401,6 +7435,15 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     const followId = `${firebaseUser.uid}_${artistId}`;
     const wasFollowing = followedArtistIds.has(artistId);
+    const targetProf = profiles.find((p) => p.uid === artistId);
+    const targetEmail = String(targetProf?.contactEmail || '').trim().toLowerCase();
+    const isTargetAdmin =
+      String(targetProf?.role || '').toLowerCase() === 'admin' ||
+      Boolean(targetEmail && SUPER_ADMIN_EMAILS.has(targetEmail));
+    if (wasFollowing && isTargetAdmin) {
+      followPendingRef.current.delete(artistId);
+      return;
+    }
     const delta = wasFollowing ? -1 : 1;
 
     // Optimistic snapshot for rollback

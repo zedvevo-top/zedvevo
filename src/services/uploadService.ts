@@ -190,6 +190,49 @@ class UploadHttpError extends Error {
   }
 }
 
+export function isRetryableUploadError(err: unknown): boolean {
+  if (err instanceof UploadHttpError) {
+    return (
+      err.status === 0 ||
+      err.status === 408 ||
+      err.status === 409 ||
+      err.status === 413 ||
+      err.status === 429 ||
+      err.status >= 500 ||
+      err.isNonJson
+    );
+  }
+  const msg = err instanceof Error ? err.message : String(err || '');
+  return /network error|failed to fetch|timed out|timeout|413|payload_too_large|request entity too large|function_payload_too_large|502|503|504|connection|offline|missing on server|aborted/i.test(
+    msg
+  );
+}
+
+export function formatFriendlyUploadError(err: unknown, fallback = 'Upload interrupted. Please try again.'): string {
+  const raw = err instanceof Error ? err.message : String(err || '').trim();
+  if (!raw) return fallback;
+  if (
+    /function_payload_too_large|request entity too large|http\s*413|status\s*413|\b413\b/i.test(raw)
+  ) {
+    return 'Connection limit reached while sending this file. Tap Retry to upload again.';
+  }
+  if (/network error|failed to fetch|network request failed|offline|err_network|err_internet|load failed/i.test(raw)) {
+    return 'Network connection was interrupted during upload. Check your connection and tap Retry.';
+  }
+  if (/timed out|timeout|http\s*408|http\s*504/i.test(raw)) {
+    return 'Upload timed out due to a slow connection. Tap Retry to try again.';
+  }
+  if (/http\s*502|http\s*503|bad gateway|service unavailable/i.test(raw)) {
+    return 'Upload server is momentarily busy. Tap Retry in a moment.';
+  }
+  if (/missing on server|chunk\s+\d+\s+of\s+\d+/i.test(raw)) {
+    return 'A part of the upload did not arrive on the server. Tap Retry to finish uploading.';
+  }
+  // Strip noisy serverless trace IDs like cpt1::vc2ph-1797...
+  const cleaned = raw.replace(/\b[a-z]{3}\d::[a-z0-9\-]+\b/gi, '').replace(/\s+/g, ' ').trim();
+  return cleaned || fallback;
+}
+
 function summarizeNonJsonResponse(rawText: string): string {
   return rawText
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
@@ -488,8 +531,8 @@ async function uploadDeviceFileChunked(
     complete = await callComplete();
   }
 
-  if (complete.status === 409 && file.size <= 28 * 1024 * 1024) {
-    // Safety fallback: send the entire file atomically in one request so multi-instance routing cannot split chunks
+  if (complete.status === 409 && file.size <= 2.5 * 1024 * 1024) {
+    // Only send atomically when safely under serverless 4.5 MB body limits
     return await sendSingleXhrUpload(file, token, onProgress);
   }
 
@@ -502,6 +545,120 @@ async function uploadDeviceFileChunked(
   return complete.data as unknown as UploadedMediaResult;
 }
 
+async function uploadDirectToSupabase(
+  file: File,
+  initialToken: string,
+  user: { getIdToken: (forceRefresh?: boolean) => Promise<string> },
+  onProgress?: (percent: number) => void
+): Promise<UploadedMediaResult | null> {
+  const mimeType = inferUploadMimeType(file);
+  const originalName = file.name || 'media.bin';
+  let token = initialToken;
+
+  const requestSign = async () => {
+    const res = await fetch('/api/upload/sign', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        originalName,
+        mimeType,
+        size: file.size,
+      }),
+    });
+    return res;
+  };
+
+  let signRes = await requestSign().catch(() => null);
+  if (signRes && signRes.status === 401) {
+    token = await user.getIdToken(true);
+    signRes = await requestSign().catch(() => null);
+  }
+  if (!signRes || !signRes.ok) {
+    return null;
+  }
+  const signData = (await signRes.json().catch(() => ({}))) as {
+    ok?: boolean;
+    uploadUrl?: string;
+    filename?: string;
+    mimeType?: string;
+    category?: 'audio' | 'video' | 'image' | 'other';
+  };
+  if (!signData.ok || !signData.uploadUrl || !signData.filename) {
+    return null;
+  }
+
+  // PUT file directly to Supabase Storage signed URL (bypasses serverless payload limit entirely)
+  await new Promise<void>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.timeout = 180_000;
+    xhr.upload.addEventListener('progress', (event) => {
+      if (event.lengthComputable && onProgress) {
+        onProgress(Math.min(92, Math.round((event.loaded / Math.max(1, event.total)) * 92)));
+      }
+    });
+    xhr.addEventListener('load', () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve();
+      } else {
+        reject(new UploadHttpError(`Direct cloud upload failed (HTTP ${xhr.status}).`, xhr.status, false));
+      }
+    });
+    xhr.addEventListener('error', () => {
+      reject(new UploadHttpError('Network error during direct cloud upload.', 0, false));
+    });
+    xhr.addEventListener('timeout', () => {
+      reject(new UploadHttpError('Direct cloud upload timed out.', 408, false));
+    });
+    xhr.open('PUT', signData.uploadUrl!);
+    xhr.setRequestHeader('Content-Type', signData.mimeType || mimeType || 'application/octet-stream');
+    xhr.send(file);
+  });
+
+  if (onProgress) onProgress(95);
+  let confirmRes = await fetch('/api/upload/confirm', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      filename: signData.filename,
+      originalName,
+      mimeType: signData.mimeType || mimeType,
+      size: file.size,
+    }),
+  });
+  if (confirmRes.status === 401) {
+    token = await user.getIdToken(true);
+    confirmRes = await fetch('/api/upload/confirm', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        filename: signData.filename,
+        originalName,
+        mimeType: signData.mimeType || mimeType,
+        size: file.size,
+      }),
+    });
+  }
+  const confirmRaw = await confirmRes.text().catch(() => '');
+  const confirmData = parseServerJsonResponse(confirmRes.status, confirmRaw, 'Upload confirmation');
+  if (!confirmRes.ok) {
+    throw new UploadHttpError(
+      (typeof confirmData.error === 'string' && confirmData.error) || 'Upload confirmation failed.',
+      confirmRes.status,
+      false
+    );
+  }
+  return confirmData as unknown as UploadedMediaResult;
+}
+
 export async function uploadDeviceFile(
   file: File,
   onProgress?: (percent: number) => void
@@ -512,15 +669,27 @@ export async function uploadDeviceFile(
     optimizeImageFileForUpload(file),
   ]);
   const inferredImg = inferImageExtensionAndMime(preparedFile);
-  // Upload files up to 28 MB in one atomic HTTP request to prevent multi-instance missing-chunk 409 errors;
-  // proxies enforcing smaller limits (HTTP 413 / non-JSON) automatically fall back to chunked upload below.
-  const SINGLE_UPLOAD_THRESHOLD = 28 * 1024 * 1024;
+  // Keep single-request uploads safely below serverless 4.5 MB request body limits (including multipart overhead)
+  const SINGLE_UPLOAD_THRESHOLD = 2.5 * 1024 * 1024;
+  const SAFE_CHUNK_SIZE = 1536 * 1024; // 1.5 MB per chunk
 
   const attemptUpload = async (): Promise<UploadedMediaResult> => {
-    if (preparedFile.size > SINGLE_UPLOAD_THRESHOLD) {
-      return await uploadDeviceFileChunked(preparedFile, onProgress);
+    // 1. Prefer direct-to-Supabase-Storage signed upload URL (no serverless payload limit)
+    try {
+      const directResult = await uploadDirectToSupabase(preparedFile, initialToken, user, onProgress);
+      if (directResult) {
+        return directResult;
+      }
+    } catch (directErr) {
+      console.warn('[uploadService] Direct cloud upload unavailable, falling back to chunked server upload:', directErr);
     }
 
+    // 2. Files larger than 2.5 MB MUST use chunked upload to avoid HTTP 413 FUNCTION_PAYLOAD_TOO_LARGE
+    if (preparedFile.size > SINGLE_UPLOAD_THRESHOLD) {
+      return await uploadDeviceFileChunked(preparedFile, onProgress, SAFE_CHUNK_SIZE);
+    }
+
+    // 3. Small files (<= 2.5 MB) upload atomically, falling back to 512 KB chunks on transient/proxy errors
     try {
       return await sendSingleXhrUpload(preparedFile, initialToken, onProgress);
     } catch (firstErr) {
