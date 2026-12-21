@@ -265,6 +265,67 @@ export async function migrateLocalMediaToSupabase(): Promise<{
   };
 }
 
+export async function toggleFollowInSupabase(
+  targetUid: string,
+  action: 'follow' | 'unfollow' | 'toggle' = 'toggle',
+  meta?: { displayName?: string; avatarUrl?: string }
+): Promise<{
+  ok: boolean;
+  code?: string;
+  following?: boolean;
+  followingIds?: string[];
+  followerIds?: string[];
+  followersCount?: number;
+  followingCount?: number;
+  error?: string;
+}> {
+  if (!auth.currentUser) return { ok: false, code: 'unauthenticated', error: 'Sign in required.' };
+  try {
+    const headers = await getAuthHeaders();
+    const res = await fetch('/api/supabase/follow', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        targetUid,
+        action,
+        ...(meta?.displayName ? { displayName: meta.displayName } : {}),
+        ...(meta?.avatarUrl ? { avatarUrl: meta.avatarUrl } : {}),
+      }),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      code?: string;
+      following?: boolean;
+      followingIds?: string[];
+      followerIds?: string[];
+      followersCount?: number;
+      followingCount?: number;
+      error?: string;
+    };
+    if (!res.ok || !data.ok) {
+      return {
+        ok: false,
+        code: data.code || (res.status === 503 ? 'write_unconfigured' : `http_${res.status}`),
+        error: data.error || 'Could not update follow status.',
+      };
+    }
+    return {
+      ok: true,
+      following: data.following,
+      followingIds: Array.isArray(data.followingIds) ? data.followingIds : undefined,
+      followerIds: Array.isArray(data.followerIds) ? data.followerIds : undefined,
+      followersCount: typeof data.followersCount === 'number' ? data.followersCount : undefined,
+      followingCount: typeof data.followingCount === 'number' ? data.followingCount : undefined,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      code: 'network_error',
+      error: err instanceof Error ? err.message : 'Network error updating follow status.',
+    };
+  }
+}
+
 export async function syncAdminSupabaseAuthAccount(
   password: string
 ): Promise<{ ok: boolean; action?: 'created' | 'updated'; user?: { id: string; email: string }; error?: string }> {

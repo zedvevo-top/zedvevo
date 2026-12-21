@@ -30,6 +30,13 @@ export interface SupabaseConfigInfo {
   configured: boolean;
 }
 
+function cleanClientKey(raw: string): string {
+  let cleaned = raw.trim().replace(/^['"]|['"]$/g, '').trim();
+  cleaned = cleaned.replace(/^[A-Z0-9_]+=/, '').trim().replace(/^['"]|['"]$/g, '').trim();
+  cleaned = cleaned.replace(/^Bearer\s+/i, '').trim();
+  return cleaned.replace(/https?:\/\/\S+$/i, '').trim();
+}
+
 export function getSupabaseConfig(): SupabaseConfigInfo {
   const envUrl =
     typeof import.meta !== 'undefined' && import.meta.env
@@ -42,7 +49,7 @@ export function getSupabaseConfig(): SupabaseConfigInfo {
   const fileUrl = String((supabaseConfigFile as { url?: string })?.url || '').trim();
   const fileKey = String((supabaseConfigFile as { publishableKey?: string })?.publishableKey || '').trim();
   const url = (envUrl || fileUrl).replace(/\/+$/, '');
-  const publishableKey = envKey || fileKey;
+  const publishableKey = cleanClientKey(envKey || fileKey);
   const realtimeEnabled = (supabaseConfigFile as { realtimeEnabled?: boolean })?.realtimeEnabled !== false;
   return {
     url,

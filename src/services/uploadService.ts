@@ -1,5 +1,4 @@
-import { doc, getDoc, serverTimestamp, writeBatch } from 'firebase/firestore';
-import { auth, db } from '../firebase';
+import { auth } from '../firebase';
 import { getAudioFromVault, putAudioInVault } from '../utils/audioVault';
 import type {
   AdminLog,
@@ -189,94 +188,9 @@ function isQuotaExceededError(err: unknown): boolean {
   );
 }
 
-async function persistMediaBlobFromClient(file: File, filename: string, uid: string): Promise<boolean> {
-  if (file.size <= 0 || file.size > 33_554_432) return false;
-  const blobId = toMediaBlobDocId(filename);
-  if (!blobId || !uid) return false;
-  const b64 = await fileToBase64(file);
-  // 580 KB base64 chunks (multiple of 4) stay safely below the 900 KB firestore.rules limit
-  // while keeping files up to 32 MB under 78 chunks (max 80) and writing much faster.
-  const CHUNK_LEN = 580_000;
-  const chunks: string[] = [];
-  for (let i = 0; i < b64.length; i += CHUNK_LEN) {
-    chunks.push(b64.slice(i, i + CHUNK_LEN));
-  }
-  const chunkCount = chunks.length;
-  if (chunkCount < 1 || chunkCount > 80) return false;
-  const mimeType = inferUploadMimeType(file);
-
-  const writeSingleDoc = async (op: { id: string; data: Record<string, unknown> }): Promise<void> => {
-    let lastErr: unknown = null;
-    for (let attempt = 1; attempt <= 3; attempt++) {
-      try {
-        const batch = writeBatch(db);
-        batch.set(doc(db, 'media_blobs', op.id), op.data);
-        await batch.commit();
-        return;
-      } catch (err) {
-        lastErr = err;
-        if (isQuotaExceededError(err)) {
-          throw err;
-        }
-        const errCode = (err as { code?: string })?.code || '';
-        const errMsg = err instanceof Error ? err.message : String(err);
-        if (errCode === 'permission-denied' || errMsg.toLowerCase().includes('permission')) {
-          const existing = await getDoc(doc(db, 'media_blobs', op.id)).catch(() => null);
-          if (existing?.exists()) {
-            const d = existing.data() as { filename?: string; size?: number };
-            if (d?.filename === filename && Number(d?.size) === file.size) {
-              return;
-            }
-          }
-        }
-        if (attempt < 3) {
-          await new Promise((r) => setTimeout(r, 350 * attempt));
-        }
-      }
-    }
-    throw lastErr || new Error('Failed to persist media chunk to cloud storage.');
-  };
-
-  // Write chunk documents FIRST with bounded concurrency, then commit the parent metadata doc LAST.
-  if (chunkCount > 1) {
-    const chunkOps = chunks.map((chunkData, i) => {
-      const chunkId = `${blobId}__c${i}`;
-      return {
-        id: chunkId,
-        data: {
-          id: chunkId,
-          filename,
-          mimeType,
-          size: file.size,
-          chunkCount,
-          dataBase64: chunkData,
-          uploadedBy: uid,
-          createdAt: serverTimestamp(),
-        },
-      };
-    });
-    const CONCURRENCY = 4;
-    for (let i = 0; i < chunkOps.length; i += CONCURRENCY) {
-      await Promise.all(chunkOps.slice(i, i + CONCURRENCY).map(writeSingleDoc));
-    }
-  }
-
-  await writeSingleDoc({
-    id: blobId,
-    data: {
-      id: blobId,
-      filename,
-      mimeType,
-      size: file.size,
-      chunkCount,
-      dataBase64: chunkCount === 1 ? chunks[0] : '',
-      uploadedBy: uid,
-      createdAt: serverTimestamp(),
-    },
-  });
-
-  const verifyParent = await getDoc(doc(db, 'media_blobs', blobId)).catch(() => null);
-  return Boolean(verifyParent?.exists());
+async function persistMediaBlobFromClient(_file: File, _filename: string, _uid: string): Promise<boolean> {
+  // Firestore media_blobs fallback is disconnected. All media files persist directly to Supabase Storage (zedvevo-media).
+  return false;
 }
 
 class UploadHttpError extends Error {

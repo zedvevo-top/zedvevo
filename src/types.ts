@@ -35,6 +35,8 @@ export interface PublicProfile {
   featured?: boolean;
   followersCount: number;
   followingCount: number;
+  followerIds?: string[];
+  followingIds?: string[];
   managedArtistIds?: string[];
   managedByLabelId?: string;
   createdAt?: unknown;
@@ -52,6 +54,7 @@ export interface ArtistProfile {
   verified: boolean;
   followersCount: number;
   followingCount: number;
+  followerIds?: string[];
   createdAt?: unknown;
   updatedAt?: unknown;
 }

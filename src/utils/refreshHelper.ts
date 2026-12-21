@@ -14,7 +14,6 @@ export interface PostUploadShareCard {
 const POST_UPLOAD_CARD_KEY = 'zedvevo_post_upload_share_card_v1';
 const STALE_DATA_LOCAL_KEYS = [
   'zedvevo_catalog_cache_v1',
-  'zedvevo_auth_profile_cache_v1',
   'zedvevo_fb_feed_cache_v1',
 ];
 const ACTIVE_BUILD_ID_KEY = 'zedvevo_active_build_id_v1';

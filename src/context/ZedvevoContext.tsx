@@ -155,6 +155,7 @@ import {
   mirrorDeleteToSupabase,
   pushCollectionsToSupabase,
   syncOwnItemToSupabase,
+  toggleFollowInSupabase,
 } from '../services/supabaseSyncService';
 
 const FIRESTORE_CATALOG_DISCONNECTED = true;
@@ -681,6 +682,30 @@ function clearAuthProfileCache(): void {
   }
 }
 
+function getFollowedIdsCacheKey(uid: string): string {
+  return `zedvevo_following_v1_${uid}`;
+}
+
+function readFollowedIdsLocal(uid: string): Set<string> {
+  try {
+    const raw = localStorage.getItem(getFollowedIdsCacheKey(uid));
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(parsed.filter((x): x is string => typeof x === 'string' && x.trim().length > 0));
+  } catch {
+    return new Set();
+  }
+}
+
+function writeFollowedIdsLocal(uid: string, ids: Set<string>): void {
+  try {
+    localStorage.setItem(getFollowedIdsCacheKey(uid), JSON.stringify(Array.from(ids)));
+  } catch {
+    // Ignore storage error
+  }
+}
+
 function buildImmediateFallbackProfile(user: User, cachedProfiles: PublicProfile[]): PublicProfile {
   const fromCatalog = cachedProfiles.find((p) => p.uid === user.uid);
   if (fromCatalog) return fromCatalog;
@@ -1012,6 +1037,9 @@ interface ZedvevoContextType {
         | 'albumId'
         | 'genre'
         | 'coverUrl'
+        | 'audioUrl'
+        | 'originalAudioUrl'
+        | 'brandedAudioUrl'
         | 'ogImageUrl'
         | 'mobileThumbnailUrl'
         | 'thumbnailVariants'
@@ -2308,6 +2336,14 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
 
       if (FIRESTORE_CATALOG_DISCONNECTED) {
+        const localFollowing = readFollowedIdsLocal(user.uid);
+        const profileFollowing = Array.isArray(cachedAuth?.profile?.followingIds)
+          ? cachedAuth!.profile!.followingIds!
+          : [];
+        const merged = new Set<string>([...localFollowing, ...profileFollowing]);
+        if (merged.size > 0) {
+          setFollowedArtistIds(merged);
+        }
         return;
       }
 
@@ -5005,6 +5041,9 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         | 'albumId'
         | 'genre'
         | 'coverUrl'
+        | 'audioUrl'
+        | 'originalAudioUrl'
+        | 'brandedAudioUrl'
         | 'ogImageUrl'
         | 'mobileThumbnailUrl'
         | 'thumbnailVariants'
@@ -5047,6 +5086,9 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       albumId: updates.albumId,
       genre: updates.genre,
       coverUrl: updates.coverUrl,
+      audioUrl: updates.audioUrl,
+      originalAudioUrl: updates.originalAudioUrl,
+      brandedAudioUrl: updates.brandedAudioUrl,
       lyrics: updates.lyrics,
       description: updates.description,
       downloadPermitted: updates.downloadPermitted,
@@ -5079,6 +5121,9 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             albumId: updates.albumId,
             genre: updates.genre,
             coverUrl: updates.coverUrl,
+            audioUrl: updates.audioUrl,
+            originalAudioUrl: updates.originalAudioUrl,
+            brandedAudioUrl: updates.brandedAudioUrl,
             lyrics: updates.lyrics,
             description: updates.description,
             downloadPermitted: updates.downloadPermitted,
@@ -6007,6 +6052,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     // Optimistic snapshot for rollback
     const prevFollowed = new Set(followedArtistIds);
     const prevProfiles = profiles;
+    const prevArtistProfiles = artistProfiles;
     const prevCurrentProfile = currentProfile;
 
     const nextFollowed = new Set(followedArtistIds);
@@ -6016,21 +6062,131 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       nextFollowed.add(artistId);
     }
     setFollowedArtistIds(nextFollowed);
+    writeFollowedIdsLocal(firebaseUser.uid, nextFollowed);
+
+    const nextFollowingIdsArr = Array.from(nextFollowed);
 
     setProfiles((prev) =>
       prev.map((p) => {
         if (p.uid === artistId) {
-          return { ...p, followersCount: Math.max(0, (p.followersCount || 0) + delta) };
+          const prevFids = Array.isArray(p.followerIds) ? p.followerIds : [];
+          const nextFids = wasFollowing
+            ? prevFids.filter((id) => id !== firebaseUser.uid)
+            : Array.from(new Set([...prevFids, firebaseUser.uid]));
+          return {
+            ...p,
+            followersCount: Math.max(0, (p.followersCount || 0) + delta),
+            followerIds: nextFids,
+          };
         }
         if (p.uid === firebaseUser.uid) {
-          return { ...p, followingCount: Math.max(0, (p.followingCount || 0) + delta) };
+          return {
+            ...p,
+            followingCount: Math.max(nextFollowingIdsArr.length, (p.followingCount || 0) + delta),
+            followingIds: nextFollowingIdsArr,
+          };
         }
         return p;
       })
     );
-    setCurrentProfile((prev) =>
-      prev ? { ...prev, followingCount: Math.max(0, (prev.followingCount || 0) + delta) } : prev
+    setArtistProfiles((prev) =>
+      prev.map((ap) => {
+        if (ap.uid !== artistId) return ap;
+        const prevFids = Array.isArray(ap.followerIds) ? ap.followerIds : [];
+        const nextFids = wasFollowing
+          ? prevFids.filter((id) => id !== firebaseUser.uid)
+          : Array.from(new Set([...prevFids, firebaseUser.uid]));
+        return {
+          ...ap,
+          followersCount: Math.max(0, (ap.followersCount || 0) + delta),
+          followerIds: nextFids,
+        };
+      })
     );
+    setCurrentProfile((prev) =>
+      prev
+        ? {
+            ...prev,
+            followingCount: Math.max(nextFollowingIdsArr.length, (prev.followingCount || 0) + delta),
+            followingIds: nextFollowingIdsArr,
+          }
+        : prev
+    );
+
+    if (FIRESTORE_CATALOG_DISCONNECTED) {
+      try {
+        const res = await toggleFollowInSupabase(
+          artistId,
+          wasFollowing ? 'unfollow' : 'follow',
+          {
+            displayName: currentProfile.displayName,
+            avatarUrl: currentProfile.avatarUrl,
+          }
+        );
+        if (res.ok) {
+          const reconciledFollowed = new Set(res.followingIds || nextFollowingIdsArr);
+          setFollowedArtistIds(reconciledFollowed);
+          writeFollowedIdsLocal(firebaseUser.uid, reconciledFollowed);
+          const serverFollowersCount =
+            typeof res.followersCount === 'number' ? res.followersCount : undefined;
+          const serverFollowingCount =
+            typeof res.followingCount === 'number' ? res.followingCount : undefined;
+          setProfiles((prev) =>
+            prev.map((p) => {
+              if (p.uid === artistId) {
+                return {
+                  ...p,
+                  ...(serverFollowersCount !== undefined ? { followersCount: serverFollowersCount } : {}),
+                  ...(res.followerIds ? { followerIds: res.followerIds } : {}),
+                };
+              }
+              if (p.uid === firebaseUser.uid) {
+                return {
+                  ...p,
+                  ...(serverFollowingCount !== undefined ? { followingCount: serverFollowingCount } : {}),
+                  ...(res.followingIds ? { followingIds: res.followingIds } : {}),
+                };
+              }
+              return p;
+            })
+          );
+          if (serverFollowersCount !== undefined) {
+            setArtistProfiles((prev) =>
+              prev.map((ap) =>
+                ap.uid === artistId
+                  ? {
+                      ...ap,
+                      followersCount: serverFollowersCount,
+                      ...(res.followerIds ? { followerIds: res.followerIds } : {}),
+                    }
+                  : ap
+              )
+            );
+          }
+          setCurrentProfile((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  ...(serverFollowingCount !== undefined ? { followingCount: serverFollowingCount } : {}),
+                  ...(res.followingIds ? { followingIds: res.followingIds } : {}),
+                }
+              : prev
+          );
+        } else if (res.code === 'write_unconfigured' || res.code === 'network_error') {
+          // Keep optimistic local follow saved on this device until Vercel server write key is active
+        } else {
+          setFollowedArtistIds(prevFollowed);
+          writeFollowedIdsLocal(firebaseUser.uid, prevFollowed);
+          setProfiles(prevProfiles);
+          setArtistProfiles(prevArtistProfiles);
+          setCurrentProfile(prevCurrentProfile);
+          throw new Error(res.error || 'Could not update follow status.');
+        }
+      } finally {
+        followPendingRef.current.delete(artistId);
+      }
+      return;
+    }
 
     try {
       const followRef = doc(db, 'artistFollowers', followId);
@@ -6095,7 +6251,9 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     } catch (error) {
       // Rollback optimistic UI state if persistence fails
       setFollowedArtistIds(prevFollowed);
+      writeFollowedIdsLocal(firebaseUser.uid, prevFollowed);
       setProfiles(prevProfiles);
+      setArtistProfiles(prevArtistProfiles);
       setCurrentProfile(prevCurrentProfile);
       handleFirestoreError(error, OperationType.WRITE, `artistFollowers/${followId}`);
     } finally {
@@ -6104,6 +6262,37 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const fetchProfileFollowers = async (uid: string): Promise<PublicProfile[]> => {
+    if (FIRESTORE_CATALOG_DISCONNECTED) {
+      const targetProfile = profiles.find((p) => p.uid === uid);
+      const targetArtist = artistProfiles.find((a) => a.uid === uid);
+      const idSet = new Set<string>([
+        ...(Array.isArray(targetProfile?.followerIds) ? targetProfile!.followerIds! : []),
+        ...(Array.isArray(targetArtist?.followerIds) ? targetArtist!.followerIds! : []),
+      ]);
+      if (firebaseUser && followedArtistIds.has(uid)) {
+        idSet.add(firebaseUser.uid);
+      }
+      for (const p of profiles) {
+        if (Array.isArray(p.followingIds) && p.followingIds.includes(uid)) {
+          idSet.add(p.uid);
+        }
+      }
+      return Array.from(idSet).map((fid): PublicProfile => {
+        if (currentProfile && currentProfile.uid === fid) return currentProfile;
+        const cached = profiles.find((p) => p.uid === fid);
+        if (cached) return cached;
+        const ap = artistProfiles.find((a) => a.uid === fid);
+        return {
+          uid: fid,
+          displayName: ap?.artistName || `Zedvevo Listener (${fid.slice(0, 6)})`,
+          role: ap ? 'artist' : 'listener',
+          avatarUrl: ap?.avatarUrl,
+          verified: Boolean(ap?.verified),
+          followersCount: ap?.followersCount || 0,
+          followingCount: ap?.followingCount || 0,
+        };
+      });
+    }
     try {
       const snap = await getDocs(
         query(collection(db, 'artistFollowers'), where('artistId', '==', uid), limit(100))
@@ -6137,6 +6326,33 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const fetchProfileFollowing = async (uid: string): Promise<PublicProfile[]> => {
+    if (FIRESTORE_CATALOG_DISCONNECTED) {
+      const targetProfile = profiles.find((p) => p.uid === uid);
+      const idSet = new Set<string>(
+        Array.isArray(targetProfile?.followingIds) ? targetProfile!.followingIds! : []
+      );
+      if (firebaseUser && firebaseUser.uid === uid) {
+        for (const aid of followedArtistIds) idSet.add(aid);
+      }
+      return Array.from(idSet)
+        .map((aid) => {
+          const cached = profiles.find((p) => p.uid === aid);
+          if (cached) return cached;
+          const ap = artistProfiles.find((a) => a.uid === aid);
+          if (!ap) return null;
+          return {
+            uid: ap.uid,
+            displayName: ap.artistName,
+            role: 'artist',
+            avatarUrl: ap.avatarUrl,
+            verified: Boolean(ap.verified),
+            genre: ap.genre,
+            followersCount: ap.followersCount || 0,
+            followingCount: ap.followingCount || 0,
+          } as PublicProfile;
+        })
+        .filter((p): p is PublicProfile => Boolean(p));
+    }
     try {
       const snap = await getDocs(
         query(collection(db, 'artistFollowers'), where('followerId', '==', uid), limit(100))
@@ -10416,6 +10632,18 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         if (!active) return;
         if (snap.public_profiles?.length) {
           setProfiles((prev) => mergeById(prev, snap.public_profiles as unknown as PublicProfile[], 'uid'));
+          if (auth.currentUser?.uid) {
+            const myRemoteProfile = (snap.public_profiles as unknown as PublicProfile[]).find(
+              (p) => p.uid === auth.currentUser?.uid
+            );
+            if (myRemoteProfile && Array.isArray(myRemoteProfile.followingIds)) {
+              const authoritative = new Set<string>(
+                myRemoteProfile.followingIds.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+              );
+              setFollowedArtistIds(authoritative);
+              writeFollowedIdsLocal(auth.currentUser.uid, authoritative);
+            }
+          }
         }
         if (snap.artist_profiles?.length) {
           setArtistProfiles((prev) =>
@@ -10508,7 +10736,25 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         switch (table) {
           case 'public_profiles':
             if (isDel) applyDelete(setProfiles, id, 'uid');
-            else applyUpsert(setProfiles, { ...(record as unknown as PublicProfile), uid: String((record as { uid?: string }).uid || id) }, 'uid');
+            else {
+              const incomingProfile = {
+                ...(record as unknown as PublicProfile),
+                uid: String((record as { uid?: string }).uid || id),
+              };
+              applyUpsert(setProfiles, incomingProfile, 'uid');
+              if (auth.currentUser?.uid && incomingProfile.uid === auth.currentUser.uid) {
+                setCurrentProfile((prev) => (prev ? { ...prev, ...incomingProfile } : incomingProfile));
+                if (Array.isArray(incomingProfile.followingIds)) {
+                  const authoritative = new Set<string>(
+                    incomingProfile.followingIds.filter(
+                      (x): x is string => typeof x === 'string' && x.trim().length > 0
+                    )
+                  );
+                  setFollowedArtistIds(authoritative);
+                  writeFollowedIdsLocal(auth.currentUser.uid, authoritative);
+                }
+              }
+            }
             break;
           case 'artist_profiles':
             if (isDel) applyDelete(setArtistProfiles, id, 'uid');

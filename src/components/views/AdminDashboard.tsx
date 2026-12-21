@@ -1443,7 +1443,7 @@ export const AdminDashboard: React.FC = () => {
           tiktok: socialTiktok.trim(),
         },
       });
-      showSuccess('Branding, theme colors, SEO metadata, social links, and navigation labels saved to Firebase.');
+      showSuccess('Branding, theme colors, SEO metadata, social links, and navigation labels saved to Supabase.');
     } catch (err) {
       showError(err, 'Failed to save branding, SEO, and theme settings.');
     } finally {
@@ -4244,7 +4244,7 @@ export const AdminDashboard: React.FC = () => {
                       offsetSec: parseFiniteNumber(jingleOffsetSec, 0, 0, 30),
                       volume: parseFiniteNumber(jingleVolume, 0.72, 0.05, 2),
                     });
-                    showSuccess('Jingle configuration saved to Firebase.');
+                    showSuccess('Jingle configuration saved to Supabase.');
                   } catch (err) {
                     showError(err, 'Failed to save jingle configuration.');
                   } finally {
@@ -5379,7 +5379,7 @@ export const AdminDashboard: React.FC = () => {
                   await adminGrantAdminAccess(newAdminUid, newAdminEmail);
                   setNewAdminUid('');
                   setNewAdminEmail('');
-                  showSuccess('Administrator access granted and persisted to Firebase.');
+                  showSuccess('Administrator access granted and synced to Supabase.');
                 } catch (err) {
                   showError(err, 'Failed to grant administrator access.');
                 } finally {
@@ -5622,11 +5622,11 @@ export const AdminDashboard: React.FC = () => {
                 </div>
               </div>
 
-              {/* Firestore Upload Payments + Webhooks */}
+              {/* Upload Payments + Webhooks */}
               <div className="space-y-4">
                 <div className="space-y-2.5">
                   <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#5A6B82]">
-                    Firestore Upload Payment Receipts ({uploadPayments.length})
+                    Upload Payment Receipts ({uploadPayments.length})
                   </h4>
                   <div className="divide-y divide-[#DCE6F2] max-h-56 overflow-y-auto border border-[#DCE6F2] rounded-2xl px-3">
                     {uploadPayments
@@ -5671,7 +5671,7 @@ export const AdminDashboard: React.FC = () => {
                         </div>
                       ))}
                     {uploadPayments.length === 0 && (
-                      <p className="py-5 text-center text-xs text-[#5A6B82]">No Firestore upload receipts yet.</p>
+                      <p className="py-5 text-center text-xs text-[#5A6B82]">No upload payment receipts yet.</p>
                     )}
                   </div>
                 </div>
@@ -5914,7 +5914,7 @@ export const AdminDashboard: React.FC = () => {
                     requireUploadFee: sysRequireUploadFee,
                     adsterraPopunderUrl: popunderUrl.trim(),
                   });
-                  showSuccess('Upload fee, commission, and ad network settings saved to Firebase.');
+                  showSuccess('Upload fee, commission, and ad network settings saved to Supabase.');
                 } catch (err) {
                   showError(err, 'Failed to save payment and network settings.');
                 } finally {

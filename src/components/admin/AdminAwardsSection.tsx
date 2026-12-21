@@ -293,7 +293,7 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
     try {
       const res = await syncAwardsLedgerApi();
       if (res.syncedNominees > 0 || res.syncedVotes > 0) {
-        onSuccess(`Synced ${res.syncedNominees} nominees and ${res.syncedVotes} vote entries to Firebase.`);
+        onSuccess(`Synced ${res.syncedNominees} nominees and ${res.syncedVotes} vote entries to Supabase.`);
         triggerPostSaveRefresh({ delayMs: 700 });
       } else {
         onSuccess('All nominees and votes are already synced in real time.');
@@ -931,7 +931,7 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
               Nominees &amp; Real-Time Vote Editor ({campaignNominees.length})
             </h4>
             <p className="text-xs text-[#5A6B82]">
-              Adjust votes live (+1 / +10 / direct count), approve or suspend nominees, and sync totals in Firebase.
+              Adjust votes live (+1 / +10 / direct count), approve or suspend nominees, and sync totals in Supabase.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">

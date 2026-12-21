@@ -1,5 +1,11 @@
 import { initializeApp } from 'firebase/app';
-import { browserLocalPersistence, getAuth, setPersistence } from 'firebase/auth';
+import {
+  browserLocalPersistence,
+  getAuth,
+  indexedDBLocalPersistence,
+  initializeAuth,
+  type Auth,
+} from 'firebase/auth';
 import {
   doc,
   getDocFromServer,
@@ -29,9 +35,21 @@ function createFirestoreClient(): Firestore {
   return initializeFirestore(app, settings, firestoreDatabaseId);
 }
 
+function createPersistentAuthClient(): Auth {
+  if (typeof window === 'undefined') {
+    return getAuth(app);
+  }
+  try {
+    return initializeAuth(app, {
+      persistence: [indexedDBLocalPersistence, browserLocalPersistence],
+    });
+  } catch {
+    return getAuth(app);
+  }
+}
+
 export const db = createFirestoreClient();
-export const auth = getAuth(app);
-void setPersistence(auth, browserLocalPersistence).catch(() => {});
+export const auth = createPersistentAuthClient();
 
 export enum OperationType {
   CREATE = 'create',

@@ -15,8 +15,6 @@ import {
   HardDrive,
   Upload,
 } from 'lucide-react';
-import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
-import { db } from '../firebase';
 import { useZedvevo } from '../context/ZedvevoContext';
 import { SmartImage } from './SmartImage';
 import {
@@ -61,6 +59,7 @@ export const DownloadCenterModal: React.FC = () => {
     tracks,
     allTracksAdmin,
     jingleSettings,
+    updateTrackDetails,
   } = useZedvevo();
 
   const [probing, setProbing] = useState(false);
@@ -583,11 +582,10 @@ export const DownloadCenterModal: React.FC = () => {
       }
       setRepairPct(90);
       const nextPrimaryUrl = durableBrandedUrl || uploaded.url;
-      await updateDoc(doc(db, 'musicTracks', downloadCenterTarget.mediaId), {
+      await updateTrackDetails(downloadCenterTarget.mediaId, {
         audioUrl: nextPrimaryUrl,
         originalAudioUrl: uploaded.url,
         ...(durableBrandedUrl ? { brandedAudioUrl: durableBrandedUrl } : {}),
-        updatedAt: serverTimestamp(),
       });
       const freshProbe = await probeDownloadMedia({
         fileUrl: nextPrimaryUrl,

@@ -14749,6 +14749,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
                 featured: Boolean(existing?.featured ?? false),
                 followersCount: Number(existing?.followersCount ?? 0),
                 followingCount: Number(existing?.followingCount ?? 0),
+                followerIds: Array.isArray(existing?.followerIds) ? existing.followerIds : [],
+                followingIds: Array.isArray(existing?.followingIds) ? existing.followingIds : [],
               }
             : table === 'artist_profiles'
               ? {
@@ -14756,6 +14758,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
                   id: req.uid,
                   followersCount: Number(existing?.followersCount ?? 0),
                   followingCount: Number(existing?.followingCount ?? 0),
+                  followerIds: Array.isArray(existing?.followerIds) ? existing.followerIds : [],
                 }
               : table === 'music_tracks' || table === 'albums' || table === 'videos'
                 ? {
@@ -14781,6 +14784,189 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         return;
       }
       res.json(result);
+    })
+  );
+
+  // Atomic, authenticated Follow / Unfollow endpoint backed by Supabase Realtime
+  app.post(
+    '/api/supabase/follow',
+    requireFirebaseAuth,
+    safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+      if (!req.uid) {
+        res.status(401).json({ ok: false, error: 'Sign in required to follow creators.' });
+        return;
+      }
+      const body = (req.body || {}) as {
+        targetUid?: string;
+        action?: 'follow' | 'unfollow' | 'toggle';
+        displayName?: string;
+        avatarUrl?: string;
+      };
+      const targetUid = typeof body.targetUid === 'string' ? body.targetUid.trim() : '';
+      if (!targetUid || targetUid.length > 160) {
+        res.status(400).json({ ok: false, error: 'Valid target creator ID is required.' });
+        return;
+      }
+      if (targetUid === req.uid) {
+        res.status(400).json({ ok: false, error: 'You cannot follow your own profile.' });
+        return;
+      }
+      const requestedAction =
+        body.action === 'follow' || body.action === 'unfollow' ? body.action : 'toggle';
+
+      await hydrateSupabaseSecretConfig(req.authToken);
+      const writerCfg = getServerSupabaseConfig();
+      if (!writerCfg.writeConfigured) {
+        res.status(503).json({
+          ok: false,
+          code: 'write_unconfigured',
+          error: 'Supabase server write key is not loaded yet on this deployment.',
+        });
+        return;
+      }
+
+      const [followerExisting, targetExisting, targetArtistExisting] = await Promise.all([
+        fetchExistingSupabasePayload('public_profiles', req.uid),
+        fetchExistingSupabasePayload('public_profiles', targetUid),
+        fetchExistingSupabasePayload('artist_profiles', targetUid),
+      ]);
+
+      const toUniqueStringIds = (val: unknown): string[] =>
+        Array.isArray(val)
+          ? Array.from(
+              new Set(
+                val
+                  .map((x) => (typeof x === 'string' ? x.trim() : ''))
+                  .filter((x) => x.length > 0 && x.length <= 160)
+              )
+            )
+          : [];
+
+      const hasFollowingList = Boolean(followerExisting && Array.isArray(followerExisting.followingIds));
+      const hasFollowerList = Boolean(targetExisting && Array.isArray(targetExisting.followerIds));
+      const hasArtistFollowerList = Boolean(
+        targetArtistExisting && Array.isArray(targetArtistExisting.followerIds)
+      );
+
+      const prevFollowingIds = toUniqueStringIds(followerExisting?.followingIds);
+      const prevFollowerIds = toUniqueStringIds(targetExisting?.followerIds);
+      const prevArtistFollowerIds = toUniqueStringIds(targetArtistExisting?.followerIds);
+
+      const isCurrentlyFollowing =
+        prevFollowingIds.includes(targetUid) ||
+        prevFollowerIds.includes(req.uid) ||
+        prevArtistFollowerIds.includes(req.uid);
+
+      const willFollow =
+        requestedAction === 'follow'
+          ? true
+          : requestedAction === 'unfollow'
+            ? false
+            : !isCurrentlyFollowing;
+
+      const delta = willFollow === isCurrentlyFollowing ? 0 : willFollow ? 1 : -1;
+
+      const nextFollowingIds = willFollow
+        ? Array.from(new Set([...prevFollowingIds, targetUid]))
+        : prevFollowingIds.filter((id) => id !== targetUid);
+
+      const nextFollowerIds = willFollow
+        ? Array.from(new Set([...prevFollowerIds, req.uid]))
+        : prevFollowerIds.filter((id) => id !== req.uid);
+
+      const nextArtistFollowerIds = willFollow
+        ? Array.from(new Set([...prevArtistFollowerIds, req.uid]))
+        : prevArtistFollowerIds.filter((id) => id !== req.uid);
+
+      const prevFollowingCount = Math.max(0, Number(followerExisting?.followingCount ?? 0) || 0);
+      const prevFollowersCount = Math.max(0, Number(targetExisting?.followersCount ?? 0) || 0);
+      const prevArtistFollowersCount = Math.max(
+        0,
+        Number(targetArtistExisting?.followersCount ?? 0) || 0
+      );
+
+      const nextFollowingCount = hasFollowingList
+        ? Math.max(nextFollowingIds.length, prevFollowingCount + delta)
+        : Math.max(0, prevFollowingCount + delta);
+
+      const nextFollowersCount = hasFollowerList
+        ? Math.max(nextFollowerIds.length, prevFollowersCount + delta)
+        : Math.max(0, prevFollowersCount + delta);
+
+      const nextArtistFollowersCount = hasArtistFollowerList
+        ? Math.max(nextArtistFollowerIds.length, prevArtistFollowersCount + delta)
+        : Math.max(0, prevArtistFollowersCount + delta);
+
+      const nowIso = new Date().toISOString();
+
+      const updatedFollowerProfile: Record<string, unknown> = {
+        ...(followerExisting || {
+          uid: req.uid,
+          id: req.uid,
+          displayName:
+            (typeof body.displayName === 'string' && body.displayName.trim()) ||
+            (req.userEmail ? req.userEmail.split('@')[0] : 'Zedvevo User'),
+          role: 'listener',
+          verified: false,
+          ...(typeof body.avatarUrl === 'string' && body.avatarUrl.trim()
+            ? { avatarUrl: body.avatarUrl.trim() }
+            : {}),
+          followersCount: 0,
+          createdAt: nowIso,
+        }),
+        id: req.uid,
+        uid: req.uid,
+        followingIds: nextFollowingIds,
+        followingCount: nextFollowingCount,
+        updatedAt: nowIso,
+      };
+
+      const batch: Partial<Record<SupabaseTableName, Record<string, unknown>[]>> = {
+        public_profiles: [updatedFollowerProfile],
+      };
+
+      if (targetExisting) {
+        batch.public_profiles!.push({
+          ...targetExisting,
+          id: targetUid,
+          uid: targetUid,
+          followerIds: nextFollowerIds,
+          followersCount: nextFollowersCount,
+          updatedAt: nowIso,
+        });
+      }
+
+      if (targetArtistExisting) {
+        batch.artist_profiles = [
+          {
+            ...targetArtistExisting,
+            id: targetUid,
+            uid: targetUid,
+            followerIds: nextArtistFollowerIds,
+            followersCount: nextArtistFollowersCount,
+            updatedAt: nowIso,
+          },
+        ];
+      }
+
+      const pushRes = await pushBatchToSupabase(batch);
+      if (!pushRes.ok) {
+        res.status(503).json({
+          ok: false,
+          code: 'supabase_write_failed',
+          error: pushRes.error || 'Could not save follow state to Supabase.',
+        });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        following: willFollow,
+        followingIds: nextFollowingIds,
+        followerIds: nextFollowerIds,
+        followersCount: targetExisting ? nextFollowersCount : nextArtistFollowersCount,
+        followingCount: nextFollowingCount,
+      });
     })
   );
 
