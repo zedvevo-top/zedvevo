@@ -1,7 +1,23 @@
 import { MusicTrack, ThumbnailVariants, VideoItem } from '../types';
+import { getSupabasePublicMediaUrl, SUPABASE_MEDIA_BUCKET } from '../lib/supabase';
 
-const MANAGED_VARIANT_REGEX = /^(.+?\/uploads\/mv_[a-zA-Z0-9_-]+)_(cover1000|thumb1280|og1200|mob480)\.(jpg|jpeg|png|webp)(\?.*)?$/i;
+const MANAGED_VARIANT_REGEX = new RegExp(
+  `^(.+?(?:\\/uploads\\/|\\/storage\\/v1\\/object\\/public\\/${SUPABASE_MEDIA_BUCKET}\\/)mv_[a-zA-Z0-9_-]+)_(cover1000|thumb1280|og1200|mob480)\\.(jpg|jpeg|png|webp)(\\?.*)?$`,
+  'i'
+);
 const SIMPLE_MANAGED_REGEX = /^(\/uploads\/mv_[a-zA-Z0-9_-]+)_(cover1000|thumb1280|og1200|mob480)\.(jpg|jpeg|png|webp)(\?.*)?$/i;
+
+export function toSupabaseCdnUrl(url?: string | null): string | null {
+  const raw = (url || '').trim();
+  if (!raw) return null;
+  if (/^https?:\/\//i.test(raw)) return raw;
+  if (raw.startsWith('/uploads/')) {
+    const clean = raw.slice('/uploads/'.length).split('?')[0].split('#')[0];
+    if (!clean) return null;
+    return getSupabasePublicMediaUrl(clean);
+  }
+  return null;
+}
 
 export function makeMediaSlug(title: string, id: string): string {
   const clean = (title || 'release')
@@ -35,9 +51,10 @@ export function resolveTrackArtwork(track: Partial<MusicTrack> & { coverUrl?: st
   mobile480: string;
   alt: string;
 } {
-  const derived = deriveVariantsFromManagedUrl(track.coverUrl);
+  const primaryCover = (track.coverUrl || track.originalCoverUrl || '').trim();
+  const derived = deriveVariantsFromManagedUrl(primaryCover);
   const v = track.thumbnailVariants || {};
-  const cover1000 = v.cover1000 || derived?.cover1000 || track.coverUrl || '';
+  const cover1000 = primaryCover || v.cover1000 || derived?.cover1000 || '';
   const thumb1280 = v.thumb1280 || derived?.thumb1280 || cover1000;
   const og1200 = track.ogImageUrl || v.og1200 || derived?.og1200 || cover1000;
   const mobile480 = track.mobileThumbnailUrl || v.mobile480 || derived?.mobile480 || cover1000;

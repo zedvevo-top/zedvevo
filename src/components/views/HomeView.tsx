@@ -294,8 +294,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   className="relative aspect-square w-full rounded-2xl overflow-hidden bg-[#F5F7FA] mb-2.5 block"
                 >
                   <SmartImage
-                    src={track.coverUrl}
+                    src={track.coverUrl || track.originalCoverUrl}
                     mobileSrc={track.mobileThumbnailUrl}
+                    fallbackSrc={track.originalCoverUrl || track.ogImageUrl}
                     variant="square"
                     alt={track.imageAlt || track.title}
                     fallbackLabel={track.title}

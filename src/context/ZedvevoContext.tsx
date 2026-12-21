@@ -133,6 +133,7 @@ import {
   getAuthorizedVideoDownloadUrl,
   uploadDeviceFile,
   rehydrateMissingAudioFromVault,
+  autoRehydrateMediaFromVault,
   registerShareMetadata,
   resolveShareMetadata,
   ShareContentType,
@@ -146,6 +147,7 @@ import {
   deriveVariantsFromManagedUrl,
   resolveTrackArtwork,
   resolveVideoArtwork,
+  toSupabaseCdnUrl,
 } from '../utils/mediaMetadata';
 import { fetchMetaPublicConfig, logDownloadEvent, triggerMetaAutoPublish } from '../services/downloadMetaService';
 import { triggerAdsterraPopunderOnDownload } from '../utils/adsterraPopunder';
@@ -159,6 +161,7 @@ import {
 import {
   autoFollowAdminsInSupabase,
   getSupabaseSyncAuthHeaders,
+  migrateLocalMediaToSupabase,
   mirrorDeleteToSupabase,
   pushCollectionsToSupabase,
   syncOwnItemToSupabase,
@@ -1649,6 +1652,12 @@ interface ZedvevoContextType {
 
   // Supabase Realtime & Sync
   supabaseRealtimeStatus: SupabaseRealtimeStatus;
+  supabaseAutoSyncStatus: {
+    state: 'idle' | 'syncing' | 'synced' | 'error';
+    lastSyncedAt: string | null;
+    lastPushedCount: number;
+    error: string | null;
+  };
   buildSupabaseSnapshot: () => Partial<Record<SupabaseTableName, Record<string, unknown>[]>>;
 }
 
@@ -1806,10 +1815,22 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [adminsList, setAdminsList] = useState<AdminRecord[]>([]);
   const [supabaseRealtimeStatus, setSupabaseRealtimeStatus] =
     useState<SupabaseRealtimeStatus>('CONNECTING');
+  const [supabaseAutoSyncStatus, setSupabaseAutoSyncStatus] = useState<{
+    state: 'idle' | 'syncing' | 'synced' | 'error';
+    lastSyncedAt: string | null;
+    lastPushedCount: number;
+    error: string | null;
+  }>({
+    state: 'idle',
+    lastSyncedAt: null,
+    lastPushedCount: 0,
+    error: null,
+  });
   const supabaseHydratedRef = useRef(false);
   const supabaseTableHashesRef = useRef<Map<SupabaseTableName, string>>(new Map());
   const lastRemoteSupabaseTsRef = useRef(0);
   const supabaseMirrorInFlightRef = useRef(false);
+  const autoMediaMigrationDoneRef = useRef(false);
   const [downloadProgress, setDownloadProgress] = useState<Record<string, number>>({});
   const [recentTrackIds, setRecentTrackIds] = useState<string[]>(() => {
     try {
@@ -4324,15 +4345,37 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       track.audioUrl,
       track.brandedAudioUrl,
     ];
+    const isLocalHost =
+      typeof window !== 'undefined' &&
+      (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
     const seen = new Set<string>();
     const valid: string[] = [];
+    const pushUrl = (u?: string | null) => {
+      if (typeof u !== 'string') return;
+      const trimmed = u.trim();
+      if (!trimmed || trimmed === '#' || seen.has(trimmed)) return;
+      if (/^https?:\/\/(www\.)?(youtube\.com|youtu\.be)\//i.test(trimmed)) return;
+      seen.add(trimmed);
+      valid.push(trimmed);
+    };
     for (const item of raw) {
       if (typeof item !== 'string') continue;
       const trimmed = item.trim();
-      if (!trimmed || trimmed === '#' || seen.has(trimmed)) continue;
+      if (!trimmed || trimmed === '#') continue;
       if (/^https?:\/\/(www\.)?(youtube\.com|youtu\.be)\//i.test(trimmed)) continue;
-      seen.add(trimmed);
-      valid.push(trimmed);
+      const cdnTwin = toSupabaseCdnUrl(trimmed);
+      if (cdnTwin && cdnTwin !== trimmed) {
+        if (isLocalHost) {
+          pushUrl(trimmed);
+          pushUrl(cdnTwin);
+        } else {
+          // On serverless deployments, stream straight from Supabase Storage CDN first and fall back to /uploads
+          pushUrl(cdnTwin);
+          pushUrl(trimmed);
+        }
+      } else {
+        pushUrl(trimmed);
+      }
     }
     return valid;
   };
@@ -4420,7 +4463,6 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       vaultTriedKeyRef.current = vaultAttemptKey;
       void (async () => {
         for (const candidateUrl of candidates) {
-          if (!candidateUrl.startsWith('/uploads/')) continue;
           const rec = await getAudioFromVault(candidateUrl).catch(() => null);
           if (rec && rec.blob && rec.blob.size >= 128) {
             if (playbackAttemptIdRef.current !== nextAttemptId) return;
@@ -4444,8 +4486,26 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             audio.play().catch((vaultErr) => {
               handleAudioFailure(vaultErr, vaultPlayAttempt);
             });
-            // Silently restore the missing audio back to Zedvevo cloud/server storage
-            void rehydrateMissingAudioFromVault(candidateUrl);
+            // Silently restore the missing audio back to Supabase Storage so all visitors can play immediately
+            void rehydrateMissingAudioFromVault(candidateUrl).then((rehydrated) => {
+              const durableUrl = rehydrated.supabaseUrl || rehydrated.url;
+              if (rehydrated.restored && durableUrl && /^https?:\/\//i.test(durableUrl) && currTrackId) {
+                const applyRestoredUrl = (prev: MusicTrack[]) =>
+                  prev.map((t) =>
+                    t.id === currTrackId
+                      ? {
+                          ...t,
+                          originalAudioUrl: t.originalAudioUrl?.includes('/uploads/') ? durableUrl : t.originalAudioUrl || durableUrl,
+                          audioUrl: t.audioUrl?.includes('/uploads/') ? durableUrl : t.audioUrl || durableUrl,
+                          updatedAt: new Date().toISOString(),
+                        }
+                      : t
+                  );
+                setRawPublicTracks(applyRestoredUrl);
+                setAllTracksAdmin(applyRestoredUrl);
+                setMyTracks(applyRestoredUrl);
+              }
+            });
             return;
           }
         }
@@ -14109,10 +14169,15 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
   }, []);
 
-  // Automatically mirror changed catalog tables to Supabase in real time when signed in as Admin
-  useEffect(() => {
+  // Automatically push any unsynced or edited tables & local/vault media to Supabase when signed in as Admin
+  const runAutomaticSupabasePush = (forceDelayMs = 800) => {
     if (!isAdmin || !firebaseUser || !supabaseHydratedRef.current) return;
-    const timer = window.setTimeout(() => {
+    const msSinceRemote = Date.now() - lastRemoteSupabaseTsRef.current;
+    const delayMs = msSinceRemote < 2000 ? Math.max(forceDelayMs, 2100 - msSinceRemote) : forceDelayMs;
+
+    return window.setTimeout(() => {
+      if (!isAdmin || !firebaseUser || !supabaseHydratedRef.current) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       const snapshot = buildSupabaseSnapshot();
       const nextHashes = new Map<SupabaseTableName, string>();
       const changed: Partial<Record<SupabaseTableName, Record<string, unknown>[]>> = {};
@@ -14125,36 +14190,58 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           changed[tbl] = rows;
         }
       }
-      // Always avoid echoing back updates that just arrived from Supabase Realtime or initial hydration
-      if (Date.now() - lastRemoteSupabaseTsRef.current < 2200) {
+      const changedKeys = Object.keys(changed) as SupabaseTableName[];
+      if (changedKeys.length === 0) {
         supabaseTableHashesRef.current = nextHashes;
+        setSupabaseAutoSyncStatus((prev) =>
+          prev.state === 'idle' ? { ...prev, state: 'synced', error: null } : prev
+        );
         return;
       }
-      const changedKeys = Object.keys(changed) as SupabaseTableName[];
-      if (changedKeys.length === 0 || supabaseMirrorInFlightRef.current) return;
+      if (supabaseMirrorInFlightRef.current) return;
       supabaseMirrorInFlightRef.current = true;
-      supabaseTableHashesRef.current = nextHashes;
+      setSupabaseAutoSyncStatus((prev) => ({ ...prev, state: 'syncing', error: null }));
       void pushCollectionsToSupabase(changed)
         .then((res) => {
-          // On partial failure, revert failed table hashes so the next change retries them
-          if (Array.isArray(res.results)) {
-            for (const r of res.results) {
-              if (r.error) {
-                supabaseTableHashesRef.current.delete(r.table);
-              }
+          const syncedAt = new Date().toISOString();
+          for (const key of changedKeys) {
+            const tableRes = Array.isArray(res.results) ? res.results.find((r) => r.table === key) : undefined;
+            if (!tableRes || !tableRes.error) {
+              const committedHash = nextHashes.get(key);
+              if (committedHash) supabaseTableHashesRef.current.set(key, committedHash);
+            } else {
+              supabaseTableHashesRef.current.delete(key);
             }
           }
+          setSupabaseAutoSyncStatus({
+            state: res.ok ? 'synced' : 'error',
+            lastSyncedAt: syncedAt,
+            lastPushedCount: res.totalPushed || 0,
+            error: res.ok ? null : res.error || 'Waiting to retry Supabase sync automatically.',
+          });
         })
-        .catch(() => {
+        .catch((err) => {
           for (const k of changedKeys) {
             supabaseTableHashesRef.current.delete(k);
           }
+          setSupabaseAutoSyncStatus((prev) => ({
+            ...prev,
+            state: 'error',
+            error: err instanceof Error ? err.message : 'Waiting to retry Supabase sync automatically.',
+          }));
         })
         .finally(() => {
           supabaseMirrorInFlightRef.current = false;
         });
-    }, 1200);
-    return () => window.clearTimeout(timer);
+    }, delayMs);
+  };
+
+  useEffect(() => {
+    if (!isAdmin || !firebaseUser || !supabaseHydratedRef.current) return;
+    const timer = runAutomaticSupabasePush(850);
+    return () => {
+      if (typeof timer === 'number') window.clearTimeout(timer);
+    };
   }, [
     isAdmin,
     firebaseUser,
@@ -14184,6 +14271,85 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     awardSettings,
   ]);
 
+  // Automatic background media recovery & periodic Supabase sync retry for Admin (no manual clicks required)
+  useEffect(() => {
+    if (!isAdmin || !firebaseUser) return;
+    let active = true;
+
+    const triggerBackgroundMediaRecovery = async () => {
+      if (autoMediaMigrationDoneRef.current || !active) return;
+      autoMediaMigrationDoneRef.current = true;
+      try {
+        // 1. Migrate any disk files to Supabase Storage automatically
+        await migrateLocalMediaToSupabase().catch(() => null);
+        // 2. Restore any locally cached browser vault audio/artwork whose Supabase CDN URL is missing (404)
+        const vaultRecovery = await autoRehydrateMediaFromVault().catch(() => null);
+        if (!active || !vaultRecovery || vaultRecovery.restoredCount === 0) return;
+        const map = vaultRecovery.restoredByFilename;
+        const healField = (url?: string): string | undefined => {
+          if (!url || !url.includes('/uploads/')) return url;
+          const filePart = url.slice(url.lastIndexOf('/uploads/') + '/uploads/'.length).split('?')[0].split('#')[0];
+          return (filePart && map[filePart]) || url;
+        };
+        setRawPublicTracks((prev) =>
+          prev.map((t) => {
+            const nextAudio = healField(t.audioUrl) || t.audioUrl;
+            const nextOrigAudio = healField(t.originalAudioUrl) || t.originalAudioUrl;
+            const nextCover = healField(t.coverUrl) || t.coverUrl;
+            const nextOrigCover = healField(t.originalCoverUrl) || t.originalCoverUrl;
+            const nextMob = healField(t.mobileThumbnailUrl) || t.mobileThumbnailUrl;
+            const nextOg = healField(t.ogImageUrl) || t.ogImageUrl;
+            if (
+              nextAudio === t.audioUrl &&
+              nextOrigAudio === t.originalAudioUrl &&
+              nextCover === t.coverUrl &&
+              nextOrigCover === t.originalCoverUrl &&
+              nextMob === t.mobileThumbnailUrl &&
+              nextOg === t.ogImageUrl
+            ) {
+              return t;
+            }
+            return {
+              ...t,
+              audioUrl: nextAudio,
+              originalAudioUrl: nextOrigAudio,
+              coverUrl: nextCover,
+              originalCoverUrl: nextOrigCover,
+              mobileThumbnailUrl: nextMob,
+              ogImageUrl: nextOg,
+              updatedAt: new Date().toISOString(),
+            };
+          })
+        );
+      } catch {
+        // Non-blocking background recovery
+      }
+    };
+
+    const recoveryTimer = window.setTimeout(() => {
+      void triggerBackgroundMediaRecovery();
+      runAutomaticSupabasePush(200);
+    }, 1800);
+
+    const periodicTimer = window.setInterval(() => {
+      runAutomaticSupabasePush(100);
+    }, 30_000);
+
+    const handleOnlineOrFocus = () => {
+      runAutomaticSupabasePush(250);
+    };
+    window.addEventListener('online', handleOnlineOrFocus);
+    window.addEventListener('focus', handleOnlineOrFocus);
+
+    return () => {
+      active = false;
+      window.clearTimeout(recoveryTimer);
+      window.clearInterval(periodicTimer);
+      window.removeEventListener('online', handleOnlineOrFocus);
+      window.removeEventListener('focus', handleOnlineOrFocus);
+    };
+  }, [isAdmin, firebaseUser]);
+
   const buildSupabaseSnapshot = (): Partial<Record<SupabaseTableName, Record<string, unknown>[]>> => {
     const isRealUserRecord = (key: string, rec: Record<string, unknown>): boolean => {
       const lowerKey = key.toLowerCase();
@@ -14203,6 +14369,18 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return true;
     };
 
+    const preferDurableUrl = (a: unknown, b: unknown): unknown => {
+      const sa = typeof a === 'string' ? a.trim() : '';
+      const sb = typeof b === 'string' ? b.trim() : '';
+      if (!sa) return sb || a;
+      if (!sb) return sa;
+      const aIsCdn = /^https?:\/\/[^/]+\.supabase\.co\/storage\//i.test(sa);
+      const bIsCdn = /^https?:\/\/[^/]+\.supabase\.co\/storage\//i.test(sb);
+      if (aIsCdn && !bIsCdn) return sa;
+      if (bIsCdn && !aIsCdn) return sb;
+      return b;
+    };
+
     const dedupe = <T extends { id?: string; uid?: string }>(lists: T[][], keyField: 'id' | 'uid' = 'id') => {
       const map = new Map<string, Record<string, unknown>>();
       for (const list of lists) {
@@ -14212,7 +14390,36 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           if (!k) continue;
           const rawRec = item as unknown as Record<string, unknown>;
           if (!isRealUserRecord(k, rawRec)) continue;
-          map.set(k, { ...rawRec, id: String((item as { id?: string }).id || k) });
+          const normalized: Record<string, unknown> = {
+            ...rawRec,
+            id: String((item as { id?: string }).id || k),
+          };
+          const existing = map.get(k);
+          if (!existing) {
+            map.set(k, normalized);
+          } else {
+            const exTs = toMillis(existing.updatedAt || existing.createdAt);
+            const nextTs = toMillis(normalized.updatedAt || normalized.createdAt);
+            const winner = nextTs >= exTs ? { ...existing, ...normalized } : { ...normalized, ...existing };
+            for (const mediaField of [
+              'audioUrl',
+              'originalAudioUrl',
+              'brandedAudioUrl',
+              'coverUrl',
+              'originalCoverUrl',
+              'ogImageUrl',
+              'mobileThumbnailUrl',
+              'thumbnailUrl',
+              'videoUrl',
+              'avatarUrl',
+            ]) {
+              const best = preferDurableUrl(existing[mediaField], normalized[mediaField]);
+              if (typeof best === 'string' && best) {
+                winner[mediaField] = best;
+              }
+            }
+            map.set(k, winner);
+          }
         }
       }
       return Array.from(map.values());
@@ -14514,6 +14721,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         adminAnnounceAwardWinners,
         adminSaveAwardSettings,
         supabaseRealtimeStatus,
+        supabaseAutoSyncStatus,
         buildSupabaseSnapshot,
       }}
     >

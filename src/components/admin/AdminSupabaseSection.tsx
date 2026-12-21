@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Database,
   RefreshCw,
-  UploadCloud,
   CheckCircle2,
   AlertTriangle,
   Copy,
@@ -16,7 +15,6 @@ import {
   EyeOff,
   LogIn,
   LogOut,
-  ImagePlus,
 } from 'lucide-react';
 import { useZedvevo } from '../../context/ZedvevoContext';
 import {
@@ -33,12 +31,9 @@ import {
 import {
   clearSupabaseWriteKey,
   fetchSupabaseAdminStatus,
-  migrateLocalMediaToSupabase,
-  pushCollectionsToSupabase,
   saveSupabaseWriteKey,
   syncAdminSupabaseAuthAccount,
   type SupabaseAdminStatusResponse,
-  type SupabasePushTableResult,
 } from '../../services/supabaseSyncService';
 
 const TABLE_LABELS: Record<SupabaseTableName, string> = {
@@ -125,15 +120,12 @@ export const AdminSupabaseSection: React.FC<AdminSupabaseSectionProps> = ({
   onSuccess,
   onError,
 }) => {
-  const { supabaseRealtimeStatus, buildSupabaseSnapshot, firebaseUser } = useZedvevo();
+  const { supabaseRealtimeStatus, supabaseAutoSyncStatus, buildSupabaseSnapshot, firebaseUser } = useZedvevo();
   const publicCfg = useMemo(() => getSupabaseConfig(), []);
 
   const [status, setStatus] = useState<SupabaseAdminStatusResponse | null>(null);
   const [liveCounts, setLiveCounts] = useState<Record<SupabaseTableName, number> | null>(null);
   const [loading, setLoading] = useState(true);
-  const [pushing, setPushing] = useState(false);
-  const [migratingMedia, setMigratingMedia] = useState(false);
-  const [pushResults, setPushResults] = useState<SupabasePushTableResult[] | null>(null);
   const [copiedSql, setCopiedSql] = useState(false);
   const [err, setErr] = useState('');
 
@@ -154,14 +146,6 @@ export const AdminSupabaseSection: React.FC<AdminSupabaseSectionProps> = ({
   const [keyFeedback, setKeyFeedback] = useState('');
 
   const snapshot = useMemo(() => buildSupabaseSnapshot(), [buildSupabaseSnapshot]);
-  const totalLocalRows = useMemo(
-    () =>
-      SUPABASE_TABLES.reduce(
-        (sum, table) => sum + (Array.isArray(snapshot[table]) ? snapshot[table]!.length : 0),
-        0
-      ),
-    [snapshot]
-  );
 
   const effectiveCounts = liveCounts || status?.tableCounts || null;
   const effectiveTotalRows = useMemo(() => {
@@ -192,7 +176,7 @@ export const AdminSupabaseSection: React.FC<AdminSupabaseSectionProps> = ({
 
   useEffect(() => {
     void loadStatus();
-  }, []);
+  }, [supabaseAutoSyncStatus.lastSyncedAt]);
 
   useEffect(() => {
     if (!sbEmail && firebaseUser?.email) {
@@ -312,51 +296,6 @@ export const AdminSupabaseSection: React.FC<AdminSupabaseSectionProps> = ({
     setSbAuthFeedback('Signed out of direct Supabase Auth session.');
   };
 
-  const handlePushAll = async () => {
-    setPushing(true);
-    setErr('');
-    setPushResults(null);
-    try {
-      const freshSnapshot = buildSupabaseSnapshot();
-      const res = await pushCollectionsToSupabase(freshSnapshot);
-      setPushResults(res.results);
-      if (res.ok) {
-        onSuccess(`Pushed ${res.totalPushed} record(s) to Supabase across connected tables.`);
-      } else {
-        setErr(
-          res.error ||
-            'Some tables could not be written. Sign into your Supabase account below (after running the SQL once) to push directly with no Vercel key needed.'
-        );
-        onError(res.error || 'Supabase push encountered an issue.', 'Supabase push failed.');
-      }
-      await loadStatus();
-    } catch (e) {
-      const message = e instanceof Error ? e.message : 'Failed to push data to Supabase.';
-      setErr(message);
-      onError(e, message);
-    } finally {
-      setPushing(false);
-    }
-  };
-
-  const handleMigrateMedia = async () => {
-    setMigratingMedia(true);
-    setErr('');
-    try {
-      const res = await migrateLocalMediaToSupabase();
-      const msg = `Synced media to Supabase Storage (${res.uploaded.length} uploaded, ${res.skipped.length} already live${res.errors.length ? `, ${res.errors.length} failed` : ''}).`;
-      onSuccess(msg);
-      setKeyFeedback(msg);
-      await loadStatus();
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : 'Could not sync media to Supabase Storage.';
-      setErr(msg);
-      onError(e, msg);
-    } finally {
-      setMigratingMedia(false);
-    }
-  };
-
   const handleCopySql = async () => {
     try {
       await navigator.clipboard.writeText(REALTIME_SQL_SNIPPET);
@@ -412,14 +351,6 @@ export const AdminSupabaseSection: React.FC<AdminSupabaseSectionProps> = ({
     }
   };
 
-  const resultsByTable = useMemo(() => {
-    const map = new Map<SupabaseTableName, SupabasePushTableResult>();
-    if (pushResults) {
-      for (const r of pushResults) map.set(r.table, r);
-    }
-    return map;
-  }, [pushResults]);
-
   const rtLive = supabaseRealtimeStatus === 'SUBSCRIBED';
   const writeReady = Boolean(sbUser || status?.writeKeyValid);
 
@@ -430,48 +361,53 @@ export const AdminSupabaseSection: React.FC<AdminSupabaseSectionProps> = ({
           <div className="space-y-1">
             <h3 className="font-bold text-lg text-[#071B3A] flex flex-wrap items-center gap-2">
               <Database className="w-5 h-5 text-[#1A73E8]" />
-              Supabase Connected (Primary Live Database)
+              Supabase Connected (Automatic Real-Time Sync)
               <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
                 {effectiveTotalRows} live rows
               </span>
               <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-800 border border-blue-200">
-                Auto-Sync ON · Real Data &amp; Media Only
+                Automatic Push ON · Real Data &amp; Media Only
               </span>
               <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
                 Firebase Catalog Disconnected
               </span>
             </h3>
             <p className="text-xs text-[#5A6B82]">
-              Real user-added content, hero banners, images, and files sync automatically to Supabase in real time. App-generated/computed rankings are never pushed.
+              Every track, artwork cover, banner, profile, and setting pushes automatically to Supabase in real time with no manual push button needed.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <div className="px-3.5 py-2 rounded-xl text-xs font-bold border border-emerald-200 bg-emerald-50 text-emerald-900 flex items-center gap-1.5">
+              {supabaseAutoSyncStatus.state === 'syncing' ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#1A73E8]" />
+                  <span>Auto-syncing changes...</span>
+                </>
+              ) : supabaseAutoSyncStatus.state === 'error' ? (
+                <>
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+                  <span>Auto-retrying sync...</span>
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>
+                    Auto-Synced
+                    {supabaseAutoSyncStatus.lastPushedCount > 0
+                      ? ` (${supabaseAutoSyncStatus.lastPushedCount} updated)`
+                      : ''}
+                  </span>
+                </>
+              )}
+            </div>
             <button
               type="button"
               onClick={() => void loadStatus()}
-              disabled={loading || pushing}
+              disabled={loading}
               className="px-3.5 py-2 rounded-xl text-xs font-bold border border-[#DCE6F2] text-[#071B3A] hover:bg-[#F5F7FA] flex items-center gap-1.5 disabled:opacity-50"
             >
               {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-              Refresh Counts
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleMigrateMedia()}
-              disabled={migratingMedia || loading}
-              className="px-3.5 py-2 rounded-xl text-xs font-bold border border-[#DCE6F2] text-[#071B3A] hover:bg-[#F5F7FA] flex items-center gap-1.5 disabled:opacity-50"
-            >
-              {migratingMedia ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ImagePlus className="w-3.5 h-3.5" />}
-              {migratingMedia ? 'Syncing Media...' : 'Sync Media to Storage'}
-            </button>
-            <button
-              type="button"
-              onClick={() => void handlePushAll()}
-              disabled={pushing || loading}
-              className="px-4 py-2 rounded-xl text-xs font-bold bg-[#1A73E8] hover:bg-[#1557B0] text-white shadow-sm flex items-center gap-1.5 disabled:opacity-50"
-            >
-              {pushing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UploadCloud className="w-3.5 h-3.5" />}
-              {pushing ? 'Pushing...' : `Push All Data (${totalLocalRows})`}
+              Refresh Status
             </button>
           </div>
         </div>
@@ -772,7 +708,6 @@ export const AdminSupabaseSection: React.FC<AdminSupabaseSectionProps> = ({
           {SUPABASE_TABLES.map((table) => {
             const localCount = Array.isArray(snapshot[table]) ? snapshot[table]!.length : 0;
             const remoteCount = effectiveCounts?.[table] ?? 0;
-            const pushRes = resultsByTable.get(table);
             return (
               <div
                 key={table}
@@ -787,28 +722,8 @@ export const AdminSupabaseSection: React.FC<AdminSupabaseSectionProps> = ({
                     <p className="text-xs font-extrabold text-[#071B3A] tabular-nums">
                       {remoteCount} <span className="text-[10px] font-medium text-[#5A6B82]">/ {localCount} local</span>
                     </p>
-                    {pushRes && (
-                      <p
-                        className={`text-[10px] font-bold flex items-center justify-end gap-1 ${
-                          pushRes.error ? 'text-rose-600' : 'text-emerald-700'
-                        }`}
-                      >
-                        {pushRes.error ? (
-                          <>Error</>
-                        ) : (
-                          <>
-                            <CheckCircle2 className="w-3 h-3" /> +{pushRes.pushed}
-                          </>
-                        )}
-                      </p>
-                    )}
                   </div>
                 </div>
-                {pushRes?.error && (
-                  <p className="text-[10px] text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2 py-1 leading-snug break-words">
-                    {pushRes.error}
-                  </p>
-                )}
               </div>
             );
           })}

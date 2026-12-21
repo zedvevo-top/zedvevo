@@ -102,26 +102,36 @@ export async function getAudioFromVault(urlOrFilename: string): Promise<VaultAud
   });
 }
 
-export async function getVaultStorageSummary(): Promise<{ count: number; totalBytes: number }> {
+export async function listVaultAudioRecords(): Promise<VaultAudioRecord[]> {
   const db = await openVaultDb();
-  if (!db) return { count: 0, totalBytes: 0 };
+  if (!db) return [];
   return new Promise((resolve) => {
     try {
       const tx = db.transaction(STORE_NAME, 'readonly');
       const req = tx.objectStore(STORE_NAME).getAll();
       req.onsuccess = () => {
         db.close();
-        const rows = (req.result || []) as VaultAudioRecord[];
-        const totalBytes = rows.reduce((sum, r) => sum + (r.size || r.blob?.size || 0), 0);
-        resolve({ count: rows.length, totalBytes });
+        const rows = ((req.result || []) as VaultAudioRecord[]).filter(
+          (r) => r && r.filename && r.blob && r.blob.size > 0
+        );
+        resolve(rows);
       };
       req.onerror = () => {
         db.close();
-        resolve({ count: 0, totalBytes: 0 });
+        resolve([]);
       };
     } catch {
       db.close();
-      resolve({ count: 0, totalBytes: 0 });
+      resolve([]);
     }
   });
 }
+
+export async function getVaultStorageSummary(): Promise<{ count: number; totalBytes: number }> {
+  const rows = await listVaultAudioRecords();
+  const totalBytes = rows.reduce((sum, r) => sum + (r.size || r.blob?.size || 0), 0);
+  return { count: rows.length, totalBytes };
+}
+
+export const putMediaInVault = putAudioInVault;
+export const getMediaFromVault = getAudioFromVault;

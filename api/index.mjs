@@ -9114,7 +9114,7 @@ function createApiApp(options = {}) {
           authToken: req.authToken
         });
         const resolvedCategory = info ? info.category : "other";
-        const resolvedUrl = resolvedCategory === "image" && persistRes.publicUrl ? persistRes.publicUrl : `/uploads/${uploadedFile.filename}`;
+        const resolvedUrl = persistRes.persisted && persistRes.publicUrl ? persistRes.publicUrl : `/uploads/${uploadedFile.filename}`;
         res.json({
           url: resolvedUrl,
           ...persistRes.publicUrl ? { supabaseUrl: persistRes.publicUrl } : {},
@@ -9264,7 +9264,15 @@ function createApiApp(options = {}) {
       res.status(200).json({ ok: false, fallback: "chunked" });
       return;
     }
-    const filename = `${crypto6.randomUUID()}${info.ext}`;
+    let filename = `${crypto6.randomUUID()}${info.ext}`;
+    const rawRequested = typeof body.requestedFilename === "string" ? path9.basename(body.requestedFilename.trim()) : "";
+    if (rawRequested && /^[a-f0-9-]{8,64}\.(mp3|m4a|wav|aac|ogg|opus|flac|amr|webm|mp4|mov|jpg|jpeg|png|webp)$/i.test(rawRequested)) {
+      const existingUrl = getSupabasePublicMediaUrl(rawRequested);
+      const alreadyExists = existingUrl ? await fetch(existingUrl, { method: "HEAD", signal: AbortSignal.timeout(4e3) }).then((r) => r.ok).catch(() => false) : false;
+      if (!alreadyExists) {
+        filename = rawRequested;
+      }
+    }
     const signed = await createSignedUploadUrlInSupabase(filename, { userAccessToken: extractSupabaseToken(req) });
     if (!signed.ok || !signed.signedUrl) {
       res.status(200).json({ ok: false, fallback: "chunked", error: signed.error || "Direct upload unavailable." });
@@ -9312,7 +9320,7 @@ function createApiApp(options = {}) {
       } catch {
       }
     }
-    const resolvedUrl = info.category === "image" && publicUrl ? publicUrl : `/uploads/${rawFilename}`;
+    const resolvedUrl = publicUrl || `/uploads/${rawFilename}`;
     res.json({
       ok: true,
       url: resolvedUrl,
@@ -9593,7 +9601,7 @@ function createApiApp(options = {}) {
       uploadedBy: req.uid,
       authToken: req.authToken
     });
-    const resolvedChunkUrl = info.category === "image" && persistRes.publicUrl ? persistRes.publicUrl : `/uploads/${finalFilename}`;
+    const resolvedChunkUrl = persistRes.persisted && persistRes.publicUrl ? persistRes.publicUrl : `/uploads/${finalFilename}`;
     res.json({
       url: resolvedChunkUrl,
       ...persistRes.publicUrl ? { supabaseUrl: persistRes.publicUrl } : {},
@@ -9662,18 +9670,38 @@ function createApiApp(options = {}) {
           return;
         }
         const requestedName = path9.basename(String(req.body?.filename || "").trim());
-        if (!requestedName || !/^[a-zA-Z0-9._\-]+\.(mp3|m4a|wav|aac|ogg|opus|flac|amr|webm)$/i.test(requestedName)) {
-          res.status(400).json({ error: "Invalid audio filename for storage restore." });
+        if (!requestedName || !/^[a-zA-Z0-9._\-]+\.(mp3|m4a|wav|aac|ogg|opus|flac|amr|webm|jpg|jpeg|png|webp)$/i.test(requestedName)) {
+          res.status(400).json({ error: "Invalid media filename for storage restore." });
           return;
         }
         const existing = await ensureUploadFileOnDisk(`/uploads/${requestedName}`);
+        const existingPublicUrl = getSupabasePublicMediaUrl(requestedName);
         if (existing) {
-          res.json({ ok: true, alreadyExists: true, persisted: true, url: `/uploads/${requestedName}` });
+          const existingInCloud = existingPublicUrl ? await fetch(existingPublicUrl, { method: "HEAD", signal: AbortSignal.timeout(4e3) }).then((r) => r.ok).catch(() => false) : false;
+          if (existingInCloud && existingPublicUrl) {
+            res.json({ ok: true, alreadyExists: true, persisted: true, url: existingPublicUrl, supabaseUrl: existingPublicUrl });
+            return;
+          }
+          const diskPersist = await persistUploadToMediaStoreDetailed({
+            filename: requestedName,
+            filePath: existing,
+            mimeType: resolveAllowedUploadType(req.file.mimetype, requestedName)?.mime || "application/octet-stream",
+            uploadedBy: req.uid,
+            authToken: req.authToken
+          });
+          res.json({
+            ok: true,
+            alreadyExists: true,
+            persisted: diskPersist.persisted,
+            url: diskPersist.publicUrl || `/uploads/${requestedName}`,
+            ...diskPersist.publicUrl ? { supabaseUrl: diskPersist.publicUrl } : {},
+            storageBackend: diskPersist.backend
+          });
           return;
         }
         const info = resolveAllowedUploadType(req.file.mimetype, requestedName);
-        if (!info || info.category !== "audio") {
-          res.status(400).json({ error: "Only authorized audio files can be restored." });
+        if (!info || info.category !== "audio" && info.category !== "image") {
+          res.status(400).json({ error: "Only authorized audio or image files can be restored." });
           return;
         }
         await fs8.promises.mkdir(UPLOADS_DIR, { recursive: true });
@@ -9692,7 +9720,8 @@ function createApiApp(options = {}) {
         });
         res.json({
           ok: true,
-          url: `/uploads/${requestedName}`,
+          url: persistRes.persisted && persistRes.publicUrl ? persistRes.publicUrl : `/uploads/${requestedName}`,
+          ...persistRes.publicUrl ? { supabaseUrl: persistRes.publicUrl } : {},
           persisted: persistRes.persisted,
           storageBackend: persistRes.backend,
           ...persistRes.error ? { persistError: persistRes.error } : {}
@@ -10118,7 +10147,8 @@ function createApiApp(options = {}) {
                 authToken: params.authToken
               }).catch(() => {
               });
-              variantUrls[s.key] = jpgPersist.publicUrl || `/uploads/${s.jpgName}`;
+              const durableSourceFallback = /^https?:\/\//i.test(rawSourceImg) && !isPlaceholderLogo ? rawSourceImg : `/uploads/${s.jpgName}`;
+              variantUrls[s.key] = jpgPersist.persisted && jpgPersist.publicUrl ? jpgPersist.publicUrl : process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.NOW_REGION ? durableSourceFallback : `/uploads/${s.jpgName}`;
             }
             const coverUrl2 = variantUrls.cover1000;
             const thumbnailUrl2 = variantUrls.thumb1280;
@@ -10196,7 +10226,8 @@ function createApiApp(options = {}) {
           uploadedBy: params.uploadedBy || "system",
           authToken: params.authToken
         });
-        variantUrls[spec.key] = persistRes.publicUrl || `/uploads/${outName}`;
+        const durableFallback = /^https?:\/\//i.test(rawSourceImg) && !isPlaceholderLogo ? rawSourceImg : `/uploads/${outName}`;
+        variantUrls[spec.key] = persistRes.persisted && persistRes.publicUrl ? persistRes.publicUrl : process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.NOW_REGION ? durableFallback : `/uploads/${outName}`;
       }
       const coverUrl = variantUrls.cover1000;
       const thumbnailUrl = variantUrls.thumb1280;
@@ -10687,7 +10718,7 @@ function createApiApp(options = {}) {
           `[process-jingle] Branded file ${outFilename} generated live on disk (${engine}) but durable cloud persist returned: ${brandedPersistRes.error || "unknown error"}`
         );
       }
-      const durableBrandedUrl = brandedPersistRes.persisted ? `/uploads/${outFilename}` : "";
+      const durableBrandedUrl = brandedPersistRes.persisted ? brandedPersistRes.publicUrl || `/uploads/${outFilename}` : "";
       const actuallyMixedJingle = Boolean(assignedJingle && jinglePath && brandedPersistRes.persisted);
       markPaymentConsumed();
       res.json({

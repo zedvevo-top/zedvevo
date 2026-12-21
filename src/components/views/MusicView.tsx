@@ -411,8 +411,9 @@ export const MusicView: React.FC<MusicViewProps> = ({
                       <span className="w-6 text-xs font-bold text-[#5A6B82] tabular-nums">{i + 1}</span>
                       <div className="relative w-11 h-11 rounded-xl overflow-hidden shrink-0">
                         <SmartImage
-                          src={t.coverUrl}
+                          src={t.coverUrl || t.originalCoverUrl}
                           mobileSrc={t.mobileThumbnailUrl}
+                          fallbackSrc={t.originalCoverUrl || t.ogImageUrl}
                           variant="thumb"
                           alt={t.imageAlt || t.title}
                           fallbackLabel={t.title}
@@ -480,6 +481,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                         <SmartImage
                           src={album.coverUrl}
                           mobileSrc={album.mobileThumbnailUrl}
+                          fallbackSrc={album.ogImageUrl}
                           variant="square"
                           alt={album.imageAlt || album.title}
                           fallbackLabel={album.title}
@@ -678,8 +680,9 @@ export const MusicView: React.FC<MusicViewProps> = ({
                       className="relative w-16 h-16 rounded-2xl overflow-hidden shrink-0 bg-[#F5F7FA]"
                     >
                       <SmartImage
-                        src={track.coverUrl}
+                        src={track.coverUrl || track.originalCoverUrl}
                         mobileSrc={track.mobileThumbnailUrl}
+                        fallbackSrc={track.originalCoverUrl || track.ogImageUrl}
                         variant="thumb"
                         priority={idx < 3}
                         alt={track.imageAlt || track.title}

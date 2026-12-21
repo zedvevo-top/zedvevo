@@ -488,14 +488,14 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       }
 
       setMusicStepLabel('Uploading original cover artwork to cloud storage...');
-      let uploadedCover: { url: string };
+      let uploadedCover: { url: string; supabaseUrl?: string };
       try {
         uploadedCover = await uploadDeviceFile(coverToUpload, (p) => setMusicProgress(8 + Math.round(p * 0.14)));
       } catch (coverErr) {
         const reason = coverErr instanceof Error ? coverErr.message : 'Storage upload failed.';
         throw new Error(`Cover artwork upload failed — song was not published. ${reason}`);
       }
-      const rawCoverUrl = (uploadedCover.url || '').trim();
+      const rawCoverUrl = (uploadedCover.supabaseUrl || uploadedCover.url || '').trim();
       if (!rawCoverUrl || rawCoverUrl.includes('zedvevo-logo.svg') || rawCoverUrl.includes('zedvevo-og.png')) {
         throw new Error('Cover artwork could not be confirmed in storage — song was not published. Please retry uploading your image.');
       }
@@ -510,19 +510,29 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
         genre: draft.songGenre,
       }).catch(() => null);
 
+      const pickDurableVariant = (candidate?: string): string => {
+        const c = (candidate || '').trim();
+        if (!c) return rawCoverUrl;
+        if (/^https?:\/\//i.test(rawCoverUrl) && !/^https?:\/\//i.test(c)) return rawCoverUrl;
+        return c;
+      };
+
       // Always preserve the exact uploaded artwork as coverUrl & originalCoverUrl
       const finalCoverUrl = rawCoverUrl;
-      const finalOgImageUrl = processedArtwork?.ogImageUrl || rawCoverUrl;
-      const finalMobileThumbUrl = processedArtwork?.mobileThumbnailUrl || rawCoverUrl;
+      const finalOgImageUrl = pickDurableVariant(processedArtwork?.ogImageUrl);
+      const finalMobileThumbUrl = pickDurableVariant(processedArtwork?.mobileThumbnailUrl);
       const finalVariants = processedArtwork?.thumbnailVariants
         ? {
-            ...processedArtwork.thumbnailVariants,
             cover1000: rawCoverUrl,
+            thumb1280: pickDurableVariant(processedArtwork.thumbnailVariants.thumb1280),
+            og1200: pickDurableVariant(processedArtwork.thumbnailVariants.og1200),
+            mobile480: pickDurableVariant(processedArtwork.thumbnailVariants.mobile480),
           }
         : undefined;
 
       setMusicStepLabel('Uploading original audio from device...');
       const uploadedAudio = await uploadDeviceFile(draft.audioFile, (p) => setMusicProgress(25 + Math.round(p * 0.45)));
+      const durableAudioUrl = (uploadedAudio.supabaseUrl || uploadedAudio.url || '').trim();
 
       setMusicStepLabel('Applying automatic Zedvevo audio jingle & publishing MP3...');
       setMusicProgress(75);
@@ -531,7 +541,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       const resolvedAlbumName = selectedAlbumObj?.title || draft.songAlbumName.trim();
 
       const jingleRes = await processTrackJingle({
-        originalAudioUrl: uploadedAudio.url,
+        originalAudioUrl: durableAudioUrl,
         coverUrl: finalCoverUrl,
         title: titleSnap,
         artistName: currentProfile.displayName,
@@ -566,8 +576,8 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
         ogImageUrl: finalOgImageUrl,
         mobileThumbnailUrl: finalMobileThumbUrl,
         thumbnailVariants: finalVariants,
-        audioUrl: durableBrandedUrl || uploadedAudio.url,
-        originalAudioUrl: uploadedAudio.url,
+        audioUrl: durableBrandedUrl || durableAudioUrl,
+        originalAudioUrl: durableAudioUrl,
         brandedAudioUrl: durableBrandedUrl,
         jingleApplied: jingleRes.jingleApplied,
         jingleStatus: jingleRes.status,
@@ -1069,7 +1079,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
           throw new Error('Cover artwork must be 15 MB or smaller.');
         }
         const uploaded = await uploadDeviceFile(editCoverFile);
-        const uploadedUrl = (uploaded.url || '').trim();
+        const uploadedUrl = (uploaded.supabaseUrl || uploaded.url || '').trim();
         if (!uploadedUrl || uploadedUrl.includes('zedvevo-logo.svg') || uploadedUrl.includes('zedvevo-og.png')) {
           throw new Error('Cover artwork upload failed. Existing artwork was kept.');
         }
@@ -1080,12 +1090,23 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
           artistName: editingTrack.artistName,
           genre: editGenre,
         }).catch(() => null);
+        const pickDurableEditVariant = (candidate?: string): string => {
+          const c = (candidate || '').trim();
+          if (!c) return uploadedUrl;
+          if (/^https?:\/\//i.test(uploadedUrl) && !/^https?:\/\//i.test(c)) return uploadedUrl;
+          return c;
+        };
         nextCover = uploadedUrl;
         nextOriginalCover = uploadedUrl;
-        nextOg = processed?.ogImageUrl || uploadedUrl;
-        nextMob = processed?.mobileThumbnailUrl || uploadedUrl;
+        nextOg = pickDurableEditVariant(processed?.ogImageUrl);
+        nextMob = pickDurableEditVariant(processed?.mobileThumbnailUrl);
         nextVariants = processed?.thumbnailVariants
-          ? { ...processed.thumbnailVariants, cover1000: uploadedUrl }
+          ? {
+              cover1000: uploadedUrl,
+              thumb1280: pickDurableEditVariant(processed.thumbnailVariants.thumb1280),
+              og1200: pickDurableEditVariant(processed.thumbnailVariants.og1200),
+              mobile480: pickDurableEditVariant(processed.thumbnailVariants.mobile480),
+            }
           : undefined;
       }
       const chosenAlbum = myAlbums.find((a) => a.id === editAlbumId);

@@ -268,10 +268,11 @@ export const MusicPlayer: React.FC = () => {
                 onClick={() => setPlayerMode('expanded')}
                 className="flex items-center gap-2.5 min-w-0 flex-1 text-left group"
               >
-                {currentTrack.coverUrl ? (
+                {(currentTrack.coverUrl || currentTrack.originalCoverUrl) ? (
                   <SmartImage
-                    src={currentTrack.coverUrl}
+                    src={currentTrack.coverUrl || currentTrack.originalCoverUrl}
                     mobileSrc={currentTrack.mobileThumbnailUrl}
+                    fallbackSrc={currentTrack.originalCoverUrl || currentTrack.ogImageUrl}
                     variant="thumb"
                     alt={currentTrack.imageAlt || currentTrack.title}
                     priority
@@ -511,8 +512,9 @@ export const MusicPlayer: React.FC = () => {
             <div className="flex flex-col items-center">
               <div className="relative w-52 h-52 sm:w-64 sm:h-64 md:w-80 md:h-80 rounded-[30px] overflow-hidden shadow-[0_24px_60px_rgba(2,10,23,0.75)] ring-2 ring-white/25 bg-[#071B3A]">
                 <SmartImage
-                  src={currentTrack.coverUrl}
+                  src={currentTrack.coverUrl || currentTrack.originalCoverUrl}
                   mobileSrc={currentTrack.mobileThumbnailUrl}
+                  fallbackSrc={currentTrack.originalCoverUrl || currentTrack.ogImageUrl}
                   variant="square"
                   alt={currentTrack.imageAlt || currentTrack.title}
                   priority
@@ -648,8 +650,9 @@ export const MusicPlayer: React.FC = () => {
                         className="flex items-center gap-3 flex-1 min-w-0 text-left"
                       >
                         <SmartImage
-                          src={qTrack.coverUrl}
+                          src={qTrack.coverUrl || qTrack.originalCoverUrl}
                           mobileSrc={qTrack.mobileThumbnailUrl}
+                          fallbackSrc={qTrack.originalCoverUrl || qTrack.ogImageUrl}
                           variant="thumb"
                           alt={qTrack.imageAlt || qTrack.title}
                           fallbackType="music"
@@ -719,8 +722,9 @@ export const MusicPlayer: React.FC = () => {
                         className="w-full text-left flex items-center gap-3 p-2 rounded-2xl hover:bg-white/10 transition-colors"
                       >
                         <SmartImage
-                          src={rel.coverUrl}
+                          src={rel.coverUrl || rel.originalCoverUrl}
                           mobileSrc={rel.mobileThumbnailUrl}
+                          fallbackSrc={rel.originalCoverUrl || rel.ogImageUrl}
                           variant="thumb"
                           alt={rel.imageAlt || rel.title}
                           fallbackType="music"

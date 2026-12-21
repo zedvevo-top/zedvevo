@@ -1,5 +1,6 @@
 import { auth } from '../firebase';
-import { getAudioFromVault, putAudioInVault } from '../utils/audioVault';
+import { getAudioFromVault, listVaultAudioRecords, putAudioInVault, putMediaInVault } from '../utils/audioVault';
+import { getSupabaseAccessToken, getSupabasePublicMediaUrl } from '../lib/supabase';
 import type {
   AdminLog,
   AwardReceipt,
@@ -25,6 +26,7 @@ export const DEFAULT_YOUTUBE_OFFICIAL_HANDLE = '@ZedvevoVideos';
 
 export interface UploadedMediaResult {
   url: string;
+  supabaseUrl?: string;
   filename: string;
   originalName: string;
   mimeType: string;
@@ -787,11 +789,13 @@ async function uploadDirectToSupabase(
   file: File,
   initialToken: string,
   user: { getIdToken: (forceRefresh?: boolean) => Promise<string> },
-  onProgress?: (percent: number) => void
+  onProgress?: (percent: number) => void,
+  requestedFilename?: string
 ): Promise<UploadedMediaResult | null> {
   const mimeType = inferUploadMimeType(file);
-  const originalName = file.name || 'media.bin';
+  const originalName = file.name || requestedFilename || 'media.bin';
   let token = initialToken;
+  const sbToken = await getSupabaseAccessToken().catch(() => null);
 
   const requestSign = async () => {
     const res = await fetch('/api/upload/sign', {
@@ -799,11 +803,13 @@ async function uploadDirectToSupabase(
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
+        ...(sbToken ? { 'X-Supabase-Access-Token': sbToken } : {}),
       },
       body: JSON.stringify({
         originalName,
         mimeType,
         size: file.size,
+        ...(requestedFilename ? { requestedFilename } : {}),
       }),
     });
     return res;
@@ -892,6 +898,7 @@ async function uploadDirectToSupabase(
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
+      ...(sbToken ? { 'X-Supabase-Access-Token': sbToken } : {}),
     },
     body: JSON.stringify({
       filename: signData.filename,
@@ -907,6 +914,7 @@ async function uploadDirectToSupabase(
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
+        ...(sbToken ? { 'X-Supabase-Access-Token': sbToken } : {}),
       },
       body: JSON.stringify({
         filename: signData.filename,
@@ -1030,8 +1038,9 @@ export async function uploadDeviceFile(
 
   const preparedMime = inferUploadMimeType(preparedFile);
   const preparedIsAudio = preparedMime.startsWith('audio/');
+  const preparedIsImage = preparedMime.startsWith('image/');
 
-  const serverResult: UploadedMediaResult = await attemptUpload();
+  let serverResult: UploadedMediaResult = await attemptUpload();
 
   // Verify the stored upload result before reporting completion
   if (!serverResult || !serverResult.url || typeof serverResult.url !== 'string' || !serverResult.url.trim()) {
@@ -1041,11 +1050,47 @@ export async function uploadDeviceFile(
     throw new Error('Stored file appears empty. Please tap Retry to upload again.');
   }
 
-  const isAudioUpload =
-    serverResult.category === 'audio' || preparedIsAudio;
+  // Normalize to durable Supabase Storage CDN URL whenever available
+  if (serverResult.persisted === true && serverResult.supabaseUrl && /^https?:\/\//i.test(serverResult.supabaseUrl)) {
+    serverResult.url = serverResult.supabaseUrl;
+  }
+
+  const isLocalHost =
+    typeof window !== 'undefined' &&
+    (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+
+  // Never let an image or audio/video upload finish unpersisted on a serverless deployment
+  if (serverResult.persisted !== true && !isLocalHost) {
+    const recoveredDirect = await uploadDirectToSupabase(
+      preparedFile,
+      initialToken,
+      user,
+      onProgress,
+      serverResult.filename
+    ).catch(() => null);
+    if (recoveredDirect && recoveredDirect.persisted === true && recoveredDirect.url) {
+      serverResult = recoveredDirect;
+    } else {
+      throw new Error(
+        serverResult.persistError ||
+          'File could not be saved permanently to Supabase Storage. Please tap Retry or verify your Supabase connection.'
+      );
+    }
+  }
+
+  const isAudioUpload = serverResult.category === 'audio' || preparedIsAudio;
+  const isImageUpload = serverResult.category === 'image' || preparedIsImage;
 
   if (isAudioUpload && serverResult.filename) {
     void putAudioInVault({
+      filename: serverResult.filename,
+      url: serverResult.url,
+      blob: preparedFile,
+      mimeType: serverResult.mimeType || preparedMime,
+      originalName: file.name,
+    }).catch(() => undefined);
+  } else if (isImageUpload && serverResult.filename && preparedFile.size <= 15 * 1024 * 1024) {
+    void putMediaInVault({
       filename: serverResult.filename,
       url: serverResult.url,
       blob: preparedFile,
@@ -1058,7 +1103,7 @@ export async function uploadDeviceFile(
     if (serverResult.url && serverResult.url.startsWith('/uploads/') && serverResult.filename) {
       serverResult.storageWarning =
         serverResult.persistError ||
-        'Saved to server disk and this browser vault. Set SUPABASE_SECRET_KEY on the server to mirror files permanently to Supabase Storage (zedvevo-media).';
+        'Saved to server disk and this browser vault. Cloud storage will mirror automatically.';
     } else {
       throw new Error(
         serverResult.persistError ||
@@ -1078,28 +1123,50 @@ export async function uploadDeviceFile(
   return await tracked;
 }
 
-const inFlightRehydrates = new Map<string, Promise<{ restored: boolean; blob?: Blob; url?: string }>>();
+const inFlightRehydrates = new Map<string, Promise<{ restored: boolean; blob?: Blob; url?: string; supabaseUrl?: string }>>();
 
 export async function rehydrateMissingAudioFromVault(
   urlOrFilename: string
-): Promise<{ restored: boolean; blob?: Blob; url?: string }> {
+): Promise<{ restored: boolean; blob?: Blob; url?: string; supabaseUrl?: string }> {
   const key = (urlOrFilename || '').trim();
   if (!key) return { restored: false };
   const existing = inFlightRehydrates.get(key);
   if (existing) return existing;
 
-  const task = (async (): Promise<{ restored: boolean; blob?: Blob; url?: string }> => {
+  const task = (async (): Promise<{ restored: boolean; blob?: Blob; url?: string; supabaseUrl?: string }> => {
     const rec = await getAudioFromVault(key);
     if (!rec || !rec.blob || rec.blob.size < 128) {
       return { restored: false };
     }
-    const targetUrl = rec.url || (rec.filename ? `/uploads/${rec.filename}` : key);
+    const cdnUrl = rec.filename ? getSupabasePublicMediaUrl(rec.filename) || undefined : undefined;
+    const targetUrl = cdnUrl || rec.url || (rec.filename ? `/uploads/${rec.filename}` : key);
     const user = auth.currentUser;
     if (!user) {
       return { restored: false, blob: rec.blob, url: targetUrl };
     }
     try {
       const token = await user.getIdToken();
+      // 1. Prefer direct signed PUT to Supabase Storage so large MP3s (> 4.5 MB) bypass serverless payload caps
+      try {
+        const restoreFile = new File(
+          [rec.blob],
+          rec.originalName || rec.filename || 'restored-media.bin',
+          { type: rec.mimeType || rec.blob.type || 'application/octet-stream' }
+        );
+        const directRes = await uploadDirectToSupabase(restoreFile, token, user, undefined, rec.filename);
+        if (directRes && directRes.persisted === true) {
+          return {
+            restored: true,
+            blob: rec.blob,
+            url: directRes.supabaseUrl || directRes.url || targetUrl,
+            supabaseUrl: directRes.supabaseUrl || directRes.url,
+          };
+        }
+      } catch {
+        // Fallback to server rehydrate route below for small files / localhost
+      }
+
+      const sbToken = await getSupabaseAccessToken().catch(() => null);
       const formData = new FormData();
       formData.append('filename', rec.filename);
       formData.append(
@@ -1109,7 +1176,10 @@ export async function rehydrateMissingAudioFromVault(
       );
       const res = await fetch('/api/upload/rehydrate', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(sbToken ? { 'X-Supabase-Access-Token': sbToken } : {}),
+        },
         body: formData,
       });
       if (!res.ok) {
@@ -1119,11 +1189,13 @@ export async function rehydrateMissingAudioFromVault(
         ok?: boolean;
         persisted?: boolean;
         url?: string;
+        supabaseUrl?: string;
       };
       return {
         restored: Boolean(data.ok && data.persisted !== false),
         blob: rec.blob,
-        url: data.url || targetUrl,
+        url: data.supabaseUrl || data.url || targetUrl,
+        ...(data.supabaseUrl ? { supabaseUrl: data.supabaseUrl } : {}),
       };
     } catch {
       return { restored: false, blob: rec.blob, url: targetUrl };
@@ -1134,6 +1206,42 @@ export async function rehydrateMissingAudioFromVault(
 
   inFlightRehydrates.set(key, task);
   return task;
+}
+
+export async function autoRehydrateMediaFromVault(): Promise<{
+  checked: number;
+  restoredCount: number;
+  restoredByFilename: Record<string, string>;
+}> {
+  if (!auth.currentUser) {
+    return { checked: 0, restoredCount: 0, restoredByFilename: {} };
+  }
+  const records = await listVaultAudioRecords().catch(() => []);
+  if (records.length === 0) {
+    return { checked: 0, restoredCount: 0, restoredByFilename: {} };
+  }
+  let checked = 0;
+  let restoredCount = 0;
+  const restoredByFilename: Record<string, string> = {};
+  for (const rec of records.slice(0, 15)) {
+    const publicUrl = getSupabasePublicMediaUrl(rec.filename);
+    if (!publicUrl) continue;
+    checked += 1;
+    try {
+      const head = await fetch(publicUrl, { method: 'HEAD', signal: AbortSignal.timeout(4500) });
+      if (head.ok) {
+        continue;
+      }
+    } catch {
+      // Proceed to rehydrate check below
+    }
+    const res = await rehydrateMissingAudioFromVault(rec.filename).catch(() => ({ restored: false as const }));
+    if (res.restored) {
+      restoredCount += 1;
+      restoredByFilename[rec.filename] = (res as { supabaseUrl?: string; url?: string }).supabaseUrl || res.url || publicUrl;
+    }
+  }
+  return { checked, restoredCount, restoredByFilename };
 }
 
 export function readMediaDuration(file: File, kind: 'audio' | 'video'): Promise<{ formatted: string; seconds: number }> {

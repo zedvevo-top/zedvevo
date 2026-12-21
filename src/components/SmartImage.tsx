@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Disc3, Film, Music2, User } from 'lucide-react';
-import { deriveVariantsFromManagedUrl } from '../utils/mediaMetadata';
+import { deriveVariantsFromManagedUrl, toSupabaseCdnUrl } from '../utils/mediaMetadata';
 
 interface SmartImageProps extends React.ImgHTMLAttributes<HTMLImageElement> {
   src?: string;
@@ -18,6 +18,12 @@ interface SmartImageProps extends React.ImgHTMLAttributes<HTMLImageElement> {
 const FAILED_URL_TTL_MS = 15_000;
 const FAILED_URL_CACHE = new Map<string, number>();
 
+if (typeof window !== 'undefined') {
+  window.addEventListener('zedvevo:data-refresh', () => {
+    FAILED_URL_CACHE.clear();
+  });
+}
+
 function isFailedUrlCached(url: string): boolean {
   const ts = FAILED_URL_CACHE.get(url);
   if (!ts) return false;
@@ -34,19 +40,44 @@ function extractYouTubeIdFromThumbUrl(url?: string): string | null {
   return match ? match[1] : null;
 }
 
+function pushCandidateWithCdnTwin(list: string[], rawUrl?: string): void {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return;
+  const cdnUrl = toSupabaseCdnUrl(trimmed);
+  if (cdnUrl && cdnUrl !== trimmed) {
+    // Prefer direct Supabase CDN URL first when local host is serverless, keeping original path right behind it
+    const isLocalHost =
+      typeof window !== 'undefined' &&
+      (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+    if (isLocalHost) {
+      if (!list.includes(trimmed)) list.push(trimmed);
+      if (!list.includes(cdnUrl)) list.push(cdnUrl);
+    } else {
+      if (!list.includes(cdnUrl)) list.push(cdnUrl);
+      if (!list.includes(trimmed)) list.push(trimmed);
+    }
+    return;
+  }
+  if (!list.includes(trimmed)) {
+    list.push(trimmed);
+  }
+}
+
 function buildCandidateUrls(src?: string, mobileSrc?: string, youtubeId?: string, fallbackSrc?: string): string[] {
   const candidates: string[] = [];
   const trimmed = (src || '').trim();
-  const trimmedMobile = (mobileSrc || '').trim();
-  const trimmedFallback = (fallbackSrc || '').trim();
   const detectedYt = youtubeId || extractYouTubeIdFromThumbUrl(trimmed);
 
-  if (trimmed) {
-    candidates.push(trimmed);
+  pushCandidateWithCdnTwin(candidates, trimmed);
+  pushCandidateWithCdnTwin(candidates, fallbackSrc);
+  pushCandidateWithCdnTwin(candidates, mobileSrc);
+
+  const derived = deriveVariantsFromManagedUrl(trimmed);
+  if (derived) {
+    pushCandidateWithCdnTwin(candidates, derived.cover1000);
+    pushCandidateWithCdnTwin(candidates, derived.og1200);
   }
-  if (trimmedMobile && !candidates.includes(trimmedMobile)) {
-    candidates.push(trimmedMobile);
-  }
+
   if (detectedYt) {
     const ytVariants = [
       `https://i.ytimg.com/vi/${detectedYt}/hqdefault.jpg`,
@@ -58,9 +89,6 @@ function buildCandidateUrls(src?: string, mobileSrc?: string, youtubeId?: string
         candidates.push(variant);
       }
     }
-  }
-  if (trimmedFallback && !candidates.includes(trimmedFallback)) {
-    candidates.push(trimmedFallback);
   }
   return candidates.filter((u) => !isFailedUrlCached(u));
 }
@@ -110,7 +138,8 @@ export const SmartImage: React.FC<SmartImageProps> = ({
       return { srcSet: undefined, sizes: undefined };
     }
     const derived = deriveVariantsFromManagedUrl(activeSrc);
-    const mob = (mobileSrc || derived?.mobile480 || '').trim();
+    const rawMob = (mobileSrc || derived?.mobile480 || '').trim();
+    const mob = (activeSrc.startsWith('https://') ? toSupabaseCdnUrl(rawMob) || rawMob : rawMob).trim();
     if (!mob || mob === activeSrc || isFailedUrlCached(mob)) {
       return { srcSet: undefined, sizes: undefined };
     }
