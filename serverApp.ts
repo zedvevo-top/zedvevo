@@ -2671,7 +2671,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           return wantWebp ? res.variants.mobile480Webp : res.variants.mobile480Jpg;
         };
 
-        // 1. Recover missing variant from any existing sibling variant (disk or Supabase Storage)
+        // 1. Recover missing variant from any existing sibling variant of the SAME uploaded artwork (disk or Supabase Storage)
         const siblingNames = [
           `${token}_cover1000.jpg`,
           `${token}_thumb1280.jpg`,
@@ -2684,7 +2684,21 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         ].filter((n) => n !== cleanName);
 
         for (const sib of siblingNames) {
-          const sibStored = await readUploadFromMediaStore(sib).catch(() => null);
+          let sibStored: { buffer: Buffer; mimeType: string } | null = null;
+          const sibDiskPath = path.resolve(UPLOADS_DIR, sib);
+          if (sibDiskPath.startsWith(UPLOADS_DIR + path.sep) && fs.existsSync(sibDiskPath)) {
+            const diskBuf = await fs.promises.readFile(sibDiskPath).catch(() => null);
+            if (diskBuf && diskBuf.length > 0) {
+              const sibExt = path.extname(sib).toLowerCase();
+              sibStored = {
+                buffer: diskBuf,
+                mimeType: UPLOAD_MIME_BY_EXT[sibExt] || 'image/jpeg',
+              };
+            }
+          }
+          if (!sibStored) {
+            sibStored = await readUploadFromMediaStore(sib).catch(() => null);
+          }
           if (sibStored && sibStored.buffer.length > 0) {
             const optimized = await optimizeUploadedImageVariants(sibStored.buffer).catch(() => null);
             const targetBuf = pickVariantBuffer(optimized) || sibStored.buffer;
@@ -2693,76 +2707,6 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
               mimeType: optimized ? (wantWebp ? 'image/webp' : 'image/jpeg') : sibStored.mimeType,
             };
             break;
-          }
-        }
-
-        // 2. If all variants are missing (e.g., ephemeral serverless upload), render real branded cover art
-        if (!stored) {
-          try {
-            let matchedMeta: {
-              type: ShareContentType;
-              title: string;
-              artistName?: string;
-              featuring?: string;
-              producer?: string;
-              genre?: string;
-            } | null = null;
-            for (const tbl of ['music_tracks', 'albums', 'videos'] as const) {
-              const rows = await listSupabaseRows(tbl).catch(() => [] as Record<string, unknown>[]);
-              const hit = rows.find((row) => {
-                const hay = [
-                  row.coverUrl,
-                  row.thumbnailUrl,
-                  row.ogImageUrl,
-                  row.mobileThumbnailUrl,
-                  row.thumbnailVariants ? JSON.stringify(row.thumbnailVariants) : '',
-                ]
-                  .filter(Boolean)
-                  .join(' ');
-                return hay.includes(token);
-              });
-              if (hit) {
-                matchedMeta = {
-                  type: tbl === 'videos' ? 'video' : tbl === 'albums' ? 'album' : 'song',
-                  title: String(hit.title || 'Zedvevo Release'),
-                  artistName: typeof hit.artistName === 'string' ? hit.artistName : 'Zedvevo Artist',
-                  featuring: typeof hit.featuring === 'string' ? hit.featuring : undefined,
-                  producer: typeof hit.producer === 'string' ? hit.producer : undefined,
-                  genre: typeof hit.genre === 'string' ? hit.genre : undefined,
-                };
-                break;
-              }
-            }
-            if (matchedMeta) {
-              const logoBuf = loadDefaultLogoBuffer();
-              const ogBuf = await generateBrandedOgCard({
-                type: matchedMeta.type,
-                title: matchedMeta.title,
-                subtitle: matchedMeta.artistName,
-                featuring: matchedMeta.featuring,
-                producer: matchedMeta.producer,
-                secondary: matchedMeta.genre || (matchedMeta.type === 'video' ? 'ZEDVEVO VIDEO' : 'ZEDVEVO MUSIC'),
-                brandName: 'Zedvevo',
-                domainLabel: 'zedvevo.xyz',
-                logoBuffer: logoBuf,
-                format: 'jpeg',
-                cacheKey: `recover_${token}_${vKeyLower}`,
-              }).catch(() => null);
-              if (ogBuf && ogBuf.length > 0) {
-                const optimized =
-                  vKeyLower === 'og1200' && !wantWebp
-                    ? null
-                    : await optimizeUploadedImageVariants(ogBuf).catch(() => null);
-                const finalBuf = pickVariantBuffer(optimized) || ogBuf;
-                stored = {
-                  buffer: finalBuf,
-                  mimeType: optimized ? (wantWebp ? 'image/webp' : 'image/jpeg') : 'image/jpeg',
-                };
-                isRecoveredFallback = true;
-              }
-            }
-          } catch {
-            // Fall through to 404
           }
         }
       }
@@ -3937,6 +3881,26 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
 
       if (!masterSourcePath) {
+        // Never replace song or album artwork with auto-generated/generic studio images
+        if (params.mediaType === 'song' || params.mediaType === 'album') {
+          if (rawSourceImg && !isPlaceholderLogo) {
+            return {
+              primaryUrl: rawSourceImg,
+              coverUrl: rawSourceImg,
+              thumbnailUrl: rawSourceImg,
+              ogImageUrl: rawSourceImg,
+              mobileThumbnailUrl: rawSourceImg,
+              thumbnailVariants: {
+                cover1000: rawSourceImg,
+                thumb1280: rawSourceImg,
+                og1200: rawSourceImg,
+                mobile480: rawSourceImg,
+              },
+              generatedFrom: rawSourceImg.startsWith('/uploads/') ? 'uploaded_image' : 'remote_image',
+            };
+          }
+          return null;
+        }
         const artPath = path.resolve(os.tmpdir(), `zv_art_${crypto.randomUUID()}.jpg`);
         tempFiles.push(artPath);
         const okArt = await generateStudioArtworkWithFfmpeg({
@@ -4045,7 +4009,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         const outName = `${token}_${spec.suffix}`;
         const outPath = path.resolve(UPLOADS_DIR, outName);
         let ok = await renderVariantWithFfmpeg(masterSourcePath, spec.w, spec.h, outPath, spec.q);
-        if (!ok && generatedFrom !== 'studio_artwork') {
+        if (!ok && generatedFrom !== 'studio_artwork' && params.mediaType !== 'song' && params.mediaType !== 'album') {
           const artFallbackPath = path.resolve(os.tmpdir(), `zv_art_fb_${crypto.randomUUID()}.jpg`);
           tempFiles.push(artFallbackPath);
           if (
@@ -9826,9 +9790,17 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             : body.mediaType === 'logo'
               ? 'logo'
               : 'song';
+    const sourceImgParam = typeof body.sourceImageUrl === 'string' ? body.sourceImageUrl.trim() : '';
+    if (
+      (mediaType === 'song' || mediaType === 'album') &&
+      (!sourceImgParam || sourceImgParam.includes('zedvevo-logo.svg') || sourceImgParam.includes('zedvevo-og.png'))
+    ) {
+      res.status(400).json({ error: 'Real cover artwork is required. Please upload a valid image file.' });
+      return;
+    }
     const result = await generateStandardizedThumbnails({
       mediaType,
-      sourceImageUrl: typeof body.sourceImageUrl === 'string' ? body.sourceImageUrl : undefined,
+      sourceImageUrl: sourceImgParam || undefined,
       sourceVideoUrl: typeof body.sourceVideoUrl === 'string' ? body.sourceVideoUrl : undefined,
       youtubeId: typeof body.youtubeId === 'string' ? body.youtubeId : undefined,
       title: typeof body.title === 'string' ? body.title : undefined,
@@ -9838,7 +9810,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       authToken: req.authToken,
     });
     if (!result) {
-      res.status(500).json({ error: 'Unable to generate standardized thumbnail variants.' });
+      res.status(500).json({ error: 'Unable to process the uploaded artwork image. Please re-upload a valid JPG, PNG, or WebP image.' });
       return;
     }
     res.json({ ok: true, ...result });
@@ -10375,12 +10347,96 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     };
   }
 
+  type RealtimeEventPayload = {
+    table: SupabaseTableName | 'engagement';
+    eventType: 'INSERT' | 'UPDATE' | 'DELETE' | 'REFRESH';
+    id: string;
+    record?: Record<string, unknown> | null;
+    ts: number;
+  };
+
+  const realtimeClients = new Set<Response>();
+  const MAX_REALTIME_CLIENTS = 500;
+  let realtimeVersionTs = Date.now();
+
+  function broadcastRealtimeEvent(evt: Omit<RealtimeEventPayload, 'ts'>): void {
+    realtimeVersionTs = Date.now();
+    const payload: RealtimeEventPayload = { ...evt, ts: realtimeVersionTs };
+    if (realtimeClients.size === 0) return;
+    const frame = `event: update\ndata: ${JSON.stringify(payload)}\n\n`;
+    for (const client of Array.from(realtimeClients)) {
+      try {
+        if (client.writableEnded || client.destroyed) {
+          realtimeClients.delete(client);
+          continue;
+        }
+        client.write(frame);
+      } catch {
+        realtimeClients.delete(client);
+      }
+    }
+  }
+
+  function broadcastBatchMutation(
+    batch: Partial<Record<SupabaseTableName, Record<string, unknown>[]>>,
+    eventType: 'INSERT' | 'UPDATE' = 'UPDATE'
+  ): void {
+    for (const [tbl, rows] of Object.entries(batch) as Array<[SupabaseTableName, Record<string, unknown>[] | undefined]>) {
+      if (!Array.isArray(rows) || rows.length === 0) continue;
+      if (rows.length > 25) {
+        broadcastRealtimeEvent({ table: tbl, eventType: 'REFRESH', id: '*', record: null });
+        continue;
+      }
+      for (const row of rows) {
+        const rid = String(row.id || row.uid || '').trim();
+        if (!rid) continue;
+        broadcastRealtimeEvent({ table: tbl, eventType, id: rid, record: row });
+      }
+    }
+  }
+
+  app.get('/api/realtime/events', (req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-store, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    if (typeof res.flushHeaders === 'function') {
+      res.flushHeaders();
+    }
+    if (realtimeClients.size >= MAX_REALTIME_CLIENTS) {
+      res.write(`event: connected\ndata: ${JSON.stringify({ ok: true, mode: 'poll', ts: realtimeVersionTs })}\n\n`);
+      res.end();
+      return;
+    }
+    realtimeClients.add(res);
+    res.write(`retry: 3000\nevent: connected\ndata: ${JSON.stringify({ ok: true, mode: 'stream', ts: realtimeVersionTs })}\n\n`);
+    const heartbeat = setInterval(() => {
+      try {
+        if (res.writableEnded || res.destroyed) {
+          clearInterval(heartbeat);
+          realtimeClients.delete(res);
+          return;
+        }
+        res.write(`: ping ${Date.now()}\n\n`);
+      } catch {
+        clearInterval(heartbeat);
+        realtimeClients.delete(res);
+      }
+    }, 20_000);
+    req.on('close', () => {
+      clearInterval(heartbeat);
+      realtimeClients.delete(res);
+    });
+  });
+
   let publicCatalogCache: { ts: number; data: Record<string, unknown> } | null = null;
 
   app.get('/api/public/catalog', safeAsync(async (req: Request, res: Response) => {
-    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
     let basePayload: Record<string, unknown>;
-    if (publicCatalogCache && Date.now() - publicCatalogCache.ts < 15_000) {
+    if (publicCatalogCache && Date.now() - publicCatalogCache.ts < 3_000 && req.query.fresh !== '1') {
       basePayload = publicCatalogCache.data;
     } else {
       const [
@@ -10395,6 +10451,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         rawAwardsCampaigns,
         awardCategories,
         rawAwardNominees,
+        heroBanners,
+        advertisements,
+        ads,
+        feedPosts,
+        weeklyTopSongs,
+        appSettings,
       ] = await Promise.all([
         listSupabaseRows('artist_profiles', 300).catch(() => []),
         listSupabaseRows('public_profiles', 300).catch(() => []),
@@ -10407,6 +10469,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         listSupabaseRows('awards_campaigns', 60).catch(() => []),
         listSupabaseRows('award_categories', 200).catch(() => []),
         listSupabaseRows('award_nominees', 300).catch(() => []),
+        listSupabaseRows('hero_banners', 60).catch(() => []),
+        listSupabaseRows('advertisements', 100).catch(() => []),
+        listSupabaseRows('advertising_campaigns', 100).catch(() => []),
+        listSupabaseRows('feed_posts', 200).catch(() => []),
+        listSupabaseRows('weekly_top_songs', 100).catch(() => []),
+        listSupabaseRows('app_settings', 20).catch(() => []),
       ]);
       const tracks = rawTracks.filter((r) => r.isPublished !== false);
       const albums = rawAlbums.filter((r) => r.isPublished !== false);
@@ -10418,7 +10486,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       const awardNominees = rawAwardNominees.filter((r) => r.status === 'approved');
       basePayload = {
         ok: true,
-        ts: Date.now(),
+        ts: realtimeVersionTs,
         artistProfiles: artistProfiles || [],
         profiles: publicProfiles || [],
         tracks: tracks || [],
@@ -10430,6 +10498,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         awardsCampaigns: awardsCampaigns || [],
         awardCategories: awardCategories || [],
         awardNominees: awardNominees || [],
+        heroBanners: heroBanners || [],
+        advertisements: advertisements || [],
+        ads: ads || [],
+        feedPosts: feedPosts || [],
+        weeklyTopSongs: weeklyTopSongs || [],
+        appSettings: appSettings || [],
       };
       publicCatalogCache = { ts: Date.now(), data: basePayload };
     }
@@ -12013,6 +12087,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     bucket[targetId] = current;
     writeEngagementLedger(store);
     publicCatalogCache = null;
+    broadcastRealtimeEvent({
+      table: 'engagement',
+      eventType: 'UPDATE',
+      id: targetId,
+      record: { bucket: targetType, targetId, ...current },
+    });
 
     res.json({
       ok: true,
@@ -14957,6 +15037,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         return;
       }
       publicCatalogCache = null;
+      broadcastBatchMutation(sanitized, 'UPDATE');
       res.json(result);
     })
   );
@@ -14985,6 +15066,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         return;
       }
       publicCatalogCache = null;
+      broadcastRealtimeEvent({ table, eventType: 'DELETE', id, record: null });
       res.json(result);
     })
   );
@@ -15123,6 +15205,10 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         return;
       }
       publicCatalogCache = null;
+      const upsertedId = String(recordToWrite.id || recordToWrite.uid || '').trim();
+      if (upsertedId) {
+        broadcastRealtimeEvent({ table, eventType: 'UPDATE', id: upsertedId, record: recordToWrite });
+      }
       res.json(result);
     })
   );
@@ -15173,6 +15259,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         return;
       }
       publicCatalogCache = null;
+      broadcastRealtimeEvent({ table, eventType: 'DELETE', id, record: null });
       res.json(result);
     })
   );
@@ -15350,6 +15437,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         return;
       }
       publicCatalogCache = null;
+      broadcastBatchMutation(batch, 'UPDATE');
 
       res.json({
         ok: true,
@@ -15512,6 +15600,10 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         return;
       }
       publicCatalogCache = null;
+      broadcastBatchMutation({
+        public_profiles: profileBatch,
+        ...(artistBatch.length > 0 ? { artist_profiles: artistBatch } : {}),
+      }, 'UPDATE');
 
       res.json({
         ok: true,
@@ -16287,6 +16379,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
 
     publicCatalogCache = null;
+    broadcastRealtimeEvent({ table: 'music_tracks', eventType: 'DELETE', id: trackId, record: null });
 
     await writeActivityLogServer({
       userId: String(existingTrack?.artistId || req.uid || 'admin'),
@@ -16350,6 +16443,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       { key: 'genre', maxLen: 60 },
       { key: 'duration', maxLen: 16 },
       { key: 'coverUrl', maxLen: 2048 },
+      { key: 'originalCoverUrl', maxLen: 2048 },
       { key: 'ogImageUrl', maxLen: 2048 },
       { key: 'mobileThumbnailUrl', maxLen: 2048 },
       { key: 'audioUrl', maxLen: 2048 },
@@ -16388,10 +16482,40 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
 
     const nowIso = new Date().toISOString();
+    const resolvedTitle = String(patchFields.title || existing.title || 'Zedvevo Track').trim();
+    const resolvedArtist = String(patchFields.artistName || existing.artistName || 'Zedvevo Artist').trim();
+    const resolvedGenre = String(patchFields.genre || existing.genre || 'Music').trim();
+    const resolvedDesc = String(
+      typeof patchFields.description === 'string' ? patchFields.description : existing.description || ''
+    ).trim();
+    const resolvedSlug = String(patchFields.slug || existing.slug || trackId).trim();
+    const resolvedCover = String(patchFields.coverUrl || existing.coverUrl || '').trim();
+
+    // Auto-refresh SEO metadata when title, artist, genre, or description changes (unless explicitly supplied)
+    if (typeof body.seoTitle !== 'string') {
+      patchFields.seoTitle = `${resolvedTitle} — ${resolvedArtist} | Zedvevo`.slice(0, 200);
+    }
+    if (typeof body.imageAlt !== 'string') {
+      patchFields.imageAlt = `${resolvedTitle} by ${resolvedArtist} cover art`.slice(0, 240);
+    }
+    if (typeof body.seoDescription !== 'string') {
+      patchFields.seoDescription = (
+        resolvedDesc || `Stream and download ${resolvedTitle} by ${resolvedArtist} (${resolvedGenre}) on Zedvevo.`
+      ).slice(0, 320);
+    }
+    if (typeof patchFields.coverUrl === 'string' && typeof patchFields.originalCoverUrl !== 'string' && !existing.originalCoverUrl) {
+      patchFields.originalCoverUrl = patchFields.coverUrl;
+    }
+
     const mergedTrack: Record<string, unknown> = {
       ...existing,
       ...patchFields,
       id: trackId,
+      slug: resolvedSlug,
+      title: resolvedTitle,
+      artistName: resolvedArtist,
+      genre: resolvedGenre,
+      coverUrl: resolvedCover,
       updatedAt: nowIso,
     };
 
@@ -16401,17 +16525,52 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
 
-    // Update share meta
+    // Propagate updated song metadata to weekly charts and feed posts referencing this trackId
+    try {
+      const [chartRows, feedRows] = await Promise.all([
+        listSupabaseRows('weekly_top_songs', 500, { userAccessToken: sbToken }).catch(() => [] as Record<string, unknown>[]),
+        listSupabaseRows('feed_posts', 500, { userAccessToken: sbToken }).catch(() => [] as Record<string, unknown>[]),
+      ]);
+      const updatedCharts = chartRows
+        .filter((row) => String(row.trackId || '') === trackId)
+        .map((row) => ({
+          ...row,
+          title: resolvedTitle,
+          artistName: resolvedArtist,
+          ...(typeof mergedTrack.artistId === 'string' ? { artistId: mergedTrack.artistId } : {}),
+          ...(resolvedCover ? { coverUrl: resolvedCover } : {}),
+          updatedAt: nowIso,
+        }));
+      const updatedFeeds = feedRows
+        .filter((row) => String(row.trackId || row.mediaId || '') === trackId && String(row.mediaType || row.type || 'song') !== 'video')
+        .map((row) => ({
+          ...row,
+          title: resolvedTitle,
+          artistName: resolvedArtist,
+          ...(resolvedCover ? { coverUrl: resolvedCover, imageUrl: resolvedCover, mediaUrl: row.mediaUrl || resolvedCover } : {}),
+          updatedAt: nowIso,
+        }));
+      const propagateBatch: Partial<Record<SupabaseTableName, Record<string, unknown>[]>> = {};
+      if (updatedCharts.length > 0) propagateBatch.weekly_top_songs = updatedCharts;
+      if (updatedFeeds.length > 0) propagateBatch.feed_posts = updatedFeeds;
+      if (Object.keys(propagateBatch).length > 0) {
+        await pushBatchToSupabase(propagateBatch, { userAccessToken: sbToken }).catch(() => {});
+      }
+    } catch {
+      // Best-effort secondary propagation; primary song record is already saved
+    }
+
+    // Update share meta immediately so links/previews reflect edited artist/title/cover
     const shareStore = readShareMetaStore();
     const existingMeta = shareStore[`song:${trackId}`];
     shareStore[`song:${trackId}`] = {
       ...(existingMeta || {}),
       type: 'song',
       id: trackId,
-      slug: String(mergedTrack.slug || existingMeta?.slug || trackId),
-      title: String(mergedTrack.title || ''),
-      description: String(mergedTrack.description || ''),
-      creatorName: String(mergedTrack.artistName || ''),
+      slug: resolvedSlug,
+      title: `${resolvedTitle} — ${resolvedArtist}`,
+      description: String(mergedTrack.description || mergedTrack.seoDescription || ''),
+      creatorName: resolvedArtist,
       thumbnailUrl: String(mergedTrack.coverUrl || existingMeta?.thumbnailUrl || ''),
       ogImageUrl: typeof mergedTrack.ogImageUrl === 'string' ? mergedTrack.ogImageUrl : existingMeta?.ogImageUrl,
       mobileThumbnailUrl: typeof mergedTrack.mobileThumbnailUrl === 'string' ? mergedTrack.mobileThumbnailUrl : existingMeta?.mobileThumbnailUrl,
@@ -16419,7 +16578,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       seoTitle: typeof mergedTrack.seoTitle === 'string' ? mergedTrack.seoTitle : existingMeta?.seoTitle,
       seoDescription: typeof mergedTrack.seoDescription === 'string' ? mergedTrack.seoDescription : existingMeta?.seoDescription,
       duration: typeof mergedTrack.duration === 'string' ? mergedTrack.duration : existingMeta?.duration,
-      genre: typeof mergedTrack.genre === 'string' ? mergedTrack.genre : existingMeta?.genre,
+      genre: resolvedGenre,
       featuring: typeof mergedTrack.featuring === 'string' ? mergedTrack.featuring : existingMeta?.featuring,
       producer: typeof mergedTrack.producer === 'string' ? mergedTrack.producer : existingMeta?.producer,
       releaseDate: typeof mergedTrack.releaseDate === 'string' ? mergedTrack.releaseDate : existingMeta?.releaseDate,
@@ -16443,6 +16602,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
 
     publicCatalogCache = null;
+    broadcastRealtimeEvent({ table: 'music_tracks', eventType: 'UPDATE', id: trackId, record: mergedTrack });
+    broadcastRealtimeEvent({ table: 'weekly_top_songs', eventType: 'REFRESH', id: trackId, record: null });
+    broadcastRealtimeEvent({ table: 'feed_posts', eventType: 'REFRESH', id: trackId, record: null });
 
     const artworkChanged = typeof patchFields.coverUrl === 'string' && patchFields.coverUrl !== existing.coverUrl;
     await writeActivityLogServer({
@@ -16526,6 +16688,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
 
     publicCatalogCache = null;
+    broadcastRealtimeEvent({ table: 'videos', eventType: 'UPDATE', id: videoId, record: mergedVideo });
 
     await writeActivityLogServer({
       userId: String(mergedVideo.artistId || req.uid || 'admin'),
@@ -16742,6 +16905,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
 
     publicCatalogCache = null;
+    broadcastBatchMutation(sbPayload, 'UPDATE');
+    if (propagatedCount > 0) {
+      broadcastRealtimeEvent({ table: 'music_tracks', eventType: 'REFRESH', id: '*', record: null });
+      broadcastRealtimeEvent({ table: 'albums', eventType: 'REFRESH', id: '*', record: null });
+      broadcastRealtimeEvent({ table: 'videos', eventType: 'REFRESH', id: '*', record: null });
+    }
 
     const roleChanged = requestedRole && requestedRole !== String(basePublic.role || 'listener');
     await writeActivityLogServer({

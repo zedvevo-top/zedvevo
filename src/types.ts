@@ -97,6 +97,7 @@ export interface MusicTrack {
   duration: string;
   durationSec: number;
   coverUrl: string;
+  originalCoverUrl?: string;
   ogImageUrl?: string;
   mobileThumbnailUrl?: string;
   thumbnailVariants?: ThumbnailVariants;

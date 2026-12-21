@@ -416,11 +416,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <div className="flex gap-4 overflow-x-auto pb-2 no-scrollbar">
                 {artistsOnly.slice(0, 24).map((artist) => {
                   const isFollowing = followedArtistIds.has(artist.uid);
-                  const fallbackArtistImg =
-                    artist.coverUrl ||
-                    tracks.find((t) => t.artistId === artist.uid && t.coverUrl)?.coverUrl ||
-                    albums.find((a) => a.artistId === artist.uid && a.coverUrl)?.coverUrl ||
-                    undefined;
                   return (
                     <div
                       key={artist.uid}
@@ -434,7 +429,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         <div className="aspect-square rounded-2xl overflow-hidden bg-[#F5F7FA] mb-2.5">
                           <SmartImage
                             src={artist.avatarUrl}
-                            fallbackSrc={fallbackArtistImg}
                             alt={artist.displayName}
                             fallbackLabel={artist.displayName}
                             fallbackType="avatar"
@@ -930,11 +924,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <div className="flex gap-4 overflow-x-auto pb-2 no-scrollbar">
                 {creatorsOnly.slice(0, 24).map((creator) => {
                   const isFollowing = followedArtistIds.has(creator.uid);
-                  const fallbackCreatorImg =
-                    creator.coverUrl ||
-                    tracks.find((t) => t.artistId === creator.uid && t.coverUrl)?.coverUrl ||
-                    albums.find((a) => a.artistId === creator.uid && a.coverUrl)?.coverUrl ||
-                    undefined;
                   return (
                     <div
                       key={creator.uid}
@@ -948,7 +937,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         <div className="aspect-square rounded-2xl overflow-hidden bg-[#F5F7FA] mb-2.5">
                           <SmartImage
                             src={creator.avatarUrl}
-                            fallbackSrc={fallbackCreatorImg}
                             alt={creator.displayName}
                             fallbackLabel={creator.displayName}
                             fallbackType="avatar"
@@ -1013,8 +1001,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <div className="flex flex-col sm:flex-row sm:items-center gap-4">
             <div className="w-16 h-16 rounded-2xl overflow-hidden bg-[#071B3A] shrink-0">
               <SmartImage
-                src={postUploadCard.imageUrl || '/assets/zedvevo-og.png'}
-                fallbackSrc="/assets/zedvevo-og.png"
+                src={postUploadCard.imageUrl}
                 alt={postUploadCard.title}
                 fallbackLabel={postUploadCard.title}
                 fallbackType={postUploadCard.type === 'video' ? 'video' : 'music'}
@@ -1064,8 +1051,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       description: `${postUploadCard.artistName}${
                         postUploadCard.featuring ? ` ft. ${postUploadCard.featuring}` : ''
                       } • ${postUploadCard.title} • ${postUploadCard.views.toLocaleString()} views`,
-                      thumbnailUrl: postUploadCard.imageUrl || '/assets/zedvevo-og.png',
-                      ogImageUrl: postUploadCard.imageUrl || '/assets/zedvevo-og.png',
+                      thumbnailUrl: postUploadCard.imageUrl || '',
+                      ogImageUrl: postUploadCard.imageUrl || '',
                       shareUrl: postUploadCard.shareUrl,
                     })
                   }

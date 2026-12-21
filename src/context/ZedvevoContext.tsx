@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useMemo } from 'react';
+import { broadcastLiveDataSync, clearStaleLocalDataCaches, purgeStaleBrowserCaches } from '../utils/refreshHelper';
 import {
   User,
   onAuthStateChanged,
@@ -1135,6 +1136,7 @@ interface ZedvevoContextType {
     duration: string;
     durationSec: number;
     coverUrl: string;
+    originalCoverUrl?: string;
     ogImageUrl?: string;
     mobileThumbnailUrl?: string;
     thumbnailVariants?: ThumbnailVariants;
@@ -1171,6 +1173,7 @@ interface ZedvevoContextType {
         | 'albumId'
         | 'genre'
         | 'coverUrl'
+        | 'originalCoverUrl'
         | 'audioUrl'
         | 'originalAudioUrl'
         | 'brandedAudioUrl'
@@ -5723,6 +5726,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     duration: string;
     durationSec: number;
     coverUrl: string;
+    originalCoverUrl?: string;
     ogImageUrl?: string;
     mobileThumbnailUrl?: string;
     thumbnailVariants?: ThumbnailVariants;
@@ -5745,6 +5749,10 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     isPublished: boolean;
   }) => {
     if (!firebaseUser || !currentProfile) throw new Error('Sign in required to upload music.');
+    const validatedCover = (data.coverUrl || '').trim();
+    if (!validatedCover || validatedCover.includes('zedvevo-logo.svg') || validatedCover.includes('zedvevo-og.png')) {
+      throw new Error('Song cover artwork is required. Please upload a valid cover image before publishing.');
+    }
     const id = makeId('track');
     const slug = makeContentSlug(data.title, id);
     const releaseDate = new Date().toISOString().split('T')[0];
@@ -5778,7 +5786,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       genre: data.genre.trim(),
       duration: data.duration,
       durationSec: data.durationSec,
-      coverUrl: data.coverUrl,
+      coverUrl: validatedCover,
+      originalCoverUrl: (data.originalCoverUrl || validatedCover).trim(),
       audioUrl: data.audioUrl,
       originalAudioUrl: data.originalAudioUrl || data.audioUrl,
       brandedAudioUrl: data.brandedAudioUrl,
@@ -6080,6 +6089,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         | 'albumId'
         | 'genre'
         | 'coverUrl'
+        | 'originalCoverUrl'
         | 'audioUrl'
         | 'originalAudioUrl'
         | 'brandedAudioUrl'
@@ -6136,6 +6146,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       albumId: updates.albumId,
       genre: updates.genre,
       coverUrl: updates.coverUrl,
+      originalCoverUrl: updates.originalCoverUrl,
       audioUrl: updates.audioUrl,
       originalAudioUrl: updates.originalAudioUrl,
       brandedAudioUrl: updates.brandedAudioUrl,
@@ -6173,6 +6184,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             albumId: updates.albumId,
             genre: updates.genre,
             coverUrl: updates.coverUrl,
+            originalCoverUrl: updates.originalCoverUrl,
             audioUrl: updates.audioUrl,
             originalAudioUrl: updates.originalAudioUrl,
             brandedAudioUrl: updates.brandedAudioUrl,
@@ -10241,6 +10253,54 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setMyTracks((prev) => prev.map((t) => (t.id === trackId ? updated : t)));
     setCurrentTrack((prev) => (prev && prev.id === trackId ? updated : prev));
     setQueue((prev) => prev.map((t) => (t.id === trackId ? updated : t)));
+    setWeeklyTopSongsStored((prev) =>
+      prev.map((w) =>
+        w.trackId === trackId
+          ? {
+              ...w,
+              title: updated.title,
+              artistName: updated.artistName,
+              artistId: updated.artistId,
+              coverUrl: updated.coverUrl || w.coverUrl,
+            }
+          : w
+      )
+    );
+    setFeedPosts((prev) =>
+      prev.map((p) =>
+        (p as unknown as { trackId?: string; mediaId?: string }).trackId === trackId ||
+        (p as unknown as { trackId?: string; mediaId?: string }).mediaId === trackId
+          ? ({
+              ...p,
+              title: updated.title,
+              artistName: updated.artistName,
+              ...(updated.coverUrl ? { coverUrl: updated.coverUrl, imageUrl: updated.coverUrl } : {}),
+            } as FeedPost)
+          : p
+      )
+    );
+    void registerShareMetadata({
+      type: 'song',
+      id: trackId,
+      slug: updated.slug || makeContentSlug(updated.title, trackId),
+      title: `${updated.title} — ${updated.artistName}`,
+      description: updated.description || updated.seoDescription || '',
+      imageUrl: updated.ogImageUrl || updated.coverUrl,
+      ogImageUrl: updated.ogImageUrl || updated.coverUrl,
+      mobileThumbnailUrl: updated.mobileThumbnailUrl || updated.coverUrl,
+      imageAlt: updated.imageAlt,
+      seoTitle: updated.seoTitle,
+      seoDescription: updated.seoDescription,
+      genre: updated.genre,
+      duration: updated.duration,
+      releaseDate: updated.releaseDate,
+      plays: updated.plays,
+      likes: updated.likes,
+      authorName: updated.artistName,
+      isPublished: updated.isPublished,
+    });
+    void purgeStaleBrowserCaches(true);
+    broadcastLiveDataSync('song-saved');
     logAdminAction('Edited Song Metadata & Media', 'musicTrack', trackId, updated.title);
     void refreshAdminDashboardData().catch(() => {});
     return updated;
@@ -10577,13 +10637,32 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             coverUrl: coverPatch,
           };
 
-      const nextArt = artRec && avatarPatch !== undefined ? { ...artRec, avatarUrl: avatarPatch } : artRec;
+      const isCreatorRole = ['artist', 'creator', 'label', 'influencer'].includes(String(nextPub.role || ''));
+      const nextArt =
+        avatarPatch !== undefined && (artRec || isCreatorRole)
+          ? artRec
+            ? { ...artRec, avatarUrl: avatarPatch }
+            : {
+                uid,
+                artistName: nextPub.displayName,
+                genre: nextPub.genre || 'Music',
+                country: nextPub.country || 'Zambia',
+                city: nextPub.city || 'Lusaka',
+                bio: nextPub.bio || '',
+                avatarUrl: avatarPatch,
+                verified: nextPub.verified,
+                followersCount: nextPub.followersCount,
+                followingCount: nextPub.followingCount,
+              }
+          : artRec;
 
       setProfiles((prev) =>
         prev.some((p) => p.uid === uid) ? prev.map((p) => (p.uid === uid ? nextPub : p)) : [nextPub, ...prev]
       );
       if (nextArt) {
-        setArtistProfiles((prev) => prev.map((a) => (a.uid === uid ? nextArt : a)));
+        setArtistProfiles((prev) =>
+          prev.some((a) => a.uid === uid) ? prev.map((a) => (a.uid === uid ? nextArt : a)) : [nextArt, ...prev]
+        );
       }
 
       if (FIRESTORE_CATALOG_DISCONNECTED) {
@@ -13543,7 +13622,10 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
                 map.set(k, item);
               } else {
                 const exRec = existing as Record<string, unknown>;
-                const merged: Record<string, unknown> = { ...incRec, ...exRec };
+                const exTs = Date.parse(String(exRec.updatedAt || exRec.createdAt || '')) || 0;
+                const incTs = Date.parse(String(incRec.updatedAt || incRec.createdAt || '')) || 0;
+                // Prefer authoritative incoming server record when it is newer or equal (prevents stale artist names/artwork sticking)
+                const merged: Record<string, unknown> = incTs >= exTs ? { ...exRec, ...incRec } : { ...incRec, ...exRec };
                 for (const numKey of ['plays', 'views', 'downloads', 'commentsCount', 'votesCount']) {
                   if (typeof incRec[numKey] === 'number' || typeof exRec[numKey] === 'number') {
                     merged[numKey] = Math.max(Number(incRec[numKey] || 0), Number(exRec[numKey] || 0));
@@ -13554,9 +13636,20 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             }
             return Array.from(map.values());
           };
+          const extCat = c as typeof c & {
+            heroBanners?: HeroBanner[];
+            advertisements?: AdvertisementItem[];
+            ads?: AdCampaign[];
+            feedPosts?: FeedPost[];
+            weeklyTopSongs?: WeeklyTopSongEntry[];
+            appSettings?: Array<Record<string, unknown>>;
+          };
           if (c.profiles?.length) setProfiles((prev) => mergeMissing(prev, c.profiles!, 'uid'));
           if (c.artistProfiles?.length) setArtistProfiles((prev) => mergeMissing(prev, c.artistProfiles!, 'uid'));
-          if (c.tracks?.length) setRawPublicTracks((prev) => mergeMissing(prev, c.tracks!));
+          if (c.tracks?.length) {
+            setRawPublicTracks((prev) => mergeMissing(prev, c.tracks!));
+            setAllTracksAdmin((prev) => (prev.length > 0 ? mergeMissing(prev, c.tracks!) : prev));
+          }
           if (c.albums?.length) setRawPublicAlbums((prev) => mergeMissing(prev, c.albums!));
           if (c.playlists?.length) setRawPublicPlaylists((prev) => mergeMissing(prev, c.playlists!));
           if (c.videos?.length) setRawPublicVideos((prev) => mergeMissing(prev, c.videos!));
@@ -13565,6 +13658,17 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           if (c.awardsCampaigns?.length) setAwardsCampaigns((prev) => mergeMissing(prev, c.awardsCampaigns!));
           if (c.awardCategories?.length) setAwardCategories((prev) => mergeMissing(prev, c.awardCategories!));
           if (c.awardNominees?.length) setAwardNominees((prev) => mergeMissing(prev, c.awardNominees!));
+          if (extCat.heroBanners?.length) setHeroBanners((prev) => mergeMissing(prev, extCat.heroBanners!));
+          if (extCat.advertisements?.length) setAdvertisements((prev) => mergeMissing(prev, extCat.advertisements!));
+          if (extCat.ads?.length) setAds((prev) => mergeMissing(prev, extCat.ads!));
+          if (extCat.feedPosts?.length) setFeedPosts((prev) => mergeMissing(prev, extCat.feedPosts!));
+          if (extCat.weeklyTopSongs?.length) setWeeklyTopSongsStored((prev) => mergeMissing(prev, extCat.weeklyTopSongs!));
+          if (extCat.appSettings?.length) {
+            for (const row of extCat.appSettings) {
+              const rid = String(row.id || '');
+              if (rid) applySettingRow(rid, row);
+            }
+          }
         }
 
         const engData = engRes.status === 'fulfilled' ? engRes.value : null;
@@ -13619,109 +13723,346 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
     );
 
-    const unsubscribe = subscribeSupabaseRealtime(
-      ({ table, eventType, id, record }) => {
-        if (!active) return;
-        lastRemoteSupabaseTsRef.current = Date.now();
-        const isDel = eventType === 'DELETE' || !record;
-        switch (table) {
-          case 'public_profiles':
-            if (isDel) applyDelete(setProfiles, id, 'uid');
-            else {
-              const incomingProfile = {
-                ...(record as unknown as PublicProfile),
-                uid: String((record as { uid?: string }).uid || id),
-              };
-              applyUpsert(setProfiles, incomingProfile, 'uid');
-              if (auth.currentUser?.uid && incomingProfile.uid === auth.currentUser.uid) {
-                setCurrentProfile((prev) => (prev ? { ...prev, ...incomingProfile } : incomingProfile));
-                if (Array.isArray(incomingProfile.followingIds)) {
-                  const authoritative = new Set<string>(
-                    incomingProfile.followingIds.filter(
-                      (x): x is string => typeof x === 'string' && x.trim().length > 0
-                    )
-                  );
-                  setFollowedArtistIds(authoritative);
-                  writeFollowedIdsLocal(auth.currentUser.uid, authoritative);
-                }
+    let reconcileInFlight = false;
+    let lastReconcileTs = 0;
+    const reconcileAllFromServer = (force = false) => {
+      if (!active || reconcileInFlight) return;
+      const now = Date.now();
+      if (!force && now - lastReconcileTs < 1_500) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      reconcileInFlight = true;
+      lastReconcileTs = now;
+      fetch(`/api/public/catalog?fresh=1&_=${now}`, { cache: 'no-store' })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((cat) => {
+          if (!active || !cat || typeof cat !== 'object') return;
+          lastRemoteSupabaseTsRef.current = Date.now();
+          const c = cat as {
+            artistProfiles?: ArtistProfile[];
+            profiles?: PublicProfile[];
+            tracks?: MusicTrack[];
+            albums?: AlbumItem[];
+            playlists?: PlaylistItem[];
+            videos?: VideoItem[];
+            podcasts?: PodcastShow[];
+            podcastEpisodes?: PodcastEpisode[];
+            awardsCampaigns?: AwardsCampaign[];
+            awardCategories?: AwardCategory[];
+            awardNominees?: AwardNominee[];
+            heroBanners?: HeroBanner[];
+            advertisements?: AdvertisementItem[];
+            ads?: AdCampaign[];
+            feedPosts?: FeedPost[];
+            weeklyTopSongs?: WeeklyTopSongEntry[];
+            appSettings?: Array<Record<string, unknown>>;
+          };
+          if (c.profiles?.length) setProfiles((prev) => mergeById(prev, c.profiles!, 'uid'));
+          if (c.artistProfiles?.length) setArtistProfiles((prev) => mergeById(prev, c.artistProfiles!, 'uid'));
+          if (c.tracks?.length) {
+            setRawPublicTracks((prev) => mergeById(prev, c.tracks!));
+            setAllTracksAdmin((prev) => (prev.length > 0 ? mergeById(prev, c.tracks!) : prev));
+            setMyTracks((prev) =>
+              prev.map((mine) => {
+                const fresh = c.tracks!.find((x) => x.id === mine.id);
+                return fresh ? { ...mine, ...fresh } : mine;
+              })
+            );
+            setCurrentTrack((prev) => {
+              if (!prev) return prev;
+              const fresh = c.tracks!.find((x) => x.id === prev.id);
+              return fresh ? { ...prev, ...fresh } : prev;
+            });
+            setQueue((prev) =>
+              prev.map((q) => {
+                const fresh = c.tracks!.find((x) => x.id === q.id);
+                return fresh ? { ...q, ...fresh } : q;
+              })
+            );
+          }
+          if (c.albums?.length) setRawPublicAlbums((prev) => mergeById(prev, c.albums!));
+          if (c.playlists?.length) setRawPublicPlaylists((prev) => mergeById(prev, c.playlists!));
+          if (c.videos?.length) setRawPublicVideos((prev) => mergeById(prev, c.videos!));
+          if (c.podcasts?.length) setRawPodcasts((prev) => mergeById(prev, c.podcasts!));
+          if (c.podcastEpisodes?.length) setRawPodcastEpisodes((prev) => mergeById(prev, c.podcastEpisodes!));
+          if (c.awardsCampaigns?.length) setAwardsCampaigns((prev) => mergeById(prev, c.awardsCampaigns!));
+          if (c.awardCategories?.length) setAwardCategories((prev) => mergeById(prev, c.awardCategories!));
+          if (c.awardNominees?.length) setAwardNominees((prev) => mergeById(prev, c.awardNominees!));
+          if (c.heroBanners?.length) setHeroBanners((prev) => mergeById(prev, c.heroBanners!));
+          if (c.advertisements?.length) setAdvertisements((prev) => mergeById(prev, c.advertisements!));
+          if (c.ads?.length) setAds((prev) => mergeById(prev, c.ads!));
+          if (c.feedPosts?.length) setFeedPosts((prev) => mergeById(prev, c.feedPosts!));
+          if (c.weeklyTopSongs?.length) setWeeklyTopSongsStored((prev) => mergeById(prev, c.weeklyTopSongs!));
+          if (c.appSettings?.length) {
+            for (const row of c.appSettings) {
+              const rid = String(row.id || '');
+              if (rid) applySettingRow(rid, row);
+            }
+          }
+          clearStaleLocalDataCaches();
+        })
+        .catch(() => {})
+        .finally(() => {
+          reconcileInFlight = false;
+        });
+    };
+
+    const applyRealtimeMutation = (
+      table: SupabaseTableName | 'engagement',
+      eventType: 'INSERT' | 'UPDATE' | 'DELETE' | 'REFRESH',
+      id: string,
+      record: Record<string, unknown> | null
+    ) => {
+      if (!active) return;
+      lastRemoteSupabaseTsRef.current = Date.now();
+      if (eventType === 'REFRESH') {
+        reconcileAllFromServer(true);
+        return;
+      }
+      if (table === 'engagement' && record) {
+        const bucket = String(record.bucket || '');
+        const tid = String(record.targetId || id || '');
+        if (!tid) return;
+        const patchCounts = <T extends { id: string; plays?: number; views?: number; downloads?: number; likes?: number; commentsCount?: number }>(
+          prev: T[]
+        ): T[] =>
+          prev.map((item) => {
+            if (item.id !== tid) return item;
+            return {
+              ...item,
+              ...(typeof record.plays === 'number' ? { plays: Math.max(Number(item.plays || 0), record.plays) } : {}),
+              ...(typeof record.views === 'number' ? { views: Math.max(Number(item.views || 0), record.views) } : {}),
+              ...(typeof record.downloads === 'number' ? { downloads: Math.max(Number(item.downloads || 0), record.downloads) } : {}),
+              ...(typeof record.commentsCount === 'number'
+                ? { commentsCount: Math.max(Number(item.commentsCount || 0), record.commentsCount) }
+                : {}),
+            };
+          });
+        if (bucket === 'song') setRawPublicTracks(patchCounts);
+        else if (bucket === 'album') setRawPublicAlbums(patchCounts);
+        else if (bucket === 'video') setRawPublicVideos(patchCounts);
+        else if (bucket === 'podcast') setRawPodcasts(patchCounts);
+        else if (bucket === 'podcast_episode') setRawPodcastEpisodes(patchCounts);
+        else if (bucket === 'feed') setFeedPosts(patchCounts);
+        return;
+      }
+
+      const isDel = eventType === 'DELETE' || !record;
+      clearStaleLocalDataCaches();
+      switch (table) {
+        case 'public_profiles':
+          if (isDel) applyDelete(setProfiles, id, 'uid');
+          else {
+            const incomingProfile = {
+              ...(record as unknown as PublicProfile),
+              uid: String((record as { uid?: string }).uid || id),
+            };
+            applyUpsert(setProfiles, incomingProfile, 'uid');
+            setAllUsers((prev) =>
+              prev.map((u) =>
+                u.uid === incomingProfile.uid
+                  ? {
+                      ...u,
+                      displayName: incomingProfile.displayName || u.displayName,
+                      role: incomingProfile.role || u.role,
+                    }
+                  : u
+              )
+            );
+            if (auth.currentUser?.uid && incomingProfile.uid === auth.currentUser.uid) {
+              setCurrentProfile((prev) => (prev ? { ...prev, ...incomingProfile } : incomingProfile));
+              if (Array.isArray(incomingProfile.followingIds)) {
+                const authoritative = new Set<string>(
+                  incomingProfile.followingIds.filter(
+                    (x): x is string => typeof x === 'string' && x.trim().length > 0
+                  )
+                );
+                setFollowedArtistIds(authoritative);
+                writeFollowedIdsLocal(auth.currentUser.uid, authoritative);
               }
             }
-            break;
-          case 'artist_profiles':
-            if (isDel) applyDelete(setArtistProfiles, id, 'uid');
-            else applyUpsert(setArtistProfiles, { ...(record as unknown as ArtistProfile), uid: String((record as { uid?: string }).uid || id) }, 'uid');
-            break;
-          case 'music_tracks':
-            if (isDel) applyDelete(setRawPublicTracks, id);
-            else applyUpsert(setRawPublicTracks, record as unknown as MusicTrack);
-            break;
-          case 'albums':
-            if (isDel) applyDelete(setRawPublicAlbums, id);
-            else applyUpsert(setRawPublicAlbums, record as unknown as AlbumItem);
-            break;
-          case 'playlists':
-            if (isDel) applyDelete(setRawPublicPlaylists, id);
-            else applyUpsert(setRawPublicPlaylists, record as unknown as PlaylistItem);
-            break;
-          case 'podcasts':
-            if (isDel) applyDelete(setRawPodcasts, id);
-            else applyUpsert(setRawPodcasts, record as unknown as PodcastShow);
-            break;
-          case 'podcast_episodes':
-            if (isDel) applyDelete(setRawPodcastEpisodes, id);
-            else applyUpsert(setRawPodcastEpisodes, record as unknown as PodcastEpisode);
-            break;
-          case 'weekly_top_songs':
-            if (isDel) applyDelete(setWeeklyTopSongsStored, id);
-            else applyUpsert(setWeeklyTopSongsStored, record as unknown as WeeklyTopSongEntry);
-            break;
-          case 'advertisements':
-            if (isDel) applyDelete(setAdvertisements, id);
-            else applyUpsert(setAdvertisements, record as unknown as AdvertisementItem);
-            break;
-          case 'advertising_campaigns':
-            if (isDel) applyDelete(setAds, id);
-            else applyUpsert(setAds, record as unknown as AdCampaign);
-            break;
-          case 'videos':
-            if (isDel) applyDelete(setRawPublicVideos, id);
-            else applyUpsert(setRawPublicVideos, record as unknown as VideoItem);
-            break;
-          case 'feed_posts':
-            if (isDel) applyDelete(setFeedPosts, id);
-            else applyUpsert(setFeedPosts, record as unknown as FeedPost);
-            break;
-          case 'hero_banners':
-            if (isDel) applyDelete(setHeroBanners, id);
-            else applyUpsert(setHeroBanners, record as unknown as HeroBanner);
-            break;
-          case 'awards_campaigns':
-            if (isDel) applyDelete(setAwardsCampaigns, id);
-            else applyUpsert(setAwardsCampaigns, record as unknown as AwardsCampaign);
-            break;
-          case 'award_categories':
-            if (isDel) applyDelete(setAwardCategories, id);
-            else applyUpsert(setAwardCategories, record as unknown as AwardCategory);
-            break;
-          case 'award_nominees':
-            if (isDel) applyDelete(setAwardNominees, id);
-            else applyUpsert(setAwardNominees, record as unknown as AwardNominee);
-            break;
-          case 'app_settings':
-            if (!isDel && record) applySettingRow(id, record);
-            break;
-          default:
-            break;
-        }
+          }
+          break;
+        case 'artist_profiles':
+          if (isDel) applyDelete(setArtistProfiles, id, 'uid');
+          else applyUpsert(setArtistProfiles, { ...(record as unknown as ArtistProfile), uid: String((record as { uid?: string }).uid || id) }, 'uid');
+          break;
+        case 'music_tracks':
+          if (isDel) {
+            applyDelete(setRawPublicTracks, id);
+            applyDelete(setAllTracksAdmin, id);
+            applyDelete(setMyTracks, id);
+            setQueue((prev) => prev.filter((t) => t.id !== id));
+          } else {
+            const incomingTrack = record as unknown as MusicTrack;
+            applyUpsert(setRawPublicTracks, incomingTrack);
+            setAllTracksAdmin((prev) => (prev.some((t) => t.id === id) ? prev.map((t) => (t.id === id ? { ...t, ...incomingTrack } : t)) : prev));
+            setMyTracks((prev) => (prev.some((t) => t.id === id) ? prev.map((t) => (t.id === id ? { ...t, ...incomingTrack } : t)) : prev));
+            setCurrentTrack((prev) => (prev && prev.id === id ? { ...prev, ...incomingTrack } : prev));
+            setQueue((prev) => prev.map((t) => (t.id === id ? { ...t, ...incomingTrack } : t)));
+            setWeeklyTopSongsStored((prev) =>
+              prev.map((w) =>
+                w.trackId === id
+                  ? {
+                      ...w,
+                      title: incomingTrack.title || w.title,
+                      artistName: incomingTrack.artistName || w.artistName,
+                      artistId: incomingTrack.artistId || w.artistId,
+                      coverUrl: incomingTrack.coverUrl || w.coverUrl,
+                    }
+                  : w
+              )
+            );
+          }
+          break;
+        case 'albums':
+          if (isDel) {
+            applyDelete(setRawPublicAlbums, id);
+            applyDelete(setMyAlbums, id);
+          } else {
+            const incomingAlbum = record as unknown as AlbumItem;
+            applyUpsert(setRawPublicAlbums, incomingAlbum);
+            setMyAlbums((prev) => (prev.some((a) => a.id === id) ? prev.map((a) => (a.id === id ? { ...a, ...incomingAlbum } : a)) : prev));
+          }
+          break;
+        case 'playlists':
+          if (isDel) {
+            applyDelete(setRawPublicPlaylists, id);
+            applyDelete(setMyPlaylists, id);
+          } else {
+            const incomingPl = record as unknown as PlaylistItem;
+            applyUpsert(setRawPublicPlaylists, incomingPl);
+            setMyPlaylists((prev) => (prev.some((p) => p.id === id) ? prev.map((p) => (p.id === id ? { ...p, ...incomingPl } : p)) : prev));
+          }
+          break;
+        case 'podcasts':
+          if (isDel) applyDelete(setRawPodcasts, id);
+          else applyUpsert(setRawPodcasts, record as unknown as PodcastShow);
+          break;
+        case 'podcast_episodes':
+          if (isDel) applyDelete(setRawPodcastEpisodes, id);
+          else applyUpsert(setRawPodcastEpisodes, record as unknown as PodcastEpisode);
+          break;
+        case 'weekly_top_songs':
+          if (isDel) applyDelete(setWeeklyTopSongsStored, id);
+          else applyUpsert(setWeeklyTopSongsStored, record as unknown as WeeklyTopSongEntry);
+          break;
+        case 'advertisements':
+          if (isDel) applyDelete(setAdvertisements, id);
+          else applyUpsert(setAdvertisements, record as unknown as AdvertisementItem);
+          break;
+        case 'advertising_campaigns':
+          if (isDel) applyDelete(setAds, id);
+          else applyUpsert(setAds, record as unknown as AdCampaign);
+          break;
+        case 'videos':
+          if (isDel) {
+            applyDelete(setRawPublicVideos, id);
+            applyDelete(setMyVideos, id);
+          } else {
+            const incomingVid = record as unknown as VideoItem;
+            applyUpsert(setRawPublicVideos, incomingVid);
+            setMyVideos((prev) => (prev.some((v) => v.id === id) ? prev.map((v) => (v.id === id ? { ...v, ...incomingVid } : v)) : prev));
+          }
+          break;
+        case 'feed_posts':
+          if (isDel) applyDelete(setFeedPosts, id);
+          else applyUpsert(setFeedPosts, record as unknown as FeedPost);
+          break;
+        case 'hero_banners':
+          if (isDel) applyDelete(setHeroBanners, id);
+          else applyUpsert(setHeroBanners, record as unknown as HeroBanner);
+          break;
+        case 'awards_campaigns':
+          if (isDel) applyDelete(setAwardsCampaigns, id);
+          else applyUpsert(setAwardsCampaigns, record as unknown as AwardsCampaign);
+          break;
+        case 'award_categories':
+          if (isDel) applyDelete(setAwardCategories, id);
+          else applyUpsert(setAwardCategories, record as unknown as AwardCategory);
+          break;
+        case 'award_nominees':
+          if (isDel) applyDelete(setAwardNominees, id);
+          else applyUpsert(setAwardNominees, record as unknown as AwardNominee);
+          break;
+        case 'app_settings':
+          if (!isDel && record) applySettingRow(id, record);
+          break;
+        default:
+          break;
+      }
+    };
+
+    // Channel 1: Direct Supabase Realtime (postgres_changes across all 17 tables)
+    const unsubscribe = subscribeSupabaseRealtime(
+      ({ table, eventType, id, record }) => {
+        applyRealtimeMutation(table, eventType, id, record);
       },
       (status) => {
         if (active) setSupabaseRealtimeStatus(status);
+        if (status === 'SUBSCRIBED') {
+          reconcileAllFromServer(false);
+        }
       }
     );
+
+    // Channel 2: Server-Sent Events stream from Zedvevo backend (works across all browsers & networks)
+    let eventSource: EventSource | null = null;
+    let sseHasConnectedOnce = false;
+    try {
+      if (typeof EventSource !== 'undefined') {
+        eventSource = new EventSource('/api/realtime/events');
+        eventSource.addEventListener('connected', () => {
+          if (sseHasConnectedOnce) {
+            reconcileAllFromServer(true);
+          }
+          sseHasConnectedOnce = true;
+        });
+        eventSource.addEventListener('update', (ev) => {
+          try {
+            const data = JSON.parse((ev as MessageEvent).data) as {
+              table?: SupabaseTableName | 'engagement';
+              eventType?: 'INSERT' | 'UPDATE' | 'DELETE' | 'REFRESH';
+              id?: string;
+              record?: Record<string, unknown> | null;
+            };
+            if (!data.table || !data.eventType || !data.id) return;
+            applyRealtimeMutation(data.table, data.eventType, data.id, data.record ?? null);
+          } catch {
+            // Ignore malformed frame
+          }
+        });
+      }
+    } catch {
+      // Non-blocking fallback
+    }
+
+    // Channel 3: Cross-tab BroadcastChannel + focus/online/visibilitychange reconciliation
+    const onLiveRefreshEvent = () => reconcileAllFromServer(false);
+    window.addEventListener('zedvevo:data-refresh', onLiveRefreshEvent);
+    let broadcastCh: BroadcastChannel | null = null;
+    try {
+      if ('BroadcastChannel' in window) {
+        broadcastCh = new window.BroadcastChannel('zedvevo_live_sync');
+        broadcastCh.onmessage = () => reconcileAllFromServer(false);
+      }
+    } catch {
+      // Ignore unsupported BroadcastChannel
+    }
 
     return () => {
       active = false;
       unsubscribe();
+      try {
+        eventSource?.close();
+      } catch {
+        // Ignore cleanup error
+      }
+      window.removeEventListener('zedvevo:data-refresh', onLiveRefreshEvent);
+      try {
+        broadcastCh?.close();
+      } catch {
+        // Ignore cleanup error
+      }
     };
   }, []);
 

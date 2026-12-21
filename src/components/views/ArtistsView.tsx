@@ -161,12 +161,6 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
             <div className="flex flex-col sm:flex-row sm:items-end gap-4">
               <SmartImage
                 src={selectedProfile.avatarUrl}
-                fallbackSrc={
-                  artistTracks.find((t) => t.coverUrl)?.coverUrl ||
-                  artistAlbums.find((a) => a.coverUrl)?.coverUrl ||
-                  selectedProfile.coverUrl ||
-                  undefined
-                }
                 alt={selectedProfile.displayName}
                 priority
                 fallbackType="avatar"
@@ -757,11 +751,6 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
             const personTracks = tracks.filter((t) => t.artistId === person.uid);
             const songCount = personTracks.length;
             const videoCount = videos.filter((v) => v.artistId === person.uid).length;
-            const personFallbackImg =
-              person.coverUrl ||
-              personTracks.find((t) => t.coverUrl)?.coverUrl ||
-              albums.find((a) => a.artistId === person.uid && a.coverUrl)?.coverUrl ||
-              undefined;
 
             return (
               <div
@@ -776,7 +765,6 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
                   <div className="aspect-square rounded-2xl overflow-hidden bg-[#F5F7FA] mb-3 relative">
                     <SmartImage
                       src={person.avatarUrl}
-                      fallbackSrc={personFallbackImg}
                       alt={person.displayName}
                       fallbackType="avatar"
                       fallbackLabel={person.displayName}

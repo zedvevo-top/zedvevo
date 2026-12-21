@@ -318,13 +318,23 @@ export const AdminDashboard: React.FC = () => {
   const [adminMediaTitle, setAdminMediaTitle] = useState('');
   const [adminMediaDesc, setAdminMediaDesc] = useState('');
   const [adminMediaArtistName, setAdminMediaArtistName] = useState('');
+  const [adminMediaArtistId, setAdminMediaArtistId] = useState('');
+  const [adminMediaFeaturing, setAdminMediaFeaturing] = useState('');
+  const [adminMediaProducer, setAdminMediaProducer] = useState('');
+  const [adminMediaAlbum, setAdminMediaAlbum] = useState('');
+  const [adminMediaGenre, setAdminMediaGenre] = useState('');
+  const [adminMediaReleaseDate, setAdminMediaReleaseDate] = useState('');
+  const [adminMediaLyrics, setAdminMediaLyrics] = useState('');
   const [adminMediaChannelName, setAdminMediaChannelName] = useState('');
   const [adminMediaCategory, setAdminMediaCategory] = useState<VideoItem['category']>('music');
   const [adminMediaPublished, setAdminMediaPublished] = useState(true);
   const [adminMediaFeatured, setAdminMediaFeatured] = useState(false);
+  const [adminMediaEditorsPick, setAdminMediaEditorsPick] = useState(false);
+  const [adminMediaExclusive, setAdminMediaExclusive] = useState(false);
   const [adminMediaRecommended, setAdminMediaRecommended] = useState(false);
   const [adminMediaDownloadPermitted, setAdminMediaDownloadPermitted] = useState(true);
   const [adminMediaThumbFile, setAdminMediaThumbFile] = useState<File | null>(null);
+  const [adminMediaThumbPreview, setAdminMediaThumbPreview] = useState('');
   const [adminMediaSaving, setAdminMediaSaving] = useState(false);
   const [confirmDeleteTarget, setConfirmDeleteTarget] = useState<{
     collection: 'musicTracks' | 'videos' | 'feedPosts' | 'albums' | 'playlists';
@@ -791,28 +801,71 @@ export const AdminDashboard: React.FC = () => {
     try {
       if (adminEditingMedia.kind === 'song' && adminEditingMedia.track) {
         const t = adminEditingMedia.track;
-        let rawUrl = t.coverUrl;
+        const nextTitle = adminMediaTitle.trim();
+        const nextArtist = adminMediaArtistName.trim();
+        if (!nextTitle) throw new Error('Song title cannot be empty.');
+        if (!nextArtist) throw new Error('Main artist name cannot be empty.');
+
+        let nextCoverUrl = t.coverUrl;
+        let nextOriginalCoverUrl = t.originalCoverUrl || t.coverUrl;
+        let nextOgUrl = t.ogImageUrl;
+        let nextMobileUrl = t.mobileThumbnailUrl;
+        let nextVariants = t.thumbnailVariants;
+
         if (adminMediaThumbFile) {
+          if (!adminMediaThumbFile.type.startsWith('image/')) {
+            throw new Error('Please upload a valid image file (JPG, PNG, or WebP).');
+          }
+          if (adminMediaThumbFile.size > 15 * 1024 * 1024) {
+            throw new Error('Cover artwork must be 15 MB or smaller.');
+          }
           const uploaded = await uploadDeviceFile(adminMediaThumbFile);
-          rawUrl = uploaded.url;
+          const uploadedUrl = (uploaded.url || '').trim();
+          if (!uploadedUrl || uploadedUrl.includes('zedvevo-logo.svg') || uploadedUrl.includes('zedvevo-og.png')) {
+            throw new Error('Artwork upload failed — existing cover was kept.');
+          }
+          const processed = await processMediaThumbnailApi({
+            mediaType: 'song',
+            sourceImageUrl: uploadedUrl,
+            title: nextTitle,
+            artistName: nextArtist,
+            genre: adminMediaGenre.trim() || t.genre,
+          }).catch(() => null);
+          nextCoverUrl = uploadedUrl;
+          nextOriginalCoverUrl = uploadedUrl;
+          nextOgUrl = processed?.ogImageUrl || uploadedUrl;
+          nextMobileUrl = processed?.mobileThumbnailUrl || uploadedUrl;
+          nextVariants = processed?.thumbnailVariants
+            ? { ...processed.thumbnailVariants, cover1000: uploadedUrl }
+            : undefined;
         }
-        const processed = await processMediaThumbnailApi({
-          mediaType: 'song',
-          sourceImageUrl: rawUrl || undefined,
-          title: adminMediaTitle.trim() || t.title,
-          artistName: t.artistName,
-          genre: t.genre,
-        }).catch(() => null);
+
         await adminUpdateSongFull(t.id, {
-          title: adminMediaTitle.trim() || t.title,
+          title: nextTitle,
+          artistName: nextArtist,
+          ...(adminMediaArtistId.trim() ? { artistId: adminMediaArtistId.trim() } : {}),
+          featuring: adminMediaFeaturing.trim(),
+          producer: adminMediaProducer.trim(),
+          album: adminMediaAlbum.trim(),
+          genre: adminMediaGenre.trim() || t.genre,
+          releaseDate: adminMediaReleaseDate.trim() || t.releaseDate,
           description: adminMediaDesc.trim(),
-          coverUrl: processed?.coverUrl || rawUrl,
-          ogImageUrl: processed?.ogImageUrl,
-          mobileThumbnailUrl: processed?.mobileThumbnailUrl,
-          thumbnailVariants: processed?.thumbnailVariants,
+          lyrics: adminMediaLyrics,
+          isPublished: adminMediaPublished,
+          downloadPermitted: adminMediaDownloadPermitted,
+          featured: adminMediaFeatured,
+          editorsPick: adminMediaEditorsPick,
+          exclusive: adminMediaExclusive,
+          coverUrl: nextCoverUrl,
+          originalCoverUrl: nextOriginalCoverUrl,
+          ogImageUrl: nextOgUrl,
+          mobileThumbnailUrl: nextMobileUrl,
+          thumbnailVariants: nextVariants,
           cleanupReplacedMedia: Boolean(adminMediaThumbFile),
         });
-        showSuccess(`Updated artwork & metadata for "${adminMediaTitle.trim() || t.title}".`);
+        if (adminMediaThumbPreview) URL.revokeObjectURL(adminMediaThumbPreview);
+        setAdminMediaThumbPreview('');
+        showSuccess(`Updated "${nextTitle}" by ${nextArtist} across the platform.`);
       } else if (adminEditingMedia.kind === 'video' && adminEditingMedia.video) {
         const v = adminEditingMedia.video;
         let rawUrl = v.thumbnailUrl;
@@ -4618,12 +4671,27 @@ export const AdminDashboard: React.FC = () => {
                       onClick={() => {
                         setAdminEditingMedia({ kind: 'song', track: t });
                         setAdminMediaTitle(t.title);
+                        setAdminMediaArtistName(t.artistName || '');
+                        setAdminMediaArtistId(t.artistId || '');
+                        setAdminMediaFeaturing(t.featuring || '');
+                        setAdminMediaProducer(t.producer || '');
+                        setAdminMediaAlbum(t.album || '');
+                        setAdminMediaGenre(t.genre || 'Music');
+                        setAdminMediaReleaseDate(t.releaseDate || '');
                         setAdminMediaDesc(t.description || '');
+                        setAdminMediaLyrics(t.lyrics || '');
+                        setAdminMediaPublished(t.isPublished !== false);
+                        setAdminMediaDownloadPermitted(t.downloadPermitted !== false);
+                        setAdminMediaFeatured(Boolean(t.featured));
+                        setAdminMediaEditorsPick(Boolean(t.editorsPick));
+                        setAdminMediaExclusive(Boolean(t.exclusive));
                         setAdminMediaThumbFile(null);
+                        if (adminMediaThumbPreview) URL.revokeObjectURL(adminMediaThumbPreview);
+                        setAdminMediaThumbPreview('');
                       }}
                       className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-[#EDF3FC] text-[#071B3A] inline-flex items-center gap-1"
                     >
-                      <Edit3 className="w-3 h-3" /> Artwork
+                      <Edit3 className="w-3 h-3" /> Edit Song
                     </button>
                     <button
                       type="button"
@@ -6346,14 +6414,18 @@ export const AdminDashboard: React.FC = () => {
       {/* Admin Edit / Re-Optimize Media Modal */}
       {adminEditingMedia && (
         <div className="fixed inset-0 z-50 bg-[#071B3A]/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <form onSubmit={handleSaveAdminMediaThumb} className="ios-sheet max-w-md w-full max-h-[90vh] overflow-y-auto p-6 space-y-4 shadow-2xl">
+          <form onSubmit={handleSaveAdminMediaThumb} className="ios-sheet max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between">
               <h3 className="font-display text-base font-extrabold text-[#071B3A]">
-                {adminEditingMedia.kind === 'song' ? 'Update Song Artwork & SEO' : 'Edit Video Metadata & Thumbnail'}
+                {adminEditingMedia.kind === 'song' ? 'Edit Song Details & Artwork' : 'Edit Video Metadata & Thumbnail'}
               </h3>
               <button
                 type="button"
-                onClick={() => setAdminEditingMedia(null)}
+                onClick={() => {
+                  if (adminMediaThumbPreview) URL.revokeObjectURL(adminMediaThumbPreview);
+                  setAdminMediaThumbPreview('');
+                  setAdminEditingMedia(null);
+                }}
                 className="text-xs font-bold text-[#5A6B82]"
               >
                 Cancel
@@ -6369,6 +6441,112 @@ export const AdminDashboard: React.FC = () => {
                 className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
               />
             </div>
+            {adminEditingMedia.kind === 'song' && (
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-[#071B3A] mb-1">Main Artist Name</label>
+                    <input
+                      type="text"
+                      required
+                      list="zedvevo-admin-artist-names"
+                      value={adminMediaArtistName}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setAdminMediaArtistName(val);
+                        const match = profiles.find((p) => p.displayName.toLowerCase() === val.trim().toLowerCase());
+                        if (match) setAdminMediaArtistId(match.uid);
+                      }}
+                      placeholder="Main artist name"
+                      className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                    />
+                    <datalist id="zedvevo-admin-artist-names">
+                      {profiles.map((p) => (
+                        <option key={p.uid} value={p.displayName} />
+                      ))}
+                    </datalist>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#071B3A] mb-1">Featured Artists</label>
+                    <input
+                      type="text"
+                      value={adminMediaFeaturing}
+                      onChange={(e) => setAdminMediaFeaturing(e.target.value)}
+                      placeholder="e.g. Slapdee, Chef 187"
+                      className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-[#071B3A] mb-1">Producer</label>
+                    <input
+                      type="text"
+                      value={adminMediaProducer}
+                      onChange={(e) => setAdminMediaProducer(e.target.value)}
+                      className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#071B3A] mb-1">Genre</label>
+                    <input
+                      type="text"
+                      value={adminMediaGenre}
+                      onChange={(e) => setAdminMediaGenre(e.target.value)}
+                      className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#071B3A] mb-1">Album</label>
+                    <input
+                      type="text"
+                      value={adminMediaAlbum}
+                      onChange={(e) => setAdminMediaAlbum(e.target.value)}
+                      className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#071B3A] mb-1">Release Date</label>
+                  <input
+                    type="date"
+                    value={adminMediaReleaseDate}
+                    onChange={(e) => setAdminMediaReleaseDate(e.target.value)}
+                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                  />
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
+                  <label className="flex items-center gap-2 bg-[#F5F7FA] rounded-xl px-3 py-2 font-semibold text-[#071B3A]">
+                    <input type="checkbox" checked={adminMediaPublished} onChange={(e) => setAdminMediaPublished(e.target.checked)} />
+                    Published
+                  </label>
+                  <label className="flex items-center gap-2 bg-[#F5F7FA] rounded-xl px-3 py-2 font-semibold text-[#071B3A]">
+                    <input type="checkbox" checked={adminMediaDownloadPermitted} onChange={(e) => setAdminMediaDownloadPermitted(e.target.checked)} />
+                    Allow Download
+                  </label>
+                  <label className="flex items-center gap-2 bg-[#F5F7FA] rounded-xl px-3 py-2 font-semibold text-[#071B3A]">
+                    <input type="checkbox" checked={adminMediaFeatured} onChange={(e) => setAdminMediaFeatured(e.target.checked)} />
+                    Featured
+                  </label>
+                  <label className="flex items-center gap-2 bg-[#F5F7FA] rounded-xl px-3 py-2 font-semibold text-[#071B3A]">
+                    <input type="checkbox" checked={adminMediaEditorsPick} onChange={(e) => setAdminMediaEditorsPick(e.target.checked)} />
+                    Editor&apos;s Pick
+                  </label>
+                  <label className="flex items-center gap-2 bg-[#F5F7FA] rounded-xl px-3 py-2 font-semibold text-[#071B3A]">
+                    <input type="checkbox" checked={adminMediaExclusive} onChange={(e) => setAdminMediaExclusive(e.target.checked)} />
+                    Exclusive
+                  </label>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#071B3A] mb-1">Lyrics (Optional)</label>
+                  <textarea
+                    value={adminMediaLyrics}
+                    onChange={(e) => setAdminMediaLyrics(e.target.value)}
+                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs h-20 resize-none text-[#142238]"
+                  />
+                </div>
+              </>
+            )}
             {adminEditingMedia.kind === 'video' && (
               <>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -6442,24 +6620,44 @@ export const AdminDashboard: React.FC = () => {
               </>
             )}
             <div>
-              <label className="block text-xs font-bold text-[#071B3A] mb-1">SEO / Public Description</label>
+              <label className="block text-xs font-bold text-[#071B3A] mb-1">Description / SEO Summary</label>
               <textarea
                 value={adminMediaDesc}
                 onChange={(e) => setAdminMediaDesc(e.target.value)}
                 className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs h-20 resize-none text-[#142238]"
               />
             </div>
-            <label className="block bg-[#F5F7FA] border border-dashed border-[#DCE6F2] rounded-xl p-3 text-center text-xs font-bold text-[#071B3A] cursor-pointer">
-              {adminMediaThumbFile
-                ? adminMediaThumbFile.name
-                : 'Upload New Image (Leave blank to keep/optimize existing)'}
-              <input
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                onChange={(e) => setAdminMediaThumbFile(e.target.files?.[0] || null)}
-                className="hidden"
-              />
-            </label>
+            <div className="flex items-center gap-3">
+              <div className="w-14 h-14 rounded-xl overflow-hidden bg-[#F5F7FA] border border-[#DCE6F2] shrink-0">
+                <SmartImage
+                  src={
+                    adminMediaThumbPreview ||
+                    (adminEditingMedia.kind === 'song'
+                      ? adminEditingMedia.track?.coverUrl
+                      : adminEditingMedia.video?.thumbnailUrl)
+                  }
+                  alt={adminMediaTitle || 'Artwork preview'}
+                  fallbackType={adminEditingMedia.kind === 'song' ? 'music' : 'video'}
+                  className="w-full h-full object-cover"
+                />
+              </div>
+              <label className="flex-1 bg-[#F5F7FA] border border-dashed border-[#DCE6F2] hover:border-[#236BCE] rounded-xl p-3 text-center text-xs font-bold text-[#071B3A] cursor-pointer">
+                {adminMediaThumbFile
+                  ? adminMediaThumbFile.name
+                  : 'Replace Cover Artwork (Original Quality Preserved)'}
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0] || null;
+                    if (adminMediaThumbPreview) URL.revokeObjectURL(adminMediaThumbPreview);
+                    setAdminMediaThumbFile(f);
+                    setAdminMediaThumbPreview(f ? URL.createObjectURL(f) : '');
+                  }}
+                  className="hidden"
+                />
+              </label>
+            </div>
             <button
               type="submit"
               disabled={adminMediaSaving}

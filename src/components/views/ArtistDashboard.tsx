@@ -44,7 +44,7 @@ import {
   processMediaThumbnailApi,
 } from '../../services/uploadService';
 import { AccountRole, MusicTrack, PublicProfile, VideoItem, YouTubeChannelVideo } from '../../types';
-import { extractVideoThumbnailFile, generateDefaultSongCoverFile } from '../../utils/mediaMetadata';
+import { extractVideoThumbnailFile } from '../../utils/mediaMetadata';
 import { PaymentModal, VerifiedUploadPaymentProof } from '../PaymentModal';
 import { SmartImage } from '../SmartImage';
 import heroStudioImg from '../../assets/images/hero_zedvevo_studio_1797167435758.jpg';
@@ -473,18 +473,32 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       }).catch(() => {});
 
       const durationInfo = await readMediaDuration(draft.audioFile, 'audio');
-      let coverToUpload: File | null = draft.coverFile;
+      const coverToUpload: File | null = draft.coverFile;
       if (!coverToUpload) {
-        coverToUpload = await generateDefaultSongCoverFile(titleSnap, currentProfile.displayName, draft.songGenre);
+        throw new Error('Song cover artwork is required. Please attach a valid JPG, PNG, or WebP image before publishing.');
+      }
+      if (!coverToUpload.type.startsWith('image/')) {
+        throw new Error('Invalid cover artwork file type. Please upload a JPG, PNG, or WebP image.');
+      }
+      if (coverToUpload.size > 15 * 1024 * 1024) {
+        throw new Error('Cover artwork must be 15 MB or smaller.');
       }
 
-      let rawCoverUrl: string | undefined;
-      if (coverToUpload) {
-        const uploadedCover = await uploadDeviceFile(coverToUpload, (p) => setMusicProgress(8 + Math.round(p * 0.12)));
-        rawCoverUrl = uploadedCover.url;
+      setMusicStepLabel('Uploading original cover artwork to cloud storage...');
+      let uploadedCover: { url: string };
+      try {
+        uploadedCover = await uploadDeviceFile(coverToUpload, (p) => setMusicProgress(8 + Math.round(p * 0.14)));
+      } catch (coverErr) {
+        const reason = coverErr instanceof Error ? coverErr.message : 'Storage upload failed.';
+        throw new Error(`Cover artwork upload failed — song was not published. ${reason}`);
+      }
+      const rawCoverUrl = (uploadedCover.url || '').trim();
+      if (!rawCoverUrl || rawCoverUrl.includes('zedvevo-logo.svg') || rawCoverUrl.includes('zedvevo-og.png')) {
+        throw new Error('Cover artwork could not be confirmed in storage — song was not published. Please retry uploading your image.');
       }
 
-      setMusicStepLabel('Optimizing 1000×1000 cover & social sharing thumbnails...');
+      setMusicProgress(24);
+      setMusicStepLabel('Cover artwork stored! Generating sharing thumbnails while preserving original...');
       const processedArtwork = await processMediaThumbnailApi({
         mediaType: 'song',
         sourceImageUrl: rawCoverUrl,
@@ -493,10 +507,16 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
         genre: draft.songGenre,
       }).catch(() => null);
 
-      const finalCoverUrl = processedArtwork?.coverUrl || rawCoverUrl || '/assets/zedvevo-og.png';
-      const finalOgImageUrl = processedArtwork?.ogImageUrl || finalCoverUrl;
-      const finalMobileThumbUrl = processedArtwork?.mobileThumbnailUrl || finalCoverUrl;
-      const finalVariants = processedArtwork?.thumbnailVariants;
+      // Always preserve the exact uploaded artwork as coverUrl & originalCoverUrl
+      const finalCoverUrl = rawCoverUrl;
+      const finalOgImageUrl = processedArtwork?.ogImageUrl || rawCoverUrl;
+      const finalMobileThumbUrl = processedArtwork?.mobileThumbnailUrl || rawCoverUrl;
+      const finalVariants = processedArtwork?.thumbnailVariants
+        ? {
+            ...processedArtwork.thumbnailVariants,
+            cover1000: rawCoverUrl,
+          }
+        : undefined;
 
       setMusicStepLabel('Uploading original audio from device...');
       const uploadedAudio = await uploadDeviceFile(draft.audioFile, (p) => setMusicProgress(25 + Math.round(p * 0.45)));
@@ -539,6 +559,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
         duration: jingleRes.duration || durationInfo.formatted || '0:00',
         durationSec: jingleRes.durationSec || durationInfo.seconds || 0,
         coverUrl: finalCoverUrl,
+        originalCoverUrl: rawCoverUrl,
         ogImageUrl: finalOgImageUrl,
         mobileThumbnailUrl: finalMobileThumbUrl,
         thumbnailVariants: finalVariants,
@@ -669,6 +690,21 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
     }
     if (!audioFile) {
       setMusicStatusMsg({ type: 'warning', text: 'Please select an audio file (MP3, WAV, FLAC, M4A) from your device.' });
+      return;
+    }
+    if (!coverFile) {
+      setMusicStatusMsg({
+        type: 'warning',
+        text: 'Please attach the song\'s real cover artwork (JPG, PNG, or WebP) before publishing. Songs cannot be published without artwork.',
+      });
+      return;
+    }
+    if (!coverFile.type.startsWith('image/')) {
+      setMusicStatusMsg({ type: 'warning', text: 'Invalid cover artwork format. Please select a JPG, PNG, or WebP image.' });
+      return;
+    }
+    if (coverFile.size > 15 * 1024 * 1024) {
+      setMusicStatusMsg({ type: 'warning', text: 'Cover artwork must be 15 MB or smaller.' });
       return;
     }
     if (!copyrightOk) {
@@ -1011,19 +1047,33 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       let nextOg = editingTrack.ogImageUrl;
       let nextMob = editingTrack.mobileThumbnailUrl;
       let nextVariants = editingTrack.thumbnailVariants;
+      let nextOriginalCover = editingTrack.originalCoverUrl || editingTrack.coverUrl;
       if (editCoverFile) {
+        if (!editCoverFile.type.startsWith('image/')) {
+          throw new Error('Please select a valid image file (JPG, PNG, or WebP).');
+        }
+        if (editCoverFile.size > 15 * 1024 * 1024) {
+          throw new Error('Cover artwork must be 15 MB or smaller.');
+        }
         const uploaded = await uploadDeviceFile(editCoverFile);
+        const uploadedUrl = (uploaded.url || '').trim();
+        if (!uploadedUrl || uploadedUrl.includes('zedvevo-logo.svg') || uploadedUrl.includes('zedvevo-og.png')) {
+          throw new Error('Cover artwork upload failed. Existing artwork was kept.');
+        }
         const processed = await processMediaThumbnailApi({
           mediaType: 'song',
-          sourceImageUrl: uploaded.url,
+          sourceImageUrl: uploadedUrl,
           title: nextTitleVal,
           artistName: editingTrack.artistName,
           genre: editGenre,
         }).catch(() => null);
-        nextCover = processed?.coverUrl || uploaded.url;
-        nextOg = processed?.ogImageUrl || nextCover;
-        nextMob = processed?.mobileThumbnailUrl || nextCover;
-        nextVariants = processed?.thumbnailVariants;
+        nextCover = uploadedUrl;
+        nextOriginalCover = uploadedUrl;
+        nextOg = processed?.ogImageUrl || uploadedUrl;
+        nextMob = processed?.mobileThumbnailUrl || uploadedUrl;
+        nextVariants = processed?.thumbnailVariants
+          ? { ...processed.thumbnailVariants, cover1000: uploadedUrl }
+          : undefined;
       }
       const chosenAlbum = myAlbums.find((a) => a.id === editAlbumId);
       await updateTrackDetails(editingTrack.id, {
@@ -1034,6 +1084,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
         albumId: editAlbumId || undefined,
         album: chosenAlbum?.title || editAlbumName.trim(),
         coverUrl: nextCover,
+        originalCoverUrl: nextOriginalCover,
         ogImageUrl: nextOg,
         mobileThumbnailUrl: nextMob,
         thumbnailVariants: nextVariants,
@@ -1111,14 +1162,15 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
     }
     setAlbumSubmitting(true);
     try {
-      let rawCoverUrl: string | undefined;
-      let coverToUpload: File | null = albumCoverFile;
-      if (!coverToUpload) {
-        coverToUpload = await generateDefaultSongCoverFile(albumTitle.trim(), currentProfile.displayName, albumGenre);
+      if (!albumCoverFile) {
+        setAlbumMsg('Please attach real cover artwork (JPG, PNG, or WebP) before publishing the album.');
+        setAlbumSubmitting(false);
+        return;
       }
-      if (coverToUpload) {
-        const uploadedCover = await uploadDeviceFile(coverToUpload);
-        rawCoverUrl = uploadedCover.url;
+      const uploadedCover = await uploadDeviceFile(albumCoverFile);
+      const rawCoverUrl = (uploadedCover.url || '').trim();
+      if (!rawCoverUrl || rawCoverUrl.includes('zedvevo-logo.svg') || rawCoverUrl.includes('zedvevo-og.png')) {
+        throw new Error('Album cover artwork upload failed. Please retry.');
       }
       const processed = await processMediaThumbnailApi({
         mediaType: 'album',
@@ -1127,13 +1179,15 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
         artistName: currentProfile.displayName,
         genre: albumGenre,
       }).catch(() => null);
-      const finalCoverUrl = processed?.coverUrl || rawCoverUrl || '/assets/zedvevo-og.png';
+      const finalCoverUrl = rawCoverUrl;
       await createAlbum({
         title: albumTitle.trim(),
         coverUrl: finalCoverUrl,
-        ogImageUrl: processed?.ogImageUrl,
-        mobileThumbnailUrl: processed?.mobileThumbnailUrl,
-        thumbnailVariants: processed?.thumbnailVariants,
+        ogImageUrl: processed?.ogImageUrl || rawCoverUrl,
+        mobileThumbnailUrl: processed?.mobileThumbnailUrl || rawCoverUrl,
+        thumbnailVariants: processed?.thumbnailVariants
+          ? { ...processed.thumbnailVariants, cover1000: rawCoverUrl }
+          : undefined,
         genre: albumGenre,
         releaseDate: albumReleaseDate,
         description: albumDescription.trim(),
@@ -1709,21 +1763,37 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                 />
               </label>
 
-              <label className="block bg-[#F5F7FA] border-2 border-dashed border-[#DCE6F2] hover:border-[#236BCE] rounded-2xl p-4 cursor-pointer text-center transition-colors">
+              <label
+                className={`block bg-[#F5F7FA] border-2 border-dashed rounded-2xl p-4 cursor-pointer text-center transition-colors ${
+                  coverFile ? 'border-emerald-400 bg-emerald-50/40' : 'border-[#DCE6F2] hover:border-[#236BCE]'
+                }`}
+              >
                 {coverPreview ? (
-                  <img src={coverPreview} alt="Cover preview" className="w-12 h-12 rounded-xl object-cover mx-auto mb-1.5" />
+                  <img src={coverPreview} alt="Song cover artwork preview" className="w-12 h-12 rounded-xl object-cover mx-auto mb-1.5 ring-2 ring-emerald-300" />
                 ) : (
                   <Upload className="w-6 h-6 text-[#236BCE] mx-auto mb-1.5" />
                 )}
                 <span className="text-xs font-bold text-[#071B3A] block truncate">
-                  {coverFile ? coverFile.name : 'Cover Art (Optional · Auto-Generated)'}
+                  {coverFile ? coverFile.name : 'Cover Artwork (Required)'}
                 </span>
-                <span className="text-[11px] text-[#5A6B82]">Auto 1000×1000 artwork &amp; MP3 embed</span>
+                <span className="text-[11px] text-[#5A6B82]">
+                  {coverFile
+                    ? `${(coverFile.size / (1024 * 1024)).toFixed(2)} MB · Original image preserved`
+                    : 'JPG, PNG, or WebP (max 15 MB) · Required to publish'}
+                </span>
                 <input
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
                   onChange={(e) => {
                     const f = e.target.files?.[0] || null;
+                    if (f && !f.type.startsWith('image/')) {
+                      setMusicStatusMsg({ type: 'warning', text: 'Please select a valid image file (JPG, PNG, or WebP).' });
+                      return;
+                    }
+                    if (f && f.size > 15 * 1024 * 1024) {
+                      setMusicStatusMsg({ type: 'warning', text: 'Cover artwork must be 15 MB or smaller.' });
+                      return;
+                    }
                     setCoverFile(f);
                     if (coverPreview) URL.revokeObjectURL(coverPreview);
                     setCoverPreview(f ? URL.createObjectURL(f) : '');

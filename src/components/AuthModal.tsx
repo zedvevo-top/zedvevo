@@ -582,7 +582,19 @@ export const AuthModal: React.FC = () => {
                         <input
                           type="file"
                           accept="image/jpeg,image/png,image/webp"
-                          onChange={(e) => setPhotoFile(e.target.files?.[0] || null)}
+                          onChange={(e) => {
+                            const f = e.target.files?.[0] || null;
+                            if (f && !f.type.startsWith('image/')) {
+                              setErrorMsg('Please select a valid image file (JPG, PNG, or WebP) for your photo.');
+                              return;
+                            }
+                            if (f && f.size > 15 * 1024 * 1024) {
+                              setErrorMsg('Profile photo must be 15 MB or smaller.');
+                              return;
+                            }
+                            setErrorMsg('');
+                            setPhotoFile(f);
+                          }}
                           className="hidden"
                         />
                       </label>
