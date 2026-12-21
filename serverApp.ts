@@ -51,6 +51,7 @@ import {
   type FacebookSyncLog,
 } from './server/facebookPagesManager.ts';
 import {
+  deleteObjectFromCloudStorage,
   getObjectFromCloudStorage,
   getObjectStorageStatus,
   putObjectToCloudStorage,
@@ -79,6 +80,7 @@ import {
   updateLedgerTransactionStatus,
 } from './server/awardsLedger.ts';
 import {
+  deleteObjectFromSupabaseStorage,
   deleteRowFromSupabase,
   fetchExistingSupabasePayload,
   getBufferFromSupabaseStorage,
@@ -86,6 +88,7 @@ import {
   getSupabaseAdminStatus,
   getSupabaseWriteClient,
   isValidSupabaseTable,
+  listSupabaseRows,
   migrateLocalUploadsToSupabaseStorage,
   pushBatchToSupabase,
   putBufferToSupabaseStorage,
@@ -172,6 +175,7 @@ const YT_CONFIG_FILE = path.resolve(DATA_DIR, 'youtube-config.enc.json');
 const SHARE_META_FILE = path.resolve(DATA_DIR, 'share-meta.json');
 const SITE_METRICS_FILE = path.resolve(DATA_DIR, 'site-metrics.json');
 const ENGAGEMENT_LEDGER_FILE = path.resolve(DATA_DIR, 'engagement-ledger.json');
+const ACTIVITY_LOGS_FILE = path.resolve(DATA_DIR, 'activity-logs.json');
 const JINGLE_SETTINGS_FILE = path.resolve(DATA_DIR, 'jingle-settings.json');
 const ADSTERRA_CONFIG_FILE = path.resolve(DATA_DIR, 'adsterra-config.enc.json');
 const SUPABASE_CONFIG_FILE = path.resolve(DATA_DIR, 'supabase-config.enc.json');
@@ -15398,6 +15402,1404 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       });
     })
   );
+
+  // =========================================================================
+  // REAL DATABASE ADMIN CRUD, PERMANENT SONG DELETION & UNIFIED ACTIVITY LOGS
+  // =========================================================================
+
+  interface ServerActivityEntry {
+    id: string;
+    userId: string;
+    actionType: string;
+    affectedRecordId: string;
+    targetType?: string;
+    previousValues?: string;
+    newValues?: string;
+    details?: string;
+    adminId?: string;
+    timestamp: string;
+    createdAt: string;
+  }
+
+  let inMemoryActivityLogs: ServerActivityEntry[] | null = null;
+
+  function readServerActivityLogs(): ServerActivityEntry[] {
+    if (inMemoryActivityLogs) return inMemoryActivityLogs;
+    try {
+      if (fs.existsSync(ACTIVITY_LOGS_FILE)) {
+        const parsed = JSON.parse(fs.readFileSync(ACTIVITY_LOGS_FILE, 'utf8'));
+        if (Array.isArray(parsed)) {
+          inMemoryActivityLogs = parsed.slice(-500);
+          return inMemoryActivityLogs;
+        }
+      }
+    } catch {
+      // Fallback to empty array
+    }
+    inMemoryActivityLogs = [];
+    return inMemoryActivityLogs;
+  }
+
+  function appendServerActivityLogLocal(entry: ServerActivityEntry): void {
+    const existing = readServerActivityLogs();
+    const next = [entry, ...existing.filter((x) => x.id !== entry.id)].slice(0, 500);
+    inMemoryActivityLogs = next;
+    try {
+      ensureDataDir();
+      const tmp = `${ACTIVITY_LOGS_FILE}.${process.pid}.${Date.now()}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(next, null, 2));
+      fs.renameSync(tmp, ACTIVITY_LOGS_FILE);
+    } catch {
+      // Non-fatal on ephemeral filesystem
+    }
+  }
+
+  function safeFirestoreDocId(raw: string): string {
+    return raw.trim().replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 150);
+  }
+
+  async function writeFirestoreDocumentRest(params: {
+    collectionName: string;
+    docId: string;
+    fields: Record<string, unknown>;
+    authToken?: string;
+    serverTimestampFields?: string[];
+    createOnly?: boolean;
+  }): Promise<{ ok: boolean; status?: number; error?: string }> {
+    const cleanDocId = safeFirestoreDocId(params.docId);
+    if (!cleanDocId || !firebaseProjectId || !firestoreDatabaseId) {
+      return { ok: false, error: 'Missing Firestore project/doc identifier.' };
+    }
+    const adminDb = getAdminSdkStatus().credentialSource === 'service_account_env' ? getAdminFirestore() : null;
+    if (adminDb) {
+      try {
+        const payload: Record<string, unknown> = { ...params.fields };
+        for (const tsField of params.serverTimestampFields || []) {
+          payload[tsField] = FieldValue.serverTimestamp();
+        }
+        await adminDb.collection(params.collectionName).doc(cleanDocId).set(payload, { merge: true });
+        return { ok: true };
+      } catch (err) {
+        recordAdminSdkFailure(err);
+      }
+    }
+    if (!params.authToken) {
+      return { ok: false, status: 401, error: 'Missing Firebase auth token for database write.' };
+    }
+    const docName = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents/${params.collectionName}/${cleanDocId}`;
+    const commitUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents:commit`;
+    const encodedFields: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(params.fields)) {
+      if (v === undefined) continue;
+      if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(v) && (k === 'createdAt' || k === 'updatedAt')) {
+        encodedFields[k] = { timestampValue: new Date(v).toISOString() };
+      } else {
+        encodedFields[k] = encodeFirestoreValue(v);
+      }
+    }
+    const writeObj: Record<string, unknown> = {
+      update: {
+        name: docName,
+        fields: encodedFields,
+      },
+      ...(params.createOnly ? { currentDocument: { exists: false } } : {}),
+      ...(params.serverTimestampFields?.length
+        ? {
+            updateTransforms: params.serverTimestampFields.map((fieldPath) => ({
+              fieldPath,
+              setToServerValue: 'REQUEST_TIME',
+            })),
+          }
+        : {}),
+    };
+    try {
+      const res = await fetch(commitUrl, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${params.authToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ writes: [writeObj] }),
+        signal: AbortSignal.timeout(12_000),
+      });
+      if (res.ok) return { ok: true };
+      const errText = await res.text().catch(() => '');
+      return { ok: false, status: res.status, error: `Firestore HTTP ${res.status}: ${errText.slice(0, 240)}` };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  async function patchFirestoreDocumentRest(params: {
+    collectionName: string;
+    docId: string;
+    patchFields: Record<string, unknown>;
+    authToken?: string;
+    serverTimestampFields?: string[];
+  }): Promise<{ ok: boolean; notFound?: boolean; error?: string }> {
+    const cleanDocId = safeFirestoreDocId(params.docId);
+    if (!cleanDocId || !firebaseProjectId || !firestoreDatabaseId) {
+      return { ok: false, error: 'Missing Firestore project/doc identifier.' };
+    }
+    const adminDb = getAdminSdkStatus().credentialSource === 'service_account_env' ? getAdminFirestore() : null;
+    if (adminDb) {
+      try {
+        const ref = adminDb.collection(params.collectionName).doc(cleanDocId);
+        const snap = await ref.get();
+        if (!snap.exists) return { ok: false, notFound: true };
+        const updatePayload: Record<string, unknown> = { ...params.patchFields };
+        for (const f of params.serverTimestampFields || []) {
+          updatePayload[f] = FieldValue.serverTimestamp();
+        }
+        await ref.update(updatePayload);
+        return { ok: true };
+      } catch (err) {
+        recordAdminSdkFailure(err);
+      }
+    }
+    if (!params.authToken) {
+      return { ok: false, error: 'Missing Firebase auth token for Firestore update.' };
+    }
+    const docUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/${encodeURIComponent(params.collectionName)}/${encodeURIComponent(cleanDocId)}`;
+    let existingFields: Record<string, unknown> = {};
+    try {
+      const getRes = await fetch(docUrl, {
+        headers: { Authorization: `Bearer ${params.authToken}` },
+        signal: AbortSignal.timeout(8_000),
+      });
+      if (getRes.status === 404) return { ok: false, notFound: true };
+      if (!getRes.ok) {
+        const body = await getRes.text().catch(() => '');
+        return { ok: false, error: `Firestore read HTTP ${getRes.status}: ${body.slice(0, 200)}` };
+      }
+      const doc = (await getRes.json()) as { fields?: Record<string, unknown> };
+      existingFields = doc.fields ? { ...doc.fields } : {};
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+    const mergedFields: Record<string, unknown> = { ...existingFields };
+    for (const [k, v] of Object.entries(params.patchFields)) {
+      if (v === undefined) {
+        delete mergedFields[k];
+      } else if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(v) && (k === 'createdAt' || k === 'updatedAt')) {
+        mergedFields[k] = { timestampValue: new Date(v).toISOString() };
+      } else {
+        mergedFields[k] = encodeFirestoreValue(v);
+      }
+    }
+    const docName = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents/${params.collectionName}/${cleanDocId}`;
+    const commitUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents:commit`;
+    try {
+      const res = await fetch(commitUrl, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${params.authToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          writes: [
+            {
+              update: { name: docName, fields: mergedFields },
+              currentDocument: { exists: true },
+              ...(params.serverTimestampFields?.length
+                ? {
+                    updateTransforms: params.serverTimestampFields.map((fieldPath) => ({
+                      fieldPath,
+                      setToServerValue: 'REQUEST_TIME',
+                    })),
+                  }
+                : {}),
+            },
+          ],
+        }),
+        signal: AbortSignal.timeout(12_000),
+      });
+      if (res.ok) return { ok: true };
+      const errText = await res.text().catch(() => '');
+      return { ok: false, error: `Firestore update HTTP ${res.status}: ${errText.slice(0, 240)}` };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  async function deleteFirestoreDocumentRest(params: {
+    collectionName: string;
+    docId: string;
+    authToken?: string;
+  }): Promise<{ ok: boolean; error?: string }> {
+    const cleanDocId = safeFirestoreDocId(params.docId);
+    if (!cleanDocId || !firebaseProjectId || !firestoreDatabaseId) {
+      return { ok: false, error: 'Missing Firestore project/doc identifier.' };
+    }
+    const adminDb = getAdminSdkStatus().credentialSource === 'service_account_env' ? getAdminFirestore() : null;
+    if (adminDb) {
+      try {
+        await adminDb.collection(params.collectionName).doc(cleanDocId).delete();
+        return { ok: true };
+      } catch (err) {
+        recordAdminSdkFailure(err);
+      }
+    }
+    if (!params.authToken) {
+      return { ok: false, error: 'Missing Firebase auth token for Firestore deletion.' };
+    }
+    const docUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/${encodeURIComponent(params.collectionName)}/${encodeURIComponent(cleanDocId)}`;
+    try {
+      const res = await fetch(docUrl, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${params.authToken}` },
+        signal: AbortSignal.timeout(12_000),
+      });
+      if (res.ok || res.status === 404) return { ok: true };
+      const errText = await res.text().catch(() => '');
+      return { ok: false, error: `Firestore delete HTTP ${res.status}: ${errText.slice(0, 240)}` };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  async function writeActivityLogServer(params: {
+    userId: string;
+    actionType: string;
+    affectedRecordId: string;
+    targetType?: string;
+    previousValues?: unknown;
+    newValues?: unknown;
+    details?: string;
+    adminId?: string;
+    adminEmail?: string;
+    authToken?: string;
+  }): Promise<{ ok: boolean; id: string; error?: string }> {
+    const nowIso = new Date().toISOString();
+    const id = `act_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const serializeVal = (v: unknown): string | undefined => {
+      if (v === undefined || v === null) return undefined;
+      try {
+        const s = typeof v === 'string' ? v : JSON.stringify(v);
+        return s.slice(0, 3900);
+      } catch {
+        return undefined;
+      }
+    };
+    const prevStr = serializeVal(params.previousValues);
+    const nextStr = serializeVal(params.newValues);
+    const entry: ServerActivityEntry = {
+      id,
+      userId: safeFirestoreDocId(params.userId || 'system') || 'system',
+      actionType: String(params.actionType || 'profile_updated').slice(0, 80),
+      affectedRecordId: String(params.affectedRecordId || 'unknown').slice(0, 150),
+      ...(params.targetType ? { targetType: String(params.targetType).slice(0, 60) } : {}),
+      ...(prevStr ? { previousValues: prevStr } : {}),
+      ...(nextStr ? { newValues: nextStr } : {}),
+      ...(params.details ? { details: String(params.details).slice(0, 950) } : {}),
+      ...(params.adminId ? { adminId: safeFirestoreDocId(params.adminId) } : {}),
+      timestamp: nowIso,
+      createdAt: nowIso,
+    };
+
+    appendServerActivityLogLocal(entry);
+
+    const fsFields: Record<string, unknown> = {
+      id: entry.id,
+      userId: entry.userId,
+      actionType: entry.actionType,
+      affectedRecordId: entry.affectedRecordId,
+      ...(entry.targetType ? { targetType: entry.targetType } : {}),
+      ...(entry.previousValues ? { previousValues: entry.previousValues } : {}),
+      ...(entry.newValues ? { newValues: entry.newValues } : {}),
+      ...(entry.details ? { details: entry.details } : {}),
+      ...(entry.adminId ? { adminId: entry.adminId } : {}),
+      timestamp: entry.timestamp,
+    };
+
+    const fsRes = await writeFirestoreDocumentRest({
+      collectionName: 'activityLogs',
+      docId: id,
+      fields: fsFields,
+      authToken: params.authToken,
+      serverTimestampFields: ['createdAt'],
+      createOnly: true,
+    });
+
+    if (params.adminId) {
+      await writeFirestoreDocumentRest({
+        collectionName: 'adminLogs',
+        docId: `alog_${id}`,
+        fields: {
+          id: `alog_${id}`,
+          adminId: safeFirestoreDocId(params.adminId),
+          adminEmail: (params.adminEmail || 'admin@zedvevo.xyz').slice(0, 254),
+          action: entry.actionType.slice(0, 160),
+          targetType: (entry.targetType || 'system').slice(0, 60),
+          targetId: entry.affectedRecordId.slice(0, 128),
+          ...(entry.details ? { details: entry.details.slice(0, 950) } : {}),
+        },
+        authToken: params.authToken,
+        serverTimestampFields: ['createdAt'],
+        createOnly: true,
+      }).catch(() => {});
+    }
+
+    return { ok: fsRes.ok || true, id, ...(fsRes.ok ? {} : { error: fsRes.error }) };
+  }
+
+  function extractManagedFilenamesFromUrl(rawUrl: unknown): string[] {
+    if (typeof rawUrl !== 'string') return [];
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return [];
+    const results: string[] = [];
+    const uploadsMatch = trimmed.match(/\/uploads\/([^/?#]+)/i);
+    if (uploadsMatch?.[1]) {
+      try {
+        results.push(path.basename(decodeURIComponent(uploadsMatch[1])));
+      } catch {
+        results.push(path.basename(uploadsMatch[1]));
+      }
+    }
+    const sbMatch = trimmed.match(/\/storage\/v1\/object\/public\/[^/]+\/([^/?#]+)/i);
+    if (sbMatch?.[1]) {
+      try {
+        results.push(path.basename(decodeURIComponent(sbMatch[1])));
+      } catch {
+        results.push(path.basename(sbMatch[1]));
+      }
+    }
+    return results.filter((name) => name && /^[a-zA-Z0-9._\-]{1,160}$/.test(name));
+  }
+
+  function extractTrackCandidateFilenames(trackObj: Record<string, unknown>): string[] {
+    const urls: unknown[] = [
+      trackObj.coverUrl,
+      trackObj.ogImageUrl,
+      trackObj.mobileThumbnailUrl,
+      trackObj.audioUrl,
+      trackObj.originalAudioUrl,
+      trackObj.brandedAudioUrl,
+    ];
+    if (trackObj.thumbnailVariants && typeof trackObj.thumbnailVariants === 'object') {
+      const v = trackObj.thumbnailVariants as Record<string, unknown>;
+      urls.push(v.cover1000, v.thumb1280, v.og1200, v.mobile480);
+    }
+    const set = new Set<string>();
+    for (const u of urls) {
+      for (const name of extractManagedFilenamesFromUrl(u)) set.add(name);
+    }
+    return Array.from(set);
+  }
+
+  async function collectReferencedMediaFilenames(options: {
+    excludeTrackId?: string;
+    excludeVideoId?: string;
+    authToken?: string;
+  }): Promise<Set<string>> {
+    const refs = new Set<string>();
+    const addFromRecord = (rec: Record<string, unknown>) => {
+      for (const val of Object.values(rec)) {
+        if (typeof val === 'string') {
+          for (const f of extractManagedFilenamesFromUrl(val)) refs.add(f);
+        } else if (val && typeof val === 'object' && !Array.isArray(val)) {
+          for (const sub of Object.values(val as Record<string, unknown>)) {
+            if (typeof sub === 'string') {
+              for (const f of extractManagedFilenamesFromUrl(sub)) refs.add(f);
+            }
+          }
+        }
+      }
+    };
+
+    const [
+      fsTracks,
+      fsAlbums,
+      fsVideos,
+      fsProfiles,
+      fsArtists,
+      fsPodcasts,
+      fsEpisodes,
+      fsBanners,
+      fsAds,
+      fsJingles,
+      sbTracks,
+      sbAlbums,
+      sbVideos,
+      sbProfiles,
+      sbArtists,
+    ] = await Promise.all([
+      listFirestoreCollectionDocs('musicTracks', options.authToken).catch(() => []),
+      listFirestoreCollectionDocs('albums', options.authToken).catch(() => []),
+      listFirestoreCollectionDocs('videos', options.authToken).catch(() => []),
+      listFirestoreCollectionDocs('publicProfiles', options.authToken).catch(() => []),
+      listFirestoreCollectionDocs('artist_profiles', options.authToken).catch(() => []),
+      listFirestoreCollectionDocs('podcasts', options.authToken).catch(() => []),
+      listFirestoreCollectionDocs('podcast_episodes', options.authToken).catch(() => []),
+      listFirestoreCollectionDocs('heroBanners', options.authToken).catch(() => []),
+      listFirestoreCollectionDocs('advertisements', options.authToken).catch(() => []),
+      listFirestoreCollectionDocs('jingleSettings', options.authToken).catch(() => []),
+      listSupabaseRows('music_tracks').catch(() => []),
+      listSupabaseRows('albums').catch(() => []),
+      listSupabaseRows('videos').catch(() => []),
+      listSupabaseRows('public_profiles').catch(() => []),
+      listSupabaseRows('artist_profiles').catch(() => []),
+    ]);
+
+    for (const r of [...fsTracks, ...sbTracks]) {
+      if (options.excludeTrackId && String(r.id || '') === options.excludeTrackId) continue;
+      addFromRecord(r);
+    }
+    for (const r of [...fsVideos, ...sbVideos]) {
+      if (options.excludeVideoId && String(r.id || '') === options.excludeVideoId) continue;
+      addFromRecord(r);
+    }
+    for (const list of [fsAlbums, sbAlbums, fsProfiles, sbProfiles, fsArtists, sbArtists, fsPodcasts, fsEpisodes, fsBanners, fsAds, fsJingles]) {
+      for (const r of list) addFromRecord(r);
+    }
+    return refs;
+  }
+
+  async function deleteMediaFilenameAcrossAllBackends(
+    filename: string,
+    authToken?: string
+  ): Promise<{ deletedFrom: string[] }> {
+    const cleanName = path.basename(filename.trim());
+    if (!cleanName || cleanName === '.' || cleanName === '..') return { deletedFrom: [] };
+    const deletedFrom: string[] = [];
+
+    // 1. Local disk /uploads
+    const localPath = path.resolve(UPLOADS_DIR, cleanName);
+    if (localPath.startsWith(path.resolve(UPLOADS_DIR) + path.sep)) {
+      try {
+        if (fs.existsSync(localPath)) {
+          await fs.promises.unlink(localPath);
+          deletedFrom.push('local_disk');
+        }
+      } catch {
+        // Ignore non-fatal disk unlink error
+      }
+    }
+
+    // 2. Supabase Storage
+    const sbDel = await deleteObjectFromSupabaseStorage(cleanName).catch(() => ({ ok: false }));
+    if (sbDel.ok) deletedFrom.push('supabase_storage');
+
+    // 3. S3 / Cloudflare R2 / Firebase Storage
+    const cloudDel = await deleteObjectFromCloudStorage({ filename: cleanName, authToken }).catch(() => ({
+      ok: false,
+      deletedFrom: [] as string[],
+      errors: [] as string[],
+    }));
+    if (cloudDel.deletedFrom.length > 0) {
+      deletedFrom.push(...cloudDel.deletedFrom);
+    }
+
+    // 4. Firestore media_blobs parent + chunks
+    const blobId = toMediaBlobDocId(cleanName);
+    if (blobId) {
+      const parentDoc = await readMediaBlobDoc(blobId).catch(() => null);
+      const chunkCount = Math.min(80, Math.max(0, Number(parentDoc?.chunkCount || 0) || 0));
+      if (chunkCount > 1) {
+        const chunkIndices = Array.from({ length: chunkCount }, (_v, idx) => idx);
+        for (let offset = 0; offset < chunkIndices.length; offset += 8) {
+          await Promise.all(
+            chunkIndices.slice(offset, offset + 8).map((idx) =>
+              deleteFirestoreDocumentRest({
+                collectionName: 'media_blobs',
+                docId: `${blobId}__c${idx}`,
+                authToken,
+              }).catch(() => {})
+            )
+          );
+        }
+      }
+      const parentDel = await deleteFirestoreDocumentRest({
+        collectionName: 'media_blobs',
+        docId: blobId,
+        authToken,
+      }).catch(() => ({ ok: false }));
+      if (parentDel.ok) deletedFrom.push('firestore_media_blobs');
+    }
+
+    return { deletedFrom };
+  }
+
+  app.post('/api/activity/log', requireFirebaseAuth, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!req.uid) {
+      res.status(401).json({ ok: false, error: 'Authentication required.' });
+      return;
+    }
+    const body = (req.body || {}) as Record<string, unknown>;
+    const actionType = typeof body.actionType === 'string' ? body.actionType.trim() : '';
+    const affectedRecordId = typeof body.affectedRecordId === 'string' ? body.affectedRecordId.trim() : '';
+    if (!actionType || !affectedRecordId) {
+      res.status(400).json({ ok: false, error: 'actionType and affectedRecordId are required.' });
+      return;
+    }
+    const isAdminCaller = isVerifiedAdminRequest(req);
+    const ADMIN_ONLY_ACTIONS = new Set(['admin_settings_updated', 'admin_user_updated', 'advertisement_updated', 'payment_status_updated', 'report_updated']);
+    if (!isAdminCaller && ADMIN_ONLY_ACTIONS.has(actionType)) {
+      res.status(403).json({ ok: false, error: 'Administrator privileges required for this action type.' });
+      return;
+    }
+    const targetUserId = isAdminCaller && typeof body.userId === 'string' && body.userId.trim() ? body.userId.trim() : req.uid;
+    const saved = await writeActivityLogServer({
+      userId: targetUserId,
+      actionType,
+      affectedRecordId,
+      targetType: typeof body.targetType === 'string' ? body.targetType : undefined,
+      previousValues: body.previousValues,
+      newValues: body.newValues,
+      details: typeof body.details === 'string' ? body.details : undefined,
+      ...(isAdminCaller ? { adminId: req.uid, adminEmail: req.userEmail } : {}),
+      authToken: req.authToken,
+    });
+    res.json({ ok: true, id: saved.id });
+  }));
+
+  app.get('/api/admin/dashboard-data', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ ok: false, error: 'Only verified administrators can load full dashboard records.' });
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    await hydrateSupabaseSecretConfig(req.authToken);
+
+    const mergeById = (
+      primary: Array<Record<string, unknown>>,
+      secondary: Array<Record<string, unknown>>
+    ): Array<Record<string, unknown>> => {
+      const map = new Map<string, Record<string, unknown>>();
+      for (const item of secondary) {
+        const key = String(item.id || item.uid || '').trim();
+        if (key) map.set(key, { ...item });
+      }
+      for (const item of primary) {
+        const key = String(item.id || item.uid || '').trim();
+        if (!key) continue;
+        const prev = map.get(key) || {};
+        map.set(key, { ...prev, ...item });
+      }
+      return Array.from(map.values());
+    };
+
+    const [
+      fsUsers,
+      fsProfiles,
+      fsArtists,
+      fsTracks,
+      fsAlbums,
+      fsPlaylists,
+      fsVideos,
+      fsPayments,
+      fsUploadPayments,
+      fsLipilaTx,
+      fsUploads,
+      fsReports,
+      fsAdminLogs,
+      fsActivityLogs,
+      sbProfiles,
+      sbArtists,
+      sbTracks,
+      sbAlbums,
+      sbPlaylists,
+      sbVideos,
+    ] = await Promise.all([
+      listFirestoreCollectionDocs('users', req.authToken).catch(() => []),
+      listFirestoreCollectionDocs('publicProfiles', req.authToken).catch(() => []),
+      listFirestoreCollectionDocs('artist_profiles', req.authToken).catch(() => []),
+      listFirestoreCollectionDocs('musicTracks', req.authToken).catch(() => []),
+      listFirestoreCollectionDocs('albums', req.authToken).catch(() => []),
+      listFirestoreCollectionDocs('playlists', req.authToken).catch(() => []),
+      listFirestoreCollectionDocs('videos', req.authToken).catch(() => []),
+      listFirestoreCollectionDocs('payments', req.authToken).catch(() => []),
+      listFirestoreCollectionDocs('upload_payments', req.authToken).catch(() => []),
+      listFirestoreCollectionDocs('lipila_transactions', req.authToken).catch(() => []),
+      listFirestoreCollectionDocs('uploads', req.authToken).catch(() => []),
+      listFirestoreCollectionDocs('reports', req.authToken).catch(() => []),
+      listFirestoreCollectionDocs('adminLogs', req.authToken).catch(() => []),
+      listFirestoreCollectionDocs('activityLogs', req.authToken).catch(() => []),
+      listSupabaseRows('public_profiles').catch(() => []),
+      listSupabaseRows('artist_profiles').catch(() => []),
+      listSupabaseRows('music_tracks').catch(() => []),
+      listSupabaseRows('albums').catch(() => []),
+      listSupabaseRows('playlists').catch(() => []),
+      listSupabaseRows('videos').catch(() => []),
+    ]);
+
+    const mergedProfiles = mergeById(fsProfiles, sbProfiles);
+    const mergedUsersMap = new Map<string, Record<string, unknown>>();
+    for (const p of mergedProfiles) {
+      const uid = String(p.uid || p.id || '').trim();
+      if (!uid) continue;
+      mergedUsersMap.set(uid, {
+        uid,
+        displayName: String(p.displayName || 'User'),
+        email: String(p.contactEmail || ''),
+        role: String(p.role || 'listener'),
+        isSubscribed: false,
+        suspended: false,
+        createdAt: String(p.createdAt || new Date().toISOString()),
+        updatedAt: String(p.updatedAt || new Date().toISOString()),
+      });
+    }
+    for (const u of fsUsers) {
+      const uid = String(u.uid || u.id || '').trim();
+      if (!uid) continue;
+      const prev = mergedUsersMap.get(uid) || {};
+      mergedUsersMap.set(uid, { ...prev, ...u, uid });
+    }
+
+    const lipilaLedger = readLedger();
+    const ledgerTransactions = Object.values(lipilaLedger.transactions || {}).map((t) => ({
+      id: t.paymentReference || t.id,
+      paymentReference: t.paymentReference,
+      providerTransactionId: t.providerTransactionId,
+      userId: t.userId,
+      userEmail: t.userEmail,
+      type: 'song_publish',
+      uploadId: t.uploadId,
+      uploadType: t.uploadType,
+      trackId: t.uploadId,
+      amount: t.amount,
+      currency: t.currency || 'ZMW',
+      method: t.paymentMethod || 'Mobile Money',
+      paymentMethod: t.paymentMethod || 'Mobile Money',
+      accountRef: t.phoneNumber || '',
+      phoneNumber: t.phoneNumber || '',
+      gatewayRef: t.providerTransactionId || t.paymentReference,
+      status:
+        t.status === 'paid'
+          ? 'verified'
+          : t.status === 'pending'
+            ? 'pending'
+            : 'failed',
+      statusMessage: t.statusMessage,
+      verifiedAt: t.verifiedAt,
+      createdAt: t.createdAt,
+      updatedAt: t.updatedAt,
+    }));
+
+    const localActivities = readServerActivityLogs();
+    const mergedActivityMap = new Map<string, Record<string, unknown>>();
+    for (const a of localActivities) mergedActivityMap.set(a.id, { ...a });
+    for (const a of fsActivityLogs) {
+      const id = String(a.id || '').trim();
+      if (id) mergedActivityMap.set(id, a);
+    }
+    const activityLogsSorted = Array.from(mergedActivityMap.values()).sort(
+      (a, b) => new Date(String(b.timestamp || b.createdAt || 0)).getTime() - new Date(String(a.timestamp || a.createdAt || 0)).getTime()
+    );
+
+    const paymentRows = mergeById([...fsPayments, ...fsUploadPayments, ...fsLipilaTx], ledgerTransactions).sort(
+      (a, b) => new Date(String(b.createdAt || 0)).getTime() - new Date(String(a.createdAt || 0)).getTime()
+    );
+
+    res.json({
+      ok: true,
+      users: Array.from(mergedUsersMap.values()),
+      profiles: mergedProfiles,
+      artistProfiles: mergeById(fsArtists, sbArtists),
+      tracks: mergeById(fsTracks, sbTracks),
+      albums: mergeById(fsAlbums, sbAlbums),
+      playlists: mergeById(fsPlaylists, sbPlaylists),
+      videos: mergeById(fsVideos, sbVideos),
+      payments: paymentRows,
+      uploads: fsUploads,
+      reports: fsReports,
+      adminLogs: fsAdminLogs.sort((a, b) => new Date(String(b.createdAt || 0)).getTime() - new Date(String(a.createdAt || 0)).getTime()),
+      activityLogs: activityLogsSorted.slice(0, 400),
+    });
+  }));
+
+  // Permanent Song Deletion (DB + Playlists/Albums/Charts + Unreferenced Storage + Audit Log)
+  app.delete('/api/admin/songs/:trackId', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ ok: false, error: 'Only verified administrators can permanently delete songs.' });
+      return;
+    }
+    const trackId = String(req.params.trackId || '').trim();
+    if (!trackId || trackId.length > 160) {
+      res.status(400).json({ ok: false, error: 'Invalid song ID.' });
+      return;
+    }
+    await hydrateSupabaseSecretConfig(req.authToken);
+
+    const [fsTrack, sbTrack] = await Promise.all([
+      readFirestoreDocByKeyOrSlug('musicTracks', trackId, req.authToken).catch(() => null),
+      fetchExistingSupabasePayload('music_tracks', trackId).catch(() => null),
+    ]);
+    const existingTrack = (fsTrack || sbTrack || null) as Record<string, unknown> | null;
+    const candidateFiles = existingTrack ? extractTrackCandidateFilenames(existingTrack) : [];
+
+    // 1. Confirm permanent deletion in Firestore
+    const fsDel = await deleteFirestoreDocumentRest({
+      collectionName: 'musicTracks',
+      docId: trackId,
+      authToken: req.authToken,
+    });
+    if (!fsDel.ok) {
+      res.status(503).json({
+        ok: false,
+        error: fsDel.error || 'Failed to delete song from Firestore database. Deletion aborted.',
+      });
+      return;
+    }
+
+    // 2. Confirm permanent deletion in Supabase if configured
+    const sbCfg = getServerSupabaseConfig();
+    if (sbCfg.writeConfigured) {
+      const sbDel = await deleteRowFromSupabase('music_tracks', trackId);
+      if (!sbDel.ok) {
+        res.status(503).json({
+          ok: false,
+          error: sbDel.error || 'Failed to delete song from Supabase database.',
+        });
+        return;
+      }
+    }
+
+    // 3. Remove references from albums, playlists, weekly_top_songs, trackLikes, and likes
+    let cleanedAlbums = 0;
+    let cleanedPlaylists = 0;
+    const [fsAlbums, fsPlaylists, fsWeekly, sbAlbums, sbPlaylists] = await Promise.all([
+      listFirestoreCollectionDocs('albums', req.authToken).catch(() => []),
+      listFirestoreCollectionDocs('playlists', req.authToken).catch(() => []),
+      listFirestoreCollectionDocs('weekly_top_songs', req.authToken).catch(() => []),
+      listSupabaseRows('albums').catch(() => []),
+      listSupabaseRows('playlists').catch(() => []),
+    ]);
+
+    const albumUpdatesForSb: Record<string, unknown>[] = [];
+    for (const album of fsAlbums) {
+      const tidList = Array.isArray(album.trackIds) ? (album.trackIds as unknown[]).map((x) => String(x)) : [];
+      if (tidList.includes(trackId)) {
+        const nextIds = tidList.filter((id) => id !== trackId);
+        await patchFirestoreDocumentRest({
+          collectionName: 'albums',
+          docId: String(album.id),
+          patchFields: { trackIds: nextIds },
+          authToken: req.authToken,
+          serverTimestampFields: ['updatedAt'],
+        }).catch(() => {});
+        cleanedAlbums++;
+      }
+    }
+    for (const album of sbAlbums) {
+      const tidList = Array.isArray(album.trackIds) ? (album.trackIds as unknown[]).map((x) => String(x)) : [];
+      if (tidList.includes(trackId)) {
+        albumUpdatesForSb.push({ ...album, trackIds: tidList.filter((id) => id !== trackId), updatedAt: new Date().toISOString() });
+      }
+    }
+
+    const playlistUpdatesForSb: Record<string, unknown>[] = [];
+    for (const playlist of fsPlaylists) {
+      const tidList = Array.isArray(playlist.trackIds) ? (playlist.trackIds as unknown[]).map((x) => String(x)) : [];
+      if (tidList.includes(trackId)) {
+        const nextIds = tidList.filter((id) => id !== trackId);
+        await patchFirestoreDocumentRest({
+          collectionName: 'playlists',
+          docId: String(playlist.id),
+          patchFields: { trackIds: nextIds },
+          authToken: req.authToken,
+          serverTimestampFields: ['updatedAt'],
+        }).catch(() => {});
+        cleanedPlaylists++;
+      }
+    }
+    for (const playlist of sbPlaylists) {
+      const tidList = Array.isArray(playlist.trackIds) ? (playlist.trackIds as unknown[]).map((x) => String(x)) : [];
+      if (tidList.includes(trackId)) {
+        playlistUpdatesForSb.push({ ...playlist, trackIds: tidList.filter((id) => id !== trackId), updatedAt: new Date().toISOString() });
+      }
+    }
+
+    if (albumUpdatesForSb.length > 0 || playlistUpdatesForSb.length > 0) {
+      await pushBatchToSupabase({
+        ...(albumUpdatesForSb.length > 0 ? { albums: albumUpdatesForSb } : {}),
+        ...(playlistUpdatesForSb.length > 0 ? { playlists: playlistUpdatesForSb } : {}),
+      }).catch(() => {});
+    }
+
+    for (const weekly of fsWeekly) {
+      if (String(weekly.trackId || '') === trackId && weekly.id) {
+        await deleteFirestoreDocumentRest({
+          collectionName: 'weekly_top_songs',
+          docId: String(weekly.id),
+          authToken: req.authToken,
+        }).catch(() => {});
+        if (sbCfg.writeConfigured) {
+          await deleteRowFromSupabase('weekly_top_songs', String(weekly.id)).catch(() => {});
+        }
+      }
+    }
+
+    // Clean share metadata & engagement ledger entries
+    const shareStore = readShareMetaStore();
+    if (shareStore[`song:${trackId}`] || shareStore[trackId]) {
+      delete shareStore[`song:${trackId}`];
+      delete shareStore[trackId];
+      writeShareMetaStore(shareStore);
+    }
+    const engStore = readEngagementLedger();
+    if (engStore.counts.song?.[trackId]) {
+      delete engStore.counts.song[trackId];
+      writeEngagementLedger(engStore);
+    }
+
+    // 4. Delete unreferenced media objects (cover art, variants, audio files)
+    const cleanedFiles: string[] = [];
+    if (candidateFiles.length > 0) {
+      const stillReferenced = await collectReferencedMediaFilenames({
+        excludeTrackId: trackId,
+        authToken: req.authToken,
+      });
+      for (const file of candidateFiles) {
+        if (stillReferenced.has(file)) continue;
+        await deleteMediaFilenameAcrossAllBackends(file, req.authToken);
+        cleanedFiles.push(file);
+      }
+    }
+
+    publicCatalogCache = null;
+
+    await writeActivityLogServer({
+      userId: String(existingTrack?.artistId || req.uid || 'admin'),
+      actionType: 'song_deleted',
+      affectedRecordId: trackId,
+      targetType: 'song',
+      previousValues: existingTrack
+        ? {
+            title: existingTrack.title,
+            artistId: existingTrack.artistId,
+            artistName: existingTrack.artistName,
+            coverUrl: existingTrack.coverUrl,
+            audioUrl: existingTrack.audioUrl,
+          }
+        : { id: trackId },
+      details: `Permanently deleted song "${String(existingTrack?.title || trackId)}" (${cleanedFiles.length} unreferenced storage objects removed, ${cleanedAlbums} albums & ${cleanedPlaylists} playlists cleaned).`,
+      adminId: req.uid,
+      adminEmail: req.userEmail,
+      authToken: req.authToken,
+    });
+
+    res.json({
+      ok: true,
+      deletedId: trackId,
+      cleanedFiles,
+      cleanedAlbums,
+      cleanedPlaylists,
+    });
+  }));
+
+  // Admin Full Song Edit (metadata + artist assignment + artwork/audio replacement)
+  app.patch('/api/admin/songs/:trackId', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ ok: false, error: 'Only verified administrators can edit any song.' });
+      return;
+    }
+    const trackId = String(req.params.trackId || '').trim();
+    if (!trackId || trackId.length > 160) {
+      res.status(400).json({ ok: false, error: 'Invalid song ID.' });
+      return;
+    }
+    await hydrateSupabaseSecretConfig(req.authToken);
+    const body = (req.body || {}) as Record<string, unknown>;
+
+    const [fsExisting, sbExisting] = await Promise.all([
+      readFirestoreDocByKeyOrSlug('musicTracks', trackId, req.authToken).catch(() => null),
+      fetchExistingSupabasePayload('music_tracks', trackId).catch(() => null),
+    ]);
+    const existing = (fsExisting || sbExisting || null) as Record<string, unknown> | null;
+    if (!existing) {
+      res.status(404).json({ ok: false, error: 'Song not found in database.' });
+      return;
+    }
+
+    const prevFiles = extractTrackCandidateFilenames(existing);
+    const allowedStringFields: Array<{ key: string; maxLen: number }> = [
+      { key: 'title', maxLen: 160 },
+      { key: 'artistId', maxLen: 128 },
+      { key: 'artistName', maxLen: 120 },
+      { key: 'featuring', maxLen: 160 },
+      { key: 'producer', maxLen: 120 },
+      { key: 'album', maxLen: 120 },
+      { key: 'albumId', maxLen: 128 },
+      { key: 'genre', maxLen: 60 },
+      { key: 'duration', maxLen: 16 },
+      { key: 'coverUrl', maxLen: 2048 },
+      { key: 'ogImageUrl', maxLen: 2048 },
+      { key: 'mobileThumbnailUrl', maxLen: 2048 },
+      { key: 'audioUrl', maxLen: 2048 },
+      { key: 'originalAudioUrl', maxLen: 2048 },
+      { key: 'brandedAudioUrl', maxLen: 2048 },
+      { key: 'releaseDate', maxLen: 40 },
+      { key: 'lyrics', maxLen: 8000 },
+      { key: 'description', maxLen: 2000 },
+      { key: 'slug', maxLen: 200 },
+      { key: 'imageAlt', maxLen: 240 },
+      { key: 'seoTitle', maxLen: 200 },
+      { key: 'seoDescription', maxLen: 320 },
+      { key: 'publicUrl', maxLen: 2048 },
+    ];
+    const allowedBoolFields = ['isPublished', 'downloadPermitted', 'featured', 'editorsPick', 'exclusive', 'jingleApplied'];
+
+    const patchFields: Record<string, unknown> = {};
+    for (const f of allowedStringFields) {
+      if (typeof body[f.key] === 'string') {
+        const val = (body[f.key] as string).trim().slice(0, f.maxLen);
+        if ((f.key === 'title' || f.key === 'artistName' || f.key === 'coverUrl' || f.key === 'audioUrl') && !val) continue;
+        patchFields[f.key] = val;
+      }
+    }
+    for (const b of allowedBoolFields) {
+      if (typeof body[b] === 'boolean') patchFields[b] = body[b];
+    }
+    if (typeof body.durationSec === 'number' && Number.isFinite(body.durationSec) && body.durationSec >= 0) {
+      patchFields.durationSec = Math.floor(body.durationSec);
+    }
+    if (body.thumbnailVariants && typeof body.thumbnailVariants === 'object') {
+      patchFields.thumbnailVariants = body.thumbnailVariants;
+    }
+    if (typeof body.jingleStatus === 'string' && ['completed', 'pending_jingle', 'none'].includes(body.jingleStatus)) {
+      patchFields.jingleStatus = body.jingleStatus;
+    }
+
+    const nowIso = new Date().toISOString();
+    const mergedTrack: Record<string, unknown> = {
+      ...existing,
+      ...patchFields,
+      id: trackId,
+      updatedAt: nowIso,
+    };
+
+    if (fsExisting) {
+      const fsRes = await patchFirestoreDocumentRest({
+        collectionName: 'musicTracks',
+        docId: trackId,
+        patchFields,
+        authToken: req.authToken,
+        serverTimestampFields: ['updatedAt'],
+      });
+      if (!fsRes.ok) {
+        res.status(503).json({ ok: false, error: fsRes.error || 'Could not update song in Firestore.' });
+        return;
+      }
+    } else {
+      await writeFirestoreDocumentRest({
+        collectionName: 'musicTracks',
+        docId: trackId,
+        fields: {
+          ...mergedTrack,
+          createdAt: String(mergedTrack.createdAt || nowIso),
+        },
+        authToken: req.authToken,
+        serverTimestampFields: ['updatedAt'],
+      }).catch(() => {});
+    }
+
+    if (getServerSupabaseConfig().writeConfigured) {
+      const sbRes = await pushBatchToSupabase({ music_tracks: [mergedTrack] });
+      if (!sbRes.ok) {
+        res.status(503).json({ ok: false, error: sbRes.error || 'Could not update song in Supabase.' });
+        return;
+      }
+    }
+
+    // Update share meta
+    const shareStore = readShareMetaStore();
+    const existingMeta = shareStore[`song:${trackId}`];
+    shareStore[`song:${trackId}`] = {
+      ...(existingMeta || {}),
+      type: 'song',
+      id: trackId,
+      slug: String(mergedTrack.slug || existingMeta?.slug || trackId),
+      title: String(mergedTrack.title || ''),
+      description: String(mergedTrack.description || ''),
+      creatorName: String(mergedTrack.artistName || ''),
+      thumbnailUrl: String(mergedTrack.coverUrl || existingMeta?.thumbnailUrl || ''),
+      ogImageUrl: typeof mergedTrack.ogImageUrl === 'string' ? mergedTrack.ogImageUrl : existingMeta?.ogImageUrl,
+      mobileThumbnailUrl: typeof mergedTrack.mobileThumbnailUrl === 'string' ? mergedTrack.mobileThumbnailUrl : existingMeta?.mobileThumbnailUrl,
+      imageAlt: typeof mergedTrack.imageAlt === 'string' ? mergedTrack.imageAlt : existingMeta?.imageAlt,
+      seoTitle: typeof mergedTrack.seoTitle === 'string' ? mergedTrack.seoTitle : existingMeta?.seoTitle,
+      seoDescription: typeof mergedTrack.seoDescription === 'string' ? mergedTrack.seoDescription : existingMeta?.seoDescription,
+      duration: typeof mergedTrack.duration === 'string' ? mergedTrack.duration : existingMeta?.duration,
+      genre: typeof mergedTrack.genre === 'string' ? mergedTrack.genre : existingMeta?.genre,
+      featuring: typeof mergedTrack.featuring === 'string' ? mergedTrack.featuring : existingMeta?.featuring,
+      producer: typeof mergedTrack.producer === 'string' ? mergedTrack.producer : existingMeta?.producer,
+      releaseDate: typeof mergedTrack.releaseDate === 'string' ? mergedTrack.releaseDate : existingMeta?.releaseDate,
+      updatedAt: nowIso,
+    };
+    writeShareMetaStore(shareStore);
+
+    // Clean up replaced old storage objects that are no longer referenced anywhere
+    const nextFiles = new Set(extractTrackCandidateFilenames(mergedTrack));
+    const replacedCandidates = prevFiles.filter((f) => !nextFiles.has(f));
+    if (replacedCandidates.length > 0 && body.cleanupReplacedMedia !== false) {
+      const referencedElsewhere = await collectReferencedMediaFilenames({
+        excludeTrackId: trackId,
+        authToken: req.authToken,
+      });
+      for (const oldFile of replacedCandidates) {
+        if (!referencedElsewhere.has(oldFile)) {
+          await deleteMediaFilenameAcrossAllBackends(oldFile, req.authToken);
+        }
+      }
+    }
+
+    publicCatalogCache = null;
+
+    const artworkChanged = typeof patchFields.coverUrl === 'string' && patchFields.coverUrl !== existing.coverUrl;
+    await writeActivityLogServer({
+      userId: String(mergedTrack.artistId || req.uid || 'admin'),
+      actionType: artworkChanged ? 'artwork_updated' : 'song_updated',
+      affectedRecordId: trackId,
+      targetType: 'song',
+      previousValues: {
+        title: existing.title,
+        artistName: existing.artistName,
+        featuring: existing.featuring,
+        coverUrl: existing.coverUrl,
+        audioUrl: existing.audioUrl,
+      },
+      newValues: patchFields,
+      details: `Updated song "${String(mergedTrack.title)}" (${Object.keys(patchFields).join(', ')})`,
+      adminId: req.uid,
+      adminEmail: req.userEmail,
+      authToken: req.authToken,
+    });
+
+    res.json({ ok: true, track: mergedTrack });
+  }));
+
+  // Admin Full Video Edit (metadata + thumbnail replacement)
+  app.patch('/api/admin/videos/:videoId', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ ok: false, error: 'Only verified administrators can edit any video.' });
+      return;
+    }
+    const videoId = String(req.params.videoId || '').trim();
+    if (!videoId || videoId.length > 160) {
+      res.status(400).json({ ok: false, error: 'Invalid video ID.' });
+      return;
+    }
+    await hydrateSupabaseSecretConfig(req.authToken);
+    const body = (req.body || {}) as Record<string, unknown>;
+
+    const [fsExisting, sbExisting] = await Promise.all([
+      readFirestoreDocByKeyOrSlug('videos', videoId, req.authToken).catch(() => null),
+      fetchExistingSupabasePayload('videos', videoId).catch(() => null),
+    ]);
+    const existing = (fsExisting || sbExisting || null) as Record<string, unknown> | null;
+    if (!existing) {
+      res.status(404).json({ ok: false, error: 'Video not found in database.' });
+      return;
+    }
+
+    const patchFields: Record<string, unknown> = {};
+    for (const f of [
+      { key: 'title', maxLen: 200 },
+      { key: 'artistId', maxLen: 128 },
+      { key: 'artistName', maxLen: 120 },
+      { key: 'channelName', maxLen: 160 },
+      { key: 'description', maxLen: 2000 },
+      { key: 'releaseDate', maxLen: 40 },
+      { key: 'thumbnailUrl', maxLen: 2048 },
+      { key: 'ogImageUrl', maxLen: 2048 },
+      { key: 'mobileThumbnailUrl', maxLen: 2048 },
+    ]) {
+      if (typeof body[f.key] === 'string') {
+        const val = (body[f.key] as string).trim().slice(0, f.maxLen);
+        if ((f.key === 'title' || f.key === 'artistName' || f.key === 'thumbnailUrl') && !val) continue;
+        patchFields[f.key] = val;
+      }
+    }
+    if (typeof body.category === 'string' && ['music', 'interview', 'documentary', 'short', 'live'].includes(body.category)) {
+      patchFields.category = body.category;
+    }
+    for (const b of ['isPublished', 'featured', 'recommended', 'downloadPermitted', 'verified']) {
+      if (typeof body[b] === 'boolean') patchFields[b] = body[b];
+    }
+    if (body.thumbnailVariants && typeof body.thumbnailVariants === 'object') {
+      patchFields.thumbnailVariants = body.thumbnailVariants;
+    }
+
+    const nowIso = new Date().toISOString();
+    const mergedVideo: Record<string, unknown> = { ...existing, ...patchFields, id: videoId, updatedAt: nowIso };
+
+    if (fsExisting) {
+      const fsRes = await patchFirestoreDocumentRest({
+        collectionName: 'videos',
+        docId: videoId,
+        patchFields,
+        authToken: req.authToken,
+        serverTimestampFields: ['updatedAt'],
+      });
+      if (!fsRes.ok) {
+        res.status(503).json({ ok: false, error: fsRes.error || 'Could not update video in Firestore.' });
+        return;
+      }
+    }
+    if (getServerSupabaseConfig().writeConfigured) {
+      const sbRes = await pushBatchToSupabase({ videos: [mergedVideo] });
+      if (!sbRes.ok) {
+        res.status(503).json({ ok: false, error: sbRes.error || 'Could not update video in Supabase.' });
+        return;
+      }
+    }
+
+    publicCatalogCache = null;
+
+    await writeActivityLogServer({
+      userId: String(mergedVideo.artistId || req.uid || 'admin'),
+      actionType: 'video_updated',
+      affectedRecordId: videoId,
+      targetType: 'video',
+      previousValues: {
+        title: existing.title,
+        artistName: existing.artistName,
+        category: existing.category,
+        thumbnailUrl: existing.thumbnailUrl,
+      },
+      newValues: patchFields,
+      details: `Updated video "${String(mergedVideo.title)}"`,
+      adminId: req.uid,
+      adminEmail: req.userEmail,
+      authToken: req.authToken,
+    });
+
+    res.json({ ok: true, video: mergedVideo });
+  }));
+
+  // Admin User Account & Role Management + Artist Profile Propagation
+  app.patch('/api/admin/users/:uid', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ ok: false, error: 'Only verified administrators can edit user accounts and roles.' });
+      return;
+    }
+    const targetUid = String(req.params.uid || '').trim();
+    if (!targetUid || targetUid.length > 160) {
+      res.status(400).json({ ok: false, error: 'Invalid user ID.' });
+      return;
+    }
+    await hydrateSupabaseSecretConfig(req.authToken);
+    const body = (req.body || {}) as Record<string, unknown>;
+
+    const ALLOWED_ROLES = new Set(['listener', 'artist', 'creator', 'label', 'influencer']);
+    const requestedRole = typeof body.role === 'string' && ALLOWED_ROLES.has(body.role) ? body.role : undefined;
+
+    const [fsUser, fsPublic, fsArtist, sbPublic, sbArtist] = await Promise.all([
+      readFirestoreDocByKeyOrSlug('users', targetUid, req.authToken).catch(() => null),
+      readFirestoreDocByKeyOrSlug('publicProfiles', targetUid, req.authToken).catch(() => null),
+      readFirestoreDocByKeyOrSlug('artist_profiles', targetUid, req.authToken).catch(() => null),
+      fetchExistingSupabasePayload('public_profiles', targetUid).catch(() => null),
+      fetchExistingSupabasePayload('artist_profiles', targetUid).catch(() => null),
+    ]);
+
+    const basePublic = (fsPublic || sbPublic || {}) as Record<string, unknown>;
+    const baseUser = (fsUser || {}) as Record<string, unknown>;
+    const baseArtist = (fsArtist || sbArtist || {}) as Record<string, unknown>;
+
+    if (!fsPublic && !sbPublic && !fsUser) {
+      res.status(404).json({ ok: false, error: 'User account record not found in database.' });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const displayName =
+      typeof body.displayName === 'string' && body.displayName.trim()
+        ? body.displayName.trim().slice(0, 120)
+        : String(basePublic.displayName || baseUser.displayName || 'Zedvevo User');
+    const finalRole = requestedRole || String(basePublic.role || baseUser.role || 'listener');
+    const nextEmail =
+      typeof body.email === 'string' && body.email.trim().includes('@')
+        ? body.email.trim().toLowerCase().slice(0, 254)
+        : String(baseUser.email || basePublic.contactEmail || '');
+
+    const publicUpdates: Record<string, unknown> = {
+      uid: targetUid,
+      displayName,
+      role: finalRole,
+      verified: typeof body.verified === 'boolean' ? body.verified : Boolean(basePublic.verified ?? false),
+      featured: typeof body.featured === 'boolean' ? body.featured : Boolean(basePublic.featured ?? false),
+      followersCount: Math.max(0, Number(basePublic.followersCount ?? 0) || 0),
+      followingCount: Math.max(0, Number(basePublic.followingCount ?? 0) || 0),
+      ...(typeof body.username === 'string' ? { username: body.username.trim().slice(0, 60) } : basePublic.username ? { username: basePublic.username } : {}),
+      ...(typeof body.genre === 'string' ? { genre: body.genre.trim().slice(0, 80) } : basePublic.genre ? { genre: basePublic.genre } : {}),
+      ...(typeof body.country === 'string' ? { country: body.country.trim().slice(0, 80) } : basePublic.country ? { country: basePublic.country } : {}),
+      ...(typeof body.city === 'string' ? { city: body.city.trim().slice(0, 80) } : basePublic.city ? { city: basePublic.city } : {}),
+      ...(typeof body.location === 'string' ? { location: body.location.trim().slice(0, 120) } : basePublic.location ? { location: basePublic.location } : {}),
+      ...(typeof body.bio === 'string' ? { bio: body.bio.trim().slice(0, 1000) } : basePublic.bio ? { bio: basePublic.bio } : {}),
+      ...(typeof body.avatarUrl === 'string' ? { avatarUrl: body.avatarUrl.trim().slice(0, 2048) } : basePublic.avatarUrl ? { avatarUrl: basePublic.avatarUrl } : {}),
+      ...(typeof body.coverUrl === 'string' ? { coverUrl: body.coverUrl.trim().slice(0, 2048) } : basePublic.coverUrl ? { coverUrl: basePublic.coverUrl } : {}),
+      ...(typeof body.contactEmail === 'string' ? { contactEmail: body.contactEmail.trim().slice(0, 254) } : nextEmail ? { contactEmail: nextEmail } : {}),
+      ...(typeof body.contactPhone === 'string' ? { contactPhone: body.contactPhone.trim().slice(0, 40) } : basePublic.contactPhone ? { contactPhone: basePublic.contactPhone } : {}),
+    };
+
+    const pubWrite = await writeFirestoreDocumentRest({
+      collectionName: 'publicProfiles',
+      docId: targetUid,
+      fields: {
+        ...publicUpdates,
+        createdAt: String(basePublic.createdAt || nowIso),
+      },
+      authToken: req.authToken,
+      serverTimestampFields: ['updatedAt'],
+    });
+    if (!pubWrite.ok) {
+      res.status(503).json({ ok: false, error: pubWrite.error || 'Could not update public profile in Firestore.' });
+      return;
+    }
+
+    const updatedUserDoc: Record<string, unknown> = {
+      uid: targetUid,
+      email: nextEmail || `${targetUid}@users.zedvevo.xyz`,
+      displayName,
+      role: finalRole,
+      isSubscribed: typeof body.isSubscribed === 'boolean' ? body.isSubscribed : Boolean(baseUser.isSubscribed ?? false),
+      suspended: typeof body.suspended === 'boolean' ? body.suspended : Boolean(baseUser.suspended ?? false),
+      createdAt: String(baseUser.createdAt || basePublic.createdAt || nowIso),
+      updatedAt: nowIso,
+    };
+
+    const userWrite = await writeFirestoreDocumentRest({
+      collectionName: 'users',
+      docId: targetUid,
+      fields: updatedUserDoc,
+      authToken: req.authToken,
+      serverTimestampFields: ['updatedAt'],
+    });
+    if (!userWrite.ok) {
+      res.status(503).json({ ok: false, error: userWrite.error || 'Could not update private user record in Firestore.' });
+      return;
+    }
+
+    let updatedArtistDoc: Record<string, unknown> | null = null;
+    if (finalRole !== 'listener' || fsArtist || sbArtist) {
+      updatedArtistDoc = {
+        uid: targetUid,
+        artistName: displayName,
+        genre: String(publicUpdates.genre || baseArtist.genre || 'Music').slice(0, 80),
+        country: String(publicUpdates.country || baseArtist.country || 'Zambia').slice(0, 80),
+        city: String(publicUpdates.city || baseArtist.city || 'Lusaka').slice(0, 80),
+        bio: String(publicUpdates.bio || baseArtist.bio || '').slice(0, 1000),
+        avatarUrl: String(publicUpdates.avatarUrl || baseArtist.avatarUrl || ''),
+        verified: Boolean(publicUpdates.verified),
+        followersCount: Number(publicUpdates.followersCount ?? 0),
+        followingCount: Number(publicUpdates.followingCount ?? 0),
+        createdAt: String(baseArtist.createdAt || nowIso),
+      };
+      await writeFirestoreDocumentRest({
+        collectionName: 'artist_profiles',
+        docId: targetUid,
+        fields: updatedArtistDoc,
+        authToken: req.authToken,
+        serverTimestampFields: ['updatedAt'],
+      }).catch(() => {});
+    }
+
+    if (getServerSupabaseConfig().writeConfigured) {
+      const mergedPublicForSb = { ...basePublic, ...publicUpdates, id: targetUid, updatedAt: nowIso };
+      const sbPayload: Partial<Record<SupabaseTableName, Record<string, unknown>[]>> = {
+        public_profiles: [mergedPublicForSb],
+        ...(updatedArtistDoc ? { artist_profiles: [{ ...baseArtist, ...updatedArtistDoc, id: targetUid, updatedAt: nowIso }] } : {}),
+      };
+      await pushBatchToSupabase(sbPayload).catch(() => {});
+    }
+
+    // Optional propagation of updated artist displayName to their tracks, albums & videos
+    let propagatedCount = 0;
+    if (body.propagateArtistName === true && displayName) {
+      const [tracks, albums, videos] = await Promise.all([
+        listFirestoreCollectionDocs('musicTracks', req.authToken).catch(() => []),
+        listFirestoreCollectionDocs('albums', req.authToken).catch(() => []),
+        listFirestoreCollectionDocs('videos', req.authToken).catch(() => []),
+      ]);
+      const sbTracksPatch: Record<string, unknown>[] = [];
+      const sbAlbumsPatch: Record<string, unknown>[] = [];
+      const sbVideosPatch: Record<string, unknown>[] = [];
+      for (const t of tracks) {
+        if (String(t.artistId || '') === targetUid && String(t.artistName || '') !== displayName) {
+          await patchFirestoreDocumentRest({
+            collectionName: 'musicTracks',
+            docId: String(t.id),
+            patchFields: { artistName: displayName },
+            authToken: req.authToken,
+            serverTimestampFields: ['updatedAt'],
+          }).catch(() => {});
+          sbTracksPatch.push({ ...t, artistName: displayName, updatedAt: nowIso });
+          propagatedCount++;
+        }
+      }
+      for (const a of albums) {
+        if (String(a.artistId || '') === targetUid && String(a.artistName || '') !== displayName) {
+          await patchFirestoreDocumentRest({
+            collectionName: 'albums',
+            docId: String(a.id),
+            patchFields: { artistName: displayName },
+            authToken: req.authToken,
+            serverTimestampFields: ['updatedAt'],
+          }).catch(() => {});
+          sbAlbumsPatch.push({ ...a, artistName: displayName, updatedAt: nowIso });
+          propagatedCount++;
+        }
+      }
+      for (const v of videos) {
+        if (String(v.artistId || '') === targetUid && String(v.artistName || '') !== displayName) {
+          await patchFirestoreDocumentRest({
+            collectionName: 'videos',
+            docId: String(v.id),
+            patchFields: { artistName: displayName },
+            authToken: req.authToken,
+            serverTimestampFields: ['updatedAt'],
+          }).catch(() => {});
+          sbVideosPatch.push({ ...v, artistName: displayName, updatedAt: nowIso });
+          propagatedCount++;
+        }
+      }
+      if (getServerSupabaseConfig().writeConfigured && (sbTracksPatch.length || sbAlbumsPatch.length || sbVideosPatch.length)) {
+        await pushBatchToSupabase({
+          ...(sbTracksPatch.length ? { music_tracks: sbTracksPatch } : {}),
+          ...(sbAlbumsPatch.length ? { albums: sbAlbumsPatch } : {}),
+          ...(sbVideosPatch.length ? { videos: sbVideosPatch } : {}),
+        }).catch(() => {});
+      }
+    }
+
+    publicCatalogCache = null;
+
+    const roleChanged = requestedRole && requestedRole !== String(basePublic.role || baseUser.role || 'listener');
+    await writeActivityLogServer({
+      userId: targetUid,
+      actionType: roleChanged ? 'role_changed' : 'admin_user_updated',
+      affectedRecordId: targetUid,
+      targetType: 'user',
+      previousValues: {
+        displayName: basePublic.displayName || baseUser.displayName,
+        role: basePublic.role || baseUser.role,
+        verified: basePublic.verified,
+        featured: basePublic.featured,
+        suspended: baseUser.suspended,
+        isSubscribed: baseUser.isSubscribed,
+      },
+      newValues: {
+        displayName,
+        role: finalRole,
+        verified: publicUpdates.verified,
+        featured: publicUpdates.featured,
+        suspended: updatedUserDoc.suspended,
+        isSubscribed: updatedUserDoc.isSubscribed,
+      },
+      details: `Admin updated account "${displayName}" (${targetUid})${propagatedCount ? ` and propagated name to ${propagatedCount} releases` : ''}.`,
+      adminId: req.uid,
+      adminEmail: req.userEmail,
+      authToken: req.authToken,
+    });
+
+    res.json({
+      ok: true,
+      user: updatedUserDoc,
+      profile: { ...basePublic, ...publicUpdates, id: targetUid, updatedAt: nowIso },
+      artistProfile: updatedArtistDoc ? { ...baseArtist, ...updatedArtistDoc, id: targetUid, updatedAt: nowIso } : null,
+      propagatedCount,
+    });
+  }));
 
   app.use('/api', (_req: Request, res: Response) => {
     res.status(404).json({ error: 'API endpoint not found.' });

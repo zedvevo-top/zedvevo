@@ -9,11 +9,16 @@ export interface HomepageSectionConfig {
 
 export interface SocialLinks {
   website?: string;
+  youtube?: string;
   instagram?: string;
   facebook?: string;
   tiktok?: string;
   twitter?: string;
   spotify?: string;
+  whatsapp?: string;
+  helpEnabled?: boolean;
+  helpLabel?: string;
+  helpMessage?: string;
 }
 
 export interface PublicProfile {
@@ -885,6 +890,48 @@ export interface AdminLog {
   targetType: string;
   targetId?: string;
   details?: string;
+  createdAt?: unknown;
+}
+
+export type ActivityActionType =
+  | 'user_registered'
+  | 'user_login'
+  | 'role_changed'
+  | 'song_uploaded'
+  | 'song_updated'
+  | 'song_deleted'
+  | 'artwork_updated'
+  | 'video_uploaded'
+  | 'video_updated'
+  | 'video_deleted'
+  | 'artist_profile_updated'
+  | 'profile_updated'
+  | 'like_toggled'
+  | 'follow_toggled'
+  | 'play_recorded'
+  | 'view_recorded'
+  | 'comment_created'
+  | 'comment_deleted'
+  | 'payment_created'
+  | 'payment_status_updated'
+  | 'admin_settings_updated'
+  | 'admin_user_updated'
+  | 'admin_content_deleted'
+  | 'advertisement_updated'
+  | 'report_updated';
+
+export interface ActivityLog {
+  id: string;
+  userId: string;
+  actionType: ActivityActionType;
+  affectedRecordId: string;
+  targetType?: string;
+  previousValues?: string;
+  newValues?: string;
+  details?: string;
+  adminId?: string;
+  adminEmail?: string;
+  timestamp: string;
   createdAt?: unknown;
 }
 

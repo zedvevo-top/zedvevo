@@ -135,4 +135,26 @@ export const DIRTY_DOZEN_PAYLOADS = [
     },
     expected: 'PERMISSION_DENIED',
   },
+  {
+    name: '13. Role Switch Escalation to Admin',
+    path: '/publicProfiles/attacker_uid',
+    operation: 'update',
+    payload: { role: 'admin' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '14. Activity Log Admin Spoofing',
+    path: '/activityLogs/log_spoof',
+    operation: 'create',
+    payload: {
+      id: 'log_spoof',
+      userId: 'attacker_uid',
+      actionType: 'admin_user_updated',
+      affectedRecordId: 'victim_uid',
+      adminId: 'admin_uid',
+      timestamp: '2026-12-21T00:00:00Z',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
 ];
+

@@ -46,6 +46,7 @@ import {
   Share2,
   Globe,
   Database,
+  MessageCircle,
 } from 'lucide-react';
 import { useZedvevo, DEFAULT_HOMEPAGE_SECTIONS, SUPER_ADMIN_EMAILS, toMillis } from '../../context/ZedvevoContext';
 import type { AdProvider } from '../../types';
@@ -59,6 +60,7 @@ import { AdminMetaSection } from '../admin/AdminMetaSection';
 import { AdminFacebookPagesSection } from '../admin/AdminFacebookPagesSection';
 import { AdminSharingSection } from '../admin/AdminSharingSection';
 import { AdminSupabaseSection } from '../admin/AdminSupabaseSection';
+import { AdminContentManagementSection } from '../admin/AdminContentManagementSection';
 import heroStageImg from '../../assets/images/hero_zedvevo_stage_1797167434927.jpg';
 import {
   uploadDeviceFile,
@@ -143,7 +145,14 @@ export const AdminDashboard: React.FC = () => {
     audioProcessingJobs,
     downloadRecords,
     adminLogs,
+    activityLogs,
     adminsList,
+    payments,
+    refreshAdminDashboardData,
+    adminUpdateUserAccount,
+    adminUpdateSongFull,
+    adminUpdateVideoFull,
+    adminUpdatePaymentStatus,
     adminConnectOfficialYouTube,
     adminDisconnectOfficialYouTube,
     adminRetryYouTubeJob,
@@ -308,8 +317,43 @@ export const AdminDashboard: React.FC = () => {
   } | null>(null);
   const [adminMediaTitle, setAdminMediaTitle] = useState('');
   const [adminMediaDesc, setAdminMediaDesc] = useState('');
+  const [adminMediaArtistName, setAdminMediaArtistName] = useState('');
+  const [adminMediaChannelName, setAdminMediaChannelName] = useState('');
+  const [adminMediaCategory, setAdminMediaCategory] = useState<VideoItem['category']>('music');
+  const [adminMediaPublished, setAdminMediaPublished] = useState(true);
+  const [adminMediaFeatured, setAdminMediaFeatured] = useState(false);
+  const [adminMediaRecommended, setAdminMediaRecommended] = useState(false);
+  const [adminMediaDownloadPermitted, setAdminMediaDownloadPermitted] = useState(true);
   const [adminMediaThumbFile, setAdminMediaThumbFile] = useState<File | null>(null);
   const [adminMediaSaving, setAdminMediaSaving] = useState(false);
+  const [confirmDeleteTarget, setConfirmDeleteTarget] = useState<{
+    collection: 'musicTracks' | 'videos' | 'feedPosts' | 'albums' | 'playlists';
+    id: string;
+    title: string;
+    subtitle?: string;
+    reportId?: string;
+  } | null>(null);
+  const [confirmDeleteBusy, setConfirmDeleteBusy] = useState(false);
+  const [editingUserModal, setEditingUserModal] = useState<{
+    uid: string;
+    displayName: string;
+    username: string;
+    email: string;
+    role: AccountRole;
+    genre: string;
+    city: string;
+    country: string;
+    bio: string;
+    verified: boolean;
+    featured: boolean;
+    isSubscribed: boolean;
+    suspended: boolean;
+    propagateArtistName: boolean;
+  } | null>(null);
+  const [editingUserSaving, setEditingUserSaving] = useState(false);
+  const [logsSearch, setLogsSearch] = useState('');
+  const [logsActionFilter, setLogsActionFilter] = useState('all');
+  const [syncingAdminDb, setSyncingAdminDb] = useState(false);
 
   // System Operations Control state
   const [sysMaintenanceMode, setSysMaintenanceMode] = useState(Boolean(adminSettings.maintenanceMode));
@@ -485,6 +529,17 @@ export const AdminDashboard: React.FC = () => {
   const [socialInstagram, setSocialInstagram] = useState(adminSettings.socialLinks?.instagram || '');
   const [socialFacebook, setSocialFacebook] = useState(adminSettings.socialLinks?.facebook || '');
   const [socialTiktok, setSocialTiktok] = useState(adminSettings.socialLinks?.tiktok || '');
+  const [whatsappNumber, setWhatsappNumber] = useState(adminSettings.socialLinks?.whatsapp || '');
+  const [whatsappHelpEnabled, setWhatsappHelpEnabled] = useState(
+    adminSettings.socialLinks?.helpEnabled !== false
+  );
+  const [whatsappHelpLabel, setWhatsappHelpLabel] = useState(
+    adminSettings.socialLinks?.helpLabel || 'WhatsApp Support'
+  );
+  const [whatsappHelpMessage, setWhatsappHelpMessage] = useState(
+    adminSettings.socialLinks?.helpMessage ||
+      'Hello Zedvevo Support, I need assistance with the Zedvevo platform.'
+  );
 
   // Homepage Manager state
   const [sections, setSections] = useState<HomepageSectionConfig[]>(
@@ -531,7 +586,7 @@ export const AdminDashboard: React.FC = () => {
   const [financeSaving, setFinanceSaving] = useState(false);
 
   // Content Sub-tab
-  const [contentSub, setContentSub] = useState<'tracks' | 'albums' | 'playlists' | 'videos' | 'feed'>('tracks');
+  const [contentSub, setContentSub] = useState<'editor' | 'tracks' | 'albums' | 'playlists' | 'videos' | 'feed'>('tracks');
 
   useEffect(() => {
     setAppName(adminSettings.appName || 'Zedvevo');
@@ -552,6 +607,13 @@ export const AdminDashboard: React.FC = () => {
     setSocialInstagram(adminSettings.socialLinks?.instagram || '');
     setSocialFacebook(adminSettings.socialLinks?.facebook || '');
     setSocialTiktok(adminSettings.socialLinks?.tiktok || '');
+    setWhatsappNumber(adminSettings.socialLinks?.whatsapp || '');
+    setWhatsappHelpEnabled(adminSettings.socialLinks?.helpEnabled !== false);
+    setWhatsappHelpLabel(adminSettings.socialLinks?.helpLabel || 'WhatsApp Support');
+    setWhatsappHelpMessage(
+      adminSettings.socialLinks?.helpMessage ||
+        'Hello Zedvevo Support, I need assistance with the Zedvevo platform.'
+    );
     if (adminSettings.navLabels) setNavLabels(adminSettings.navLabels);
     if (adminSettings.homepageSections?.length) setSections(adminSettings.homepageSections);
     setSongFee(String(adminSettings.songPublishFeeZmw));
@@ -681,10 +743,14 @@ export const AdminDashboard: React.FC = () => {
     } else if (tab === 'finance') {
       void loadLipilaLedger();
       void loadLipilaGatewayConfig();
+      void refreshAdminDashboardData();
     } else if (tab === 'system_ops') {
       setFirebaseDiagLogs(getAdminFirebaseLogs());
     } else if (tab === 'content') {
       void loadMediaMigrationAudit();
+      void refreshAdminDashboardData();
+    } else if (tab === 'users' || tab === 'logs' || tab === 'reports') {
+      void refreshAdminDashboardData();
     }
   }, [tab, isAdmin]);
 
@@ -737,13 +803,14 @@ export const AdminDashboard: React.FC = () => {
           artistName: t.artistName,
           genre: t.genre,
         }).catch(() => null);
-        await updateTrackDetails(t.id, {
+        await adminUpdateSongFull(t.id, {
           title: adminMediaTitle.trim() || t.title,
           description: adminMediaDesc.trim(),
           coverUrl: processed?.coverUrl || rawUrl,
           ogImageUrl: processed?.ogImageUrl,
           mobileThumbnailUrl: processed?.mobileThumbnailUrl,
           thumbnailVariants: processed?.thumbnailVariants,
+          cleanupReplacedMedia: Boolean(adminMediaThumbFile),
         });
         showSuccess(`Updated artwork & metadata for "${adminMediaTitle.trim() || t.title}".`);
       } else if (adminEditingMedia.kind === 'video' && adminEditingMedia.video) {
@@ -759,18 +826,25 @@ export const AdminDashboard: React.FC = () => {
           sourceVideoUrl: v.videoUrl,
           youtubeId: v.youtubeId,
           title: adminMediaTitle.trim() || v.title,
-          artistName: v.artistName || v.channelName,
-          genre: v.category,
+          artistName: adminMediaArtistName.trim() || v.artistName || v.channelName,
+          genre: adminMediaCategory || v.category,
         }).catch(() => null);
-        await updateVideoDetails(v.id, {
+        await adminUpdateVideoFull(v.id, {
           title: adminMediaTitle.trim() || v.title,
+          artistName: adminMediaArtistName.trim() || v.artistName,
+          channelName: adminMediaChannelName.trim() || v.channelName,
+          category: adminMediaCategory,
           description: adminMediaDesc.trim(),
+          isPublished: adminMediaPublished,
+          featured: adminMediaFeatured,
+          recommended: adminMediaRecommended,
+          downloadPermitted: adminMediaDownloadPermitted,
           thumbnailUrl: processed?.thumbnailUrl || rawUrl,
           ogImageUrl: processed?.ogImageUrl,
           mobileThumbnailUrl: processed?.mobileThumbnailUrl,
           thumbnailVariants: processed?.thumbnailVariants,
         });
-        showSuccess(`Updated thumbnail & metadata for "${adminMediaTitle.trim() || v.title}".`);
+        showSuccess(`Updated video "${adminMediaTitle.trim() || v.title}" in database.`);
       }
       setAdminEditingMedia(null);
       setAdminMediaThumbFile(null);
@@ -1441,9 +1515,15 @@ export const AdminDashboard: React.FC = () => {
           instagram: socialInstagram.trim(),
           facebook: socialFacebook.trim(),
           tiktok: socialTiktok.trim(),
+          whatsapp: whatsappNumber.trim(),
+          helpEnabled: whatsappHelpEnabled,
+          helpLabel: whatsappHelpLabel.trim() || 'WhatsApp Support',
+          helpMessage:
+            whatsappHelpMessage.trim() ||
+            'Hello Zedvevo Support, I need assistance with the Zedvevo platform.',
         },
       });
-      showSuccess('Branding, theme colors, SEO metadata, social links, and navigation labels saved to Supabase.');
+      showSuccess('Branding, theme colors, SEO metadata, WhatsApp support, and navigation labels saved.');
     } catch (err) {
       showError(err, 'Failed to save branding, SEO, and theme settings.');
     } finally {
@@ -1579,12 +1659,35 @@ export const AdminDashboard: React.FC = () => {
   return (
     <div className="max-w-7xl mx-auto px-4 py-6 space-y-6 pb-36">
       <div className="bg-gradient-to-br from-[#071B3A] via-[#102D52] to-[#0A2245] rounded-3xl p-6 md:p-8 text-white shadow-xl">
-        <p className="text-xs font-bold text-[#93C5FD] flex items-center gap-1.5">
-          <Shield className="w-4 h-4" /> Zedvevo Master Control Panel
-        </p>
-        <h2 className="font-display text-2xl md:text-3xl font-extrabold mt-1">
-          Platform Administration, Central Video Publishing, Podcasts & Advertising
-        </h2>
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <p className="text-xs font-bold text-[#93C5FD] flex items-center gap-1.5">
+              <Shield className="w-4 h-4" /> Zedvevo Master Control Panel
+            </p>
+            <h2 className="font-display text-2xl md:text-3xl font-extrabold mt-1">
+              Platform Administration, Central Video Publishing, Podcasts & Advertising
+            </h2>
+          </div>
+          <button
+            type="button"
+            disabled={syncingAdminDb}
+            onClick={async () => {
+              setSyncingAdminDb(true);
+              try {
+                await refreshAdminDashboardData();
+                showSuccess('Synced live users, catalog, payments, and activity logs from production database.');
+              } catch (err) {
+                showError(err, 'Unable to refresh live database records.');
+              } finally {
+                setSyncingAdminDb(false);
+              }
+            }}
+            className="px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-xs font-bold text-white inline-flex items-center gap-1.5 shrink-0"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${syncingAdminDb ? 'animate-spin' : ''}`} />
+            {syncingAdminDb ? 'Syncing DB...' : 'Sync Live DB'}
+          </button>
+        </div>
         {statusMessage && (
           <div className="mt-3 bg-emerald-500/20 border border-emerald-300/40 rounded-xl px-4 py-2.5 text-xs text-emerald-100 font-semibold flex items-center justify-between gap-2">
             <span className="flex items-center gap-2">
@@ -3815,6 +3918,71 @@ export const AdminDashboard: React.FC = () => {
             </div>
           </div>
 
+          <div className="space-y-3 pt-2 border-t border-[#E8EEF6]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-bold text-[#071B3A] flex items-center gap-1.5">
+                  <MessageCircle className="w-4 h-4 text-[#25D366]" /> WhatsApp Customer Support Floating Button
+                </p>
+                <p className="text-[11px] text-[#5A6B82]">
+                  Configure the official support WhatsApp number and pre-filled customer message. Leave the phone number blank to hide the button.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setWhatsappHelpEnabled((v) => !v)}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold transition-colors ${
+                  whatsappHelpEnabled
+                    ? 'bg-[#25D366] text-white'
+                    : 'bg-[#F5F7FA] border border-[#DCE6F2] text-[#5A6B82]'
+                }`}
+              >
+                {whatsappHelpEnabled ? 'BUTTON VISIBLE' : 'BUTTON HIDDEN'}
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] text-[#5A6B82] mb-1">
+                  Support WhatsApp Number (international format, e.g. +260...)
+                </label>
+                <input
+                  type="tel"
+                  value={whatsappNumber}
+                  onChange={(e) => setWhatsappNumber(e.target.value)}
+                  placeholder="+260..."
+                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-[#5A6B82] mb-1">Accessible Label</label>
+                <input
+                  type="text"
+                  maxLength={60}
+                  value={whatsappHelpLabel}
+                  onChange={(e) => setWhatsappHelpLabel(e.target.value)}
+                  placeholder="WhatsApp Support"
+                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-[11px] text-[#5A6B82] mb-1">Default Pre-filled Customer Message</label>
+              <textarea
+                rows={2}
+                maxLength={320}
+                value={whatsappHelpMessage}
+                onChange={(e) => setWhatsappHelpMessage(e.target.value)}
+                placeholder="Hello Zedvevo Support, I need assistance with the Zedvevo platform."
+                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238] resize-none"
+              />
+            </div>
+            {whatsappNumber.replace(/\D/g, '').length >= 7 && (
+              <p className="text-[11px] text-emerald-700 font-semibold">
+                Live link ready: https://wa.me/{whatsappNumber.replace(/\D/g, '')}
+              </p>
+            )}
+          </div>
+
           <div className="space-y-2">
             <p className="text-xs font-bold text-[#071B3A]">Navigation Labels</p>
             <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-3">
@@ -4401,6 +4569,7 @@ export const AdminDashboard: React.FC = () => {
             {(
               [
                 { id: 'tracks', label: `Music (${masterTracks.length})` },
+                { id: 'editor', label: 'Full Song & Artist Studio' },
                 { id: 'albums', label: `Albums (${albums.length})` },
                 { id: 'playlists', label: `Playlists (${playlists.length})` },
                 { id: 'videos', label: `Videos (${videos.length})` },
@@ -4419,6 +4588,10 @@ export const AdminDashboard: React.FC = () => {
               </button>
             ))}
           </div>
+
+          {contentSub === 'editor' && (
+            <AdminContentManagementSection onSuccess={showSuccess} onError={(msg) => showError(msg, msg)} />
+          )}
 
           {contentSub === 'tracks' && (
             <div className="ios-card p-6 space-y-2">
@@ -4510,16 +4683,16 @@ export const AdminDashboard: React.FC = () => {
                     </button>
                     <button
                       type="button"
-                      onClick={async () => {
-                        try {
-                          await adminDeleteContent('musicTracks', t.id);
-                          showSuccess(`Deleted track "${t.title}".`);
-                        } catch (err) {
-                          showError(err, 'Failed to delete track.');
-                        }
-                      }}
-                      className="p-1.5 text-[#5A6B82] hover:text-[#071B3A]"
-                      title="Delete Track"
+                      onClick={() =>
+                        setConfirmDeleteTarget({
+                          collection: 'musicTracks',
+                          id: t.id,
+                          title: t.title,
+                          subtitle: `${t.artistName} · ${t.genre}`,
+                        })
+                      }
+                      className="p-1.5 text-[#5A6B82] hover:text-red-600"
+                      title="Permanently Delete Song"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -4640,11 +4813,18 @@ export const AdminDashboard: React.FC = () => {
                             setAdminEditingMedia({ kind: 'video', video: v });
                             setAdminMediaTitle(v.title);
                             setAdminMediaDesc(v.description || '');
+                            setAdminMediaArtistName(v.artistName || '');
+                            setAdminMediaChannelName(v.channelName || 'Zedvevo Videos');
+                            setAdminMediaCategory(v.category || 'music');
+                            setAdminMediaPublished(v.isPublished !== false);
+                            setAdminMediaFeatured(Boolean(v.featured));
+                            setAdminMediaRecommended(Boolean(v.recommended));
+                            setAdminMediaDownloadPermitted(v.downloadPermitted !== false);
                             setAdminMediaThumbFile(null);
                           }}
                           className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-[#EDF3FC] text-[#071B3A] inline-flex items-center gap-1"
                         >
-                          <Edit3 className="w-3 h-3" /> Thumbnail
+                          <Edit3 className="w-3 h-3" /> Edit Video
                         </button>
                         <button
                           type="button"
@@ -4983,20 +5163,20 @@ export const AdminDashboard: React.FC = () => {
                     {(rep.targetType === 'song' || rep.targetType === 'video' || rep.targetType === 'post') && (
                       <button
                         type="button"
-                        onClick={async () => {
-                          try {
-                            const col =
-                              rep.targetType === 'song'
-                                ? 'musicTracks'
-                                : rep.targetType === 'video'
-                                  ? 'videos'
-                                  : 'feedPosts';
-                            await adminDeleteContent(col, rep.targetId);
-                            await adminResolveReport(rep.id, 'resolved', reportNotes[rep.id] || 'Content removed by moderator');
-                            showSuccess(`Removed reported ${rep.targetType} and resolved report.`);
-                          } catch (err) {
-                            showError(err, 'Failed to remove reported content.');
-                          }
+                        onClick={() => {
+                          const col =
+                            rep.targetType === 'song'
+                              ? 'musicTracks'
+                              : rep.targetType === 'video'
+                                ? 'videos'
+                                : 'feedPosts';
+                          setConfirmDeleteTarget({
+                            collection: col,
+                            id: rep.targetId,
+                            title: rep.targetTitle || rep.targetId,
+                            subtitle: `Reported ${rep.targetType}`,
+                            reportId: rep.id,
+                          });
                         }}
                         className="px-3 py-1.5 rounded-xl bg-red-600 text-white text-xs font-bold inline-flex items-center gap-1"
                       >
@@ -5260,6 +5440,32 @@ export const AdminDashboard: React.FC = () => {
                       </div>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const fullPub = profiles.find((pr) => pr.uid === p.uid);
+                          const fullUser = allUsers.find((u) => u.uid === p.uid);
+                          setEditingUserModal({
+                            uid: p.uid,
+                            displayName: p.displayName,
+                            username: fullPub?.username || '',
+                            email: p.email,
+                            role: p.role,
+                            genre: fullPub?.genre || p.genre || '',
+                            city: fullPub?.city || p.city || '',
+                            country: fullPub?.country || 'Zambia',
+                            bio: fullPub?.bio || '',
+                            verified: p.verified,
+                            featured: p.featured,
+                            isSubscribed: Boolean(fullUser?.isSubscribed),
+                            suspended: p.suspended,
+                            propagateArtistName: p.role !== 'listener',
+                          });
+                        }}
+                        className="px-3 py-1 rounded-xl text-xs font-bold bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] inline-flex items-center gap-1"
+                      >
+                        <Edit3 className="w-3.5 h-3.5 text-[#236BCE]" /> Edit Account
+                      </button>
                       <select
                         value={p.role}
                         onChange={async (e) => {
@@ -6011,37 +6217,139 @@ export const AdminDashboard: React.FC = () => {
 
       {tab === 'supabase' && <AdminSupabaseSection onSuccess={showSuccess} onError={showError} />}
 
-      {/* ADMIN AUDIT LOGS */}
-      {tab === 'logs' && (
-        <div className="ios-card p-6 space-y-3">
-          <h3 className="font-bold text-base text-[#071B3A]">Administrator Action Logs ({adminLogs.length})</h3>
-          {adminLogs.length === 0 ? (
-            <p className="text-xs text-[#5A6B82]">No administrative actions logged yet.</p>
-          ) : (
-            <div className="divide-y divide-[#DCE6F2]">
-              {adminLogs.map((log) => (
-                <div key={log.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
-                  <div className="min-w-0">
-                    <p className="font-bold text-[#071B3A]">{log.action}</p>
-                    <p className="text-[#5A6B82] truncate">
-                      {log.targetType} {log.targetId ? `(${log.targetId})` : ''} {log.details ? `· ${log.details}` : ''}
-                    </p>
-                  </div>
-                  <span className="text-[11px] text-[#5A6B82] shrink-0">{log.adminEmail}</span>
+      {/* PLATFORM ACTIVITY & ADMIN AUDIT LOGS */}
+      {tab === 'logs' && (() => {
+        const q = logsSearch.trim().toLowerCase();
+        const filteredActivity = activityLogs.filter((entry) => {
+          if (logsActionFilter !== 'all' && entry.actionType !== logsActionFilter) return false;
+          if (!q) return true;
+          return (
+            entry.actionType.toLowerCase().includes(q) ||
+            entry.userId.toLowerCase().includes(q) ||
+            entry.affectedRecordId.toLowerCase().includes(q) ||
+            (entry.adminId || '').toLowerCase().includes(q) ||
+            (entry.details || '').toLowerCase().includes(q)
+          );
+        });
+        const uniqueActions = Array.from(new Set(activityLogs.map((l) => l.actionType))).sort();
+        return (
+          <div className="space-y-6">
+            <div className="ios-card p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-bold text-base text-[#071B3A]">
+                    Platform Database Activity &amp; Audit History ({filteredActivity.length})
+                  </h3>
+                  <p className="text-xs text-[#5A6B82]">
+                    Every user registration, role switch, upload, edit, permanent deletion, like, follow, play, comment, payment, and admin setting change recorded in production storage.
+                  </p>
                 </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center gap-2 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-1.5 w-60">
+                    <Search className="w-3.5 h-3.5 text-[#5A6B82]" />
+                    <input
+                      type="text"
+                      value={logsSearch}
+                      onChange={(e) => setLogsSearch(e.target.value)}
+                      placeholder="Filter user, record ID, action..."
+                      className="w-full bg-transparent text-xs text-[#142238] focus:outline-none"
+                    />
+                  </div>
+                  <select
+                    value={logsActionFilter}
+                    onChange={(e) => setLogsActionFilter(e.target.value)}
+                    className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-1.5 text-xs font-bold text-[#071B3A]"
+                  >
+                    <option value="all">All Action Types</option>
+                    {uniqueActions.map((act) => (
+                      <option key={act} value={act}>
+                        {act}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
 
-      {/* Admin Edit / Re-Optimize Media Thumbnail Modal */}
+              {filteredActivity.length === 0 ? (
+                <p className="text-xs text-[#5A6B82] py-6 text-center">No matching activity records found yet.</p>
+              ) : (
+                <div className="divide-y divide-[#DCE6F2] max-h-[460px] overflow-y-auto pr-1">
+                  {filteredActivity.map((log) => (
+                    <div key={log.id} className="py-3 space-y-1 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2 min-w-0">
+                          <span className="px-2 py-0.5 rounded-lg bg-[#EDF3FC] text-[#236BCE] font-extrabold text-[10px] uppercase">
+                            {log.actionType.replace(/_/g, ' ')}
+                          </span>
+                          <span className="font-mono text-[11px] font-bold text-[#071B3A] truncate">
+                            {log.targetType ? `${log.targetType}: ` : ''}
+                            {log.affectedRecordId}
+                          </span>
+                        </div>
+                        <span className="text-[11px] text-[#5A6B82] shrink-0">
+                          {new Date(toMillis(log.timestamp) || Date.now()).toLocaleString()}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[#5A6B82] break-all">
+                        User: <span className="font-mono text-[#071B3A]">{log.userId}</span>
+                        {log.adminId ? (
+                          <>
+                            {' '}· Admin: <span className="font-mono text-[#071B3A]">{log.adminEmail || log.adminId}</span>
+                          </>
+                        ) : null}
+                        {log.details ? ` · ${log.details}` : ''}
+                      </p>
+                      {(log.previousValues || log.newValues) && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-[10px] font-mono">
+                          {log.previousValues && (
+                            <div className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-lg px-2 py-1 text-[#5A6B82] truncate">
+                              Prev: {log.previousValues}
+                            </div>
+                          )}
+                          {log.newValues && (
+                            <div className="bg-emerald-50/70 border border-emerald-200 rounded-lg px-2 py-1 text-emerald-900 truncate">
+                              New: {log.newValues}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="ios-card p-6 space-y-3">
+              <h3 className="font-bold text-base text-[#071B3A]">Administrator Action Logs ({adminLogs.length})</h3>
+              {adminLogs.length === 0 ? (
+                <p className="text-xs text-[#5A6B82]">No administrative actions logged yet.</p>
+              ) : (
+                <div className="divide-y divide-[#DCE6F2]">
+                  {adminLogs.map((log) => (
+                    <div key={log.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
+                      <div className="min-w-0">
+                        <p className="font-bold text-[#071B3A]">{log.action}</p>
+                        <p className="text-[#5A6B82] truncate">
+                          {log.targetType} {log.targetId ? `(${log.targetId})` : ''} {log.details ? `· ${log.details}` : ''}
+                        </p>
+                      </div>
+                      <span className="text-[11px] text-[#5A6B82] shrink-0">{log.adminEmail}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Admin Edit / Re-Optimize Media Modal */}
       {adminEditingMedia && (
         <div className="fixed inset-0 z-50 bg-[#071B3A]/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <form onSubmit={handleSaveAdminMediaThumb} className="ios-sheet max-w-md w-full p-6 space-y-4 shadow-2xl">
+          <form onSubmit={handleSaveAdminMediaThumb} className="ios-sheet max-w-md w-full max-h-[90vh] overflow-y-auto p-6 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between">
               <h3 className="font-display text-base font-extrabold text-[#071B3A]">
-                {adminEditingMedia.kind === 'song' ? 'Update Song Artwork & SEO' : 'Update Video Thumbnail & SEO'}
+                {adminEditingMedia.kind === 'song' ? 'Update Song Artwork & SEO' : 'Edit Video Metadata & Thumbnail'}
               </h3>
               <button
                 type="button"
@@ -6061,6 +6369,78 @@ export const AdminDashboard: React.FC = () => {
                 className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-sm text-[#142238]"
               />
             </div>
+            {adminEditingMedia.kind === 'video' && (
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-[#071B3A] mb-1">Artist / Creator Name</label>
+                    <input
+                      type="text"
+                      value={adminMediaArtistName}
+                      onChange={(e) => setAdminMediaArtistName(e.target.value)}
+                      className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#071B3A] mb-1">Channel Name</label>
+                    <input
+                      type="text"
+                      value={adminMediaChannelName}
+                      onChange={(e) => setAdminMediaChannelName(e.target.value)}
+                      className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#071B3A] mb-1">Category</label>
+                  <select
+                    value={adminMediaCategory}
+                    onChange={(e) => setAdminMediaCategory(e.target.value as VideoItem['category'])}
+                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold text-[#071B3A]"
+                  >
+                    <option value="music">Music Video</option>
+                    <option value="interview">Interview</option>
+                    <option value="documentary">Documentary</option>
+                    <option value="short">Short</option>
+                    <option value="live">Live Performance</option>
+                  </select>
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <label className="flex items-center gap-2 bg-[#F5F7FA] rounded-xl px-3 py-2 font-semibold text-[#071B3A]">
+                    <input
+                      type="checkbox"
+                      checked={adminMediaPublished}
+                      onChange={(e) => setAdminMediaPublished(e.target.checked)}
+                    />
+                    Published
+                  </label>
+                  <label className="flex items-center gap-2 bg-[#F5F7FA] rounded-xl px-3 py-2 font-semibold text-[#071B3A]">
+                    <input
+                      type="checkbox"
+                      checked={adminMediaFeatured}
+                      onChange={(e) => setAdminMediaFeatured(e.target.checked)}
+                    />
+                    Featured
+                  </label>
+                  <label className="flex items-center gap-2 bg-[#F5F7FA] rounded-xl px-3 py-2 font-semibold text-[#071B3A]">
+                    <input
+                      type="checkbox"
+                      checked={adminMediaRecommended}
+                      onChange={(e) => setAdminMediaRecommended(e.target.checked)}
+                    />
+                    Recommended
+                  </label>
+                  <label className="flex items-center gap-2 bg-[#F5F7FA] rounded-xl px-3 py-2 font-semibold text-[#071B3A]">
+                    <input
+                      type="checkbox"
+                      checked={adminMediaDownloadPermitted}
+                      onChange={(e) => setAdminMediaDownloadPermitted(e.target.checked)}
+                    />
+                    Allow Download
+                  </label>
+                </div>
+              </>
+            )}
             <div>
               <label className="block text-xs font-bold text-[#071B3A] mb-1">SEO / Public Description</label>
               <textarea
@@ -6072,7 +6452,7 @@ export const AdminDashboard: React.FC = () => {
             <label className="block bg-[#F5F7FA] border border-dashed border-[#DCE6F2] rounded-xl p-3 text-center text-xs font-bold text-[#071B3A] cursor-pointer">
               {adminMediaThumbFile
                 ? adminMediaThumbFile.name
-                : 'Upload New Image (Leave blank to auto-optimize/capture)'}
+                : 'Upload New Image (Leave blank to keep/optimize existing)'}
               <input
                 type="file"
                 accept="image/jpeg,image/png,image/webp"
@@ -6085,7 +6465,253 @@ export const AdminDashboard: React.FC = () => {
               disabled={adminMediaSaving}
               className="w-full bg-[#071B3A] hover:bg-[#102D52] text-white font-bold py-2.5 rounded-xl text-xs"
             >
-              {adminMediaSaving ? 'Processing & Syncing...' : 'Generate Variants & Save'}
+              {adminMediaSaving ? 'Saving Changes to Database...' : 'Save Changes'}
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* Permanent Content Deletion Confirmation Modal */}
+      {confirmDeleteTarget && (
+        <div className="fixed inset-0 z-50 bg-[#071B3A]/65 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="ios-sheet max-w-md w-full p-6 space-y-4 shadow-2xl border border-red-200">
+            <div className="flex items-start gap-3">
+              <span className="w-10 h-10 rounded-2xl bg-red-100 text-red-700 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </span>
+              <div>
+                <h3 className="font-display text-base font-extrabold text-[#071B3A]">
+                  Confirm Permanent Deletion
+                </h3>
+                <p className="text-xs text-[#5A6B82] mt-1">
+                  You are about to permanently delete <span className="font-bold text-[#071B3A]">"{confirmDeleteTarget.title}"</span>
+                  {confirmDeleteTarget.subtitle ? ` (${confirmDeleteTarget.subtitle})` : ''}.
+                </p>
+              </div>
+            </div>
+            <div className="rounded-xl bg-red-50 border border-red-200 p-3 text-xs text-red-900 space-y-1">
+              <p className="font-bold">This action cannot be undone:</p>
+              <p>
+                The database record, unreferenced audio and artwork files, playlist/album references, search listings, and chart placements will be permanently removed and logged in the audit history.
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={confirmDeleteBusy}
+                onClick={() => setConfirmDeleteTarget(null)}
+                className="px-4 py-2 rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] text-xs font-bold text-[#071B3A]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={confirmDeleteBusy}
+                onClick={async () => {
+                  setConfirmDeleteBusy(true);
+                  try {
+                    await adminDeleteContent(confirmDeleteTarget.collection, confirmDeleteTarget.id);
+                    if (confirmDeleteTarget.reportId) {
+                      await adminResolveReport(
+                        confirmDeleteTarget.reportId,
+                        'resolved',
+                        reportNotes[confirmDeleteTarget.reportId] || 'Content permanently removed by administrator'
+                      );
+                    }
+                    showSuccess(`Permanently deleted "${confirmDeleteTarget.title}" from database.`);
+                    setConfirmDeleteTarget(null);
+                  } catch (err) {
+                    showError(err, 'Permanent deletion failed.');
+                  } finally {
+                    setConfirmDeleteBusy(false);
+                  }
+                }}
+                className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                {confirmDeleteBusy ? 'Deleting Permanently...' : 'Permanently Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Admin Edit User & Artist Account Modal */}
+      {editingUserModal && (
+        <div className="fixed inset-0 z-50 bg-[#071B3A]/65 backdrop-blur-sm flex items-center justify-center p-4">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setEditingUserSaving(true);
+              try {
+                await adminUpdateUserAccount(editingUserModal.uid, {
+                  displayName: editingUserModal.displayName.trim(),
+                  username: editingUserModal.username.trim().replace(/^@+/, ''),
+                  email: editingUserModal.email.trim(),
+                  role: editingUserModal.role,
+                  genre: editingUserModal.genre.trim(),
+                  city: editingUserModal.city.trim(),
+                  country: editingUserModal.country.trim(),
+                  bio: editingUserModal.bio.trim(),
+                  verified: editingUserModal.verified,
+                  featured: editingUserModal.featured,
+                  isSubscribed: editingUserModal.isSubscribed,
+                  suspended: editingUserModal.suspended,
+                  propagateArtistName: editingUserModal.propagateArtistName,
+                });
+                showSuccess(`Updated account "${editingUserModal.displayName}" in production database.`);
+                setEditingUserModal(null);
+              } catch (err) {
+                showError(err, 'Failed to update user account.');
+              } finally {
+                setEditingUserSaving(false);
+              }
+            }}
+            className="ios-sheet max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-[#E8EEF6] pb-3">
+              <div>
+                <h3 className="font-display text-base font-extrabold text-[#071B3A]">
+                  Edit User &amp; Artist Account
+                </h3>
+                <p className="text-[11px] font-mono text-[#5A6B82]">{editingUserModal.uid}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingUserModal(null)}
+                className="text-xs font-bold text-[#5A6B82]"
+              >
+                Cancel
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Display / Artist Name</label>
+                <input
+                  type="text"
+                  required
+                  value={editingUserModal.displayName}
+                  onChange={(e) => setEditingUserModal({ ...editingUserModal, displayName: e.target.value })}
+                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Username Handle</label>
+                <input
+                  type="text"
+                  value={editingUserModal.username}
+                  onChange={(e) => setEditingUserModal({ ...editingUserModal, username: e.target.value })}
+                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Account Email</label>
+                <input
+                  type="email"
+                  value={editingUserModal.email}
+                  onChange={(e) => setEditingUserModal({ ...editingUserModal, email: e.target.value })}
+                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Account Role</label>
+                <select
+                  value={editingUserModal.role}
+                  onChange={(e) =>
+                    setEditingUserModal({ ...editingUserModal, role: e.target.value as AccountRole })
+                  }
+                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold text-[#071B3A]"
+                >
+                  <option value="listener">Music Listener / Fan</option>
+                  <option value="artist">Artist</option>
+                  <option value="creator">Content Creator</option>
+                  <option value="label">Record Label</option>
+                  <option value="influencer">Influencer</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Genre / Niche</label>
+                <input
+                  type="text"
+                  value={editingUserModal.genre}
+                  onChange={(e) => setEditingUserModal({ ...editingUserModal, genre: e.target.value })}
+                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">City</label>
+                <input
+                  type="text"
+                  value={editingUserModal.city}
+                  onChange={(e) => setEditingUserModal({ ...editingUserModal, city: e.target.value })}
+                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Bio</label>
+              <textarea
+                rows={2}
+                value={editingUserModal.bio}
+                onChange={(e) => setEditingUserModal({ ...editingUserModal, bio: e.target.value })}
+                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238] resize-none"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <label className="flex items-center gap-2 bg-[#F5F7FA] rounded-xl px-3 py-2 font-semibold text-[#071B3A]">
+                <input
+                  type="checkbox"
+                  checked={editingUserModal.verified}
+                  onChange={(e) => setEditingUserModal({ ...editingUserModal, verified: e.target.checked })}
+                />
+                Verified Badge
+              </label>
+              <label className="flex items-center gap-2 bg-[#F5F7FA] rounded-xl px-3 py-2 font-semibold text-[#071B3A]">
+                <input
+                  type="checkbox"
+                  checked={editingUserModal.featured}
+                  onChange={(e) => setEditingUserModal({ ...editingUserModal, featured: e.target.checked })}
+                />
+                Featured Profile
+              </label>
+              <label className="flex items-center gap-2 bg-[#F5F7FA] rounded-xl px-3 py-2 font-semibold text-[#071B3A]">
+                <input
+                  type="checkbox"
+                  checked={editingUserModal.isSubscribed}
+                  onChange={(e) => setEditingUserModal({ ...editingUserModal, isSubscribed: e.target.checked })}
+                />
+                Pro Subscription Active
+              </label>
+              <label className="flex items-center gap-2 bg-[#F5F7FA] rounded-xl px-3 py-2 font-semibold text-amber-800">
+                <input
+                  type="checkbox"
+                  checked={editingUserModal.suspended}
+                  onChange={(e) => setEditingUserModal({ ...editingUserModal, suspended: e.target.checked })}
+                />
+                Suspended
+              </label>
+            </div>
+
+            <label className="flex items-center gap-2 bg-[#EDF3FC] rounded-xl px-3 py-2 text-xs font-bold text-[#071B3A]">
+              <input
+                type="checkbox"
+                checked={editingUserModal.propagateArtistName}
+                onChange={(e) =>
+                  setEditingUserModal({ ...editingUserModal, propagateArtistName: e.target.checked })
+                }
+              />
+              Propagate updated name across this creator&apos;s songs, albums, and videos
+            </label>
+
+            <button
+              type="submit"
+              disabled={editingUserSaving}
+              className="w-full bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold py-2.5 rounded-xl text-xs"
+            >
+              {editingUserSaving ? 'Saving Account to Database...' : 'Save Account Changes'}
             </button>
           </form>
         </div>

@@ -68,7 +68,7 @@ function hmacSha256(key: Buffer | string, data: string): Buffer {
 }
 
 function buildAwsV4Headers(params: {
-  method: 'PUT' | 'GET' | 'HEAD';
+  method: 'PUT' | 'GET' | 'HEAD' | 'DELETE';
   endpoint: string;
   bucket: string;
   objectKey: string;
@@ -336,3 +336,69 @@ export async function getObjectFromCloudStorage(filename: string): Promise<Objec
 
   return null;
 }
+
+export async function deleteObjectFromCloudStorage(params: {
+  filename: string;
+  authToken?: string;
+}): Promise<{ ok: boolean; deletedFrom: string[]; errors: string[] }> {
+  const cleanName = path.basename(params.filename.trim());
+  if (!cleanName || cleanName === '.' || cleanName === '..') {
+    return { ok: false, deletedFrom: [], errors: ['Invalid filename'] };
+  }
+  const objectKey = `uploads/${cleanName}`;
+  const deletedFrom: string[] = [];
+  const errors: string[] = [];
+  const s3 = getS3Config();
+
+  if (s3.configured) {
+    try {
+      const signed = buildAwsV4Headers({
+        method: 'DELETE',
+        endpoint: s3.endpoint,
+        bucket: s3.bucket,
+        objectKey,
+        region: s3.region,
+        accessKeyId: s3.accessKeyId,
+        secretAccessKey: s3.secretAccessKey,
+        payloadHash: sha256Hex(''),
+      });
+      const res = await fetch(signed.url, {
+        method: 'DELETE',
+        headers: signed.headers,
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (res.ok || res.status === 204 || res.status === 404) {
+        deletedFrom.push('s3_compatible');
+      } else {
+        errors.push(`S3 DELETE HTTP ${res.status}`);
+      }
+    } catch (err) {
+      errors.push(err instanceof Error ? err.message : 'S3 DELETE failed');
+    }
+  }
+
+  const fbBucket = getFirebaseStorageBucket();
+  if (fbBucket && params.authToken) {
+    const fbProbe = await probeFirebaseStorageBucket();
+    if (fbProbe.reachable) {
+      try {
+        const delUrl = `https://firebasestorage.googleapis.com/v0/b/${encodeURIComponent(fbBucket)}/o/${encodeURIComponent(objectKey)}`;
+        const res = await fetch(delUrl, {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${params.authToken}` },
+          signal: AbortSignal.timeout(15_000),
+        });
+        if (res.ok || res.status === 204 || res.status === 404) {
+          deletedFrom.push('firebase_storage');
+        } else {
+          errors.push(`Firebase Storage DELETE HTTP ${res.status}`);
+        }
+      } catch (err) {
+        errors.push(err instanceof Error ? err.message : 'Firebase Storage DELETE failed');
+      }
+    }
+  }
+
+  return { ok: errors.length === 0, deletedFrom, errors };
+}
+

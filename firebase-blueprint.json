@@ -575,6 +575,25 @@
       },
       "required": ["id", "adminId", "adminEmail", "action", "targetType", "createdAt"]
     },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Immutable real-database audit and user activity log entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "actionType": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "affectedRecordId": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "targetType": { "type": "string", "maxLength": 60 },
+        "previousValues": { "type": "string", "maxLength": 4000 },
+        "newValues": { "type": "string", "maxLength": 4000 },
+        "details": { "type": "string", "maxLength": 1000 },
+        "adminId": { "type": "string", "maxLength": 160 },
+        "timestamp": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "actionType", "affectedRecordId", "timestamp", "createdAt"]
+    },
     "TrackLike": {
       "title": "TrackLike",
       "description": "User like record on a music track.",
@@ -1246,6 +1265,10 @@
     "/adminLogs/{logId}": {
       "schema": { "$ref": "#/entities/AdminLog" },
       "description": "Administrator activity audit logs."
+    },
+    "/activityLogs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Immutable database audit trail for registrations, roles, uploads, edits, deletions, interactions, payments, and admin actions."
     },
     "/trackLikes/{likeId}": {
       "schema": { "$ref": "#/entities/TrackLike" },

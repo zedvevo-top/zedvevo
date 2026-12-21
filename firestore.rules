@@ -700,6 +700,35 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidActivityLog(data) {
+      return data.keys().hasAll(['id', 'userId', 'actionType', 'affectedRecordId', 'timestamp', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'userId', 'actionType', 'affectedRecordId', 'targetType',
+          'previousValues', 'newValues', 'details', 'adminId', 'timestamp', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.userId)
+        && data.actionType in [
+          'user_registered', 'user_login', 'role_changed',
+          'song_uploaded', 'song_updated', 'song_deleted', 'artwork_updated',
+          'video_uploaded', 'video_updated', 'video_deleted',
+          'artist_profile_updated', 'profile_updated',
+          'like_toggled', 'follow_toggled', 'play_recorded', 'view_recorded',
+          'comment_created', 'comment_deleted',
+          'payment_created', 'payment_status_updated',
+          'admin_settings_updated', 'admin_user_updated', 'advertisement_updated',
+          'report_updated'
+        ]
+        && data.affectedRecordId is string && data.affectedRecordId.size() >= 1 && data.affectedRecordId.size() <= 160
+        && (!('targetType' in data) || (data.targetType is string && data.targetType.size() <= 60))
+        && (!('previousValues' in data) || (data.previousValues is string && data.previousValues.size() <= 4000))
+        && (!('newValues' in data) || (data.newValues is string && data.newValues.size() <= 4000))
+        && (!('details' in data) || (data.details is string && data.details.size() <= 1000))
+        && (!('adminId' in data) || isValidId(data.adminId))
+        && data.timestamp is string && data.timestamp.size() >= 10 && data.timestamp.size() <= 60
+        && data.createdAt is timestamp;
+    }
+
     function isValidTrackLike(data) {
       return data.keys().hasAll(['trackId', 'userId', 'createdAt'])
         && data.keys().hasOnly(['trackId', 'userId', 'createdAt'])
@@ -1294,7 +1323,7 @@ service cloud.firestore {
           isAdmin() ||
           (
             isOwner(userId)
-            && incoming().email == request.auth.token.email
+            && ('email' in request.auth.token && request.auth.token.email is string && incoming().email.lower() == request.auth.token.email.lower())
             && incoming().isSubscribed == false
             && incoming().suspended == false
           )
@@ -1309,7 +1338,7 @@ service cloud.firestore {
           (
             isOwner(userId)
             && !('isSubscribed' in existing())
-            && incoming().email == request.auth.token.email
+            && ('email' in request.auth.token && request.auth.token.email is string && incoming().email.lower() == request.auth.token.email.lower())
             && incoming().isSubscribed == false
             && incoming().suspended == false
             && incoming().createdAt == request.time
@@ -1318,7 +1347,7 @@ service cloud.firestore {
             isOwner(userId)
             && incoming().uid == existing().uid
             && incoming().createdAt == existing().createdAt
-            && incoming().email == request.auth.token.email
+            && ('email' in request.auth.token && request.auth.token.email is string && incoming().email.lower() == request.auth.token.email.lower())
             && incoming().isSubscribed == existing().isSubscribed
             && incoming().suspended == existing().suspended
             && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'email', 'updatedAt'])
@@ -1363,7 +1392,7 @@ service cloud.firestore {
         && isSignedIn()
         && isValidMusicTrack(incoming())
         && incoming().id == existing().id
-        && incoming().artistId == existing().artistId
+        && (isAdmin() || incoming().artistId == existing().artistId)
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
@@ -1786,6 +1815,33 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    // Unified Activity & Audit Trail (Immutable; admin-readable only)
+    match /activityLogs/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(logId)
+        && isSignedIn()
+        && isValidActivityLog(incoming())
+        && incoming().id == logId
+        && incoming().createdAt == request.time
+        && (
+          (isAdmin() && (!('adminId' in incoming()) || incoming().adminId == request.auth.uid)) ||
+          (
+            incoming().userId == request.auth.uid
+            && !('adminId' in incoming())
+            && incoming().actionType in [
+              'user_registered', 'user_login', 'role_changed',
+              'song_uploaded', 'song_updated', 'song_deleted', 'artwork_updated',
+              'video_uploaded', 'video_updated', 'video_deleted',
+              'artist_profile_updated', 'profile_updated',
+              'like_toggled', 'follow_toggled', 'play_recorded', 'view_recorded',
+              'comment_created', 'comment_deleted',
+              'payment_created'
+            ]
+          )
+        );
+      allow update, delete: if false;
+    }
+
     // Track Likes
     match /trackLikes/{likeId} {
       allow get: if isValidId(likeId) && (isOwner(existing().userId) || isAdmin());
@@ -1818,7 +1874,7 @@ service cloud.firestore {
         && isSignedIn()
         && isValidVideoItem(incoming())
         && incoming().id == existing().id
-        && incoming().artistId == existing().artistId
+        && (isAdmin() || incoming().artistId == existing().artistId)
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (

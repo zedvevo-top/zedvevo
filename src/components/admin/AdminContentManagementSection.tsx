@@ -320,7 +320,7 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
     albums,
     videos,
     firebaseUser,
-    updateTrackDetails,
+    adminUpdateSongFull,
     adminUpdateArtistProfile,
     adminCreateArtistProfile,
     adminDeleteArtistProfile,
@@ -1005,7 +1005,14 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
         return JSON.stringify(prevVal) !== JSON.stringify(nextVal);
       });
 
-      await updateTrackDetails(selectedSong.id, nextPayload);
+      await adminUpdateSongFull(selectedSong.id, {
+        ...nextPayload,
+        cleanupReplacedMedia: Boolean(
+          songArtworkFile ||
+            nextCoverUrl !== (selectedSong.coverUrl || '') ||
+            nextPayload.audioUrl !== (selectedSong.audioUrl || '')
+        ),
+      });
 
       appendVersionSnapshot({
         id: `ver_${Date.now()}`,

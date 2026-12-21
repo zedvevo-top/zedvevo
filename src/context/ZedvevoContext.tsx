@@ -71,6 +71,8 @@ import {
   WatchHistoryEntry,
   VideoBookmark,
   AdminLog,
+  ActivityActionType,
+  ActivityLog,
   HomepageSectionConfig,
   VideoItem,
   FeedPost,
@@ -567,7 +569,11 @@ const DEFAULT_SETTINGS: AdminSettings = {
   seoMetaTitle: '',
   seoMetaDescription: '',
   seoKeywords: '',
-  socialLinks: {},
+  socialLinks: {
+    helpEnabled: true,
+    helpLabel: 'Help',
+    helpMessage: 'Hello Zedvevo Support, I need assistance with the Zedvevo platform.',
+  },
   googleAdSenseClientId: '',
   adsterraPublisherId: '',
   adsterraConfig: {
@@ -1003,6 +1009,7 @@ interface ZedvevoContextType {
   savedPostIds: Set<string>;
   reports: ContentReport[];
   adminLogs: AdminLog[];
+  activityLogs: ActivityLog[];
   adminsList: AdminRecord[];
   downloadProgress: Record<string, number>;
   recentTrackIds: string[];
@@ -1084,6 +1091,15 @@ interface ZedvevoContextType {
     >
   ) => Promise<void>;
   changeUserEmailSecurely: (newEmail: string, currentPassword?: string) => Promise<string>;
+  recordActivityLog: (params: {
+    actionType: ActivityActionType;
+    affectedRecordId: string;
+    targetType?: string;
+    previousValues?: unknown;
+    newValues?: unknown;
+    details?: string;
+    userId?: string;
+  }) => Promise<void>;
 
   // Player controls
   playTrack: (track: MusicTrack, queueList?: MusicTrack[]) => void;
@@ -1454,6 +1470,21 @@ interface ZedvevoContextType {
   recordAdClick: (ad: AdvertisementItem) => Promise<void>;
 
   // Admin Actions
+  refreshAdminDashboardData: () => Promise<void>;
+  adminUpdateUserAccount: (
+    uid: string,
+    payload: Partial<PublicProfile> & {
+      email?: string;
+      isSubscribed?: boolean;
+      suspended?: boolean;
+      propagateArtistName?: boolean;
+    }
+  ) => Promise<void>;
+  adminUpdateSongFull: (
+    trackId: string,
+    payload: Partial<MusicTrack> & { cleanupReplacedMedia?: boolean }
+  ) => Promise<MusicTrack>;
+  adminUpdateVideoFull: (videoId: string, payload: Partial<VideoItem>) => Promise<VideoItem>;
   logAdminAction: (action: string, targetType: string, targetId?: string, details?: string) => Promise<void>;
   adminConnectOfficialYouTube: () => Promise<OfficialYouTubeStatus>;
   adminDisconnectOfficialYouTube: () => Promise<void>;
@@ -1763,6 +1794,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [awardVotes, setAwardVotes] = useState<AwardVote[]>([]);
   const [awardTransactions, setAwardTransactions] = useState<AwardTransaction[]>([]);
   const [adminLogs, setAdminLogs] = useState<AdminLog[]>([]);
+  const [activityLogs, setActivityLogs] = useState<ActivityLog[]>([]);
   const [adminsList, setAdminsList] = useState<AdminRecord[]>([]);
   const [supabaseRealtimeStatus, setSupabaseRealtimeStatus] =
     useState<SupabaseRealtimeStatus>('CONNECTING');
@@ -1917,6 +1949,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             adsterraPopunderUrl: adminSettings.adsterraPopunderUrl,
             adsterraConfig: adminSettings.adsterraConfig,
             adNetworksConfig: adminSettings.adNetworksConfig,
+            socialLinks: adminSettings.socialLinks,
           },
           profiles: profiles.slice(0, 60),
           artistProfiles: artistProfiles.slice(0, 60),
@@ -2156,16 +2189,76 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setIsAuthModalOpen(false);
   };
 
+  const recordActivityLog = async (params: {
+    actionType: ActivityActionType;
+    affectedRecordId: string;
+    targetType?: string;
+    previousValues?: unknown;
+    newValues?: unknown;
+    details?: string;
+    userId?: string;
+  }): Promise<void> => {
+    const activeUser = auth.currentUser;
+    if (!activeUser || !params.affectedRecordId) return;
+    try {
+      const token = await activeUser.getIdToken();
+      if (!token) return;
+      const res = await fetch('/api/activity/log', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          actionType: params.actionType,
+          affectedRecordId: params.affectedRecordId,
+          targetType: params.targetType,
+          previousValues: params.previousValues,
+          newValues: params.newValues,
+          details: params.details,
+          ...(params.userId ? { userId: params.userId } : {}),
+        }),
+      });
+      const json = (await res.json().catch(() => null)) as { ok?: boolean; id?: string } | null;
+      if (res.ok && json?.id) {
+        const entry: ActivityLog = {
+          id: json.id,
+          userId: params.userId || activeUser.uid,
+          actionType: params.actionType,
+          affectedRecordId: params.affectedRecordId,
+          targetType: params.targetType,
+          previousValues:
+            params.previousValues !== undefined
+              ? typeof params.previousValues === 'string'
+                ? params.previousValues
+                : JSON.stringify(params.previousValues)
+              : undefined,
+          newValues:
+            params.newValues !== undefined
+              ? typeof params.newValues === 'string'
+                ? params.newValues
+                : JSON.stringify(params.newValues)
+              : undefined,
+          details: params.details,
+          timestamp: new Date().toISOString(),
+        };
+        setActivityLogs((prev) => [entry, ...prev.filter((a) => a.id !== entry.id)].slice(0, 400));
+      }
+    } catch {
+      // Non-blocking audit log fallback
+    }
+  };
+
   const bootstrapVerifiedUserDocs = async (
     user: User,
     explicitDraft?: PendingRegistrationDraft | null
   ): Promise<boolean> => {
-    if (FIRESTORE_CATALOG_DISCONNECTED) {
-      return Boolean(user.email && SUPER_ADMIN_EMAILS.has(user.email.trim().toLowerCase()));
-    }
     const userDocRef = doc(db, 'users', user.uid);
     const pubDocRef = doc(db, 'publicProfiles', user.uid);
-    const [userSnap, pubSnap] = await Promise.all([getDoc(userDocRef), getDoc(pubDocRef)]);
+    const [userSnap, pubSnap] = await Promise.all([
+      getDoc(userDocRef).catch(() => null),
+      getDoc(pubDocRef).catch(() => null),
+    ]);
 
     let draft: PendingRegistrationDraft | null = explicitDraft || null;
     if (!draft) {
@@ -2183,61 +2276,82 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
 
     const normalizedEmail = (user.email || '').trim().toLowerCase();
+    const existingUserData = userSnap?.exists() ? (userSnap.data() as Partial<UserPrivate>) : undefined;
+    const existingPubData = pubSnap?.exists() ? (pubSnap.data() as Partial<PublicProfile>) : undefined;
+
     const rawDisplayName =
       draft?.artistName ||
       draft?.fullName ||
+      existingPubData?.displayName ||
+      existingUserData?.displayName ||
       user.displayName ||
       normalizedEmail.split('@')[0] ||
       'Zedvevo Member';
     const displayName = rawDisplayName.trim().slice(0, 120) || 'Zedvevo Member';
-    const role: AccountRole = draft?.role || 'listener';
-    const safeGenre = (draft?.genre || '').trim().slice(0, 80);
-    const safeCountry = (draft?.country || '').trim().slice(0, 80);
-    const safeCity = (draft?.city || '').trim().slice(0, 80);
-    const safeBio = (draft?.bio || '').trim().slice(0, 1000);
-    const safeAvatarUrl = (draft?.avatarUrl || user.photoURL || '').trim().slice(0, 2048);
 
-    if (!userSnap.exists()) {
+    const VALID_ROLES: AccountRole[] = ['listener', 'artist', 'creator', 'label', 'influencer'];
+    const resolvedRole: AccountRole =
+      draft?.role && VALID_ROLES.includes(draft.role)
+        ? draft.role
+        : existingUserData?.role && VALID_ROLES.includes(existingUserData.role)
+          ? existingUserData.role
+          : existingPubData?.role && VALID_ROLES.includes(existingPubData.role)
+            ? existingPubData.role
+            : 'listener';
+
+    const safeGenre = (draft?.genre ?? existingPubData?.genre ?? '').trim().slice(0, 80);
+    const safeCountry = (draft?.country ?? existingPubData?.country ?? '').trim().slice(0, 80);
+    const safeCity = (draft?.city ?? existingPubData?.city ?? '').trim().slice(0, 80);
+    const safeBio = (draft?.bio ?? existingPubData?.bio ?? '').trim().slice(0, 1000);
+    const safeAvatarUrl = (draft?.avatarUrl ?? existingPubData?.avatarUrl ?? user.photoURL ?? '').trim().slice(0, 2048);
+
+    const nextPrivateUser: UserPrivate = {
+      uid: user.uid,
+      email: normalizedEmail || existingUserData?.email || '',
+      displayName,
+      role: resolvedRole,
+      isSubscribed: Boolean(existingUserData?.isSubscribed ?? false),
+      subscriptionExpiry: existingUserData?.subscriptionExpiry,
+      suspended: Boolean(existingUserData?.suspended ?? false),
+    };
+
+    if (!userSnap?.exists()) {
       await setDoc(userDocRef, {
         uid: user.uid,
-        email: normalizedEmail,
+        email: nextPrivateUser.email,
         displayName,
-        role,
+        role: resolvedRole,
         isSubscribed: false,
         suspended: false,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
-      });
+      }).catch(() => {});
     } else {
-      const existingData = userSnap.data() as Partial<UserPrivate>;
       const isLegacyShape =
-        typeof existingData.isSubscribed !== 'boolean' ||
-        typeof existingData.suspended !== 'boolean' ||
-        !existingData.displayName ||
-        !existingData.role ||
-        !['listener', 'artist', 'creator', 'label', 'influencer'].includes(existingData.role);
+        typeof existingUserData?.isSubscribed !== 'boolean' ||
+        typeof existingUserData?.suspended !== 'boolean' ||
+        !existingUserData?.displayName ||
+        !existingUserData?.role ||
+        !VALID_ROLES.includes(existingUserData.role);
       if (isLegacyShape) {
         await setDoc(userDocRef, {
           uid: user.uid,
-          email: normalizedEmail || existingData.email || '',
-          displayName: (existingData.displayName || displayName).slice(0, 120),
-          role:
-            existingData.role && ['listener', 'artist', 'creator', 'label', 'influencer'].includes(existingData.role)
-              ? existingData.role
-              : role,
-          isSubscribed: false,
-          suspended: false,
+          email: nextPrivateUser.email,
+          displayName,
+          role: resolvedRole,
+          isSubscribed: Boolean(existingUserData?.isSubscribed ?? false),
+          suspended: Boolean(existingUserData?.suspended ?? false),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
-        });
-      } else if (draft && existingData.role !== draft.role) {
+        }).catch(() => {});
+      } else if (draft && existingUserData?.role !== draft.role) {
         await updateDoc(userDocRef, {
           displayName,
           role: draft.role,
-          email: normalizedEmail || existingData.email || '',
+          email: nextPrivateUser.email,
           updatedAt: serverTimestamp(),
         }).catch(() => {});
-      } else if (normalizedEmail && existingData.email !== normalizedEmail) {
+      } else if (normalizedEmail && existingUserData?.email !== normalizedEmail) {
         await updateDoc(userDocRef, {
           email: normalizedEmail,
           updatedAt: serverTimestamp(),
@@ -2245,77 +2359,101 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
     }
 
-    if (!pubSnap.exists()) {
-      const locationStr =
-        draft && (safeCity || safeCountry)
-          ? [safeCity, safeCountry].filter(Boolean).join(', ').slice(0, 120)
-          : undefined;
+    const locationStr =
+      safeCity || safeCountry
+        ? [safeCity, safeCountry].filter(Boolean).join(', ').slice(0, 120)
+        : existingPubData?.location;
+
+    const nextPublicProfile: PublicProfile = {
+      ...(existingPubData || {}),
+      uid: user.uid,
+      displayName,
+      role: resolvedRole,
+      avatarUrl: safeAvatarUrl || undefined,
+      bio: safeBio || undefined,
+      genre: safeGenre || undefined,
+      country: safeCountry || undefined,
+      city: safeCity || undefined,
+      location: locationStr,
+      contactEmail: existingPubData?.contactEmail || nextPrivateUser.email || undefined,
+      verified: Boolean(existingPubData?.verified ?? false),
+      featured: Boolean(existingPubData?.featured ?? false),
+      followersCount: Number(existingPubData?.followersCount ?? 0),
+      followingCount: Number(existingPubData?.followingCount ?? 0),
+    };
+
+    if (!pubSnap?.exists()) {
       await setDoc(
         pubDocRef,
         cleanObject({
-          uid: user.uid,
-          displayName,
-          role,
-          avatarUrl: safeAvatarUrl,
-          bio: safeBio,
-          genre: safeGenre,
-          country: safeCountry,
-          city: safeCity,
-          location: locationStr,
+          ...nextPublicProfile,
           verified: false,
           followersCount: 0,
           followingCount: 0,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         })
-      );
-    } else if (draft) {
-      const existingPub = pubSnap.data() as Partial<PublicProfile>;
-      if (existingPub.role !== draft.role || existingPub.displayName !== displayName) {
-        const locationStr =
-          safeCity || safeCountry
-            ? [safeCity, safeCountry].filter(Boolean).join(', ').slice(0, 120)
-            : undefined;
-        await updateDoc(
-          pubDocRef,
-          cleanObject({
-            displayName,
-            role: draft.role,
-            avatarUrl: safeAvatarUrl || undefined,
-            bio: safeBio || undefined,
-            genre: safeGenre || undefined,
-            country: safeCountry || undefined,
-            city: safeCity || undefined,
-            location: locationStr,
-            updatedAt: serverTimestamp(),
-          })
-        ).catch(() => {});
-      }
+      ).catch(() => {});
+    } else if (draft && (existingPubData?.role !== draft.role || existingPubData?.displayName !== displayName)) {
+      await updateDoc(
+        pubDocRef,
+        cleanObject({
+          displayName,
+          role: draft.role,
+          avatarUrl: safeAvatarUrl || undefined,
+          bio: safeBio || undefined,
+          genre: safeGenre || undefined,
+          country: safeCountry || undefined,
+          city: safeCity || undefined,
+          location: locationStr,
+          updatedAt: serverTimestamp(),
+        })
+      ).catch(() => {});
     }
 
-    if (draft && (draft.role === 'artist' || draft.role === 'creator' || draft.role === 'label' || draft.role === 'influencer')) {
+    if (resolvedRole !== 'listener') {
       const artistDocRef = doc(db, 'artist_profiles', user.uid);
       const artistSnap = await getDoc(artistDocRef).catch(() => null);
       if (!artistSnap?.exists()) {
+        const artistPayload: ArtistProfile = {
+          uid: user.uid,
+          artistName: (draft?.artistName || displayName).trim().slice(0, 120) || displayName,
+          genre: safeGenre || 'Music',
+          country: safeCountry || 'Zambia',
+          city: safeCity || 'Lusaka',
+          bio: safeBio,
+          avatarUrl: safeAvatarUrl,
+          verified: Boolean(nextPublicProfile.verified),
+          followersCount: nextPublicProfile.followersCount,
+          followingCount: nextPublicProfile.followingCount,
+        };
         await setDoc(
           artistDocRef,
           cleanObject({
-            uid: user.uid,
-            artistName: (draft.artistName || displayName).trim().slice(0, 120) || displayName,
-            genre: safeGenre || 'Music',
-            country: safeCountry || 'Zambia',
-            city: safeCity || 'Lusaka',
-            bio: safeBio,
-            avatarUrl: safeAvatarUrl,
-            verified: false,
-            followersCount: 0,
-            followingCount: 0,
+            ...artistPayload,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           })
+        ).catch(() => {});
+        setArtistProfiles((prev) =>
+          prev.some((a) => a.uid === user.uid) ? prev : [artistPayload, ...prev]
         );
       }
     }
+
+    // Hydrate React state & local profiles immediately with the database-confirmed role and profile
+    setCurrentPrivateUser(nextPrivateUser);
+    setCurrentProfile((prev) => ({
+      ...(prev && prev.uid === user.uid ? prev : {}),
+      ...nextPublicProfile,
+      // Prefer stored remote/persisted role when DB doc exists
+      role: resolvedRole,
+    }));
+    setProfiles((prev) =>
+      prev.some((p) => p.uid === user.uid)
+        ? prev.map((p) => (p.uid === user.uid ? { ...p, ...nextPublicProfile } : p))
+        : [nextPublicProfile, ...prev]
+    );
 
     if (draft) {
       try {
@@ -2326,9 +2464,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
 
     let adminFlag = Boolean(
-      user.email &&
-        (user.emailVerified || SUPER_ADMIN_EMAILS.has(user.email.trim().toLowerCase())) &&
-        SUPER_ADMIN_EMAILS.has(user.email.trim().toLowerCase())
+      user.email && SUPER_ADMIN_EMAILS.has(user.email.trim().toLowerCase())
     );
     if (!adminFlag) {
       const adminSnap = await getDoc(doc(db, 'admins', user.uid)).catch(() => null);
@@ -2436,6 +2572,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setYoutubeUploadHistory([]);
         setAdAnalyticsEvents([]);
         setAdminLogs([]);
+        setActivityLogs([]);
         setSocialConnections([]);
         setAwardRegistrations([]);
         setAwardVotes([]);
@@ -2486,11 +2623,12 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         if (combinedHist.length > 0) {
           setStreamingHistory(combinedHist.slice(0, 100));
         }
-        return;
       }
 
       void bootstrapVerifiedUserDocs(user).catch((error) => {
-        reportFirestoreListenerError(error, OperationType.WRITE, `users/${user.uid}`);
+        if (!FIRESTORE_CATALOG_DISCONNECTED) {
+          reportFirestoreListenerError(error, OperationType.WRITE, `users/${user.uid}`);
+        }
       });
     });
 
@@ -2520,6 +2658,28 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           }));
         }
       });
+      void getDoc(doc(db, 'publicConfig', 'global'))
+        .then((snap) => {
+          if (snap.exists()) {
+            const data = snap.data() as Partial<AdminSettings>;
+            setAdminSettings((prev) =>
+              applyFallbackAdSettings(
+                {
+                  ...DEFAULT_SETTINGS,
+                  ...prev,
+                  ...data,
+                  socialLinks: {
+                    ...(DEFAULT_SETTINGS.socialLinks || {}),
+                    ...(prev.socialLinks || {}),
+                    ...(data.socialLinks || {}),
+                  },
+                },
+                fallbackAdsterraStateRef.current
+              )
+            );
+          }
+        })
+        .catch(() => {});
       return;
     }
     const unsubs: Array<() => void> = [];
@@ -4284,9 +4444,13 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const signInWithEmail = async (email: string, password: string) => {
     try {
       const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
-      if (!FIRESTORE_CATALOG_DISCONNECTED) {
-        await bootstrapVerifiedUserDocs(cred.user).catch(() => {});
-      }
+      await bootstrapVerifiedUserDocs(cred.user).catch(() => {});
+      void recordActivityLog({
+        actionType: 'user_login',
+        affectedRecordId: cred.user.uid,
+        targetType: 'user',
+        details: `Signed in (${cred.user.email || cred.user.uid})`,
+      });
       setIsAuthModalOpen(false);
     } catch (err) {
       throw new Error(formatFirebaseAuthError(err));
@@ -4409,6 +4573,12 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         );
       }
 
+      await bootstrapVerifiedUserDocs(credUser, draft).catch((err) => {
+        if (!FIRESTORE_CATALOG_DISCONNECTED) {
+          reportFirestoreListenerError(err, OperationType.WRITE, `users/${credUser!.uid}`);
+        }
+      });
+
       if (FIRESTORE_CATALOG_DISCONNECTED) {
         const artistPayload = isCreatorRole
           ? {
@@ -4448,11 +4618,15 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
               : prev
           );
         }
-      } else {
-        await bootstrapVerifiedUserDocs(credUser, draft).catch((err) => {
-          reportFirestoreListenerError(err, OperationType.WRITE, `users/${credUser!.uid}`);
-        });
       }
+
+      void recordActivityLog({
+        actionType: 'user_registered',
+        affectedRecordId: credUser.uid,
+        targetType: 'user',
+        newValues: { email: cleanEmail, displayName: chosenName, role: params.role },
+        details: `Registered new ${params.role} account (${cleanEmail})`,
+      });
     } finally {
       signupInProgressRef.current = false;
     }
@@ -4507,32 +4681,146 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const updateMyAccountRole = async (role: AccountRole) => {
     if (!firebaseUser) throw new Error('Sign in required.');
+    const ALLOWED_ACCOUNT_ROLES: AccountRole[] = ['listener', 'artist', 'creator', 'label', 'influencer'];
+    if (!ALLOWED_ACCOUNT_ROLES.includes(role)) {
+      throw new Error('Invalid role selection. Administrator privileges cannot be self-assigned.');
+    }
     const uid = firebaseUser.uid;
-    try {
-      const batch = writeBatch(db);
-      batch.update(doc(db, 'publicProfiles', uid), { role, updatedAt: serverTimestamp() });
-      batch.update(doc(db, 'users', uid), { role, updatedAt: serverTimestamp() });
-      await batch.commit();
+    const previousRole = currentProfile?.role || currentPrivateUser?.role || 'listener';
+    const fallbackName =
+      currentProfile?.displayName ||
+      currentPrivateUser?.displayName ||
+      firebaseUser.displayName ||
+      (firebaseUser.email ? firebaseUser.email.split('@')[0] : '') ||
+      'Zedvevo Member';
+    const fallbackEmail = (firebaseUser.email || currentPrivateUser?.email || currentProfile?.contactEmail || '').trim().toLowerCase();
 
-      if (role !== 'listener' && !artistProfiles.some((ap) => ap.uid === uid)) {
-        await setDoc(
-          doc(db, 'artist_profiles', uid),
+    try {
+      const [pubSnap, userSnap] = await Promise.all([
+        getDoc(doc(db, 'publicProfiles', uid)).catch(() => null),
+        getDoc(doc(db, 'users', uid)).catch(() => null),
+      ]);
+
+      const batch = writeBatch(db);
+      if (pubSnap?.exists()) {
+        batch.update(doc(db, 'publicProfiles', uid), { role, updatedAt: serverTimestamp() });
+      } else {
+        batch.set(
+          doc(db, 'publicProfiles', uid),
           cleanObject({
             uid,
-            artistName: currentProfile?.displayName || firebaseUser.displayName || 'Zedvevo Creator',
-            genre: currentProfile?.genre || 'Music',
-            country: currentProfile?.country || 'Zambia',
-            city: currentProfile?.city || 'Lusaka',
-            bio: currentProfile?.bio || '',
-            avatarUrl: currentProfile?.avatarUrl || firebaseUser.photoURL || '',
-            verified: false,
-            followersCount: currentProfile?.followersCount || 0,
-            followingCount: currentProfile?.followingCount || 0,
+            displayName: fallbackName,
+            role,
+            avatarUrl: currentProfile?.avatarUrl || firebaseUser.photoURL || undefined,
+            bio: currentProfile?.bio,
+            genre: currentProfile?.genre,
+            country: currentProfile?.country,
+            city: currentProfile?.city,
+            location: currentProfile?.location,
+            contactEmail: fallbackEmail || undefined,
+            verified: Boolean(currentProfile?.verified ?? false),
+            followersCount: currentProfile?.followersCount ?? 0,
+            followingCount: currentProfile?.followingCount ?? 0,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           })
-        ).catch(() => {});
+        );
       }
+
+      if (userSnap?.exists()) {
+        batch.update(doc(db, 'users', uid), { role, updatedAt: serverTimestamp() });
+      } else {
+        batch.set(doc(db, 'users', uid), {
+          uid,
+          email: fallbackEmail || `${uid}@users.zedvevo.xyz`,
+          displayName: fallbackName,
+          role,
+          isSubscribed: Boolean(currentPrivateUser?.isSubscribed ?? false),
+          suspended: Boolean(currentPrivateUser?.suspended ?? false),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+
+      if (role !== 'listener' && !artistProfiles.some((ap) => ap.uid === uid)) {
+        const artistPayload: ArtistProfile = {
+          uid,
+          artistName: fallbackName,
+          genre: currentProfile?.genre || 'Music',
+          country: currentProfile?.country || 'Zambia',
+          city: currentProfile?.city || 'Lusaka',
+          bio: currentProfile?.bio || '',
+          avatarUrl: currentProfile?.avatarUrl || firebaseUser.photoURL || '',
+          verified: Boolean(currentProfile?.verified ?? false),
+          followersCount: currentProfile?.followersCount || 0,
+          followingCount: currentProfile?.followingCount || 0,
+        };
+        await setDoc(
+          doc(db, 'artist_profiles', uid),
+          cleanObject({
+            ...artistPayload,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          }),
+          { merge: true }
+        ).catch(() => {});
+        setArtistProfiles((prev) =>
+          prev.some((ap) => ap.uid === uid) ? prev : [artistPayload, ...prev]
+        );
+        void syncOwnItemToSupabase('artist_profiles', {
+          ...(artistPayload as unknown as Record<string, unknown>),
+          id: uid,
+          updatedAt: new Date().toISOString(),
+        });
+      }
+
+      const nextProfile: PublicProfile = {
+        ...(currentProfile || {
+          uid,
+          displayName: fallbackName,
+          verified: false,
+          followersCount: 0,
+          followingCount: 0,
+        }),
+        uid,
+        role,
+      };
+      setCurrentProfile(nextProfile);
+      setCurrentPrivateUser((prev) =>
+        prev
+          ? { ...prev, role }
+          : {
+              uid,
+              email: fallbackEmail,
+              displayName: fallbackName,
+              role,
+              isSubscribed: false,
+              suspended: false,
+            }
+      );
+      setProfiles((prev) =>
+        prev.some((p) => p.uid === uid)
+          ? prev.map((p) => (p.uid === uid ? { ...p, role } : p))
+          : [nextProfile, ...prev]
+      );
+      setAllUsers((prev) => prev.map((u) => (u.uid === uid ? { ...u, role } : u)));
+      writeAuthProfileCache(uid, nextProfile, isAdmin);
+
+      void syncOwnItemToSupabase('public_profiles', {
+        ...(nextProfile as unknown as Record<string, unknown>),
+        id: uid,
+        updatedAt: new Date().toISOString(),
+      });
+
+      await recordActivityLog({
+        actionType: 'role_changed',
+        affectedRecordId: uid,
+        targetType: 'user',
+        previousValues: { role: previousRole },
+        newValues: { role },
+        details: `Account role updated from ${previousRole} to ${role}`,
+      });
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `publicProfiles/${uid}`);
     }
@@ -4548,6 +4836,15 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   ) => {
     if (!firebaseUser) throw new Error('Sign in required.');
     const uid = firebaseUser.uid;
+    const prevSnapshot = currentProfile
+      ? {
+          displayName: currentProfile.displayName,
+          bio: currentProfile.bio,
+          genre: currentProfile.genre,
+          location: currentProfile.location,
+          avatarUrl: currentProfile.avatarUrl,
+        }
+      : undefined;
     try {
       const sanitized: Record<string, unknown> = { updatedAt: serverTimestamp() };
       const fields: Array<keyof typeof updates> = [
@@ -4570,13 +4867,44 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }
       });
 
-      await updateDoc(doc(db, 'publicProfiles', uid), sanitized);
+      await setDoc(doc(db, 'publicProfiles', uid), sanitized, { merge: true });
       if (updates.displayName) {
-        await updateDoc(doc(db, 'users', uid), {
-          displayName: updates.displayName,
-          updatedAt: serverTimestamp(),
-        });
+        await setDoc(
+          doc(db, 'users', uid),
+          {
+            displayName: updates.displayName,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
       }
+
+      const nextProfile: PublicProfile = {
+        ...(currentProfile || {
+          uid,
+          displayName: updates.displayName || firebaseUser.displayName || 'Zedvevo Member',
+          role: currentPrivateUser?.role || 'listener',
+          verified: false,
+          followersCount: 0,
+          followingCount: 0,
+        }),
+        ...updates,
+        uid,
+      };
+      setCurrentProfile(nextProfile);
+      setProfiles((prev) =>
+        prev.some((p) => p.uid === uid)
+          ? prev.map((p) => (p.uid === uid ? nextProfile : p))
+          : [nextProfile, ...prev]
+      );
+      if (updates.displayName) {
+        setCurrentPrivateUser((prev) => (prev ? { ...prev, displayName: updates.displayName! } : prev));
+        setAllUsers((prev) =>
+          prev.map((u) => (u.uid === uid ? { ...u, displayName: updates.displayName! } : u))
+        );
+      }
+      writeAuthProfileCache(uid, nextProfile, isAdmin);
+
       if (artistProfiles.some((ap) => ap.uid === uid)) {
         const artistPatch = cleanObject({
           artistName: updates.displayName,
@@ -4587,8 +4915,20 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           avatarUrl: updates.avatarUrl,
           updatedAt: serverTimestamp(),
         });
-        await updateDoc(doc(db, 'artist_profiles', uid), artistPatch).catch(() => {});
+        await setDoc(doc(db, 'artist_profiles', uid), artistPatch, { merge: true }).catch(() => {});
         const existingArtist = artistProfiles.find((ap) => ap.uid === uid);
+        if (existingArtist) {
+          const updatedArtist: ArtistProfile = {
+            ...existingArtist,
+            ...(updates.displayName ? { artistName: updates.displayName } : {}),
+            ...(updates.genre !== undefined ? { genre: updates.genre } : {}),
+            ...(updates.country !== undefined ? { country: updates.country } : {}),
+            ...(updates.city !== undefined ? { city: updates.city } : {}),
+            ...(updates.bio !== undefined ? { bio: updates.bio } : {}),
+            ...(updates.avatarUrl !== undefined ? { avatarUrl: updates.avatarUrl } : {}),
+          };
+          setArtistProfiles((prev) => prev.map((a) => (a.uid === uid ? updatedArtist : a)));
+        }
         void syncOwnItemToSupabase('artist_profiles', {
           ...(existingArtist ? (existingArtist as unknown as Record<string, unknown>) : {}),
           ...cleanObject({
@@ -4604,26 +4944,20 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           }),
         });
       }
-      const existingProfile = profiles.find((p) => p.uid === uid);
       void syncOwnItemToSupabase('public_profiles', {
-        ...(existingProfile ? (existingProfile as unknown as Record<string, unknown>) : {}),
-        ...cleanObject({
-          id: uid,
-          uid,
-          displayName: updates.displayName,
-          username: updates.username,
-          bio: updates.bio,
-          location: updates.location,
-          country: updates.country,
-          city: updates.city,
-          genre: updates.genre,
-          avatarUrl: updates.avatarUrl,
-          coverUrl: updates.coverUrl,
-          contactEmail: updates.contactEmail,
-          contactPhone: updates.contactPhone,
-          socialLinks: updates.socialLinks,
-          updatedAt: new Date().toISOString(),
-        }),
+        ...(nextProfile as unknown as Record<string, unknown>),
+        id: uid,
+        uid,
+        updatedAt: new Date().toISOString(),
+      });
+
+      void recordActivityLog({
+        actionType: nextProfile.role !== 'listener' ? 'artist_profile_updated' : 'profile_updated',
+        affectedRecordId: uid,
+        targetType: 'profile',
+        previousValues: prevSnapshot,
+        newValues: updates,
+        details: `Updated profile details for ${nextProfile.displayName}`,
       });
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `publicProfiles/${uid}`);
@@ -4835,6 +5169,12 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           baseCount: Number(normalized.plays || 0),
         });
         if (auth.currentUser) {
+          void recordActivityLog({
+            actionType: 'play_recorded',
+            affectedRecordId: normalized.id,
+            targetType: 'song',
+            newValues: { title: normalized.title, plays: nextPlays },
+          });
           updateDoc(doc(db, 'musicTracks', normalized.id), {
             plays: increment(1),
             updatedAt: serverTimestamp(),
@@ -5272,6 +5612,12 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       read: false,
       createdAt: serverTimestamp(),
     }).catch(() => {});
+    void recordActivityLog({
+      actionType: 'song_uploaded',
+      affectedRecordId: id,
+      targetType: 'song',
+      newValues: { title: data.title.trim(), isPublished: data.isPublished },
+    });
     return id;
   };
 
@@ -5281,22 +5627,46 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (target && target.artistId !== firebaseUser.uid && !isAdmin) {
       throw new Error('You do not have permission to delete this track.');
     }
+    if (isAdmin) {
+      const token = await firebaseUser.getIdToken();
+      const res = await fetch(`/api/admin/songs/${encodeURIComponent(trackId)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const json = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!res.ok || !json.ok) {
+        throw new Error(json.error || 'Failed to permanently delete track from database.');
+      }
+    } else {
+      await mirrorDeleteToSupabase('music_tracks', trackId);
+      try {
+        await deleteDoc(doc(db, 'musicTracks', trackId));
+      } catch (error) {
+        if (!FIRESTORE_CATALOG_DISCONNECTED) {
+          handleFirestoreError(error, OperationType.DELETE, `musicTracks/${trackId}`);
+        }
+      }
+      await recordActivityLog({
+        actionType: 'song_deleted',
+        affectedRecordId: trackId,
+        targetType: 'song',
+        previousValues: target ? { title: target.title, artistName: target.artistName } : undefined,
+        details: `Deleted track "${target?.title || trackId}"`,
+      });
+    }
     setRawPublicTracks((prev) => prev.filter((t) => t.id !== trackId));
     setMyTracks((prev) => prev.filter((t) => t.id !== trackId));
     setAllTracksAdmin((prev) => prev.filter((t) => t.id !== trackId));
+    setRawPublicAlbums((prev) => prev.map((a) => (a.trackIds?.includes(trackId) ? { ...a, trackIds: a.trackIds.filter((tid) => tid !== trackId) } : a)));
+    setMyAlbums((prev) => prev.map((a) => (a.trackIds?.includes(trackId) ? { ...a, trackIds: a.trackIds.filter((tid) => tid !== trackId) } : a)));
+    setRawPublicPlaylists((prev) => prev.map((p) => (p.trackIds?.includes(trackId) ? { ...p, trackIds: p.trackIds.filter((tid) => tid !== trackId) } : p)));
+    setMyPlaylists((prev) => prev.map((p) => (p.trackIds?.includes(trackId) ? { ...p, trackIds: p.trackIds.filter((tid) => tid !== trackId) } : p)));
+    setWeeklyTopSongsStored((prev) => prev.filter((w) => w.trackId !== trackId));
     if (currentTrackRef.current?.id === trackId) {
       closePlayer();
       setCurrentTrack(null);
     }
     setQueue((prev) => prev.filter((t) => t.id !== trackId));
-    void mirrorDeleteToSupabase('music_tracks', trackId);
-    try {
-      await deleteDoc(doc(db, 'musicTracks', trackId));
-    } catch (error) {
-      if (!FIRESTORE_CATALOG_DISCONNECTED) {
-        handleFirestoreError(error, OperationType.DELETE, `musicTracks/${trackId}`);
-      }
-    }
   };
 
   const updateTrackDetails = async (
@@ -5469,6 +5839,15 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         likes: existingTrack?.likes,
         authorName: nextArtist,
         isPublished: updates.isPublished ?? existingTrack?.isPublished ?? true,
+      });
+      await recordActivityLog({
+        actionType: updates.coverUrl && updates.coverUrl !== existingTrack?.coverUrl ? 'artwork_updated' : 'song_updated',
+        affectedRecordId: trackId,
+        targetType: 'song',
+        previousValues: existingTrack
+          ? { title: existingTrack.title, artistName: existingTrack.artistName, coverUrl: existingTrack.coverUrl }
+          : undefined,
+        newValues: { title: nextTitle, artistName: nextArtist, coverUrl: nextCover },
       });
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `musicTracks/${trackId}`);
@@ -5798,6 +6177,12 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       imageUrl: absVidImg,
       videoUrl: absVidUrl,
     });
+    void recordActivityLog({
+      actionType: 'video_uploaded',
+      affectedRecordId: id,
+      targetType: 'video',
+      newValues: { title: data.title.trim(), sourceType: data.sourceType },
+    });
     return id;
   };
 
@@ -5928,6 +6313,13 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       authorName: nextArtist,
       youtubeId: existingVid?.youtubeId,
       isPublished: updates.isPublished ?? existingVid?.isPublished ?? true,
+    });
+    await recordActivityLog({
+      actionType: 'video_updated',
+      affectedRecordId: videoId,
+      targetType: 'video',
+      previousValues: existingVid ? { title: existingVid.title, thumbnailUrl: existingVid.thumbnailUrl } : undefined,
+      newValues: { title: nextTitle, thumbnailUrl: nextThumb },
     });
   };
 
@@ -6079,6 +6471,12 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     } catch {
       // Comment is already recorded in state and server engagement ledger
     }
+    void recordActivityLog({
+      actionType: 'comment_created',
+      affectedRecordId: postId,
+      targetType: 'feed',
+      newValues: { commentId, content: content.trim().slice(0, 120) },
+    });
   };
 
   const toggleSavePost = async (postId: string) => {
@@ -6180,6 +6578,12 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, `videos/${cleanVidId}/comments/${commentId}`);
     }
+    void recordActivityLog({
+      actionType: 'comment_created',
+      affectedRecordId: cleanVidId,
+      targetType: 'video',
+      newValues: { commentId, content: content.trim().slice(0, 120) },
+    });
   };
 
   const shareContent = async (params: {
@@ -6552,6 +6956,13 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       } finally {
         followPendingRef.current.delete(artistId);
       }
+      void recordActivityLog({
+        actionType: 'follow_toggled',
+        affectedRecordId: artistId,
+        targetType: 'artist',
+        previousValues: { following: wasFollowing },
+        newValues: { following: !wasFollowing },
+      });
       return;
     }
 
@@ -6615,6 +7026,13 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           createdAt: serverTimestamp(),
         }).catch(() => {});
       }
+      void recordActivityLog({
+        actionType: 'follow_toggled',
+        affectedRecordId: artistId,
+        targetType: 'artist',
+        previousValues: { following: wasFollowing },
+        newValues: { following: !wasFollowing },
+      });
     } catch (error) {
       // Rollback optimistic UI state if persistence fails
       setFollowedArtistIds(prevFollowed);
@@ -6876,6 +7294,12 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     } finally {
       likePendingRef.current.delete(lockKey);
     }
+    void recordActivityLog({
+      actionType: 'like_toggled',
+      affectedRecordId: cleanTargetId,
+      targetType,
+      newValues: { liked: !alreadyLikedLocal },
+    });
   };
 
   const likeTrack = async (trackId: string) => {
@@ -7466,6 +7890,12 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       baseCount: Number(existing?.views || 0),
     });
     if (auth.currentUser) {
+      void recordActivityLog({
+        actionType: 'view_recorded',
+        affectedRecordId: videoId,
+        targetType: 'video',
+        newValues: { views: nextViews },
+      });
       updateDoc(doc(db, 'videos', videoId), {
         views: increment(1),
         updatedAt: serverTimestamp(),
@@ -7671,6 +8101,12 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     } catch {
       // Already recorded locally and in server engagement ledger
     }
+    void recordActivityLog({
+      actionType: 'comment_created',
+      affectedRecordId: cleanId,
+      targetType: 'fb_post',
+      newValues: { commentId, content: trimmed.slice(0, 120) },
+    });
   };
 
   // K12 Upload Workflow Records & Mobile Money Checkout Persistence
@@ -7780,6 +8216,12 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, `upload_payments/${cleanPayId}`);
     }
+    void recordActivityLog({
+      actionType: existing?.exists() ? 'payment_status_updated' : 'payment_created',
+      affectedRecordId: cleanPayId,
+      targetType: 'upload_payment',
+      newValues: { uploadId: params.uploadId, status: params.status, paymentMethod: params.paymentMethod },
+    });
   };
 
   const saveUploadProcessingJob = async (params: {
@@ -7873,6 +8315,12 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (!res.ok) {
       throw new Error(data.error || 'Payment initiation failed.');
     }
+    void recordActivityLog({
+      actionType: 'payment_created',
+      affectedRecordId: paymentId,
+      targetType: 'payment',
+      newValues: { status: data.status || 'pending', method: params.method, amount },
+    });
     return {
       status: data.status || 'pending',
       message: data.merchantInstructions || 'Mobile Money payment initiated with Lipila.',
@@ -8381,6 +8829,17 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const logAdminAction = async (action: string, targetType: string, targetId?: string, details?: string) => {
     if (!firebaseUser || !isAdmin) return;
     const id = makeId('log');
+    const localLog: AdminLog = {
+      id,
+      adminId: firebaseUser.uid,
+      adminEmail: firebaseUser.email || 'admin',
+      action,
+      targetType,
+      targetId,
+      details,
+      createdAt: new Date().toISOString(),
+    };
+    setAdminLogs((prev) => [localLog, ...prev.filter((l) => l.id !== id)].slice(0, 120));
     const payload = cleanObject({
       id,
       adminId: firebaseUser.uid,
@@ -8632,6 +9091,249 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     logAdminAction('Retried Central YouTube Upload Job', 'youtube_upload_job', job.id, result.youtubeId);
   };
 
+  const refreshAdminDashboardData = async () => {
+    const activeUser = auth.currentUser || firebaseUser;
+    if (!activeUser || !isAdmin) return;
+    try {
+      const token = await activeUser.getIdToken();
+      if (!token) return;
+      const res = await fetch('/api/admin/dashboard-data', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const json = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        users?: UserPrivate[];
+        profiles?: PublicProfile[];
+        artistProfiles?: ArtistProfile[];
+        tracks?: MusicTrack[];
+        albums?: AlbumItem[];
+        playlists?: PlaylistItem[];
+        videos?: VideoItem[];
+        payments?: Record<string, unknown>[];
+        uploads?: UploadRecord[];
+        reports?: ContentReport[];
+        adminLogs?: AdminLog[];
+        activityLogs?: ActivityLog[];
+      } | null;
+      if (!res.ok || !json?.ok) return;
+
+      if (Array.isArray(json.users)) setAllUsers(json.users);
+      if (Array.isArray(json.profiles) && json.profiles.length > 0) {
+        setProfiles((prev) => {
+          const map = new Map(prev.map((p) => [p.uid, p]));
+          for (const p of json.profiles!) if (p?.uid) map.set(p.uid, { ...(map.get(p.uid) || {}), ...p });
+          return Array.from(map.values());
+        });
+      }
+      if (Array.isArray(json.artistProfiles) && json.artistProfiles.length > 0) {
+        setArtistProfiles((prev) => {
+          const map = new Map(prev.map((a) => [a.uid, a]));
+          for (const a of json.artistProfiles!) if (a?.uid) map.set(a.uid, { ...(map.get(a.uid) || {}), ...a });
+          return Array.from(map.values());
+        });
+      }
+      if (Array.isArray(json.tracks) && json.tracks.length > 0) {
+        setAllTracksAdmin(json.tracks);
+        setRawPublicTracks((prev) => {
+          const map = new Map(prev.map((t) => [t.id, t]));
+          for (const t of json.tracks!) if (t?.id) map.set(t.id, t);
+          return Array.from(map.values());
+        });
+      }
+      if (Array.isArray(json.albums) && json.albums.length > 0) {
+        setRawPublicAlbums((prev) => {
+          const map = new Map(prev.map((a) => [a.id, a]));
+          for (const a of json.albums!) if (a?.id) map.set(a.id, a);
+          return Array.from(map.values());
+        });
+      }
+      if (Array.isArray(json.playlists) && json.playlists.length > 0) {
+        setRawPublicPlaylists((prev) => {
+          const map = new Map(prev.map((p) => [p.id, p]));
+          for (const p of json.playlists!) if (p?.id) map.set(p.id, p);
+          return Array.from(map.values());
+        });
+      }
+      if (Array.isArray(json.videos) && json.videos.length > 0) {
+        setRawPublicVideos((prev) => {
+          const map = new Map(prev.map((v) => [v.id, v]));
+          for (const v of json.videos!) if (v?.id) map.set(v.id, v);
+          return Array.from(map.values());
+        });
+      }
+      if (Array.isArray(json.uploads)) setUploadRecords(json.uploads);
+      if (Array.isArray(json.payments)) {
+        const mappedPayments: PaymentRecord[] = [];
+        const mappedUploadPayments: UploadPayment[] = [];
+        for (const p of json.payments) {
+          const id = String(p.id || p.paymentReference || '');
+          if (!id) continue;
+          const rawStatus = String(p.status || 'pending');
+          mappedPayments.push({
+            id,
+            userId: String(p.userId || ''),
+            type: p.type === 'subscription' ? 'subscription' : 'song_publish',
+            trackId: typeof p.trackId === 'string' ? p.trackId : undefined,
+            amount: Number(p.amount ?? 12),
+            currency: 'ZMW',
+            method: String(p.paymentMethod || p.method || 'Mobile Money'),
+            accountRef: String(p.phoneNumber || p.accountRef || ''),
+            gatewayRef: typeof p.gatewayRef === 'string' ? p.gatewayRef : typeof p.providerTransactionId === 'string' ? p.providerTransactionId : undefined,
+            status: rawStatus === 'paid' || rawStatus === 'verified' ? 'verified' : rawStatus === 'refunded' ? 'refunded' : rawStatus === 'pending' ? 'pending' : 'failed',
+            createdAt: (p.createdAt || new Date().toISOString()) as PaymentRecord['createdAt'],
+          });
+          if (p.uploadId || p.paymentReference || p.uploadType || p.paymentMethod) {
+            mappedUploadPayments.push({
+              id,
+              paymentReference: String(p.paymentReference || id),
+              providerTransactionId: typeof p.providerTransactionId === 'string' ? p.providerTransactionId : undefined,
+              userId: String(p.userId || ''),
+              userEmail: typeof p.userEmail === 'string' ? p.userEmail : undefined,
+              uploadId: String(p.uploadId || p.trackId || id),
+              uploadType: p.uploadType === 'video' ? 'video' : 'song',
+              title: typeof p.title === 'string' ? p.title : undefined,
+              amount: 12 as const,
+              currency: 'ZMW',
+              paymentMethod: (String(p.paymentMethod || p.method || 'MTN Mobile Money') as MobileMoneyNetwork),
+              phoneNumber: String(p.phoneNumber || p.accountRef || ''),
+              status: (rawStatus === 'verified' ? 'paid' : rawStatus) as UploadPayment['status'],
+              statusMessage: typeof p.statusMessage === 'string' ? p.statusMessage : undefined,
+              createdAt: p.createdAt as UploadPayment['createdAt'],
+              updatedAt: p.updatedAt as UploadPayment['updatedAt'],
+              verifiedAt: typeof p.verifiedAt === 'string' ? p.verifiedAt : undefined,
+            });
+          }
+        }
+        if (mappedPayments.length > 0) setPayments(mappedPayments);
+        if (mappedUploadPayments.length > 0) setUploadPayments(mappedUploadPayments);
+      }
+      if (Array.isArray(json.reports)) setReports(json.reports);
+      if (Array.isArray(json.adminLogs)) setAdminLogs(json.adminLogs);
+      if (Array.isArray(json.activityLogs)) setActivityLogs(json.activityLogs);
+    } catch {
+      // Best-effort live admin sync
+    }
+  };
+
+  useEffect(() => {
+    if (firebaseUser?.uid && isAdmin) {
+      void refreshAdminDashboardData();
+    }
+  }, [firebaseUser?.uid, isAdmin]);
+
+  const adminUpdateUserAccount = async (
+    uid: string,
+    payload: Partial<PublicProfile> & {
+      email?: string;
+      isSubscribed?: boolean;
+      suspended?: boolean;
+      propagateArtistName?: boolean;
+    }
+  ) => {
+    if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    const token = await firebaseUser.getIdToken();
+    const res = await fetch(`/api/admin/users/${encodeURIComponent(uid)}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
+    });
+    const json = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      error?: string;
+      user?: UserPrivate;
+      profile?: PublicProfile;
+      artistProfile?: ArtistProfile | null;
+    };
+    if (!res.ok || !json.ok) {
+      throw new Error(json.error || 'Could not save user account changes in database.');
+    }
+    if (json.user) {
+      setAllUsers((prev) =>
+        prev.some((u) => u.uid === uid) ? prev.map((u) => (u.uid === uid ? json.user! : u)) : [json.user!, ...prev]
+      );
+    }
+    if (json.profile) {
+      setProfiles((prev) =>
+        prev.some((p) => p.uid === uid) ? prev.map((p) => (p.uid === uid ? json.profile! : p)) : [json.profile!, ...prev]
+      );
+      if (firebaseUser.uid === uid) {
+        setCurrentProfile(json.profile);
+      }
+    }
+    if (json.artistProfile) {
+      setArtistProfiles((prev) =>
+        prev.some((a) => a.uid === uid)
+          ? prev.map((a) => (a.uid === uid ? json.artistProfile! : a))
+          : [json.artistProfile!, ...prev]
+      );
+    }
+    if (payload.propagateArtistName && json.profile?.displayName) {
+      const nextName = json.profile.displayName;
+      setRawPublicTracks((prev) => prev.map((t) => (t.artistId === uid ? { ...t, artistName: nextName } : t)));
+      setAllTracksAdmin((prev) => prev.map((t) => (t.artistId === uid ? { ...t, artistName: nextName } : t)));
+      setMyTracks((prev) => prev.map((t) => (t.artistId === uid ? { ...t, artistName: nextName } : t)));
+      setRawPublicAlbums((prev) => prev.map((a) => (a.artistId === uid ? { ...a, artistName: nextName } : a)));
+      setRawPublicVideos((prev) => prev.map((v) => (v.artistId === uid ? { ...v, artistName: nextName } : v)));
+    }
+    logAdminAction('Updated User Account', 'user', uid, payload.role ? `role=${payload.role}` : payload.displayName);
+    void refreshAdminDashboardData().catch(() => {});
+  };
+
+  const adminUpdateSongFull = async (
+    trackId: string,
+    payload: Partial<MusicTrack> & { cleanupReplacedMedia?: boolean }
+  ): Promise<MusicTrack> => {
+    if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    const token = await firebaseUser.getIdToken();
+    const res = await fetch(`/api/admin/songs/${encodeURIComponent(trackId)}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
+    });
+    const json = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; track?: MusicTrack };
+    if (!res.ok || !json.ok || !json.track) {
+      throw new Error(json.error || 'Could not update song in database.');
+    }
+    const updated = json.track;
+    setRawPublicTracks((prev) => prev.map((t) => (t.id === trackId ? updated : t)));
+    setAllTracksAdmin((prev) => prev.map((t) => (t.id === trackId ? updated : t)));
+    setMyTracks((prev) => prev.map((t) => (t.id === trackId ? updated : t)));
+    setCurrentTrack((prev) => (prev && prev.id === trackId ? updated : prev));
+    setQueue((prev) => prev.map((t) => (t.id === trackId ? updated : t)));
+    logAdminAction('Edited Song Metadata & Media', 'musicTrack', trackId, updated.title);
+    void refreshAdminDashboardData().catch(() => {});
+    return updated;
+  };
+
+  const adminUpdateVideoFull = async (videoId: string, payload: Partial<VideoItem>): Promise<VideoItem> => {
+    if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    const token = await firebaseUser.getIdToken();
+    const res = await fetch(`/api/admin/videos/${encodeURIComponent(videoId)}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
+    });
+    const json = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; video?: VideoItem };
+    if (!res.ok || !json.ok || !json.video) {
+      throw new Error(json.error || 'Could not update video in database.');
+    }
+    const updated = json.video;
+    setRawPublicVideos((prev) => prev.map((v) => (v.id === videoId ? updated : v)));
+    setMyVideos((prev) => prev.map((v) => (v.id === videoId ? updated : v)));
+    logAdminAction('Edited Video Details', 'video', videoId, updated.title);
+    void refreshAdminDashboardData().catch(() => {});
+    return updated;
+  };
+
   const adminToggleTrackPublished = async (trackId: string, isPublished: boolean) => {
     try {
       await updateDoc(doc(db, 'musicTracks', trackId), { isPublished, updatedAt: serverTimestamp() });
@@ -8687,12 +9389,41 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     collectionName: 'musicTracks' | 'videos' | 'feedPosts' | 'albums' | 'playlists',
     id: string
   ) => {
+    if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    if (collectionName === 'musicTracks') {
+      const token = await firebaseUser.getIdToken();
+      const res = await fetch(`/api/admin/songs/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const json = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!res.ok || !json.ok) {
+        throw new Error(json.error || 'Failed to permanently delete song from database.');
+      }
+      setRawPublicTracks((prev) => prev.filter((x) => x.id !== id));
+      setAllTracksAdmin((prev) => prev.filter((x) => x.id !== id));
+      setMyTracks((prev) => prev.filter((x) => x.id !== id));
+      setQueue((prev) => prev.filter((x) => x.id !== id));
+      if (currentTrackRef.current?.id === id) {
+        closePlayer();
+        setCurrentTrack(null);
+      }
+      setRawPublicAlbums((prev) => prev.map((a) => (a.trackIds?.includes(id) ? { ...a, trackIds: a.trackIds.filter((tid) => tid !== id) } : a)));
+      setMyAlbums((prev) => prev.map((a) => (a.trackIds?.includes(id) ? { ...a, trackIds: a.trackIds.filter((tid) => tid !== id) } : a)));
+      setRawPublicPlaylists((prev) => prev.map((p) => (p.trackIds?.includes(id) ? { ...p, trackIds: p.trackIds.filter((tid) => tid !== id) } : p)));
+      setMyPlaylists((prev) => prev.map((p) => (p.trackIds?.includes(id) ? { ...p, trackIds: p.trackIds.filter((tid) => tid !== id) } : p)));
+      setWeeklyTopSongsStored((prev) => prev.filter((w) => w.trackId !== id));
+      logAdminAction('Permanently Deleted Song & Media', 'musicTracks', id);
+      void refreshAdminDashboardData().catch(() => {});
+      return;
+    }
+
     try {
-      if (collectionName === 'musicTracks') {
-        setRawPublicTracks((prev) => prev.filter((x) => x.id !== id));
-        setAllTracksAdmin((prev) => prev.filter((x) => x.id !== id));
-        setMyTracks((prev) => prev.filter((x) => x.id !== id));
-      } else if (collectionName === 'videos') {
+      if (!FIRESTORE_CATALOG_DISCONNECTED) {
+        await deleteDoc(doc(db, collectionName, id));
+      }
+      await mirrorDeleteToSupabase(FIRESTORE_TO_SUPABASE_TABLE[collectionName], id);
+      if (collectionName === 'videos') {
         setRawPublicVideos((prev) => prev.filter((x) => x.id !== id));
         setMyVideos((prev) => prev.filter((x) => x.id !== id));
       } else if (collectionName === 'feedPosts') {
@@ -8704,11 +9435,13 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setRawPublicPlaylists((prev) => prev.filter((x) => x.id !== id));
         setMyPlaylists((prev) => prev.filter((x) => x.id !== id));
       }
-      if (!FIRESTORE_CATALOG_DISCONNECTED) {
-        await deleteDoc(doc(db, collectionName, id));
-      }
-      await mirrorDeleteToSupabase(FIRESTORE_TO_SUPABASE_TABLE[collectionName], id);
       logAdminAction(`Deleted ${collectionName} Item`, collectionName, id);
+      await recordActivityLog({
+        actionType: 'admin_content_deleted',
+        affectedRecordId: id,
+        targetType: collectionName,
+        details: `Deleted ${collectionName} record ${id}`,
+      });
     } catch (error) {
       if (!FIRESTORE_CATALOG_DISCONNECTED) {
         handleFirestoreError(error, OperationType.DELETE, `${collectionName}/${id}`);
@@ -8891,100 +9624,13 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const adminSetUserSuspended = async (uid: string, suspended: boolean) => {
-    try {
-      const userRec = allUsers.find((u) => u.uid === uid);
-      if (userRec) {
-        await updateDoc(doc(db, 'users', uid), { suspended, updatedAt: serverTimestamp() });
-      } else {
-        const pubRec = profiles.find((p) => p.uid === uid);
-        const artRec = artistProfiles.find((a) => a.uid === uid);
-        await setDoc(doc(db, 'users', uid), {
-          uid,
-          email: pubRec?.contactEmail || `${uid}@zedvevo.user`,
-          displayName: pubRec?.displayName || artRec?.artistName || 'Zedvevo Member',
-          role: pubRec?.role || 'listener',
-          isSubscribed: false,
-          suspended,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-      logAdminAction(suspended ? 'Suspended User' : 'Activated User', 'user', uid);
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
-    }
+    await adminUpdateUserAccount(uid, { suspended });
+    logAdminAction(suspended ? 'Suspended User' : 'Activated User', 'user', uid);
   };
 
   const adminSetUserRole = async (uid: string, role: AccountRole) => {
-    try {
-      const userRec = allUsers.find((u) => u.uid === uid);
-      const pubRec = profiles.find((p) => p.uid === uid);
-      const artRec = artistProfiles.find((a) => a.uid === uid);
-      const fallbackName =
-        pubRec?.displayName ||
-        userRec?.displayName ||
-        artRec?.artistName ||
-        'Zedvevo Member';
-      const fallbackEmail = userRec?.email || pubRec?.contactEmail || `${uid}@zedvevo.user`;
-
-      const batch = writeBatch(db);
-      const userRef = doc(db, 'users', uid);
-      if (userRec) {
-        batch.update(userRef, { role, updatedAt: serverTimestamp() });
-      } else {
-        batch.set(userRef, {
-          uid,
-          email: fallbackEmail,
-          displayName: fallbackName,
-          role,
-          isSubscribed: false,
-          suspended: false,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-
-      const pubRef = doc(db, 'publicProfiles', uid);
-      if (pubRec) {
-        batch.update(pubRef, { role, updatedAt: serverTimestamp() });
-      } else {
-        batch.set(pubRef, {
-          uid,
-          displayName: fallbackName,
-          role,
-          verified: artRec?.verified ?? false,
-          followersCount: artRec?.followersCount ?? 0,
-          followingCount: artRec?.followingCount ?? 0,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-      await batch.commit();
-
-      if (role !== 'listener' && !artRec) {
-        await setDoc(
-          doc(db, 'artist_profiles', uid),
-          cleanObject({
-            uid,
-            artistName: fallbackName,
-            genre: pubRec?.genre || 'Music',
-            country: pubRec?.country || 'Zambia',
-            city: pubRec?.city || 'Lusaka',
-            bio: pubRec?.bio || '',
-            avatarUrl: pubRec?.avatarUrl || '',
-            verified: pubRec?.verified ?? false,
-            followersCount: pubRec?.followersCount ?? 0,
-            followingCount: pubRec?.followingCount ?? 0,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          })
-        ).catch(() => {});
-      }
-
-      logAdminAction(`Changed User Role to ${role}`, 'user', uid);
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
-    }
+    await adminUpdateUserAccount(uid, { role });
+    logAdminAction(`Changed User Role to ${role}`, 'user', uid);
   };
 
   const adminGrantAdminAccess = async (uid: string, email: string) => {
@@ -9036,6 +9682,13 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         })
       );
       logAdminAction(`Marked Report ${status}`, 'report', reportId, moderatorNotes);
+      setReports((prev) => prev.map((r) => (r.id === reportId ? { ...r, status, moderatorNotes: moderatorNotes?.trim() } : r)));
+      await recordActivityLog({
+        actionType: 'report_updated',
+        affectedRecordId: reportId,
+        targetType: 'report',
+        newValues: { status, moderatorNotes: moderatorNotes?.trim() },
+      });
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `reports/${reportId}`);
     }
@@ -9045,6 +9698,12 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     try {
       await deleteDoc(doc(db, 'feedPosts', postId, 'comments', commentId));
       logAdminAction('Deleted Feed Comment', 'feedComment', commentId, postId);
+      await recordActivityLog({
+        actionType: 'comment_deleted',
+        affectedRecordId: commentId,
+        targetType: 'feedComment',
+        details: `Deleted comment on post ${postId}`,
+      });
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `feedPosts/${postId}/comments/${commentId}`);
     }
@@ -9054,6 +9713,12 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     try {
       await deleteDoc(doc(db, 'videos', videoId, 'comments', commentId));
       logAdminAction('Deleted Video Comment', 'videoComment', commentId, videoId);
+      await recordActivityLog({
+        actionType: 'comment_deleted',
+        affectedRecordId: commentId,
+        targetType: 'videoComment',
+        details: `Deleted comment on video ${videoId}`,
+      });
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `videos/${videoId}/comments/${commentId}`);
     }
@@ -9487,6 +10152,12 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       });
       if (!res.ok) throw new Error(res.error || 'Could not create advertisement in Supabase.');
       logAdminAction('Created Advertisement', 'advertisement', id, `${data.title} (${data.placement})`);
+      void recordActivityLog({
+        actionType: 'advertisement_updated',
+        affectedRecordId: id,
+        targetType: 'advertisement',
+        newValues: { action: 'created', title: data.title, placement: data.placement, provider: data.provider },
+      });
       return;
     }
     const fullPayload = cleanObject({
@@ -9524,6 +10195,12 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         await setDoc(doc(db, 'advertisements', id), legacyPayload);
       }
       logAdminAction('Created Advertisement', 'advertisement', id, `${data.title} (${data.placement})`);
+      void recordActivityLog({
+        actionType: 'advertisement_updated',
+        affectedRecordId: id,
+        targetType: 'advertisement',
+        newValues: { action: 'created', title: data.title, placement: data.placement },
+      });
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, `advertisements/${id}`);
     }
@@ -9539,6 +10216,12 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       });
       if (!res.ok) throw new Error(res.error || 'Could not update advertisement in Supabase.');
       logAdminAction('Updated Advertisement', 'advertisement', adId);
+      void recordActivityLog({
+        actionType: 'advertisement_updated',
+        affectedRecordId: adId,
+        targetType: 'advertisement',
+        newValues: updates,
+      });
       return;
     }
     const cleanUpdates = cleanObjectDeep(
@@ -9596,11 +10279,23 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       });
       if (!res.ok) throw new Error(res.error || 'Could not update advertisement in Supabase.');
       logAdminAction(active ? 'Activated Advertisement' : 'Paused Advertisement', 'advertisement', adId);
+      void recordActivityLog({
+        actionType: 'advertisement_updated',
+        affectedRecordId: adId,
+        targetType: 'advertisement',
+        newValues: { active },
+      });
       return;
     }
     try {
       await updateDoc(doc(db, 'advertisements', adId), { active, updatedAt: serverTimestamp() });
       logAdminAction(active ? 'Activated Advertisement' : 'Paused Advertisement', 'advertisement', adId);
+      void recordActivityLog({
+        actionType: 'advertisement_updated',
+        affectedRecordId: adId,
+        targetType: 'advertisement',
+        newValues: { active },
+      });
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `advertisements/${adId}`);
     }
@@ -9611,12 +10306,24 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setAdvertisements((prev) => prev.filter((a) => a.id !== adId));
       await mirrorDeleteToSupabase('advertisements', adId);
       logAdminAction('Deleted Advertisement', 'advertisement', adId);
+      void recordActivityLog({
+        actionType: 'advertisement_updated',
+        affectedRecordId: adId,
+        targetType: 'advertisement',
+        newValues: { action: 'deleted' },
+      });
       return;
     }
     try {
       await deleteDoc(doc(db, 'advertisements', adId));
       void mirrorDeleteToSupabase('advertisements', adId);
       logAdminAction('Deleted Advertisement', 'advertisement', adId);
+      void recordActivityLog({
+        actionType: 'advertisement_updated',
+        affectedRecordId: adId,
+        targetType: 'advertisement',
+        newValues: { action: 'deleted' },
+      });
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `advertisements/${adId}`);
     }
@@ -9913,7 +10620,6 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           ? mergeAdsterraConfigs(base.adsterraConfig, settings.adsterraConfig)
           : base.adsterraConfig,
       };
-      setAdminSettings(nextSettings);
       const res = await pushCollectionsToSupabase({
         app_settings: [
           {
@@ -9924,7 +10630,50 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         ],
       });
       if (!res.ok) throw new Error(res.error || 'Could not save settings to Supabase.');
+      setAdminSettings(nextSettings);
+      const publicMirror = cleanObjectDeep(
+        {
+          appName: nextSettings.appName,
+          appDescription: nextSettings.appDescription,
+          logoUrl: nextSettings.logoUrl,
+          faviconUrl: nextSettings.faviconUrl,
+          heroBannerUrl: nextSettings.heroBannerUrl,
+          backgroundImageUrl: nextSettings.backgroundImageUrl,
+          primaryColor: nextSettings.primaryColor,
+          secondaryColor: nextSettings.secondaryColor,
+          accentColor: nextSettings.accentColor,
+          announcementText: nextSettings.announcementText,
+          homepageSections: nextSettings.homepageSections,
+          navLabels: nextSettings.navLabels,
+          maintenanceMode: nextSettings.maintenanceMode,
+          maintenanceMessage: nextSettings.maintenanceMessage,
+          allowRegistrations: nextSettings.allowRegistrations,
+          allowSongUploads: nextSettings.allowSongUploads,
+          allowVideoUploads: nextSettings.allowVideoUploads,
+          allowFeedPosts: nextSettings.allowFeedPosts,
+          allowComments: nextSettings.allowComments,
+          requireUploadFee: nextSettings.requireUploadFee,
+          defaultDownloadsEnabled: nextSettings.defaultDownloadsEnabled,
+          enableYouTubeDiscovery: nextSettings.enableYouTubeDiscovery,
+          showSiteViewsCounter: nextSettings.showSiteViewsCounter,
+          showHeroBanner: nextSettings.showHeroBanner,
+          showMostViewedHome: nextSettings.showMostViewedHome,
+          socialLinks: nextSettings.socialLinks,
+          adsterraConfig: nextSettings.adsterraConfig,
+          adNetworksConfig: nextSettings.adNetworksConfig,
+          updatedAt: serverTimestamp(),
+        },
+        new Set(['whatsapp', 'helpMessage', 'helpLabel', 'website', 'youtube', 'instagram', 'facebook', 'tiktok', 'announcementText', 'maintenanceMessage'])
+      );
+      setDoc(doc(db, 'publicConfig', 'global'), publicMirror, { merge: true }).catch(() => {});
       logAdminAction('Saved Platform Branding & System Operations', 'app_settings', 'admin_settings');
+      await recordActivityLog({
+        actionType: 'admin_settings_updated',
+        affectedRecordId: 'admin_settings',
+        targetType: 'settings',
+        newValues: Object.keys(settings),
+        details: 'Updated platform settings & WhatsApp support configuration',
+      });
       return;
     }
     try {
@@ -9973,6 +10722,9 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         'instagram',
         'facebook',
         'tiktok',
+        'whatsapp',
+        'helpLabel',
+        'helpMessage',
       ]);
 
       const mergedSocialLinks = cleanObjectDeep(
@@ -10346,6 +11098,13 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         );
       }
       logAdminAction('Saved Platform Branding & System Operations', 'adminSettings', 'global');
+      await recordActivityLog({
+        actionType: 'admin_settings_updated',
+        affectedRecordId: 'global',
+        targetType: 'settings',
+        newValues: Object.keys(settings),
+        details: 'Updated platform settings',
+      });
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, 'adminSettings/global');
     }
@@ -10393,7 +11152,15 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }
       }
       await batch.commit();
+      setPayments((prev) => prev.map((p) => (p.id === paymentId ? { ...p, status } : p)));
       logAdminAction(`Payment ${status}`, 'payment', paymentId);
+      await recordActivityLog({
+        actionType: 'payment_status_updated',
+        affectedRecordId: paymentId,
+        targetType: 'payment',
+        newValues: { status, userId, type, trackId },
+        details: `Admin marked payment ${paymentId} as ${status}`,
+      });
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `payments/${paymentId}`);
     }
@@ -10732,6 +11499,13 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
 
       logAdminAction('Updated Artist Profile', 'publicProfile', cleanUid, nextName || cleanUid);
+      await recordActivityLog({
+        actionType: 'artist_profile_updated',
+        affectedRecordId: cleanUid,
+        targetType: 'artistProfile',
+        previousValues: existingPub ? { displayName: existingPub.displayName, genre: existingPub.genre } : undefined,
+        newValues: { displayName: mergedProfile.displayName, genre: mergedProfile.genre },
+      });
       return {
         updatedTracks: changedTracks.length,
         updatedAlbums: changedAlbums.length,
@@ -11924,6 +12698,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         savedPostIds,
         reports,
         adminLogs,
+        activityLogs,
         adminsList,
         downloadProgress,
         recentTrackIds,
@@ -11975,6 +12750,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         updateMyAccountRole,
         updateMyProfile,
         changeUserEmailSecurely,
+        recordActivityLog,
         playTrack,
         playPodcastEpisode,
         togglePlay,
@@ -12061,6 +12837,10 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         markAllNotificationsRead,
         recordAdImpression,
         recordAdClick,
+        refreshAdminDashboardData,
+        adminUpdateUserAccount,
+        adminUpdateSongFull,
+        adminUpdateVideoFull,
         logAdminAction,
         adminConnectOfficialYouTube,
         adminDisconnectOfficialYouTube,

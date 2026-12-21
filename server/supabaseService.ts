@@ -987,6 +987,57 @@ export async function getBufferFromSupabaseStorage(
   }
 }
 
+export async function deleteObjectFromSupabaseStorage(
+  filename: string
+): Promise<{ ok: boolean; error?: string }> {
+  const cleanName = path.basename(filename.trim());
+  if (!cleanName || cleanName === '.' || cleanName === '..') {
+    return { ok: false, error: 'Invalid filename.' };
+  }
+  const writer = getSupabaseWriteClient();
+  if (!writer) {
+    return { ok: false, error: 'Supabase server write key is not configured.' };
+  }
+  try {
+    const { error } = await writer.storage.from(SUPABASE_MEDIA_BUCKET).remove([cleanName]);
+    if (error && !String(error.message || '').toLowerCase().includes('not found')) {
+      return { ok: false, error: error.message };
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+export async function listSupabaseRows(
+  table: SupabaseTableName,
+  limit = 500
+): Promise<Array<Record<string, unknown>>> {
+  if (!isValidSupabaseTable(table)) return [];
+  const writer = getSupabaseWriteClient();
+  if (!writer) return [];
+  try {
+    const { data, error } = await writer
+      .from(table)
+      .select('id,payload,updated_at')
+      .limit(Math.min(Math.max(1, limit), 1000));
+    if (error || !Array.isArray(data)) return [];
+    return data
+      .map((row): Record<string, unknown> | null => {
+        const rec = row as { id?: string; payload?: unknown; updated_at?: string };
+        const p =
+          rec.payload && typeof rec.payload === 'object' && !Array.isArray(rec.payload)
+            ? (rec.payload as Record<string, unknown>)
+            : {};
+        const resolvedId = String(p.id || p.uid || rec.id || '').trim();
+        return resolvedId ? { ...p, id: resolvedId } : null;
+      })
+      .filter((r): r is Record<string, unknown> => r !== null);
+  } catch {
+    return [];
+  }
+}
+
 export async function migrateLocalUploadsToSupabaseStorage(
   uploadsDir: string
 ): Promise<{ ok: boolean; uploaded: string[]; skipped: string[]; errors: string[] }> {

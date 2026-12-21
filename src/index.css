@@ -152,6 +152,19 @@ button, a, [role="button"] {
   }
 }
 
+@keyframes zed-whatsapp-float {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+.whatsapp-fab-float {
+  animation: zed-whatsapp-float 3.2s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .card-3d {
     transition: none;
@@ -160,6 +173,9 @@ button, a, [role="button"] {
     transform: none;
   }
   .ios-skeleton {
+    animation: none;
+  }
+  .whatsapp-fab-float {
     animation: none;
   }
 }

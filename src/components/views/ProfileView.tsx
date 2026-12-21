@@ -89,6 +89,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
   const [showPreviewModal, setShowPreviewModal] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileMsg, setProfileMsg] = useState('');
+  const [roleMsg, setRoleMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const [newAuthEmail, setNewAuthEmail] = useState('');
   const [currentPassword, setCurrentPassword] = useState('');
@@ -245,11 +246,23 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
     if (nextRole === currentProfile.role) return;
     setSwitchingRole(true);
     setProfileMsg('');
+    setRoleMsg(null);
     try {
       await updateMyAccountRole(nextRole);
-      setProfileMsg(`Account switched to ${nextRole.toUpperCase()} — all existing content and followers remain intact.`);
+      const labelMap: Record<typeof nextRole, string> = {
+        listener: 'Music Listener / Fan',
+        artist: 'Artist',
+        creator: 'Content Creator',
+        label: 'Record Label',
+        influencer: 'Influencer',
+      };
+      const successText = `Role updated to ${labelMap[nextRole]}. Interface permissions are active and all songs, followers, and uploads remain intact.`;
+      setProfileMsg(successText);
+      setRoleMsg({ type: 'success', text: successText });
     } catch (err) {
-      setProfileMsg(err instanceof Error ? err.message : 'Unable to switch role.');
+      const errText = err instanceof Error ? err.message : 'Unable to switch role.';
+      setProfileMsg(errText);
+      setRoleMsg({ type: 'error', text: errText });
     } finally {
       setSwitchingRole(false);
     }
@@ -422,7 +435,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
               </button>
             </div>
             <p className="text-xs text-[#5A6B82] mt-1">
-              {firebaseUser.email} · {isAdmin ? 'Member' : currentProfile.role}
+              {firebaseUser.email} · <span className="capitalize font-semibold text-[#071B3A]">{currentProfile.role}</span>
+              {isAdmin ? ' · Administrator' : ''}
             </p>
             <div className="mt-2 flex flex-wrap items-center justify-center sm:justify-start gap-3 text-xs">
               <button
@@ -494,6 +508,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
               <p className="text-[11px] text-[#5A6B82]">
                 Switch roles anytime without losing existing music, videos, posts, or followers.
               </p>
+              {roleMsg && (
+                <p
+                  className={`text-xs font-semibold rounded-xl px-3 py-2 border ${
+                    roleMsg.type === 'success'
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      : 'bg-red-50 border-red-200 text-red-700'
+                  }`}
+                >
+                  {roleMsg.text}
+                </p>
+              )}
             </div>
           </div>
         </div>
