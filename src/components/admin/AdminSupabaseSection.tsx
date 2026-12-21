@@ -10,12 +10,18 @@ import {
   Loader2,
   Radio,
   HardDrive,
+  KeyRound,
+  Trash2,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { useZedvevo } from '../../context/ZedvevoContext';
 import { SUPABASE_TABLES, type SupabaseTableName } from '../../lib/supabase';
 import {
+  clearSupabaseWriteKey,
   fetchSupabaseAdminStatus,
   pushCollectionsToSupabase,
+  saveSupabaseWriteKey,
   type SupabaseAdminStatusResponse,
   type SupabasePushTableResult,
 } from '../../services/supabaseSyncService';
@@ -81,6 +87,11 @@ export const AdminSupabaseSection: React.FC<AdminSupabaseSectionProps> = ({
   const [pushResults, setPushResults] = useState<SupabasePushTableResult[] | null>(null);
   const [copiedSql, setCopiedSql] = useState(false);
   const [err, setErr] = useState('');
+  const [secretKeyInput, setSecretKeyInput] = useState('');
+  const [showKeyInput, setShowKeyInput] = useState(false);
+  const [savingKey, setSavingKey] = useState(false);
+  const [clearingKey, setClearingKey] = useState(false);
+  const [keyFeedback, setKeyFeedback] = useState('');
 
   const snapshot = useMemo(() => buildSupabaseSnapshot(), [buildSupabaseSnapshot]);
   const totalLocalRows = useMemo(
@@ -147,6 +158,50 @@ export const AdminSupabaseSection: React.FC<AdminSupabaseSectionProps> = ({
     }
   };
 
+  const handleSaveSecretKey = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = secretKeyInput.trim();
+    if (!trimmed) {
+      setErr('Paste your Supabase Secret Key (starts with sb_secret_ or legacy service_role JWT).');
+      return;
+    }
+    setSavingKey(true);
+    setErr('');
+    setKeyFeedback('');
+    try {
+      const result = await saveSupabaseWriteKey(trimmed, status?.url);
+      setStatus(result.status);
+      setSecretKeyInput('');
+      setShowKeyInput(false);
+      const msg = result.message || 'Supabase write key verified, encrypted, and saved on the server.';
+      setKeyFeedback(msg);
+      onSuccess(msg);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Unable to verify and save Supabase write key.';
+      setErr(msg);
+      onError(e, msg);
+    } finally {
+      setSavingKey(false);
+    }
+  };
+
+  const handleClearSecretKey = async () => {
+    setClearingKey(true);
+    setErr('');
+    setKeyFeedback('');
+    try {
+      const next = await clearSupabaseWriteKey();
+      setStatus(next);
+      onSuccess('Cleared saved encrypted Supabase write key.');
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Failed to clear saved Supabase write key.';
+      setErr(msg);
+      onError(e, msg);
+    } finally {
+      setClearingKey(false);
+    }
+  };
+
   const resultsByTable = useMemo(() => {
     const map = new Map<SupabaseTableName, SupabasePushTableResult>();
     if (pushResults) {
@@ -162,12 +217,17 @@ export const AdminSupabaseSection: React.FC<AdminSupabaseSectionProps> = ({
       <div className="ios-card p-6 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1">
-            <h3 className="font-bold text-lg text-[#071B3A] flex items-center gap-2">
+            <h3 className="font-bold text-lg text-[#071B3A] flex flex-wrap items-center gap-2">
               <Database className="w-5 h-5 text-[#1A73E8]" />
-              Supabase Real-Time Sync & Data Push
+              Supabase Real-Time Sync & Primary Database
+              {status && status.totalRows > 0 && (
+                <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+                  Active ({status.totalRows} live rows)
+                </span>
+              )}
             </h3>
             <p className="text-xs text-[#5A6B82]">
-              Live WebSocket sync and full migration bridge for your connected Supabase project.
+              Primary fast catalog loader with live WebSocket updates and automatic background sync for admin edits, songs, videos, awards, and settings.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -276,6 +336,84 @@ export const AdminSupabaseSection: React.FC<AdminSupabaseSectionProps> = ({
             <span className="break-words">{err}</span>
           </div>
         )}
+
+        {keyFeedback && (
+          <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 font-semibold flex items-start gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+            <span className="break-words">{keyFeedback}</span>
+          </div>
+        )}
+
+        <form
+          onSubmit={(e) => void handleSaveSecretKey(e)}
+          className="p-4 rounded-2xl bg-[#F5F7FA] border border-[#DCE6F2] space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-extrabold text-[#071B3A] flex items-center gap-1.5">
+                <KeyRound className="w-4 h-4 text-[#1A73E8]" />
+                Provision Server Write Key (SUPABASE_SECRET_KEY)
+              </p>
+              <p className="text-[11px] text-[#5A6B82] mt-0.5">
+                Paste your <code className="font-mono text-[10px] bg-white px-1 py-0.5 rounded border border-[#DCE6F2]">sb_secret_...</code>{' '}
+                (or legacy <code className="font-mono text-[10px] bg-white px-1 py-0.5 rounded border border-[#DCE6F2]">service_role</code> JWT)
+                from Supabase Dashboard → Project Settings → API Keys. Verified live and encrypted with AES-256-GCM on the server.
+              </p>
+            </div>
+            {status?.hasSavedOverride && (
+              <button
+                type="button"
+                onClick={() => void handleClearSecretKey()}
+                disabled={clearingKey || savingKey}
+                className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-rose-700 border border-rose-200 bg-white hover:bg-rose-50 flex items-center gap-1 disabled:opacity-50"
+              >
+                {clearingKey ? <Loader2 className="w-3 h-3 animate-spin" /> : <Trash2 className="w-3 h-3" />}
+                Clear Saved Key
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-col sm:flex-row gap-2">
+            <div className="relative flex-1">
+              <input
+                type={showKeyInput ? 'text' : 'password'}
+                value={secretKeyInput}
+                onChange={(e) => setSecretKeyInput(e.target.value)}
+                placeholder={
+                  status?.writeKeyValid && status.maskedWriteKey
+                    ? `Active key ${status.maskedWriteKey} (${status.secretSource === 'encrypted_store' ? 'encrypted store' : 'env'}) — paste to replace`
+                    : 'Paste sb_secret_... or service_role JWT'
+                }
+                autoComplete="off"
+                spellCheck={false}
+                className="w-full pr-10 pl-3 py-2.5 rounded-xl bg-white border border-[#DCE6F2] text-xs font-mono text-[#071B3A] focus:outline-none focus:ring-2 focus:ring-[#1A73E8]/30"
+              />
+              <button
+                type="button"
+                onClick={() => setShowKeyInput((prev) => !prev)}
+                aria-label={showKeyInput ? 'Hide secret key' : 'Show secret key'}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#5A6B82] hover:text-[#071B3A]"
+              >
+                {showKeyInput ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
+            <button
+              type="submit"
+              disabled={savingKey || !secretKeyInput.trim()}
+              className="px-4 py-2.5 rounded-xl text-xs font-bold bg-[#071B3A] hover:bg-[#102D52] text-white flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+            >
+              {savingKey ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <KeyRound className="w-3.5 h-3.5" />}
+              {savingKey ? 'Verifying...' : 'Verify & Save Key'}
+            </button>
+          </div>
+          {status?.writeKeyValid && (
+            <p className="text-[11px] font-semibold text-emerald-700 flex items-center gap-1.5">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              Active write key {status.maskedWriteKey || ''} verified via{' '}
+              {status.secretSource === 'encrypted_store' ? 'encrypted server store' : 'environment secret'} — ready to push all data.
+            </p>
+          )}
+        </form>
       </div>
 
       <div className="ios-card p-6 space-y-3">

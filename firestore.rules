@@ -2059,12 +2059,12 @@ service cloud.firestore {
     match /serverConfig/{configId} {
       allow get, list: if isAdmin();
       allow create, update: if isValidId(configId)
-        && configId in ['youtube', 'lipila', 'youtube_session', 'jingles', 'meta', 'downloads', 'adsterra']
+        && configId in ['youtube', 'lipila', 'youtube_session', 'jingles', 'meta', 'downloads', 'adsterra', 'supabase']
         && isAdmin()
         && isValidServerConfig(incoming())
         && incoming().id == configId
         && incoming().updatedAt == request.time;
-      allow delete: if isValidId(configId) && configId in ['youtube', 'lipila', 'youtube_session', 'jingles', 'meta', 'downloads', 'adsterra'] && isAdmin();
+      allow delete: if isValidId(configId) && configId in ['youtube', 'lipila', 'youtube_session', 'jingles', 'meta', 'downloads', 'adsterra', 'supabase'] && isAdmin();
     }
 
     // Artist Profiles (Canonical artist registration directory)

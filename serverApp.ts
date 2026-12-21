@@ -80,11 +80,14 @@ import {
 } from './server/awardsLedger.ts';
 import {
   deleteRowFromSupabase,
+  fetchExistingSupabasePayload,
   getServerSupabaseConfig,
   getSupabaseAdminStatus,
   isValidSupabaseTable,
   pushBatchToSupabase,
+  setRuntimeSupabaseWriteConfig,
   SUPABASE_TABLES,
+  verifySupabaseWriteKey,
   type SupabaseTableName,
 } from './server/supabaseService.ts';
 
@@ -162,6 +165,7 @@ const SHARE_META_FILE = path.resolve(DATA_DIR, 'share-meta.json');
 const SITE_METRICS_FILE = path.resolve(DATA_DIR, 'site-metrics.json');
 const JINGLE_SETTINGS_FILE = path.resolve(DATA_DIR, 'jingle-settings.json');
 const ADSTERRA_CONFIG_FILE = path.resolve(DATA_DIR, 'adsterra-config.enc.json');
+const SUPABASE_CONFIG_FILE = path.resolve(DATA_DIR, 'supabase-config.enc.json');
 const PUBLIC_SHARE_BASE_URL = (process.env.PUBLIC_SHARE_BASE_URL || 'https://zedvevo.xyz').replace(/\/$/, '');
 
 const DEFAULT_LIPILA_API_KEY = 'lsk_01a25d62-702d-7c67-9727-abcce7a487b8';
@@ -1649,7 +1653,7 @@ function extractFirestoreBoolField(fields: Record<string, unknown> | undefined, 
 }
 
 async function readServerConfigFromFirestore<T>(
-  configId: 'youtube' | 'lipila' | 'youtube_session' | 'jingles' | 'meta' | 'downloads' | 'adsterra',
+  configId: 'youtube' | 'lipila' | 'youtube_session' | 'jingles' | 'meta' | 'downloads' | 'adsterra' | 'supabase',
   authToken?: string
 ): Promise<T | null> {
   const preferAdminSdk = getAdminSdkStatus().credentialSource === 'service_account_env';
@@ -1700,7 +1704,7 @@ async function readServerConfigFromFirestore<T>(
 }
 
 async function writeServerConfigToFirestoreDetailed(
-  configId: 'youtube' | 'lipila' | 'youtube_session' | 'jingles' | 'meta' | 'downloads' | 'adsterra',
+  configId: 'youtube' | 'lipila' | 'youtube_session' | 'jingles' | 'meta' | 'downloads' | 'adsterra' | 'supabase',
   payload: unknown,
   updatedBy: string,
   authToken?: string
@@ -14309,6 +14313,71 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     options.postApiFallback(app);
   }
 
+  interface StoredSupabaseSecretConfig {
+    url?: string;
+    secretKey?: string;
+    updatedBy?: string;
+    updatedAt?: string;
+  }
+
+  const loadLocalSupabaseSecretConfig = (): StoredSupabaseSecretConfig | null => {
+    try {
+      if (fs.existsSync(SUPABASE_CONFIG_FILE)) {
+        const dec = decryptConfigJson<StoredSupabaseSecretConfig>(
+          fs.readFileSync(SUPABASE_CONFIG_FILE, 'utf8')
+        );
+        if (dec && typeof dec === 'object') return dec;
+      }
+    } catch {
+      // Ignore unreadable local config
+    }
+    return null;
+  };
+
+  const saveLocalSupabaseSecretConfig = (payload: StoredSupabaseSecretConfig): void => {
+    try {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+      const encrypted = encryptConfigJson(payload);
+      const tmpFile = `${SUPABASE_CONFIG_FILE}.${process.pid}.${Date.now()}.tmp`;
+      fs.writeFileSync(tmpFile, encrypted, { mode: 0o600 });
+      fs.renameSync(tmpFile, SUPABASE_CONFIG_FILE);
+    } catch {
+      // Ignore read-only filesystem on serverless
+    }
+  };
+
+  const clearLocalSupabaseSecretConfig = (): void => {
+    try {
+      if (fs.existsSync(SUPABASE_CONFIG_FILE)) {
+        fs.unlinkSync(SUPABASE_CONFIG_FILE);
+      }
+    } catch {
+      // Ignore unlink error
+    }
+  };
+
+  // Load any previously saved encrypted secret key immediately on boot
+  const initialSavedSupabase = loadLocalSupabaseSecretConfig();
+  if (initialSavedSupabase?.secretKey) {
+    setRuntimeSupabaseWriteConfig({
+      url: initialSavedSupabase.url,
+      secretKey: initialSavedSupabase.secretKey,
+    });
+  }
+
+  const hydrateSupabaseSecretConfig = async (authToken?: string): Promise<void> => {
+    const local = loadLocalSupabaseSecretConfig();
+    if (local?.secretKey) {
+      setRuntimeSupabaseWriteConfig({ url: local.url, secretKey: local.secretKey });
+      return;
+    }
+    const remote = await readServerConfigFromFirestore<StoredSupabaseSecretConfig>('supabase', authToken);
+    if (remote?.secretKey) {
+      setRuntimeSupabaseWriteConfig({ url: remote.url, secretKey: remote.secretKey });
+      saveLocalSupabaseSecretConfig(remote);
+    }
+  };
+
   app.get(
     '/api/supabase/status',
     safeAsync(async (_req: Request, res: Response) => {
@@ -14318,6 +14387,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         configured: cfg.configured,
         writeConfigured: cfg.writeConfigured,
         writeKeyKind: cfg.writeKeyKind,
+        secretSource: cfg.secretSource,
         url: cfg.url,
         tables: [...SUPABASE_TABLES],
       });
@@ -14333,8 +14403,81 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         res.status(403).json({ error: 'Only verified administrators can inspect Supabase status.' });
         return;
       }
+      await hydrateSupabaseSecretConfig(req.authToken);
       const status = await getSupabaseAdminStatus();
       res.json(status);
+    })
+  );
+
+  app.post(
+    '/api/admin/supabase/config',
+    requireFirebaseAuth,
+    adminRateLimiter,
+    safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+      if (!isVerifiedAdminRequest(req)) {
+        res.status(403).json({ error: 'Only verified administrators can configure the Supabase write key.' });
+        return;
+      }
+      const body = (req.body || {}) as { secretKey?: string; url?: string };
+      const currentCfg = getServerSupabaseConfig();
+      const targetUrl = typeof body.url === 'string' && body.url.trim() ? body.url.trim() : currentCfg.url;
+      const rawKey = typeof body.secretKey === 'string' ? body.secretKey : '';
+      if (!rawKey.trim()) {
+        res.status(400).json({ error: 'Enter your Supabase Secret Key (sb_secret_... or service_role JWT).' });
+        return;
+      }
+      const verification = await verifySupabaseWriteKey(targetUrl, rawKey);
+      if (!verification.ok) {
+        res.status(400).json({
+          ok: false,
+          error: verification.message,
+          writeKeyKind: verification.kind,
+        });
+        return;
+      }
+      const stored: StoredSupabaseSecretConfig = {
+        url: verification.cleanUrl,
+        secretKey: verification.cleanKey,
+        updatedBy: req.userEmail || req.uid || 'admin',
+        updatedAt: new Date().toISOString(),
+      };
+      setRuntimeSupabaseWriteConfig({ url: stored.url, secretKey: stored.secretKey });
+      saveLocalSupabaseSecretConfig(stored);
+      const remoteRes = await writeServerConfigToFirestoreDetailed(
+        'supabase',
+        stored,
+        req.userEmail || req.uid || 'admin',
+        req.authToken
+      );
+      const status = await getSupabaseAdminStatus();
+      res.json({
+        ok: true,
+        persistedToFirestore: remoteRes.ok,
+        status,
+        message: remoteRes.ok
+          ? 'Supabase write key verified, encrypted, and saved.'
+          : 'Supabase write key verified and encrypted on this server. Set SUPABASE_SECRET_KEY in Vercel/Secrets to persist across serverless cold starts.',
+      });
+    })
+  );
+
+  app.delete(
+    '/api/admin/supabase/config',
+    requireFirebaseAuth,
+    adminRateLimiter,
+    safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+      if (!isVerifiedAdminRequest(req)) {
+        res.status(403).json({ error: 'Only verified administrators can clear the saved Supabase write key.' });
+        return;
+      }
+      setRuntimeSupabaseWriteConfig({});
+      clearLocalSupabaseSecretConfig();
+      const adminDb = getAdminFirestore();
+      if (adminDb) {
+        await adminDb.collection('serverConfig').doc('supabase').delete().catch(() => {});
+      }
+      const status = await getSupabaseAdminStatus();
+      res.json({ ok: true, status });
     })
   );
 
@@ -14347,6 +14490,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         res.status(403).json({ error: 'Only verified administrators can push data to Supabase.' });
         return;
       }
+      await hydrateSupabaseSecretConfig(req.authToken);
       const body = (req.body || {}) as {
         collections?: Record<string, unknown>;
       };
@@ -14384,6 +14528,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         res.status(403).json({ error: 'Only verified administrators can delete rows from Supabase.' });
         return;
       }
+      await hydrateSupabaseSecretConfig(req.authToken);
       const body = (req.body || {}) as { table?: string; id?: string };
       const table = typeof body.table === 'string' ? body.table.trim() : '';
       const id = typeof body.id === 'string' ? body.id.trim() : '';
@@ -14392,6 +14537,125 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         return;
       }
       const result = await deleteRowFromSupabase(table, id);
+      if (!result.ok) {
+        res.status(503).json(result);
+        return;
+      }
+      res.json(result);
+    })
+  );
+
+  // Authenticated, ownership-verified single-record writer so artists/creators sync uploads to Supabase in real time
+  const USER_OWNED_SUPABASE_TABLES = new Set<SupabaseTableName>([
+    'public_profiles',
+    'artist_profiles',
+    'music_tracks',
+    'albums',
+    'playlists',
+    'videos',
+    'feed_posts',
+  ]);
+
+  app.post(
+    '/api/supabase/upsert',
+    requireFirebaseAuth,
+    safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+      if (!req.uid) {
+        res.status(401).json({ error: 'Sign-in required.' });
+        return;
+      }
+      const body = (req.body || {}) as { table?: string; record?: Record<string, unknown> };
+      const table = typeof body.table === 'string' ? body.table.trim() : '';
+      const record = body.record && typeof body.record === 'object' && !Array.isArray(body.record) ? body.record : null;
+      if (!isValidSupabaseTable(table) || !record) {
+        res.status(400).json({ error: 'Valid table name and record object are required.' });
+        return;
+      }
+      const isAdminCaller = isVerifiedAdminRequest(req);
+      if (!isAdminCaller) {
+        if (!USER_OWNED_SUPABASE_TABLES.has(table)) {
+          res.status(403).json({ error: 'Only administrators can write to this table.' });
+          return;
+        }
+        const ownerFields =
+          table === 'public_profiles' || table === 'artist_profiles'
+            ? [record.uid, record.id]
+            : table === 'playlists'
+              ? [record.ownerId]
+              : table === 'feed_posts'
+                ? [record.userId]
+                : [record.artistId, record.userId];
+        const ownsRecord = ownerFields.some((v) => typeof v === 'string' && v.trim() === req.uid);
+        if (!ownsRecord) {
+          res.status(403).json({ error: 'You can only sync records that belong to your account.' });
+          return;
+        }
+      }
+      await hydrateSupabaseSecretConfig(req.authToken);
+      let recordToWrite: Record<string, unknown> = record;
+      if (!isAdminCaller) {
+        const recordId = String(record.id || record.uid || '').trim();
+        if (!recordId) {
+          res.status(400).json({ error: 'Record id or uid is required.' });
+          return;
+        }
+        const existing = await fetchExistingSupabasePayload(table, recordId);
+        if (existing) {
+          const existingOwners =
+            table === 'public_profiles' || table === 'artist_profiles'
+              ? [existing.uid, existing.id]
+              : table === 'playlists'
+                ? [existing.ownerId]
+                : table === 'feed_posts'
+                  ? [existing.userId]
+                  : [existing.artistId, existing.userId];
+          const ownsExisting = existingOwners.some((v) => typeof v === 'string' && v.trim() === req.uid);
+          if (!ownsExisting) {
+            res.status(403).json({ error: 'You cannot overwrite a record owned by another account.' });
+            return;
+          }
+        }
+        // Preserve admin-controlled fields and prevent privilege escalation from client payloads
+        recordToWrite = {
+          ...(existing || {}),
+          ...record,
+          id: recordId,
+          ...(table === 'public_profiles'
+            ? {
+                uid: req.uid,
+                id: req.uid,
+                role: existing?.role === 'admin' ? 'admin' : existing?.role || 'listener',
+                verified: Boolean(existing?.verified ?? false),
+                featured: Boolean(existing?.featured ?? false),
+                followersCount: Number(existing?.followersCount ?? 0),
+                followingCount: Number(existing?.followingCount ?? 0),
+              }
+            : table === 'artist_profiles'
+              ? {
+                  uid: req.uid,
+                  id: req.uid,
+                  followersCount: Number(existing?.followersCount ?? 0),
+                  followingCount: Number(existing?.followingCount ?? 0),
+                }
+              : table === 'music_tracks' || table === 'albums' || table === 'videos'
+                ? {
+                    artistId: req.uid,
+                    featured: Boolean(existing?.featured ?? false),
+                  }
+                : table === 'playlists'
+                  ? {
+                      ownerId: req.uid,
+                      isEditorial: Boolean(existing?.isEditorial ?? false),
+                    }
+                  : table === 'feed_posts'
+                    ? {
+                        userId: req.uid,
+                        isSponsored: Boolean(existing?.isSponsored ?? false),
+                      }
+                    : {}),
+        };
+      }
+      const result = await pushBatchToSupabase({ [table]: [recordToWrite] });
       if (!result.ok) {
         res.status(503).json(result);
         return;

@@ -8,6 +8,9 @@ export interface SupabaseAdminStatusResponse {
   writeKeyKind?: string;
   writeKeyValid?: boolean;
   writeKeyMessage?: string;
+  secretSource?: 'env' | 'encrypted_store' | 'none';
+  maskedWriteKey?: string;
+  hasSavedOverride?: boolean;
   url: string;
   tableCounts: Record<SupabaseTableName, number>;
   totalRows: number;
@@ -47,6 +50,50 @@ export async function fetchSupabaseAdminStatus(): Promise<SupabaseAdminStatusRes
     throw new Error(data.error || 'Unable to load Supabase status.');
   }
   return data;
+}
+
+export async function saveSupabaseWriteKey(
+  secretKey: string,
+  url?: string
+): Promise<{ ok: boolean; persistedToFirestore?: boolean; status: SupabaseAdminStatusResponse; message?: string }> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/admin/supabase/config', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ secretKey, ...(url ? { url } : {}) }),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    persistedToFirestore?: boolean;
+    status?: SupabaseAdminStatusResponse;
+    message?: string;
+    error?: string;
+  };
+  if (!res.ok || !data.status) {
+    throw new Error(data.error || 'Unable to verify and save Supabase write key.');
+  }
+  return {
+    ok: true,
+    persistedToFirestore: data.persistedToFirestore,
+    status: data.status,
+    message: data.message,
+  };
+}
+
+export async function clearSupabaseWriteKey(): Promise<SupabaseAdminStatusResponse> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/admin/supabase/config', {
+    method: 'DELETE',
+    headers,
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    status?: SupabaseAdminStatusResponse;
+    error?: string;
+  };
+  if (!res.ok || !data.status) {
+    throw new Error(data.error || 'Unable to clear saved Supabase write key.');
+  }
+  return data.status;
 }
 
 export async function pushCollectionsToSupabase(
@@ -90,6 +137,23 @@ export async function mirrorDeleteToSupabase(table: SupabaseTableName, id: strin
       method: 'POST',
       headers,
       body: JSON.stringify({ table, id }),
+    });
+  } catch {
+    // Non-blocking real-time mirror
+  }
+}
+
+export async function syncOwnItemToSupabase(
+  table: SupabaseTableName,
+  record: Record<string, unknown>
+): Promise<void> {
+  if (!auth.currentUser || !record) return;
+  try {
+    const headers = await getAuthHeaders();
+    await fetch('/api/supabase/upsert', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ table, record }),
     });
   } catch {
     // Non-blocking real-time mirror

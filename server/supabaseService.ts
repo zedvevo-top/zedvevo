@@ -85,32 +85,75 @@ function classifyWriteKey(key: string): SupabaseWriteKeyKind {
   return 'unknown';
 }
 
+interface RuntimeSupabaseOverride {
+  url?: string;
+  secretKey?: string;
+}
+
+let runtimeOverride: RuntimeSupabaseOverride = {};
+
+export function setRuntimeSupabaseWriteConfig(override: RuntimeSupabaseOverride): void {
+  runtimeOverride = {
+    url: override.url ? override.url.trim().replace(/\/+$/, '') : undefined,
+    secretKey: override.secretKey ? sanitizeApiKey(override.secretKey) : undefined,
+  };
+  cachedWriteClient = null;
+  cachedWriteSig = '';
+  cachedReadClient = null;
+  cachedReadSig = '';
+}
+
+export function getRuntimeSupabaseWriteConfig(): RuntimeSupabaseOverride {
+  return { ...runtimeOverride };
+}
+
+function maskKeyTail(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (trimmed.length <= 6) return '••••••';
+  return `••••${trimmed.slice(-4)}`;
+}
+
 export function getServerSupabaseConfig() {
   const fileCfg = readSupabaseConfigFile();
-  const url = (
-    process.env.SUPABASE_URL ||
-    process.env.VITE_SUPABASE_URL ||
-    fileCfg.url ||
-    ''
-  )
-    .trim()
-    .replace(/\/+$/, '');
+  const envUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim().replace(/\/+$/, '');
+  const url = (runtimeOverride.url || envUrl || fileCfg.url || '').trim().replace(/\/+$/, '');
   const publishableKey = sanitizeApiKey(
     process.env.SUPABASE_PUBLISHABLE_KEY ||
       process.env.VITE_SUPABASE_ANON_KEY ||
       fileCfg.publishableKey ||
       ''
   );
-  const secretKey = sanitizeApiKey(
+  const envSecretKey = sanitizeApiKey(
     process.env.SUPABASE_SECRET_KEY ||
       process.env.SUPABASE_SERVICE_ROLE_KEY ||
       ''
   );
+  const envKeyKind = classifyWriteKey(envSecretKey);
+  const savedSecretKey = sanitizeApiKey(runtimeOverride.secretKey || '');
+  const savedKeyKind = classifyWriteKey(savedSecretKey);
+
+  // Prefer a valid saved secret key over a missing or mistakenly-set publishable/anon env key
+  let secretKey = envSecretKey;
+  let secretSource: 'env' | 'encrypted_store' | 'none' = envSecretKey ? 'env' : 'none';
+  if (
+    savedSecretKey &&
+    savedKeyKind !== 'publishable_key' &&
+    savedKeyKind !== 'anon_jwt' &&
+    (!envSecretKey || envKeyKind === 'publishable_key' || envKeyKind === 'anon_jwt')
+  ) {
+    secretKey = savedSecretKey;
+    secretSource = 'encrypted_store';
+  }
+
   const writeKeyKind = classifyWriteKey(secretKey);
   return {
     url,
     publishableKey,
     secretKey,
+    secretSource,
+    maskedWriteKey: maskKeyTail(secretKey),
+    hasSavedOverride: Boolean(savedSecretKey),
     writeKeyKind,
     configured: Boolean(url && publishableKey),
     writeConfigured: Boolean(url && secretKey),
@@ -393,11 +436,40 @@ export interface SupabaseStatusSnapshot {
   writeKeyKind: SupabaseWriteKeyKind;
   writeKeyValid: boolean;
   writeKeyMessage?: string;
+  secretSource: 'env' | 'encrypted_store' | 'none';
+  maskedWriteKey?: string;
+  hasSavedOverride: boolean;
   url: string;
   tableCounts: Record<SupabaseTableName, number>;
   totalRows: number;
   storageBuckets: string[];
   error?: string;
+}
+
+export async function verifySupabaseWriteKey(
+  rawUrl: string,
+  rawSecretKey: string
+): Promise<{
+  ok: boolean;
+  cleanUrl: string;
+  cleanKey: string;
+  kind: SupabaseWriteKeyKind;
+  message: string;
+}> {
+  const cleanUrl = rawUrl.trim().replace(/\/+$/, '');
+  const cleanKey = sanitizeApiKey(rawSecretKey);
+  const kind = classifyWriteKey(cleanKey);
+  if (!cleanUrl || !/^https:\/\/[a-z0-9\-]+\.supabase\.co$/i.test(cleanUrl)) {
+    return {
+      ok: false,
+      cleanUrl,
+      cleanKey,
+      kind,
+      message: 'Enter a valid Supabase project URL (https://<ref>.supabase.co).',
+    };
+  }
+  const probe = await probeWriteKeyCapability(cleanUrl, cleanKey, kind);
+  return { ok: probe.valid, cleanUrl, cleanKey, kind, message: probe.message };
 }
 
 async function probeWriteKeyCapability(
@@ -461,6 +533,9 @@ export async function getSupabaseAdminStatus(): Promise<SupabaseStatusSnapshot> 
       writeKeyKind: cfg.writeKeyKind,
       writeKeyValid: false,
       writeKeyMessage: 'Supabase URL or publishable key is not configured.',
+      secretSource: cfg.secretSource,
+      maskedWriteKey: cfg.maskedWriteKey,
+      hasSavedOverride: cfg.hasSavedOverride,
       url: cfg.url,
       tableCounts,
       totalRows: 0,
@@ -478,6 +553,9 @@ export async function getSupabaseAdminStatus(): Promise<SupabaseStatusSnapshot> 
       writeKeyKind: cfg.writeKeyKind,
       writeKeyValid: false,
       writeKeyMessage: 'Failed to initialize Supabase client.',
+      secretSource: cfg.secretSource,
+      maskedWriteKey: cfg.maskedWriteKey,
+      hasSavedOverride: cfg.hasSavedOverride,
       url: cfg.url,
       tableCounts,
       totalRows: 0,
@@ -520,6 +598,9 @@ export async function getSupabaseAdminStatus(): Promise<SupabaseStatusSnapshot> 
     writeKeyKind: cfg.writeKeyKind,
     writeKeyValid: writeProbe.valid,
     writeKeyMessage: writeProbe.message,
+    secretSource: cfg.secretSource,
+    maskedWriteKey: cfg.maskedWriteKey,
+    hasSavedOverride: cfg.hasSavedOverride,
     url: cfg.url,
     tableCounts,
     totalRows,
@@ -665,3 +746,23 @@ export async function deleteRowFromSupabase(
   if (error) return { ok: false, error: error.message };
   return { ok: true };
 }
+
+export async function fetchExistingSupabasePayload(
+  table: SupabaseTableName,
+  id: string
+): Promise<Record<string, unknown> | null> {
+  if (!isValidSupabaseTable(table) || !id.trim()) return null;
+  const writer = getSupabaseWriteClient();
+  if (!writer) return null;
+  const { data, error } = await writer
+    .from(table)
+    .select('id,payload')
+    .eq('id', id.trim())
+    .maybeSingle();
+  if (error || !data) return null;
+  const payload = (data as { payload?: unknown }).payload;
+  return payload && typeof payload === 'object' && !Array.isArray(payload)
+    ? (payload as Record<string, unknown>)
+    : null;
+}
+

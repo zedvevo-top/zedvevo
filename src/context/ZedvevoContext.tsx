@@ -151,6 +151,63 @@ import {
   type SupabaseRealtimeStatus,
   type SupabaseTableName,
 } from '../lib/supabase';
+import {
+  mirrorDeleteToSupabase,
+  pushCollectionsToSupabase,
+  syncOwnItemToSupabase,
+} from '../services/supabaseSyncService';
+
+const FIRESTORE_TO_SUPABASE_TABLE: Record<
+  'musicTracks' | 'videos' | 'feedPosts' | 'albums' | 'playlists',
+  SupabaseTableName
+> = {
+  musicTracks: 'music_tracks',
+  videos: 'videos',
+  feedPosts: 'feed_posts',
+  albums: 'albums',
+  playlists: 'playlists',
+};
+
+function normalizeValueForSupabaseHash(value: unknown): unknown {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map(normalizeValueForSupabaseHash);
+  const rec = value as Record<string, unknown>;
+  if (typeof rec.toMillis === 'function') {
+    try {
+      return (rec.toMillis as () => number)();
+    } catch {
+      return null;
+    }
+  }
+  if (typeof rec.seconds === 'number' && typeof rec.nanoseconds === 'number') {
+    return rec.seconds * 1000 + Math.floor(rec.nanoseconds / 1e6);
+  }
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(rec).sort()) {
+    if (key === 'createdAt' || key === 'updatedAt' || key === 'created_at' || key === 'updated_at') {
+      continue;
+    }
+    const v = rec[key];
+    if (v !== undefined) out[key] = normalizeValueForSupabaseHash(v);
+  }
+  return out;
+}
+
+function hashSupabaseRows(rows: Record<string, unknown>[] | undefined): string {
+  if (!rows || rows.length === 0) return '0:0';
+  const sorted = rows
+    .map((r) => ({ id: String(r.id || r.uid || ''), data: normalizeValueForSupabaseHash(r) }))
+    .filter((entry) => entry.id.length > 0)
+    .sort((a, b) => a.id.localeCompare(b.id));
+  const serialized = JSON.stringify(sorted);
+  let hash = 2166136261;
+  for (let i = 0; i < serialized.length; i++) {
+    hash ^= serialized.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `${sorted.length}:${(hash >>> 0).toString(36)}`;
+}
 
 function isPermissionDeniedFirestoreError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
@@ -1548,6 +1605,10 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [adminsList, setAdminsList] = useState<AdminRecord[]>([]);
   const [supabaseRealtimeStatus, setSupabaseRealtimeStatus] =
     useState<SupabaseRealtimeStatus>('CONNECTING');
+  const supabaseHydratedRef = useRef(false);
+  const supabaseTableHashesRef = useRef<Map<SupabaseTableName, string>>(new Map());
+  const lastRemoteSupabaseTsRef = useRef(0);
+  const supabaseMirrorInFlightRef = useRef(false);
   const [downloadProgress, setDownloadProgress] = useState<Record<string, number>>({});
   const [recentTrackIds, setRecentTrackIds] = useState<string[]>(() => {
     try {
@@ -4213,7 +4274,43 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           updatedAt: serverTimestamp(),
         });
         await updateDoc(doc(db, 'artist_profiles', uid), artistPatch).catch(() => {});
+        const existingArtist = artistProfiles.find((ap) => ap.uid === uid);
+        void syncOwnItemToSupabase('artist_profiles', {
+          ...(existingArtist ? (existingArtist as unknown as Record<string, unknown>) : {}),
+          ...cleanObject({
+            id: uid,
+            uid,
+            artistName: updates.displayName,
+            genre: updates.genre,
+            country: updates.country,
+            city: updates.city,
+            bio: updates.bio,
+            avatarUrl: updates.avatarUrl,
+            updatedAt: new Date().toISOString(),
+          }),
+        });
       }
+      const existingProfile = profiles.find((p) => p.uid === uid);
+      void syncOwnItemToSupabase('public_profiles', {
+        ...(existingProfile ? (existingProfile as unknown as Record<string, unknown>) : {}),
+        ...cleanObject({
+          id: uid,
+          uid,
+          displayName: updates.displayName,
+          username: updates.username,
+          bio: updates.bio,
+          location: updates.location,
+          country: updates.country,
+          city: updates.city,
+          genre: updates.genre,
+          avatarUrl: updates.avatarUrl,
+          coverUrl: updates.coverUrl,
+          contactEmail: updates.contactEmail,
+          contactPhone: updates.contactPhone,
+          socialLinks: updates.socialLinks,
+          updatedAt: new Date().toISOString(),
+        }),
+      });
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `publicProfiles/${uid}`);
     }
@@ -4702,6 +4799,12 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         if (!isPermissionDeniedFirestoreError(firstErr)) throw firstErr;
         await setDoc(doc(db, 'musicTracks', id), corePayload);
       }
+      const nowIso = new Date().toISOString();
+      void syncOwnItemToSupabase('music_tracks', {
+        ...fullPayload,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
       void registerShareMetadata({
         type: 'song',
         id,
@@ -4962,6 +5065,12 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         if (!isPermissionDeniedFirestoreError(firstErr)) throw firstErr;
         await setDoc(doc(db, 'albums', id), corePayload);
       }
+      const nowIso = new Date().toISOString();
+      void syncOwnItemToSupabase('albums', {
+        ...fullPayload,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
       return id;
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, `albums/${id}`);
@@ -5120,6 +5229,12 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         if (!isPermissionDeniedFirestoreError(firstErr)) throw firstErr;
         await setDoc(doc(db, 'videos', id), corePayload);
       }
+      const nowIso = new Date().toISOString();
+      void syncOwnItemToSupabase('videos', {
+        ...fullPayload,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
       void registerShareMetadata({
         type: 'video',
         id,
@@ -5294,6 +5409,12 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     });
     try {
       await setDoc(doc(db, 'feedPosts', id), payload);
+      const nowIso = new Date().toISOString();
+      void syncOwnItemToSupabase('feed_posts', {
+        ...payload,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
       void registerShareMetadata({
         type: 'post',
         id,
@@ -7635,6 +7756,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   ) => {
     try {
       await deleteDoc(doc(db, collectionName, id));
+      void mirrorDeleteToSupabase(FIRESTORE_TO_SUPABASE_TABLE[collectionName], id);
       logAdminAction(`Deleted ${collectionName} Item`, collectionName, id);
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `${collectionName}/${id}`);
@@ -8183,6 +8305,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const adminDeleteHeroBanner = async (id: string) => {
     try {
       await deleteDoc(doc(db, 'heroBanners', id));
+      void mirrorDeleteToSupabase('hero_banners', id);
       logAdminAction('Deleted Hero Banner', 'heroBanner', id);
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `heroBanners/${id}`);
@@ -8352,6 +8475,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const adminDeleteAdvertisement = async (adId: string) => {
     try {
       await deleteDoc(doc(db, 'advertisements', adId));
+      void mirrorDeleteToSupabase('advertisements', adId);
       logAdminAction('Deleted Advertisement', 'advertisement', adId);
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `advertisements/${adId}`);
@@ -8420,6 +8544,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const adminDeletePodcast = async (podcastId: string) => {
     try {
       await deleteDoc(doc(db, 'podcasts', podcastId));
+      void mirrorDeleteToSupabase('podcasts', podcastId);
       logAdminAction('Deleted Podcast Show', 'podcast', podcastId);
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `podcasts/${podcastId}`);
@@ -8512,6 +8637,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         });
       }
       await batch.commit();
+      void mirrorDeleteToSupabase('podcast_episodes', episodeId);
       logAdminAction('Deleted Podcast Episode', 'podcast_episode', episodeId);
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `podcast_episodes/${episodeId}`);
@@ -9276,6 +9402,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
     try {
       await deleteDoc(doc(db, 'awards_campaigns', campaignId));
+      void mirrorDeleteToSupabase('awards_campaigns', campaignId);
       logAdminAction('Deleted Awards Campaign', 'awards_campaign', campaignId);
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `awards_campaigns/${campaignId}`);
@@ -9336,6 +9463,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
     try {
       await deleteDoc(doc(db, 'award_categories', categoryId));
+      void mirrorDeleteToSupabase('award_categories', categoryId);
       logAdminAction('Deleted Award Category', 'award_category', categoryId);
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `award_categories/${categoryId}`);
@@ -9493,6 +9621,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
     try {
       await deleteDoc(doc(db, 'award_nominees', nomineeId));
+      void mirrorDeleteToSupabase('award_nominees', nomineeId);
       logAdminAction('Deleted Award Nominee', 'award_nominee', nomineeId);
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `award_nominees/${nomineeId}`);
@@ -9702,6 +9831,18 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             if (rid) applySettingRow(rid, row);
           }
         }
+        let hasAnySupabaseRows = false;
+        for (const [tbl, rows] of Object.entries(snap)) {
+          if (Array.isArray(rows)) {
+            if (rows.length > 0) hasAnySupabaseRows = true;
+            supabaseTableHashesRef.current.set(tbl as SupabaseTableName, hashSupabaseRows(rows));
+          }
+        }
+        if (hasAnySupabaseRows) {
+          setLoadingCatalog(false);
+        }
+        lastRemoteSupabaseTsRef.current = Date.now();
+        supabaseHydratedRef.current = true;
       })
       .catch(() => {
         // Non-blocking: Firestore remains active
@@ -9710,6 +9851,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const unsubscribe = subscribeSupabaseRealtime(
       ({ table, eventType, id, record }) => {
         if (!active) return;
+        lastRemoteSupabaseTsRef.current = Date.now();
         const isDel = eventType === 'DELETE' || !record;
         switch (table) {
           case 'public_profiles':
@@ -9793,6 +9935,81 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       unsubscribe();
     };
   }, []);
+
+  // Automatically mirror changed catalog tables to Supabase in real time when signed in as Admin
+  useEffect(() => {
+    if (!isAdmin || !firebaseUser || !supabaseHydratedRef.current) return;
+    const timer = window.setTimeout(() => {
+      const snapshot = buildSupabaseSnapshot();
+      const nextHashes = new Map<SupabaseTableName, string>();
+      const changed: Partial<Record<SupabaseTableName, Record<string, unknown>[]>> = {};
+      for (const [tbl, rows] of Object.entries(snapshot) as Array<[SupabaseTableName, Record<string, unknown>[] | undefined]>) {
+        if (!Array.isArray(rows)) continue;
+        const hash = hashSupabaseRows(rows);
+        nextHashes.set(tbl, hash);
+        const prevHash = supabaseTableHashesRef.current.get(tbl);
+        if (rows.length > 0 && prevHash !== hash) {
+          changed[tbl] = rows;
+        }
+      }
+      // Always avoid echoing back updates that just arrived from Supabase Realtime or initial hydration
+      if (Date.now() - lastRemoteSupabaseTsRef.current < 2200) {
+        supabaseTableHashesRef.current = nextHashes;
+        return;
+      }
+      const changedKeys = Object.keys(changed) as SupabaseTableName[];
+      if (changedKeys.length === 0 || supabaseMirrorInFlightRef.current) return;
+      supabaseMirrorInFlightRef.current = true;
+      supabaseTableHashesRef.current = nextHashes;
+      void pushCollectionsToSupabase(changed)
+        .then((res) => {
+          // On partial failure, revert failed table hashes so the next change retries them
+          if (Array.isArray(res.results)) {
+            for (const r of res.results) {
+              if (r.error) {
+                supabaseTableHashesRef.current.delete(r.table);
+              }
+            }
+          }
+        })
+        .catch(() => {
+          for (const k of changedKeys) {
+            supabaseTableHashesRef.current.delete(k);
+          }
+        })
+        .finally(() => {
+          supabaseMirrorInFlightRef.current = false;
+        });
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [
+    isAdmin,
+    firebaseUser,
+    profiles,
+    artistProfiles,
+    rawPublicTracks,
+    myTracks,
+    allTracksAdmin,
+    rawPublicAlbums,
+    myAlbums,
+    rawPublicPlaylists,
+    myPlaylists,
+    rawPodcasts,
+    rawPodcastEpisodes,
+    weeklyTopSongsStored,
+    advertisements,
+    ads,
+    rawPublicVideos,
+    myVideos,
+    feedPosts,
+    heroBanners,
+    awardsCampaigns,
+    awardCategories,
+    awardNominees,
+    adminSettings,
+    jingleSettings,
+    awardSettings,
+  ]);
 
   const buildSupabaseSnapshot = (): Partial<Record<SupabaseTableName, Record<string, unknown>[]>> => {
     const dedupe = <T extends { id?: string; uid?: string }>(lists: T[][], keyField: 'id' | 'uid' = 'id') => {
