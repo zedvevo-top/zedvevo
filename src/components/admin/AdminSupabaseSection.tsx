@@ -104,7 +104,17 @@ drop policy if exists "zedvevo_media_admin_write" on storage.objects;
 create policy "zedvevo_media_admin_write" on storage.objects
   for all to authenticated
   using (bucket_id = 'zedvevo-media' and lower(auth.jwt() ->> 'email') in ('songiezkuchalo@gmail.com','topkuchalo@gmail.com','aluyetaxizambia@gmail.com','bantuplayservice@gmail.com','zedvevopro@gmail.com'))
-  with check (bucket_id = 'zedvevo-media' and lower(auth.jwt() ->> 'email') in ('songiezkuchalo@gmail.com','topkuchalo@gmail.com','aluyetaxizambia@gmail.com','bantuplayservice@gmail.com','zedvevopro@gmail.com'));`;
+  with check (bucket_id = 'zedvevo-media' and lower(auth.jwt() ->> 'email') in ('songiezkuchalo@gmail.com','topkuchalo@gmail.com','aluyetaxizambia@gmail.com','bantuplayservice@gmail.com','zedvevopro@gmail.com'));
+
+-- Server-only encrypted config store (Adsterra API, YouTube, Lipila, Meta, Jingles)
+-- RLS enabled with ZERO public/authenticated policies: accessible only by server secret key
+create table if not exists public.server_config (
+  id text primary key,
+  encrypted_payload text not null,
+  updated_by text,
+  updated_at timestamptz not null default now()
+);
+alter table public.server_config enable row level security;`;
 
 interface AdminSupabaseSectionProps {
   onSuccess: (msg: string) => void;
@@ -424,12 +434,15 @@ export const AdminSupabaseSection: React.FC<AdminSupabaseSectionProps> = ({
               <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
                 {effectiveTotalRows} live rows
               </span>
+              <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-800 border border-blue-200">
+                Auto-Sync ON · Real Data &amp; Media Only
+              </span>
               <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
                 Firebase Catalog Disconnected
               </span>
             </h3>
             <p className="text-xs text-[#5A6B82]">
-              All app content loads directly from Supabase with live WebSocket updates across all 17 tables — Firestore quota listeners are turned off.
+              Real user-added content, hero banners, images, and files sync automatically to Supabase in real time. App-generated/computed rankings are never pushed.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">

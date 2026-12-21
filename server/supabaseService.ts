@@ -990,3 +990,58 @@ export async function syncAdminUserToSupabaseAuth(
   }
 }
 
+export async function readEncryptedServerConfigFromSupabase(
+  configId: string
+): Promise<string | null> {
+  const cleanId = configId.trim().toLowerCase();
+  if (!/^[a-z0-9_\-]{1,64}$/.test(cleanId)) return null;
+  const writer = getSupabaseWriteClient();
+  if (!writer) return null;
+  try {
+    const { data, error } = await writer
+      .from('server_config')
+      .select('encrypted_payload')
+      .eq('id', cleanId)
+      .maybeSingle();
+    if (error || !data) return null;
+    const encrypted = (data as { encrypted_payload?: unknown }).encrypted_payload;
+    return typeof encrypted === 'string' && encrypted.trim() ? encrypted.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function writeEncryptedServerConfigToSupabase(
+  configId: string,
+  encryptedPayload: string,
+  updatedBy: string
+): Promise<{ ok: boolean; error?: string }> {
+  const cleanId = configId.trim().toLowerCase();
+  if (!/^[a-z0-9_\-]{1,64}$/.test(cleanId)) {
+    return { ok: false, error: 'Invalid server config identifier.' };
+  }
+  if (!encryptedPayload || encryptedPayload.length > 24_000) {
+    return { ok: false, error: 'Encrypted config payload is empty or too large.' };
+  }
+  const writer = getSupabaseWriteClient();
+  if (!writer) {
+    return { ok: false, error: 'Supabase write key is not configured.' };
+  }
+  try {
+    const { error } = await writer.from('server_config').upsert(
+      [
+        {
+          id: cleanId,
+          encrypted_payload: encryptedPayload,
+          updated_by: (updatedBy || 'admin').slice(0, 128),
+          updated_at: new Date().toISOString(),
+        },
+      ],
+      { onConflict: 'id' }
+    );
+    if (error) return { ok: false, error: error.message };
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}

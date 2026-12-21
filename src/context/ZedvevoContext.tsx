@@ -5219,23 +5219,36 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }) => {
     if (!firebaseUser || !currentProfile) throw new Error('Sign in required to create a playlist.');
     const id = makeId('pl');
+    const nowIso = new Date().toISOString();
+    const record: PlaylistItem = {
+      id,
+      title: data.title.trim(),
+      ownerId: firebaseUser.uid,
+      ownerName: currentProfile.displayName,
+      coverUrl: data.coverUrl,
+      description: data.description?.trim(),
+      trackIds: data.trackIds || [],
+      isPublic: data.isPublic ?? true,
+      isEditorial: false,
+      createdAt: nowIso as unknown as PlaylistItem['createdAt'],
+      updatedAt: nowIso as unknown as PlaylistItem['updatedAt'],
+    };
+    setMyPlaylists((prev) => [record, ...prev]);
+    if (record.isPublic) setRawPublicPlaylists((prev) => [record, ...prev]);
+    if (FIRESTORE_CATALOG_DISCONNECTED) {
+      await syncOwnItemToSupabase('playlists', { ...(record as unknown as Record<string, unknown>), id });
+      return id;
+    }
     try {
       await setDoc(
         doc(db, 'playlists', id),
         cleanObject({
-          id,
-          title: data.title.trim(),
-          ownerId: firebaseUser.uid,
-          ownerName: currentProfile.displayName,
-          coverUrl: data.coverUrl,
-          description: data.description?.trim(),
-          trackIds: data.trackIds || [],
-          isPublic: data.isPublic ?? true,
-          isEditorial: false,
+          ...record,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         })
       );
+      void syncOwnItemToSupabase('playlists', { ...(record as unknown as Record<string, unknown>), id });
       return id;
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, `playlists/${id}`);
@@ -5246,11 +5259,21 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const found = [...myPlaylists, ...playlists].find((p) => p.id === playlistId);
     const currentIds = found?.trackIds || [];
     if (currentIds.includes(trackId)) return;
+    const nextIds = [...currentIds, trackId];
+    const nowIso = new Date().toISOString();
+    const updatedObj = found ? { ...found, trackIds: nextIds, updatedAt: nowIso } : { id: playlistId, trackIds: nextIds, ownerId: firebaseUser?.uid || '', updatedAt: nowIso };
+    setMyPlaylists((prev) => prev.map((p) => (p.id === playlistId ? { ...p, trackIds: nextIds } : p)));
+    setRawPublicPlaylists((prev) => prev.map((p) => (p.id === playlistId ? { ...p, trackIds: nextIds } : p)));
+    if (FIRESTORE_CATALOG_DISCONNECTED) {
+      await syncOwnItemToSupabase('playlists', updatedObj as unknown as Record<string, unknown>);
+      return;
+    }
     try {
       await updateDoc(doc(db, 'playlists', playlistId), {
-        trackIds: [...currentIds, trackId],
+        trackIds: nextIds,
         updatedAt: serverTimestamp(),
       });
+      void syncOwnItemToSupabase('playlists', updatedObj as unknown as Record<string, unknown>);
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `playlists/${playlistId}`);
     }
@@ -5259,19 +5282,36 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const removeTrackFromPlaylist = async (playlistId: string, trackId: string) => {
     const found = [...myPlaylists, ...playlists].find((p) => p.id === playlistId);
     const currentIds = found?.trackIds || [];
+    const nextIds = currentIds.filter((id) => id !== trackId);
+    const nowIso = new Date().toISOString();
+    const updatedObj = found ? { ...found, trackIds: nextIds, updatedAt: nowIso } : { id: playlistId, trackIds: nextIds, ownerId: firebaseUser?.uid || '', updatedAt: nowIso };
+    setMyPlaylists((prev) => prev.map((p) => (p.id === playlistId ? { ...p, trackIds: nextIds } : p)));
+    setRawPublicPlaylists((prev) => prev.map((p) => (p.id === playlistId ? { ...p, trackIds: nextIds } : p)));
+    if (FIRESTORE_CATALOG_DISCONNECTED) {
+      await syncOwnItemToSupabase('playlists', updatedObj as unknown as Record<string, unknown>);
+      return;
+    }
     try {
       await updateDoc(doc(db, 'playlists', playlistId), {
-        trackIds: currentIds.filter((id) => id !== trackId),
+        trackIds: nextIds,
         updatedAt: serverTimestamp(),
       });
+      void syncOwnItemToSupabase('playlists', updatedObj as unknown as Record<string, unknown>);
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `playlists/${playlistId}`);
     }
   };
 
   const deletePlaylist = async (playlistId: string) => {
+    setMyPlaylists((prev) => prev.filter((p) => p.id !== playlistId));
+    setRawPublicPlaylists((prev) => prev.filter((p) => p.id !== playlistId));
+    if (FIRESTORE_CATALOG_DISCONNECTED) {
+      await mirrorDeleteToSupabase('playlists', playlistId);
+      return;
+    }
     try {
       await deleteDoc(doc(db, 'playlists', playlistId));
+      void mirrorDeleteToSupabase('playlists', playlistId);
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `playlists/${playlistId}`);
     }
@@ -10624,6 +10664,24 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   ]);
 
   const buildSupabaseSnapshot = (): Partial<Record<SupabaseTableName, Record<string, unknown>[]>> => {
+    const isRealUserRecord = (key: string, rec: Record<string, unknown>): boolean => {
+      const lowerKey = key.toLowerCase();
+      if (
+        lowerKey.startsWith('demo_') ||
+        lowerKey.startsWith('sample_') ||
+        lowerKey.startsWith('mock_') ||
+        lowerKey.startsWith('seed_') ||
+        lowerKey.startsWith('yt_discover_') ||
+        lowerKey.startsWith('youtube_discover_')
+      ) {
+        return false;
+      }
+      if (rec.isDemo === true || rec.isMock === true || rec.isSynthetic === true || rec.isGenerated === true) {
+        return false;
+      }
+      return true;
+    };
+
     const dedupe = <T extends { id?: string; uid?: string }>(lists: T[][], keyField: 'id' | 'uid' = 'id') => {
       const map = new Map<string, Record<string, unknown>>();
       for (const list of lists) {
@@ -10631,7 +10689,9 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           if (!item || typeof item !== 'object') continue;
           const k = String(item[keyField] || '').trim();
           if (!k) continue;
-          map.set(k, { ...(item as unknown as Record<string, unknown>), id: String((item as { id?: string }).id || k) });
+          const rawRec = item as unknown as Record<string, unknown>;
+          if (!isRealUserRecord(k, rawRec)) continue;
+          map.set(k, { ...rawRec, id: String((item as { id?: string }).id || k) });
         }
       }
       return Array.from(map.values());
@@ -10645,7 +10705,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       playlists: dedupe([rawPublicPlaylists, myPlaylists, playlists]),
       podcasts: dedupe([rawPodcasts]),
       podcast_episodes: dedupe([rawPodcastEpisodes]),
-      weekly_top_songs: dedupe([weeklyTopSongsStored, weeklyTop5]),
+      // Only push real user/admin-published Weekly Top entries (never auto-computed weeklyTop5)
+      weekly_top_songs: dedupe([weeklyTopSongsStored]),
       advertisements: dedupe([advertisements]),
       advertising_campaigns: dedupe([ads]),
       videos: dedupe([rawPublicVideos, myVideos, videos]),

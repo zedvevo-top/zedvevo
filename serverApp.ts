@@ -88,11 +88,13 @@ import {
   migrateLocalUploadsToSupabaseStorage,
   pushBatchToSupabase,
   putBufferToSupabaseStorage,
+  readEncryptedServerConfigFromSupabase,
   setRuntimeSupabaseWriteConfig,
   SUPABASE_MEDIA_BUCKET,
   SUPABASE_TABLES,
   syncAdminUserToSupabaseAuth,
   verifySupabaseWriteKey,
+  writeEncryptedServerConfigToSupabase,
   type SupabaseTableName,
 } from './server/supabaseService.ts';
 
@@ -905,6 +907,7 @@ function toMediaBlobDocId(filename: string): string {
 export interface PersistMediaResult {
   persisted: boolean;
   backend: ActiveStorageBackend;
+  publicUrl?: string;
   error?: string;
   quotaExceeded?: boolean;
 }
@@ -950,7 +953,7 @@ async function persistUploadToMediaStoreDetailed(params: {
     // 0. Try Supabase Storage first (public CDN URL works seamlessly on Vercel with zero secrets)
     const sbPut = await putBufferToSupabaseStorage(params.filename, raw, params.mimeType);
     if (sbPut.ok) {
-      return { persisted: true, backend: 's3_compatible' };
+      return { persisted: true, backend: 's3_compatible', publicUrl: sbPut.publicUrl };
     }
 
     // 1. Try true unlimited cloud object storage (S3/R2 -> Firebase Storage)
@@ -1710,6 +1713,16 @@ async function readServerConfigFromFirestore<T>(
     }
   };
 
+  if (configId !== 'supabase') {
+    const readViaSupabase = async (): Promise<T | null> => {
+      const encrypted = await readEncryptedServerConfigFromSupabase(configId);
+      if (!encrypted) return null;
+      return decryptConfigJson<T>(encrypted);
+    };
+    const sbResult = await readViaSupabase();
+    if (sbResult) return sbResult;
+  }
+
   if (preferAdminSdk || !authToken) {
     const adminResult = await readViaAdminSdk();
     if (adminResult) return adminResult;
@@ -1725,10 +1738,15 @@ async function writeServerConfigToFirestoreDetailed(
   payload: unknown,
   updatedBy: string,
   authToken?: string
-): Promise<{ ok: boolean; status?: number; backend?: 'admin_sdk' | 'firestore_rest'; error?: string }> {
+): Promise<{ ok: boolean; status?: number; backend?: 'admin_sdk' | 'firestore_rest' | 'supabase_encrypted'; error?: string }> {
   const encryptedPayload = encryptConfigJson(payload);
   if (encryptedPayload.length > 16_000) {
     return { ok: false, status: 400, error: 'Encrypted configuration payload exceeds 16KB limit.' };
+  }
+
+  let supabaseRes: { ok: boolean; error?: string } | null = null;
+  if (configId !== 'supabase') {
+    supabaseRes = await writeEncryptedServerConfigToSupabase(configId, encryptedPayload, updatedBy);
   }
 
   const preferAdminSdk = getAdminSdkStatus().credentialSource === 'service_account_env';
@@ -1818,6 +1836,12 @@ async function writeServerConfigToFirestoreDetailed(
       return { ok: false, error: adminErrMsg ? `${adminErrMsg} | ${msg}` : msg };
     }
   };
+
+  if (supabaseRes?.ok) {
+    // Also mirror to Firestore best-effort when quota allows, but treat encrypted Supabase write as durable success
+    void (preferAdminSdk || !authToken ? writeViaAdminSdk() : writeViaRest()).catch(() => {});
+    return { ok: true, status: 200, backend: 'supabase_encrypted' };
+  }
 
   if (preferAdminSdk || !authToken) {
     const adminRes = await writeViaAdminSdk();
@@ -3120,13 +3144,19 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           uploadedBy: req.uid,
           authToken: req.authToken,
         });
+        const resolvedCategory = info ? info.category : 'other';
+        const resolvedUrl =
+          resolvedCategory === 'image' && persistRes.publicUrl
+            ? persistRes.publicUrl
+            : `/uploads/${uploadedFile.filename}`;
         res.json({
-          url: `/uploads/${uploadedFile.filename}`,
+          url: resolvedUrl,
+          ...(persistRes.publicUrl ? { supabaseUrl: persistRes.publicUrl } : {}),
           filename: uploadedFile.filename,
           originalName: uploadedFile.originalname,
           mimeType: canonicalMime,
           size: uploadedFile.size,
-          category: info ? info.category : 'other',
+          category: resolvedCategory,
           persisted: persistRes.persisted,
           storageBackend: persistRes.backend,
           ...(persistRes.quotaExceeded ? { quotaExceeded: true } : {}),
@@ -3431,8 +3461,13 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       authToken: req.authToken,
     });
 
+    const resolvedChunkUrl =
+      info.category === 'image' && persistRes.publicUrl
+        ? persistRes.publicUrl
+        : `/uploads/${finalFilename}`;
     res.json({
-      url: `/uploads/${finalFilename}`,
+      url: resolvedChunkUrl,
+      ...(persistRes.publicUrl ? { supabaseUrl: persistRes.publicUrl } : {}),
       filename: finalFilename,
       originalName: path.basename(originalName),
       mimeType: info.mime,
@@ -3544,11 +3579,22 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   });
 
   function extractCleanUploadFilename(mediaUrl: unknown): string | null {
-    if (typeof mediaUrl !== 'string' || !mediaUrl.startsWith('/uploads/')) return null;
-    const withoutQuery = mediaUrl.slice('/uploads/'.length).split('?')[0].split('#')[0];
-    const filename = path.basename(withoutQuery.trim());
-    if (!filename || filename === '.' || filename === '..' || filename.includes('..')) return null;
-    return filename;
+    if (typeof mediaUrl !== 'string') return null;
+    const marker = `/storage/v1/object/public/${SUPABASE_MEDIA_BUCKET}/`;
+    if (mediaUrl.startsWith('/uploads/')) {
+      const withoutQuery = mediaUrl.slice('/uploads/'.length).split('?')[0].split('#')[0];
+      const filename = path.basename(decodeURIComponent(withoutQuery.trim()));
+      if (!filename || filename === '.' || filename === '..' || filename.includes('..')) return null;
+      return filename;
+    }
+    const markerIdx = mediaUrl.indexOf(marker);
+    if (markerIdx !== -1) {
+      const after = mediaUrl.slice(markerIdx + marker.length).split('?')[0].split('#')[0];
+      const filename = path.basename(decodeURIComponent(after.trim()));
+      if (!filename || filename === '.' || filename === '..' || filename.includes('..')) return null;
+      return filename;
+    }
+    return null;
   }
 
   function resolveUploadUrlPath(mediaUrl: unknown): string | null {
