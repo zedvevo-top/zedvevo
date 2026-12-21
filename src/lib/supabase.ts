@@ -252,6 +252,17 @@ export async function getSupabaseAuthSessionUser(): Promise<{ id: string; email:
   }
 }
 
+export async function getSupabaseAccessToken(): Promise<string | null> {
+  const client = getSupabaseAuthClient();
+  if (!client) return null;
+  try {
+    const { data } = await client.auth.getSession();
+    return data.session?.access_token || null;
+  } catch {
+    return null;
+  }
+}
+
 function formatSupabaseAuthError(raw?: string): string {
   const msg = (raw || '').trim();
   const lower = msg.toLowerCase();

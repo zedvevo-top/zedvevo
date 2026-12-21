@@ -1,5 +1,6 @@
 import { auth } from '../firebase';
 import {
+  getSupabaseAccessToken,
   getSupabaseAuthSessionUser,
   supabaseDirectDelete,
   supabaseDirectUpsert,
@@ -43,13 +44,21 @@ export interface SupabasePushResponse {
   error?: string;
 }
 
-async function getAuthHeaders(): Promise<Record<string, string>> {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+export async function getSupabaseSyncAuthHeaders(extraHeaders?: Record<string, string>): Promise<Record<string, string>> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json', ...(extraHeaders || {}) };
   if (auth.currentUser) {
     const token = await auth.currentUser.getIdToken();
     headers.Authorization = `Bearer ${token}`;
   }
+  const sbToken = await getSupabaseAccessToken();
+  if (sbToken) {
+    headers['X-Supabase-Access-Token'] = sbToken;
+  }
   return headers;
+}
+
+async function getAuthHeaders(): Promise<Record<string, string>> {
+  return getSupabaseSyncAuthHeaders();
 }
 
 export async function fetchSupabaseAdminStatus(): Promise<SupabaseAdminStatusResponse> {
@@ -171,65 +180,95 @@ export async function pushCollectionsToSupabase(
 export async function mirrorSingleItemToSupabase(
   table: SupabaseTableName,
   record: Record<string, unknown>
-): Promise<void> {
+): Promise<{ ok: boolean; error?: string }> {
   const sbUser = await getSupabaseAuthSessionUser();
+  let directErr: string | undefined;
   if (sbUser) {
     const direct = await supabaseDirectUpsert(table, record);
-    if (direct.ok) return;
+    if (direct.ok) return { ok: true };
+    directErr = direct.error;
   }
-  if (!auth.currentUser) return;
+  if (!auth.currentUser) {
+    return { ok: false, error: directErr || 'Sign-in required.' };
+  }
   try {
     const headers = await getAuthHeaders();
-    await fetch('/api/admin/supabase/push', {
+    const res = await fetch('/api/admin/supabase/push', {
       method: 'POST',
       headers,
       body: JSON.stringify({ collections: { [table]: [record] } }),
     });
-  } catch {
-    // Non-blocking real-time mirror
+    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+    if (!res.ok || !data.ok) {
+      return { ok: false, error: data.error || directErr || `HTTP ${res.status}` };
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : directErr || 'Network error updating Supabase.' };
   }
 }
 
-export async function mirrorDeleteToSupabase(table: SupabaseTableName, id: string): Promise<void> {
-  if (!id) return;
+export async function mirrorDeleteToSupabase(
+  table: SupabaseTableName,
+  id: string
+): Promise<{ ok: boolean; error?: string }> {
+  if (!id) return { ok: false, error: 'Missing record ID.' };
   const sbUser = await getSupabaseAuthSessionUser();
+  let directErr: string | undefined;
   if (sbUser) {
     const direct = await supabaseDirectDelete(table, id);
-    if (direct.ok) return;
+    if (direct.ok) return { ok: true };
+    directErr = direct.error;
   }
-  if (!auth.currentUser) return;
+  if (!auth.currentUser) {
+    return { ok: false, error: directErr || 'Sign-in required to delete from Supabase.' };
+  }
   try {
     const headers = await getAuthHeaders();
-    await fetch('/api/admin/supabase/delete', {
+    const res = await fetch('/api/supabase/delete', {
       method: 'POST',
       headers,
       body: JSON.stringify({ table, id }),
     });
-  } catch {
-    // Non-blocking real-time mirror
+    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+    if (!res.ok || !data.ok) {
+      return { ok: false, error: data.error || directErr || `Delete failed (HTTP ${res.status}).` };
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : directErr || 'Network error deleting from Supabase.' };
   }
 }
 
 export async function syncOwnItemToSupabase(
   table: SupabaseTableName,
   record: Record<string, unknown>
-): Promise<void> {
-  if (!record) return;
+): Promise<{ ok: boolean; error?: string }> {
+  if (!record) return { ok: false, error: 'Missing record payload.' };
   const sbUser = await getSupabaseAuthSessionUser();
+  let directErr: string | undefined;
   if (sbUser) {
     const direct = await supabaseDirectUpsert(table, record);
-    if (direct.ok) return;
+    if (direct.ok) return { ok: true };
+    directErr = direct.error;
   }
-  if (!auth.currentUser) return;
+  if (!auth.currentUser) {
+    return { ok: false, error: directErr || 'Sign-in required to save to Supabase.' };
+  }
   try {
     const headers = await getAuthHeaders();
-    await fetch('/api/supabase/upsert', {
+    const res = await fetch('/api/supabase/upsert', {
       method: 'POST',
       headers,
       body: JSON.stringify({ table, record }),
     });
-  } catch {
-    // Non-blocking real-time mirror
+    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+    if (!res.ok || !data.ok) {
+      return { ok: false, error: data.error || directErr || `Update failed (HTTP ${res.status}).` };
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : directErr || 'Network error saving to Supabase.' };
   }
 }
 

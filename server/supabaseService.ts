@@ -292,6 +292,44 @@ export function getSupabaseWriteClient(): SupabaseClient | null {
   return cachedWriteClient;
 }
 
+const SUPABASE_JWT_RE = /^[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}$/;
+
+export function getSupabaseClientForToken(userAccessToken?: string): SupabaseClient | null {
+  const token = typeof userAccessToken === 'string' ? userAccessToken.trim() : '';
+  if (!token || token.length > 8192 || !SUPABASE_JWT_RE.test(token)) return null;
+  const cfg = getServerSupabaseConfig();
+  if (!cfg.url || !cfg.publishableKey) return null;
+  return createClient(cfg.url, cfg.publishableKey, {
+    global: {
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    },
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+}
+
+export interface SupabaseWriteContext {
+  client: SupabaseClient;
+  mode: 'secret' | 'user_jwt';
+}
+
+export function resolveWriteClient(userAccessToken?: string): SupabaseWriteContext | null {
+  const writer = getSupabaseWriteClient();
+  if (writer) return { client: writer, mode: 'secret' };
+  const tokenClient = getSupabaseClientForToken(userAccessToken);
+  if (tokenClient) return { client: tokenClient, mode: 'user_jwt' };
+  return null;
+}
+
+export function resolveReadClient(userAccessToken?: string): SupabaseClient | null {
+  const writer = getSupabaseWriteClient();
+  if (writer) return writer;
+  const tokenClient = getSupabaseClientForToken(userAccessToken);
+  if (tokenClient) return tokenClient;
+  return getSupabaseReadClient();
+}
+
 function asString(v: unknown, fallback = ''): string {
   return typeof v === 'string' ? v : v === undefined || v === null ? fallback : String(v);
 }
@@ -742,7 +780,8 @@ function formatSupabaseError(error: { code?: string; message?: string; details?:
 }
 
 export async function pushBatchToSupabase(
-  collections: Partial<Record<SupabaseTableName, Record<string, unknown>[]>>
+  collections: Partial<Record<SupabaseTableName, Record<string, unknown>[]>>,
+  options?: { userAccessToken?: string }
 ): Promise<{
   ok: boolean;
   results: SupabaseTablePushResult[];
@@ -751,34 +790,37 @@ export async function pushBatchToSupabase(
   error?: string;
 }> {
   const cfg = getServerSupabaseConfig();
-  const writer = getSupabaseWriteClient();
-  if (!writer) {
+  const writeCtx = resolveWriteClient(options?.userAccessToken);
+  if (!writeCtx) {
     return {
       ok: false,
       results: [],
       totalPushed: 0,
       writeKeyKind: cfg.writeKeyKind,
       error:
-        'Supabase server write key is not loaded yet on this deployment. If you added SUPABASE_SECRET_KEY or SUPABASE_SERVICE_ROLE_KEY in Vercel, make sure Production is checked and click Redeploy — or sign into your Supabase account in Admin -> Supabase Sync.',
+        'Supabase write access is not authenticated yet. Either configure SUPABASE_SECRET_KEY on the server or sign into your Supabase account in Admin -> Supabase Sync.',
     };
   }
 
-  const probe = await probeWriteKeyCapability(cfg.url, cfg.secretKey, cfg.writeKeyKind);
-  if (!probe.valid) {
-    return {
-      ok: false,
-      results: SUPABASE_TABLES.filter((t) => Array.isArray(collections[t]) && collections[t]!.length > 0).map(
-        (table) => ({
-          table,
-          attempted: collections[table]!.length,
-          pushed: 0,
-          error: probe.message,
-        })
-      ),
-      totalPushed: 0,
-      writeKeyKind: cfg.writeKeyKind,
-      error: probe.message,
-    };
+  const writer = writeCtx.client;
+  if (writeCtx.mode === 'secret') {
+    const probe = await probeWriteKeyCapability(cfg.url, cfg.secretKey, cfg.writeKeyKind);
+    if (!probe.valid) {
+      return {
+        ok: false,
+        results: SUPABASE_TABLES.filter((t) => Array.isArray(collections[t]) && collections[t]!.length > 0).map(
+          (table) => ({
+            table,
+            attempted: collections[table]!.length,
+            pushed: 0,
+            error: probe.message,
+          })
+        ),
+        totalPushed: 0,
+        writeKeyKind: cfg.writeKeyKind,
+        error: probe.message,
+      };
+    }
   }
 
   const results: SupabaseTablePushResult[] = [];
@@ -824,8 +866,13 @@ export async function pushBatchToSupabase(
           continue;
         }
         const formatted = formatSupabaseError(error);
-        firstError = firstError || formatted;
-        globalFirstError = globalFirstError || `${rawTable}: ${formatted}`;
+        const rlsHint =
+          writeCtx.mode === 'user_jwt' &&
+          (error.code === '42501' || /row-level security|permission denied/i.test(error.message || ''))
+            ? ' Run the One-Time SQL in Admin -> Supabase Sync or sign into Supabase Auth with an authorized email.'
+            : '';
+        firstError = firstError || `${formatted}${rlsHint}`;
+        globalFirstError = globalFirstError || `${rawTable}: ${formatted}${rlsHint}`;
       } else {
         pushed += chunk.length;
       }
@@ -850,32 +897,42 @@ export async function pushBatchToSupabase(
 
 export async function deleteRowFromSupabase(
   table: SupabaseTableName,
-  id: string
+  id: string,
+  options?: { userAccessToken?: string }
 ): Promise<{ ok: boolean; error?: string }> {
   if (!isValidSupabaseTable(table) || !id.trim()) {
     return { ok: false, error: 'Invalid table or ID.' };
   }
-  const writer = getSupabaseWriteClient();
-  if (!writer) {
+  const writeCtx = resolveWriteClient(options?.userAccessToken);
+  if (!writeCtx) {
     return {
       ok: false,
       error:
-        'Supabase server write key is not loaded yet on this deployment. Confirm SUPABASE_SECRET_KEY or SUPABASE_SERVICE_ROLE_KEY is enabled for Production in Vercel and click Redeploy.',
+        'Supabase delete requires either SUPABASE_SECRET_KEY on the server or an active Supabase sign-in session in Admin -> Supabase Sync.',
     };
   }
-  const { error } = await writer.from(table).delete().eq('id', id.trim());
-  if (error) return { ok: false, error: error.message };
+  const { error } = await writeCtx.client.from(table).delete().eq('id', id.trim());
+  if (error) {
+    const formatted = formatSupabaseError(error);
+    const rlsHint =
+      writeCtx.mode === 'user_jwt' &&
+      (error.code === '42501' || /row-level security|permission denied/i.test(error.message || ''))
+        ? ' Run the One-Time SQL in Admin -> Supabase Sync to allow deletes for authenticated users.'
+        : '';
+    return { ok: false, error: `${formatted}${rlsHint}` };
+  }
   return { ok: true };
 }
 
 export async function fetchExistingSupabasePayload(
   table: SupabaseTableName,
-  id: string
+  id: string,
+  options?: { userAccessToken?: string }
 ): Promise<Record<string, unknown> | null> {
   if (!isValidSupabaseTable(table) || !id.trim()) return null;
-  const writer = getSupabaseWriteClient();
-  if (!writer) return null;
-  const { data, error } = await writer
+  const reader = resolveReadClient(options?.userAccessToken);
+  if (!reader) return null;
+  const { data, error } = await reader
     .from(table)
     .select('id,payload')
     .eq('id', id.trim())
@@ -911,10 +968,13 @@ export function getSupabasePublicMediaUrl(filename: string): string | null {
   return `${cfg.url}/storage/v1/object/public/${SUPABASE_MEDIA_BUCKET}/${encodeURIComponent(cleanName)}`;
 }
 
-export async function ensureSupabaseMediaBucket(): Promise<{ ok: boolean; error?: string }> {
+export async function ensureSupabaseMediaBucket(
+  options?: { userAccessToken?: string }
+): Promise<{ ok: boolean; error?: string }> {
   if (ensuredBucketOk) return { ok: true };
-  const writer = getSupabaseWriteClient();
-  if (!writer) return { ok: false, error: 'Server write key not configured.' };
+  const writeCtx = resolveWriteClient(options?.userAccessToken);
+  if (!writeCtx) return { ok: false, error: 'Supabase write access not configured.' };
+  const writer = writeCtx.client;
   try {
     const { data: buckets, error: listErr } = await writer.storage.listBuckets();
     if (!listErr && Array.isArray(buckets) && buckets.some((b) => b.name === SUPABASE_MEDIA_BUCKET)) {
@@ -937,23 +997,24 @@ export async function ensureSupabaseMediaBucket(): Promise<{ ok: boolean; error?
 export async function putBufferToSupabaseStorage(
   filename: string,
   buffer: Buffer,
-  mimeType?: string
+  mimeType?: string,
+  options?: { userAccessToken?: string }
 ): Promise<{ ok: boolean; publicUrl?: string; error?: string }> {
   const cleanName = path.basename(filename.trim());
   if (!cleanName || cleanName === '.' || cleanName === '..') {
     return { ok: false, error: 'Invalid filename.' };
   }
-  const writer = getSupabaseWriteClient();
-  if (!writer) {
-    return { ok: false, error: 'Server write key not configured.' };
+  const writeCtx = resolveWriteClient(options?.userAccessToken);
+  if (!writeCtx) {
+    return { ok: false, error: 'Supabase write access not configured.' };
   }
-  const bucketRes = await ensureSupabaseMediaBucket();
+  const bucketRes = await ensureSupabaseMediaBucket(options);
   if (!bucketRes.ok) return { ok: false, error: bucketRes.error };
   const ext = path.extname(cleanName).toLowerCase();
   const contentType = mimeType && mimeType !== 'application/octet-stream'
     ? mimeType
     : STORAGE_MIME_MAP[ext] || 'application/octet-stream';
-  const { error } = await writer.storage
+  const { error } = await writeCtx.client.storage
     .from(SUPABASE_MEDIA_BUCKET)
     .upload(cleanName, buffer, {
       contentType,
@@ -988,18 +1049,19 @@ export async function getBufferFromSupabaseStorage(
 }
 
 export async function deleteObjectFromSupabaseStorage(
-  filename: string
+  filename: string,
+  options?: { userAccessToken?: string }
 ): Promise<{ ok: boolean; error?: string }> {
   const cleanName = path.basename(filename.trim());
   if (!cleanName || cleanName === '.' || cleanName === '..') {
     return { ok: false, error: 'Invalid filename.' };
   }
-  const writer = getSupabaseWriteClient();
-  if (!writer) {
-    return { ok: false, error: 'Supabase server write key is not configured.' };
+  const writeCtx = resolveWriteClient(options?.userAccessToken);
+  if (!writeCtx) {
+    return { ok: false, error: 'Supabase write access is not configured.' };
   }
   try {
-    const { error } = await writer.storage.from(SUPABASE_MEDIA_BUCKET).remove([cleanName]);
+    const { error } = await writeCtx.client.storage.from(SUPABASE_MEDIA_BUCKET).remove([cleanName]);
     if (error && !String(error.message || '').toLowerCase().includes('not found')) {
       return { ok: false, error: error.message };
     }
@@ -1011,13 +1073,14 @@ export async function deleteObjectFromSupabaseStorage(
 
 export async function listSupabaseRows(
   table: SupabaseTableName,
-  limit = 500
+  limit = 500,
+  options?: { userAccessToken?: string }
 ): Promise<Array<Record<string, unknown>>> {
   if (!isValidSupabaseTable(table)) return [];
-  const writer = getSupabaseWriteClient();
-  if (!writer) return [];
+  const reader = resolveReadClient(options?.userAccessToken);
+  if (!reader) return [];
   try {
-    const { data, error } = await writer
+    const { data, error } = await reader
       .from(table)
       .select('id,payload,updated_at')
       .limit(Math.min(Math.max(1, limit), 1000));
