@@ -44,6 +44,7 @@ import {
   processMediaThumbnailApi,
   isRetryableUploadError,
   formatFriendlyUploadError,
+  materializePickedFile,
 } from '../../services/uploadService';
 import { AccountRole, MusicTrack, PublicProfile, VideoItem, YouTubeChannelVideo } from '../../types';
 import { extractVideoThumbnailFile } from '../../utils/mediaMetadata';
@@ -1770,7 +1771,17 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                 <input
                   type="file"
                   accept="audio/mpeg,audio/wav,audio/flac,audio/ogg,audio/mp4,.mp3,.wav,.flac,.m4a"
-                  onChange={(e) => setAudioFile(e.target.files?.[0] || null)}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0] || null;
+                    setAudioFile(f);
+                    if (f) {
+                      void materializePickedFile(f).then((buffered) => {
+                        if (buffered !== f) {
+                          setAudioFile((curr) => (curr === f ? buffered : curr));
+                        }
+                      });
+                    }
+                  }}
                   className="hidden"
                 />
               </label>
@@ -1798,7 +1809,10 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                   accept="image/jpeg,image/png,image/webp"
                   onChange={(e) => {
                     const f = e.target.files?.[0] || null;
-                    if (f && !f.type.startsWith('image/')) {
+                    const isLikelyImage =
+                      f &&
+                      (f.type.startsWith('image/') || /\.(jpe?g|png|webp|gif|svg|ico)$/i.test(f.name || ''));
+                    if (f && !isLikelyImage) {
                       setMusicStatusMsg({ type: 'warning', text: 'Please select a valid image file (JPG, PNG, or WebP).' });
                       return;
                     }
@@ -1809,6 +1823,13 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                     setCoverFile(f);
                     if (coverPreview) URL.revokeObjectURL(coverPreview);
                     setCoverPreview(f ? URL.createObjectURL(f) : '');
+                    if (f) {
+                      void materializePickedFile(f).then((buffered) => {
+                        if (buffered !== f) {
+                          setCoverFile((curr) => (curr === f ? buffered : curr));
+                        }
+                      });
+                    }
                   }}
                   className="hidden"
                 />
@@ -2078,16 +2099,23 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                     onChange={(e) => {
                       const f = e.target.files?.[0] || null;
                       setVideoFile(f);
-                      if (f && !thumbFile) {
-                        void extractVideoThumbnailFile(f, videoTitle).then((extracted) => {
-                          if (extracted && !videoDraftRef.current.thumbFile) {
-                            setThumbFile(extracted);
-                            setThumbPreview((prev) => {
-                              if (prev) URL.revokeObjectURL(prev);
-                              return URL.createObjectURL(extracted);
-                            });
+                      if (f) {
+                        void materializePickedFile(f).then((buffered) => {
+                          if (buffered !== f) {
+                            setVideoFile((curr) => (curr === f ? buffered : curr));
                           }
                         });
+                        if (!thumbFile) {
+                          void extractVideoThumbnailFile(f, videoTitle).then((extracted) => {
+                            if (extracted && !videoDraftRef.current.thumbFile) {
+                              setThumbFile(extracted);
+                              setThumbPreview((prev) => {
+                                if (prev) URL.revokeObjectURL(prev);
+                                return URL.createObjectURL(extracted);
+                              });
+                            }
+                          });
+                        }
                       }
                     }}
                     className="hidden"
@@ -2118,6 +2146,13 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                       setThumbFile(f);
                       if (thumbPreview) URL.revokeObjectURL(thumbPreview);
                       setThumbPreview(f ? URL.createObjectURL(f) : '');
+                      if (f) {
+                        void materializePickedFile(f).then((buffered) => {
+                          if (buffered !== f) {
+                            setThumbFile((curr) => (curr === f ? buffered : curr));
+                          }
+                        });
+                      }
                     }}
                     className="hidden"
                   />

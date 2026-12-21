@@ -122,12 +122,15 @@ function maskKeyTail(raw: string): string {
 
 const SERVER_SECRET_ENV_NAMES = [
   'SUPABASE_SECRET_KEY',
+  'SUPABASE_SECRETE_KEY',
   'SUPABASE_SERVICE_ROLE_KEY',
   'SUPABASE_SERVICE_KEY',
   'SUPABASE_SERVICE_ROLE',
   'SUPABASE_SECRET',
   'SUPABASE_ADMIN_KEY',
   'SUPABASE_PRIVATE_KEY',
+  'STORAGE_SUPABASE_SERVICE_ROLE_KEY',
+  'STORAGE_SUPABASE_SECRET_KEY',
 ] as const;
 
 const PUBLIC_CLIENT_ENV_PREFIX_RE =
@@ -152,17 +155,34 @@ export function isServerlessRuntime(): boolean {
   );
 }
 
+function cleanSupabaseUrl(raw: string): string {
+  return raw.trim().replace(/^['"]|['"]$/g, '').trim().replace(/\/+$/, '');
+}
+
 export function getServerSupabaseConfig() {
   const fileCfg = readSupabaseConfigFile();
-  const envUrl = (
+  let envUrl = cleanSupabaseUrl(
     process.env.SUPABASE_URL ||
-    process.env.VITE_SUPABASE_URL ||
-    process.env.NEXT_PUBLIC_SUPABASE_URL ||
-    ''
-  )
-    .trim()
-    .replace(/\/+$/, '');
-  const url = (runtimeOverride.url || envUrl || fileCfg.url || '').trim().replace(/\/+$/, '');
+      process.env.VITE_SUPABASE_URL ||
+      process.env.NEXT_PUBLIC_SUPABASE_URL ||
+      process.env.STORAGE_SUPABASE_URL ||
+      process.env.NEXT_PUBLIC_STORAGE_SUPABASE_URL ||
+      process.env.VITE_STORAGE_SUPABASE_URL ||
+      process.env.SUPABASE_PROJECT_URL ||
+      ''
+  );
+  if (!envUrl) {
+    for (const [name, rawVal] of Object.entries(process.env)) {
+      if (!rawVal || typeof rawVal !== 'string') continue;
+      if (!/SUPABASE/i.test(name)) continue;
+      const cleaned = cleanSupabaseUrl(rawVal);
+      if (/^https:\/\/[a-z0-9-]+\.supabase\.(co|in|net)$/i.test(cleaned)) {
+        envUrl = cleaned;
+        break;
+      }
+    }
+  }
+  const url = cleanSupabaseUrl(runtimeOverride.url || envUrl || fileCfg.url || '');
   const publishableKey = sanitizeApiKey(
     process.env.SUPABASE_PUBLISHABLE_KEY ||
       process.env.SUPABASE_ANON_KEY ||
@@ -170,6 +190,8 @@ export function getServerSupabaseConfig() {
       process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
       process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
       process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+      process.env.STORAGE_SUPABASE_ANON_KEY ||
+      process.env.NEXT_PUBLIC_STORAGE_SUPABASE_ANON_KEY ||
       fileCfg.publishableKey ||
       ''
   );

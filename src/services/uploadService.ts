@@ -154,6 +154,10 @@ async function fileToBase64(file: File): Promise<string> {
 function inferUploadMimeType(file: File): string {
   const rawType = (file.type || '').split(';')[0].trim().toLowerCase();
   if (rawType && rawType !== 'application/octet-stream') {
+    if (rawType === 'audio/mp3' || rawType === 'audio/x-mpeg') return 'audio/mpeg';
+    if (rawType === 'audio/x-m4a' || rawType === 'audio/m4a') return 'audio/mp4';
+    if (rawType === 'audio/x-wav') return 'audio/wav';
+    if (rawType === 'image/jpg') return 'image/jpeg';
     return rawType;
   }
   const lower = (file.name || '').toLowerCase();
@@ -165,6 +169,7 @@ function inferUploadMimeType(file: File): string {
   if (lower.endsWith('.amr')) return 'audio/amr';
   if (lower.endsWith('.m4a')) return 'audio/mp4';
   if (lower.endsWith('.aac')) return 'audio/aac';
+  if (lower.endsWith('.3gp')) return 'audio/3gpp';
   if (lower.endsWith('.mp4') || lower.endsWith('.m4v')) return 'video/mp4';
   if (lower.endsWith('.mov')) return 'video/quicktime';
   if (lower.endsWith('.webm')) return 'video/webm';
@@ -172,6 +177,17 @@ function inferUploadMimeType(file: File): string {
   if (lower.endsWith('.avi')) return 'video/x-msvideo';
   if (lower.endsWith('.mpg') || lower.endsWith('.mpeg')) return 'video/mpeg';
   return inferImageExtensionAndMime(file)?.mime || 'application/octet-stream';
+}
+
+export function deferResetFileInput(input: HTMLInputElement | null | undefined): void {
+  if (!input) return;
+  window.setTimeout(() => {
+    try {
+      input.value = '';
+    } catch {
+      // Ignore DOM cleanup errors
+    }
+  }, 0);
 }
 
 async function persistMediaBlobFromClient(_file: File, _filename: string, _uid: string): Promise<boolean> {
@@ -280,11 +296,187 @@ async function waitForAuthUser(errorMessage: string) {
   return user;
 }
 
+const inFlightFileUploads = new Map<string, Promise<UploadedMediaResult>>();
+
+function getFileFingerprint(uid: string, file: File): string {
+  return `${uid}|${file.name || 'media'}|${file.size}|${file.lastModified || 0}|${file.type || ''}`;
+}
+
+function getResumableSessionStorageKey(fingerprint: string, chunkSize: number): string {
+  let hash = 5381;
+  const raw = `${fingerprint}|${chunkSize}`;
+  for (let i = 0; i < raw.length; i++) {
+    hash = ((hash << 5) + hash + raw.charCodeAt(i)) >>> 0;
+  }
+  return `zedvevo_upload_sess_${hash.toString(36)}`;
+}
+
 function createUploadSessionId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID().replace(/-/g, '');
   }
   return `sess_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
+}
+
+function getOrCreateResumableSessionId(fingerprint: string, chunkSize: number): { key: string; sessionId: string } {
+  const key = getResumableSessionStorageKey(fingerprint, chunkSize);
+  try {
+    const existing = sessionStorage.getItem(key);
+    if (existing && /^[a-zA-Z0-9_\-]{8,80}$/.test(existing)) {
+      return { key, sessionId: existing };
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  const sessionId = createUploadSessionId();
+  try {
+    sessionStorage.setItem(key, sessionId);
+  } catch {
+    // Ignore quota errors
+  }
+  return { key, sessionId };
+}
+
+function clearResumableSessionId(key: string): void {
+  try {
+    sessionStorage.removeItem(key);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function computeBackoffDelayMs(attempt: number): number {
+  const base = 500 * Math.pow(2, Math.max(0, attempt - 1));
+  const jitter = Math.floor(Math.random() * 250);
+  return Math.min(8000, base + jitter);
+}
+
+async function waitForOnlineOrDelay(delayMs: number): Promise<void> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false && typeof window !== 'undefined') {
+    await new Promise<void>((resolve) => {
+      const timer = window.setTimeout(() => {
+        window.removeEventListener('online', onOnline);
+        resolve();
+      }, Math.max(delayMs, 4000));
+      const onOnline = () => {
+        window.clearTimeout(timer);
+        window.removeEventListener('online', onOnline);
+        resolve();
+      };
+      window.addEventListener('online', onOnline, { once: true });
+    });
+    return;
+  }
+  await new Promise((r) => setTimeout(r, delayMs));
+}
+
+async function readBlobBytesWithFallback(blob: Blob): Promise<ArrayBuffer> {
+  if (typeof blob.arrayBuffer === 'function') {
+    try {
+      return await blob.arrayBuffer();
+    } catch {
+      // Fall through to FileReader / Response fallbacks (mobile WebView & content:// quirk)
+    }
+  }
+  if (typeof FileReader !== 'undefined') {
+    try {
+      return await new Promise<ArrayBuffer>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (reader.result instanceof ArrayBuffer) {
+            resolve(reader.result);
+          } else {
+            reject(new Error('FileReader did not return ArrayBuffer.'));
+          }
+        };
+        reader.onerror = () => {
+          reject(reader.error || new Error('FileReader could not read file.'));
+        };
+        reader.readAsArrayBuffer(blob);
+      });
+    } catch {
+      // Fall through to Response fallback
+    }
+  }
+  if (typeof Response !== 'undefined') {
+    return await new Response(blob).arrayBuffer();
+  }
+  throw new Error('Browser file reader API unavailable.');
+}
+
+export async function materializePickedFile(file: File): Promise<File> {
+  if (!file || file.size <= 0 || file.size > 25 * 1024 * 1024) {
+    return file;
+  }
+  try {
+    const buf = await readBlobBytesWithFallback(file);
+    if (buf && buf.byteLength > 0) {
+      const mime = inferUploadMimeType(file);
+      return new File([buf], file.name || 'media.bin', {
+        type: mime !== 'application/octet-stream' ? mime : file.type || 'application/octet-stream',
+        lastModified: file.lastModified || Date.now(),
+      });
+    }
+  } catch {
+    // Keep original File reference if immediate read is unsupported or unnecessary
+  }
+  return file;
+}
+
+async function validateAndPrepareFileForUpload(file: File): Promise<File> {
+  if (!file || typeof file.size !== 'number') {
+    throw new Error('Please choose a valid file from your device.');
+  }
+  if (file.size <= 0) {
+    throw new Error('The selected file is empty (0 bytes). Please choose another file.');
+  }
+  const mime = inferUploadMimeType(file);
+  const isImage = mime.startsWith('image/');
+  const isAudio = mime.startsWith('audio/');
+  const isVideo = mime.startsWith('video/');
+  if (!isImage && !isAudio && !isVideo) {
+    throw new Error(
+      `Unsupported file format (${file.type || file.name.split('.').pop() || 'unknown'}). Allowed: MP3, WAV, FLAC, M4A, AAC, OGG, MP4, MOV, WEBM, JPG, PNG, WEBP, GIF, SVG, ICO.`
+    );
+  }
+  const maxBytes = isImage ? 15 * 1024 * 1024 : 200 * 1024 * 1024;
+  if (file.size > maxBytes) {
+    throw new Error(
+      isImage
+        ? 'Image file exceeds the 15 MB limit. Please select a smaller image.'
+        : 'Media file exceeds the 200 MB upload limit.'
+    );
+  }
+
+  // Probe the file header with fallbacks; never fail a valid upload solely because a mobile browser's
+  // File.slice().arrayBuffer() rejects on content:// URIs while native FormData/XHR can stream it directly.
+  try {
+    const headSlice = typeof file.slice === 'function' ? file.slice(0, Math.min(64, file.size)) : file;
+    const headBuf = await readBlobBytesWithFallback(headSlice);
+    if (headBuf && headBuf.byteLength > 0) {
+      return file;
+    }
+    throw new Error('The selected file is empty (0 bytes). Please choose another file.');
+  } catch (sliceErr) {
+    if (sliceErr instanceof Error && /empty \(0 bytes\)/i.test(sliceErr.message)) {
+      throw sliceErr;
+    }
+    if (file.size <= 35 * 1024 * 1024) {
+      try {
+        const fullBuf = await readBlobBytesWithFallback(file);
+        if (fullBuf && fullBuf.byteLength > 0) {
+          return new File([fullBuf], file.name || 'media.bin', {
+            type: mime !== 'application/octet-stream' ? mime : file.type || 'application/octet-stream',
+            lastModified: file.lastModified || Date.now(),
+          });
+        }
+      } catch (fullErr) {
+        const errName = (fullErr as { name?: string })?.name || '';
+        console.warn('[uploadService] Device file pre-read probe fell back to native stream:', errName || fullErr);
+      }
+    }
+  }
+  return file;
 }
 
 async function sendSingleXhrUpload(
@@ -343,19 +535,59 @@ async function uploadDeviceFileChunked(
   const user = await waitForAuthUser('Please sign in before uploading files from your device.');
 
   let token = await user.getIdToken();
-  const uploadSessionId = createUploadSessionId();
   const effectiveChunkSize = Math.max(256 * 1024, chunkSizeBytes);
+  const fingerprint = getFileFingerprint(user.uid, file);
+  const { key: resumeStorageKey, sessionId: uploadSessionId } = getOrCreateResumableSessionId(
+    fingerprint,
+    effectiveChunkSize
+  );
   const totalChunks = Math.max(1, Math.ceil(file.size / effectiveChunkSize));
   const mimeType = inferUploadMimeType(file);
   const originalName = file.name || 'media.bin';
 
+  // Resumable check: skip any chunks the server already holds for this exact file session
+  const alreadyUploaded = new Set<number>();
+  try {
+    const statusRes = await fetch(
+      `/api/upload/status?uploadSessionId=${encodeURIComponent(uploadSessionId)}&totalChunks=${totalChunks}`,
+      {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: 'no-store',
+      }
+    );
+    if (statusRes.ok) {
+      const statusData = (await statusRes.json().catch(() => ({}))) as {
+        uploadedChunkIndices?: unknown;
+      };
+      if (Array.isArray(statusData.uploadedChunkIndices)) {
+        for (const n of statusData.uploadedChunkIndices) {
+          const idx = Number(n);
+          if (Number.isInteger(idx) && idx >= 0 && idx < totalChunks) {
+            alreadyUploaded.add(idx);
+          }
+        }
+      }
+    }
+  } catch {
+    // Non-fatal: proceed normally
+  }
+
   for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
+    if (alreadyUploaded.has(chunkIndex)) {
+      if (onProgress) {
+        const uploadedBytes = Math.min(file.size, (chunkIndex + 1) * effectiveChunkSize);
+        onProgress(Math.min(88, Math.round((uploadedBytes / Math.max(1, file.size)) * 88)));
+      }
+      continue;
+    }
+
     const start = chunkIndex * effectiveChunkSize;
     const end = Math.min(file.size, start + effectiveChunkSize);
     const slice = file.slice(start, end, mimeType);
 
     let attempt = 0;
-    while (attempt < 2) {
+    const MAX_CHUNK_ATTEMPTS = 4;
+    while (attempt < MAX_CHUNK_ATTEMPTS) {
       attempt += 1;
       try {
         await new Promise<void>((resolve, reject) => {
@@ -405,6 +637,7 @@ async function uploadDeviceFileChunked(
           xhr.setRequestHeader('Authorization', `Bearer ${token}`);
           xhr.send(formData);
         });
+        alreadyUploaded.add(chunkIndex);
         break;
       } catch (chunkErr) {
         const httpErr = chunkErr instanceof UploadHttpError ? chunkErr : null;
@@ -418,13 +651,17 @@ async function uploadDeviceFileChunked(
           httpErr &&
           (httpErr.status === 413 || httpErr.isNonJson)
         ) {
+          clearResumableSessionId(resumeStorageKey);
           return await uploadDeviceFileChunked(file, onProgress, 512 * 1024);
         }
         const canRetryTransient =
-          attempt === 1 &&
-          (httpErr?.status === 0 || httpErr?.status === 408 || (httpErr && httpErr.status >= 500));
+          attempt < MAX_CHUNK_ATTEMPTS &&
+          (httpErr?.status === 0 ||
+            httpErr?.status === 408 ||
+            httpErr?.status === 429 ||
+            (httpErr && httpErr.status >= 500));
         if (canRetryTransient) {
-          await new Promise((r) => setTimeout(r, 400));
+          await waitForOnlineOrDelay(computeBackoffDelayMs(attempt));
           continue;
         }
         throw chunkErr;
@@ -542,6 +779,7 @@ async function uploadDeviceFileChunked(
       `Upload assembly failed (HTTP ${complete.status}).`;
     throw new UploadHttpError(msg, complete.status, false);
   }
+  clearResumableSessionId(resumeStorageKey);
   return complete.data as unknown as UploadedMediaResult;
 }
 
@@ -590,32 +828,63 @@ async function uploadDirectToSupabase(
     return null;
   }
 
-  // PUT file directly to Supabase Storage signed URL (bypasses serverless payload limit entirely)
-  await new Promise<void>((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.timeout = 180_000;
-    xhr.upload.addEventListener('progress', (event) => {
-      if (event.lengthComputable && onProgress) {
-        onProgress(Math.min(92, Math.round((event.loaded / Math.max(1, event.total)) * 92)));
+  // PUT file directly to Supabase Storage signed URL with exponential backoff retry (bypasses serverless payload limits)
+  const MAX_DIRECT_ATTEMPTS = 3;
+  let directAttempt = 0;
+  let useRawBinaryPut = false;
+  while (directAttempt < MAX_DIRECT_ATTEMPTS) {
+    directAttempt += 1;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.timeout = 180_000;
+        xhr.upload.addEventListener('progress', (event) => {
+          if (event.lengthComputable && onProgress) {
+            onProgress(Math.min(92, Math.round((event.loaded / Math.max(1, event.total)) * 92)));
+          }
+        });
+        xhr.addEventListener('load', () => {
+          if (xhr.status >= 200 && xhr.status < 300) {
+            resolve();
+          } else {
+            reject(new UploadHttpError(`Direct cloud upload failed (HTTP ${xhr.status}).`, xhr.status, false));
+          }
+        });
+        xhr.addEventListener('error', () => {
+          reject(new UploadHttpError('Network error during direct cloud upload.', 0, false));
+        });
+        xhr.addEventListener('timeout', () => {
+          reject(new UploadHttpError('Direct cloud upload timed out.', 408, false));
+        });
+        xhr.open('PUT', signData.uploadUrl!);
+        if (useRawBinaryPut) {
+          xhr.setRequestHeader('Content-Type', signData.mimeType || mimeType || 'application/octet-stream');
+          xhr.send(file);
+        } else {
+          // Matches @supabase/storage-js uploadToSignedUrl FormData format
+          const formData = new FormData();
+          formData.append('cacheControl', '31536000');
+          formData.append('', file, originalName);
+          xhr.send(formData);
+        }
+      });
+      break;
+    } catch (putErr) {
+      const httpErr = putErr instanceof UploadHttpError ? putErr : null;
+      if (!useRawBinaryPut && (httpErr?.status === 400 || httpErr?.status === 415) && directAttempt < MAX_DIRECT_ATTEMPTS) {
+        useRawBinaryPut = true;
+        continue;
       }
-    });
-    xhr.addEventListener('load', () => {
-      if (xhr.status >= 200 && xhr.status < 300) {
-        resolve();
-      } else {
-        reject(new UploadHttpError(`Direct cloud upload failed (HTTP ${xhr.status}).`, xhr.status, false));
+      const retryable =
+        directAttempt < MAX_DIRECT_ATTEMPTS &&
+        (httpErr?.status === 0 || httpErr?.status === 408 || httpErr?.status === 429 || (httpErr && httpErr.status >= 500));
+      if (retryable) {
+        await waitForOnlineOrDelay(computeBackoffDelayMs(directAttempt));
+        continue;
       }
-    });
-    xhr.addEventListener('error', () => {
-      reject(new UploadHttpError('Network error during direct cloud upload.', 0, false));
-    });
-    xhr.addEventListener('timeout', () => {
-      reject(new UploadHttpError('Direct cloud upload timed out.', 408, false));
-    });
-    xhr.open('PUT', signData.uploadUrl!);
-    xhr.setRequestHeader('Content-Type', signData.mimeType || mimeType || 'application/octet-stream');
-    xhr.send(file);
-  });
+      throw putErr;
+    }
+  }
 
   if (onProgress) onProgress(95);
   let confirmRes = await fetch('/api/upload/confirm', {
@@ -664,14 +933,23 @@ export async function uploadDeviceFile(
   onProgress?: (percent: number) => void
 ): Promise<UploadedMediaResult> {
   const user = await waitForAuthUser('Please sign in before uploading files from your device.');
-  const [initialToken, preparedFile] = await Promise.all([
-    user.getIdToken(),
-    optimizeImageFileForUpload(file),
-  ]);
-  const inferredImg = inferImageExtensionAndMime(preparedFile);
-  // Keep single-request uploads safely below serverless 4.5 MB request body limits (including multipart overhead)
-  const SINGLE_UPLOAD_THRESHOLD = 2.5 * 1024 * 1024;
-  const SAFE_CHUNK_SIZE = 1536 * 1024; // 1.5 MB per chunk
+  // Pre-flight validation & mobile-safe buffering when File.slice().arrayBuffer() is flaky
+  const preparedFile = await validateAndPrepareFileForUpload(file);
+
+  const fingerprint = getFileFingerprint(user.uid, preparedFile);
+  const existingInFlight = inFlightFileUploads.get(fingerprint);
+  if (existingInFlight) {
+    // Prevent duplicate uploads when a user taps retry or double-submits while already uploading
+    return await existingInFlight;
+  }
+
+  const runUpload = async (): Promise<UploadedMediaResult> => {
+    const initialToken = await user.getIdToken();
+    // Preserve original audio quality, video quality, and image resolution end-to-end
+    const inferredImg = inferImageExtensionAndMime(preparedFile);
+    // Keep single-request uploads safely below serverless 4.5 MB request body limits (including multipart overhead)
+    const SINGLE_UPLOAD_THRESHOLD = 2.5 * 1024 * 1024;
+    const SAFE_CHUNK_SIZE = 1536 * 1024; // 1.5 MB per chunk
 
   const attemptUpload = async (): Promise<UploadedMediaResult> => {
     // 1. Prefer direct-to-Supabase-Storage signed upload URL (no serverless payload limit)
@@ -755,6 +1033,14 @@ export async function uploadDeviceFile(
 
   const serverResult: UploadedMediaResult = await attemptUpload();
 
+  // Verify the stored upload result before reporting completion
+  if (!serverResult || !serverResult.url || typeof serverResult.url !== 'string' || !serverResult.url.trim()) {
+    throw new Error('Upload could not be verified in storage. Please tap Retry to try again.');
+  }
+  if (typeof serverResult.size === 'number' && serverResult.size <= 0) {
+    throw new Error('Stored file appears empty. Please tap Retry to upload again.');
+  }
+
   const isAudioUpload =
     serverResult.category === 'audio' || preparedIsAudio;
 
@@ -783,6 +1069,13 @@ export async function uploadDeviceFile(
 
   if (onProgress) onProgress(100);
   return serverResult;
+  };
+
+  const tracked = runUpload().finally(() => {
+    inFlightFileUploads.delete(fingerprint);
+  });
+  inFlightFileUploads.set(fingerprint, tracked);
+  return await tracked;
 }
 
 const inFlightRehydrates = new Map<string, Promise<{ restored: boolean; blob?: Blob; url?: string }>>();

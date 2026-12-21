@@ -2070,8 +2070,15 @@ export const LocalAwardsView: React.FC = () => {
                           accept="image/jpeg,image/png,image/webp"
                           className="hidden"
                           onChange={(e) => {
+                            const inputEl = e.currentTarget;
                             const f = e.target.files?.[0];
-                            e.target.value = '';
+                            window.setTimeout(() => {
+                              try {
+                                inputEl.value = '';
+                              } catch {
+                                // Ignore
+                              }
+                            }, 0);
                             void handleUploadNomineePhoto(f, 'photo');
                           }}
                         />
@@ -2121,8 +2128,15 @@ export const LocalAwardsView: React.FC = () => {
                         accept="image/jpeg,image/png,image/webp"
                         className="hidden"
                         onChange={(e) => {
+                          const inputEl = e.currentTarget;
                           const f = e.target.files?.[0];
-                          e.target.value = '';
+                          window.setTimeout(() => {
+                            try {
+                              inputEl.value = '';
+                            } catch {
+                              // Ignore
+                            }
+                          }, 0);
                           void handleUploadNomineePhoto(f, 'promo');
                         }}
                       />

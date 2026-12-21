@@ -217,8 +217,9 @@ export const AdminSharingSection: React.FC<{
   };
 
   const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const inputEl = e.currentTarget;
     const file = e.target.files?.[0];
-    e.target.value = '';
+    window.setTimeout(() => { try { inputEl.value = ''; } catch {} }, 0);
     if (!file) return;
     setUploadingLogo(true);
     try {

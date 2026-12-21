@@ -875,8 +875,9 @@ export const AdminAwardsSection: React.FC<AdminAwardsSectionProps> = ({ onSucces
                     accept="image/jpeg,image/png,image/webp"
                     className="hidden"
                     onChange={(e) => {
+                      const inputEl = e.currentTarget;
                       const f = e.target.files?.[0];
-                      e.target.value = '';
+                      window.setTimeout(() => { try { inputEl.value = ''; } catch {} }, 0);
                       if (f) void handleUploadImage(f, setNomPhotoUrl);
                     }}
                   />

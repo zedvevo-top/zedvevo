@@ -205,8 +205,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
   };
 
   const handleAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const inputEl = e.currentTarget;
     const file = e.target.files?.[0];
-    e.target.value = '';
+    window.setTimeout(() => {
+      try {
+        inputEl.value = '';
+      } catch {
+        // Ignore DOM cleanup errors
+      }
+    }, 0);
     if (!file) return;
     setUploadingAvatar(true);
     setAvatarPct(5);
@@ -224,8 +231,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
   };
 
   const handleCoverChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const inputEl = e.currentTarget;
     const file = e.target.files?.[0];
-    e.target.value = '';
+    window.setTimeout(() => {
+      try {
+        inputEl.value = '';
+      } catch {
+        // Ignore DOM cleanup errors
+      }
+    }, 0);
     if (!file) return;
     setUploadingCover(true);
     setCoverPct(5);

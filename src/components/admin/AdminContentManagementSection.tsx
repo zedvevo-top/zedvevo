@@ -28,7 +28,7 @@ import {
 } from 'lucide-react';
 import { useZedvevo } from '../../context/ZedvevoContext';
 import type { ContentVersionSnapshot, MusicTrack, SocialLinks, ThumbnailVariants } from '../../types';
-import { uploadDeviceFile } from '../../services/uploadService';
+import { deferResetFileInput, uploadDeviceFile } from '../../services/uploadService';
 import { resolveTrackArtwork } from '../../utils/mediaMetadata';
 import { broadcastLiveDataSync, purgeStaleBrowserCaches } from '../../utils/refreshHelper';
 
@@ -622,9 +622,9 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
 
   const handlePickNewArtistImage = (kind: 'avatar' | 'cover', e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    e.target.value = '';
+    deferResetFileInput(e.currentTarget);
     if (!file) return;
-    if (!file.type.startsWith('image/')) {
+    if (!file.type.startsWith('image/') && !/\.(jpe?g|png|webp|gif|svg|ico)$/i.test(file.name || '')) {
       setInlineFeedback({ type: 'error', text: 'Please select a valid image file (JPG, PNG, or WebP).' });
       return;
     }
@@ -777,9 +777,9 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
 
   const handlePickSongArtwork = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    e.target.value = '';
+    deferResetFileInput(e.currentTarget);
     if (!file) return;
-    if (!file.type.startsWith('image/')) {
+    if (!file.type.startsWith('image/') && !/\.(jpe?g|png|webp|gif|svg|ico)$/i.test(file.name || '')) {
       setInlineFeedback({ type: 'error', text: 'Please select a valid image file (JPG, PNG, or WebP).' });
       return;
     }
@@ -877,7 +877,7 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
 
   const handleReplaceAudio = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    e.target.value = '';
+    deferResetFileInput(e.currentTarget);
     if (!file || !songDraft) return;
     const lowerName = file.name.toLowerCase();
     const validExt = ALLOWED_AUDIO_EXTENSIONS.some((ext) => lowerName.endsWith(ext));
@@ -1070,9 +1070,9 @@ export const AdminContentManagementSection: React.FC<Props> = ({ onSuccess, onEr
 
   const handlePickArtistMedia = (kind: 'avatar' | 'cover', e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    e.target.value = '';
+    deferResetFileInput(e.currentTarget);
     if (!file) return;
-    if (!file.type.startsWith('image/')) {
+    if (!file.type.startsWith('image/') && !/\.(jpe?g|png|webp|gif|svg|ico)$/i.test(file.name || '')) {
       setInlineFeedback({ type: 'error', text: 'Please select a valid image file (JPG, PNG, or WebP).' });
       return;
     }

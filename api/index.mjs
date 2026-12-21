@@ -143,8 +143,8 @@ var appletConfig, RESOLVED_FIREBASE_PROJECT_ID, RESOLVED_FIRESTORE_DATABASE_ID, 
 var init_firebaseAdmin = __esm({
   "server/firebaseAdmin.ts"() {
     appletConfig = readAppletConfig();
-    RESOLVED_FIREBASE_PROJECT_ID = (process.env.FIREBASE_PROJECT_ID || appletConfig.projectId || "plenary-cat-4c43l").trim();
-    RESOLVED_FIRESTORE_DATABASE_ID = (process.env.FIREBASE_DATABASE_ID || appletConfig.firestoreDatabaseId || "ai-studio-zedvevo-f9f6ad68-1d73-4159-a278-fde289e500de").trim();
+    RESOLVED_FIREBASE_PROJECT_ID = (process.env.FIREBASE_PROJECT_ID || appletConfig.projectId || "gen-lang-client-0523194160").trim();
+    RESOLVED_FIRESTORE_DATABASE_ID = (process.env.FIREBASE_DATABASE_ID || appletConfig.firestoreDatabaseId || "ai-studio-zedvevo-4d0850e1-74ad-4e0c-8c67-5dcd997b2965").trim();
     RESOLVED_FIREBASE_OAUTH_CLIENT_ID = (process.env.FIREBASE_OAUTH_CLIENT_ID || appletConfig.oAuthClientId || "").trim();
     cachedApp = null;
     cachedDb = null;
@@ -154,15 +154,15 @@ var init_firebaseAdmin = __esm({
 
 // server/vercel-entry.ts
 import express2 from "express";
-import fs10 from "fs";
+import fs9 from "fs";
 import path10 from "path";
-import { fileURLToPath } from "url";
+import { fileURLToPath as fileURLToPath2 } from "url";
 
 // serverApp.ts
 init_firebaseAdmin();
 import express from "express";
 import path9 from "path";
-import fs9 from "fs";
+import fs8 from "fs";
 import os2 from "os";
 import crypto6 from "crypto";
 import { execFile as execFile2 } from "child_process";
@@ -1683,12 +1683,97 @@ function createDownloadManager(options) {
 import crypto2 from "crypto";
 import fs3 from "fs";
 import path3 from "path";
+import { fileURLToPath } from "url";
+import opentype from "opentype.js";
 import sharp from "sharp";
+var OG_DESIGN_VERSION = "v5-vector-fonts";
 var OG_CACHE = /* @__PURE__ */ new Map();
 var OG_CACHE_MAX_BYTES = 40 * 1024 * 1024;
-var OG_CACHE_MAX_ENTRIES = 120;
+var OG_CACHE_MAX_ENTRIES = 160;
 var OG_CACHE_TTL_MS = 15 * 6e4;
 var ogCacheBytes = 0;
+var fontsPromise = null;
+function resolveModuleDir() {
+  try {
+    return path3.dirname(fileURLToPath(import.meta.url));
+  } catch {
+    return process.cwd();
+  }
+}
+function findAssetPath(relativeCandidates) {
+  const cwd = process.cwd();
+  const moduleDir = resolveModuleDir();
+  const roots = Array.from(
+    /* @__PURE__ */ new Set([
+      cwd,
+      moduleDir,
+      path3.resolve(moduleDir, ".."),
+      path3.resolve(moduleDir, "../..")
+    ])
+  );
+  for (const rel of relativeCandidates) {
+    if (path3.isAbsolute(rel)) {
+      if (fs3.existsSync(rel)) return rel;
+      continue;
+    }
+    for (const root of roots) {
+      const candidate = path3.resolve(root, rel);
+      if (fs3.existsSync(candidate)) return candidate;
+    }
+  }
+  return null;
+}
+async function loadOpentypeFont(candidates) {
+  const fontPath = findAssetPath(candidates);
+  if (!fontPath) return null;
+  try {
+    const buf = await fs3.promises.readFile(fontPath);
+    const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+    return opentype.parse(ab);
+  } catch {
+    return null;
+  }
+}
+async function ensureOgFontsLoaded() {
+  if (!fontsPromise) {
+    fontsPromise = (async () => {
+      const [bold, regular, fallbackBold, fallbackRegular] = await Promise.all([
+        loadOpentypeFont([
+          "server/fonts/NotoSans-Bold.ttf",
+          "fonts/NotoSans-Bold.ttf",
+          "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
+          "server/fonts/DejaVuSans-Bold.ttf"
+        ]),
+        loadOpentypeFont([
+          "server/fonts/NotoSans-Regular.ttf",
+          "fonts/NotoSans-Regular.ttf",
+          "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+          "server/fonts/DejaVuSans.ttf"
+        ]),
+        loadOpentypeFont([
+          "server/fonts/DejaVuSans-Bold.ttf",
+          "fonts/DejaVuSans-Bold.ttf",
+          "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+        ]),
+        loadOpentypeFont([
+          "server/fonts/DejaVuSans.ttf",
+          "fonts/DejaVuSans.ttf",
+          "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+        ])
+      ]);
+      if (!bold && !regular && !fallbackBold && !fallbackRegular) {
+        fontsPromise = null;
+      }
+      return {
+        bold: bold || fallbackBold,
+        regular: regular || fallbackRegular,
+        fallbackBold: fallbackBold || bold,
+        fallbackRegular: fallbackRegular || regular
+      };
+    })();
+  }
+  return fontsPromise;
+}
 function pruneOgCache() {
   const now = Date.now();
   for (const [k, v] of OG_CACHE.entries()) {
@@ -1715,69 +1800,283 @@ function getOgImageCacheStats() {
   pruneOgCache();
   return { entries: OG_CACHE.size, bytes: Math.max(0, ogCacheBytes) };
 }
-function escapeXml(raw) {
-  return (raw || "").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+function sanitizeUtf8DisplayText(raw) {
+  const cleaned = (raw || "").normalize("NFC").replace(/[\u0000-\u001F\u007F\uFFFD\u200B-\u200D\uFEFF]/g, " ").replace(/\s+/g, " ").trim();
+  if (/^(undefined|null|n\/a)$/i.test(cleaned)) {
+    return "";
+  }
+  return cleaned;
 }
-function wrapTextLines(text, maxCharsPerLine, maxLines) {
-  const cleaned = (text || "").replace(/\s+/g, " ").trim();
+function resolveGlyphRun(ch, weight, fonts) {
+  const primary = weight === "bold" ? fonts.bold : fonts.regular;
+  const secondary = weight === "bold" ? fonts.fallbackBold : fonts.fallbackRegular;
+  if (primary && primary.charToGlyphIndex(ch) > 0) {
+    return { font: primary, char: ch };
+  }
+  if (secondary && secondary.charToGlyphIndex(ch) > 0) {
+    return { font: secondary, char: ch };
+  }
+  const simplified = ch.normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
+  if (simplified && simplified !== ch) {
+    const baseChar = Array.from(simplified)[0];
+    if (baseChar) {
+      if (primary && primary.charToGlyphIndex(baseChar) > 0) {
+        return { font: primary, char: baseChar };
+      }
+      if (secondary && secondary.charToGlyphIndex(baseChar) > 0) {
+        return { font: secondary, char: baseChar };
+      }
+    }
+  }
+  return null;
+}
+function measureVectorTextWidth(text, fontSize, weight, letterSpacing, fonts) {
+  const cleaned = sanitizeUtf8DisplayText(text);
+  if (!cleaned) return 0;
+  const chars = Array.from(cleaned);
+  let totalWidth = 0;
+  let prevFont = null;
+  let prevGlyph = null;
+  for (let i = 0; i < chars.length; i++) {
+    const resolved = resolveGlyphRun(chars[i], weight, fonts);
+    if (!resolved) continue;
+    const { font, char } = resolved;
+    const glyph = font.charToGlyph(char);
+    const scale = fontSize / (font.unitsPerEm || 1e3);
+    if (prevFont === font && prevGlyph) {
+      totalWidth += font.getKerningValue(prevGlyph, glyph) * scale;
+    }
+    const advance = (glyph.advanceWidth ?? font.unitsPerEm * 0.5) * scale;
+    totalWidth += advance + (i < chars.length - 1 ? letterSpacing : 0);
+    prevFont = font;
+    prevGlyph = glyph;
+  }
+  return totalWidth;
+}
+function renderVectorTextPath(options) {
+  const {
+    text,
+    x,
+    y,
+    fontSize,
+    weight = "bold",
+    fill,
+    fillOpacity,
+    letterSpacing = 0,
+    align = "left",
+    fonts
+  } = options;
+  const cleaned = sanitizeUtf8DisplayText(text);
+  if (!cleaned) return "";
+  const totalWidth = measureVectorTextWidth(cleaned, fontSize, weight, letterSpacing, fonts);
+  let cursorX = x;
+  if (align === "right") cursorX = x - totalWidth;
+  else if (align === "center") cursorX = x - totalWidth / 2;
+  const chars = Array.from(cleaned);
+  const pathChunks = [];
+  let prevFont = null;
+  let prevGlyph = null;
+  for (let i = 0; i < chars.length; i++) {
+    const resolved = resolveGlyphRun(chars[i], weight, fonts);
+    if (!resolved) continue;
+    const { font, char } = resolved;
+    const glyph = font.charToGlyph(char);
+    const scale = fontSize / (font.unitsPerEm || 1e3);
+    if (prevFont === font && prevGlyph) {
+      cursorX += font.getKerningValue(prevGlyph, glyph) * scale;
+    }
+    const d = glyph.getPath(cursorX, y, fontSize).toPathData(2);
+    if (d) {
+      pathChunks.push(d);
+    }
+    const advance = (glyph.advanceWidth ?? font.unitsPerEm * 0.5) * scale;
+    cursorX += advance + letterSpacing;
+    prevFont = font;
+    prevGlyph = glyph;
+  }
+  if (pathChunks.length === 0) return "";
+  const opacityAttr = fillOpacity !== void 0 && fillOpacity < 1 ? ` fill-opacity="${fillOpacity.toFixed(2)}"` : "";
+  return `<path d="${pathChunks.join("")}" fill="${fill}"${opacityAttr}/>`;
+}
+function tokenizeForWrap(raw) {
+  const cleaned = sanitizeUtf8DisplayText(raw);
   if (!cleaned) return [];
-  const words = cleaned.split(" ");
+  const rawWords = cleaned.split(" ");
+  const tokens = [];
+  for (const w of rawWords) {
+    if (w.length > 14 && /[-_/]/.test(w)) {
+      const parts = w.split(/([-_/])/).filter(Boolean);
+      let cur = "";
+      for (const p of parts) {
+        if (p === "-" || p === "_" || p === "/") {
+          cur += p;
+          tokens.push(cur);
+          cur = "";
+        } else if (cur) {
+          tokens.push(cur);
+          cur = p;
+        } else {
+          cur = p;
+        }
+      }
+      if (cur) tokens.push(cur);
+    } else {
+      tokens.push(w);
+    }
+  }
+  return tokens;
+}
+function truncateToWidthPx(text, maxWidthPx, fontSize, weight, letterSpacing, fonts) {
+  const clean = sanitizeUtf8DisplayText(text);
+  if (!clean) return "";
+  if (measureVectorTextWidth(clean, fontSize, weight, letterSpacing, fonts) <= maxWidthPx) {
+    return clean;
+  }
+  const chars = Array.from(clean);
+  while (chars.length > 1) {
+    chars.pop();
+    const candidate = `${chars.join("").trimEnd()}\u2026`;
+    if (measureVectorTextWidth(candidate, fontSize, weight, letterSpacing, fonts) <= maxWidthPx) {
+      return candidate;
+    }
+  }
+  return clean.slice(0, 1);
+}
+function wrapTextByWidthPx(text, maxWidthPx, fontSize, maxLines, weight, letterSpacing, fonts) {
+  const tokens = tokenizeForWrap(text);
+  if (tokens.length === 0) return { lines: [], overflowed: false };
   const lines = [];
   let current = "";
-  for (const word of words) {
-    const safeWord = word.length > maxCharsPerLine ? `${word.slice(0, maxCharsPerLine - 1)}\u2026` : word;
+  let overflowed = false;
+  const joinTokens = (left, right) => {
+    if (!left) return right;
+    if (/[-_/]$/.test(left)) return `${left}${right}`;
+    return `${left} ${right}`;
+  };
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
+    const candidate = joinTokens(current, tok);
     if (!current) {
-      current = safeWord;
-    } else if (`${current} ${safeWord}`.length <= maxCharsPerLine) {
-      current = `${current} ${safeWord}`;
+      if (measureVectorTextWidth(tok, fontSize, weight, letterSpacing, fonts) > maxWidthPx) {
+        lines.push(truncateToWidthPx(tok, maxWidthPx, fontSize, weight, letterSpacing, fonts));
+        overflowed = true;
+        if (lines.length >= maxLines) {
+          return { lines: lines.slice(0, maxLines), overflowed: true };
+        }
+      } else {
+        current = tok;
+      }
+    } else if (measureVectorTextWidth(candidate, fontSize, weight, letterSpacing, fonts) <= maxWidthPx) {
+      current = candidate;
     } else {
       lines.push(current);
       if (lines.length >= maxLines) {
-        const last = lines[maxLines - 1];
-        lines[maxLines - 1] = last.length > maxCharsPerLine - 1 ? `${last.slice(0, maxCharsPerLine - 1)}\u2026` : `${last}\u2026`;
-        return lines;
+        lines[maxLines - 1] = truncateToWidthPx(
+          `${lines[maxLines - 1]}\u2026`,
+          maxWidthPx,
+          fontSize,
+          weight,
+          letterSpacing,
+          fonts
+        );
+        return { lines, overflowed: true };
       }
-      current = safeWord;
+      if (measureVectorTextWidth(tok, fontSize, weight, letterSpacing, fonts) > maxWidthPx) {
+        lines.push(truncateToWidthPx(tok, maxWidthPx, fontSize, weight, letterSpacing, fonts));
+        overflowed = true;
+        current = "";
+        if (lines.length >= maxLines) {
+          return { lines: lines.slice(0, maxLines), overflowed: true };
+        }
+      } else {
+        current = tok;
+      }
     }
   }
   if (current) {
     if (lines.length < maxLines) {
       lines.push(current);
-    } else if (lines.length > 0) {
-      const last = lines[maxLines - 1];
-      lines[maxLines - 1] = last.length > maxCharsPerLine - 1 ? `${last.slice(0, maxCharsPerLine - 1)}\u2026` : `${last}\u2026`;
+    } else {
+      lines[maxLines - 1] = truncateToWidthPx(
+        `${lines[maxLines - 1]}\u2026`,
+        maxWidthPx,
+        fontSize,
+        weight,
+        letterSpacing,
+        fonts
+      );
+      overflowed = true;
     }
   }
-  return lines;
+  return { lines, overflowed };
 }
-function getDefaultBadgeForType(type) {
+function pickOptimalTitleLayout(title, maxWidthPx, sizes, maxLines, fonts) {
+  const clean = sanitizeUtf8DisplayText(title) || "Zedvevo";
+  for (const size of sizes) {
+    const wrapped = wrapTextByWidthPx(clean, maxWidthPx, size, maxLines, "bold", -0.4, fonts);
+    if (!wrapped.overflowed && wrapped.lines.length <= maxLines) {
+      return { fontSize: size, lines: wrapped.lines };
+    }
+  }
+  const smallest = sizes[sizes.length - 1];
+  return {
+    fontSize: smallest,
+    lines: wrapTextByWidthPx(clean, maxWidthPx, smallest, maxLines, "bold", -0.4, fonts).lines
+  };
+}
+function getTypeLabel(type) {
   switch (type) {
     case "song":
-      return "OFFICIAL MUSIC";
+      return "SONG";
     case "album":
-      return "OFFICIAL ALBUM";
+      return "ALBUM";
     case "playlist":
-      return "OFFICIAL PLAYLIST";
+      return "PLAYLIST";
     case "video":
-      return "OFFICIAL VIDEO";
+      return "VIDEO";
     case "podcast":
-      return "PODCAST SHOW";
+      return "PODCAST";
     case "episode":
       return "PODCAST EPISODE";
     case "artist":
-      return "ARTIST PROFILE";
+      return "ARTIST";
     case "profile":
-      return "CREATOR PROFILE";
+      return "PROFILE";
     case "nominee":
       return "LOCAL AWARDS NOMINEE";
     case "awards":
-      return "ZEDVEVO AWARDS";
+      return "LOCAL AWARDS";
     case "post":
-      return "CREATOR POST";
+      return "FEED POST";
     case "home":
     default:
-      return "STREAM \u2022 DISCOVER \u2022 SHARE";
+      return "OFFICIAL PLATFORM";
   }
+}
+function buildVisualizerBarsSvg(startX, baselineY, width, maxHeight, barCount, seedKey) {
+  const hash = crypto2.createHash("sha1").update(seedKey || "zedvevo").digest();
+  const gap = 5;
+  const barW = Math.max(4, Math.floor((width - gap * (barCount - 1)) / barCount));
+  const bars = [];
+  for (let i = 0; i < barCount; i++) {
+    const progress = i / Math.max(1, barCount - 1);
+    const envelope = Math.sin(progress * Math.PI);
+    const seedByte = hash[i % hash.length] / 255;
+    const harmonic = 0.5 + 0.5 * Math.sin(i * 0.72 + (hash[0] || 0) * 0.05);
+    const height = Math.max(
+      7,
+      Math.round(maxHeight * (0.18 + 0.82 * envelope * (0.45 * seedByte + 0.55 * harmonic)))
+    );
+    const x = startX + i * (barW + gap);
+    const y = baselineY - height;
+    const reflectH = Math.max(4, Math.round(height * 0.34));
+    const opacity = (0.45 + 0.5 * envelope).toFixed(2);
+    bars.push(
+      `<rect x="${x}" y="${y}" width="${barW}" height="${height}" rx="${Math.round(barW / 2)}" fill="url(#vizBarGrad)" opacity="${opacity}"/>`,
+      `<rect x="${x}" y="${baselineY + 4}" width="${barW}" height="${reflectH}" rx="${Math.round(barW / 2)}" fill="url(#vizReflectGrad)" opacity="${(Number(opacity) * 0.38).toFixed(2)}"/>`
+    );
+  }
+  return bars.join("");
 }
 async function inspectImageDimensions(inputBuffer) {
   try {
@@ -1838,19 +2137,22 @@ async function optimizeUploadedImageVariants(inputBuffer) {
   }
 }
 async function generateBrandedOgCard(params) {
-  const format = params.format === "webp" ? "webp" : "jpeg";
-  const cacheId = params.cacheKey || crypto2.createHash("sha1").update(
+  const fonts = await ensureOgFontsLoaded();
+  const format = params.format === "webp" ? "webp" : params.format === "png" ? "png" : "jpeg";
+  const artHash = params.artworkBuffer ? crypto2.createHash("sha1").update(params.artworkBuffer).digest("hex").slice(0, 12) : "none";
+  const cacheId = crypto2.createHash("sha1").update(
     JSON.stringify({
+      v: OG_DESIGN_VERSION,
+      k: params.cacheKey || "",
       t: params.type,
       title: params.title,
-      sub: params.subtitle,
-      desc: params.description,
-      badge: params.badge,
-      brand: params.brandName,
-      domain: params.domainLabel,
-      accent: params.accentColor,
-      artLen: params.artworkBuffer?.length || 0,
-      artHead: params.artworkBuffer ? params.artworkBuffer.subarray(0, 64).toString("hex") : "",
+      sub: params.subtitle || "",
+      feat: params.featuring || "",
+      prod: params.producer || "",
+      sec: params.secondary || "",
+      brand: params.brandName || "",
+      domain: params.domainLabel || "",
+      art: artHash,
       format
     })
   ).digest("hex");
@@ -1860,133 +2162,462 @@ async function generateBrandedOgCard(params) {
   }
   const WIDTH = 1200;
   const HEIGHT = 630;
-  const primary = /^#[0-9a-fA-F]{6}$/.test(params.primaryColor || "") ? params.primaryColor : "#071B3A";
-  const accent = /^#[0-9a-fA-F]{6}$/.test(params.accentColor || "") ? params.accentColor : "#236BCE";
-  const brandName = (params.brandName || "ZEDVEVO").trim().slice(0, 24).toUpperCase();
-  const domainLabel = (params.domainLabel || "zedvevo.xyz").trim().slice(0, 48);
-  const badgeText = (params.badge || getDefaultBadgeForType(params.type)).trim().slice(0, 28).toUpperCase();
-  let hasArtwork = false;
-  let bgBuffer = null;
-  let cardArtBuffer = null;
-  let logoTileBuffer = null;
+  const brandName = (sanitizeUtf8DisplayText(params.brandName || "ZEDVEVO") || "ZEDVEVO").slice(0, 24).toUpperCase();
+  const domainLabel = sanitizeUtf8DisplayText(params.domainLabel || "zedvevo.xyz").slice(0, 48) || "zedvevo.xyz";
+  const typeLabel = getTypeLabel(params.type);
   const isHomeType = params.type === "home";
-  const isWideType = params.type === "video" || params.type === "post";
-  const artW = isHomeType ? 360 : isWideType ? 540 : 456;
-  const artH = isHomeType ? 360 : isWideType ? 340 : 456;
-  const artX = isHomeType ? 84 : 64;
-  const artY = Math.round((HEIGHT - artH) / 2);
-  const artRadius = isHomeType ? 72 : params.type === "artist" || params.type === "profile" ? 228 : 28;
-  const primaryVisualBuffer = isHomeType ? params.logoBuffer && params.logoBuffer.length >= 64 ? params.logoBuffer : params.artworkBuffer : params.artworkBuffer;
-  if (primaryVisualBuffer && primaryVisualBuffer.length >= 64) {
+  const primaryVisualBuffer = isHomeType ? params.logoBuffer && params.logoBuffer.length >= 64 ? params.logoBuffer : params.artworkBuffer : params.artworkBuffer && params.artworkBuffer.length >= 64 ? params.artworkBuffer : null;
+  let artAspect = 1;
+  if (primaryVisualBuffer) {
     try {
-      if (!isHomeType) {
-        bgBuffer = await sharp(primaryVisualBuffer, { failOn: "none" }).rotate().resize(WIDTH, HEIGHT, { fit: "cover", position: "attention" }).blur(36).modulate({ brightness: 0.36, saturation: 1.25 }).toBuffer();
+      const m = await sharp(primaryVisualBuffer, { failOn: "none" }).rotate().metadata();
+      if (m.width && m.height) {
+        artAspect = m.width / m.height;
+      }
+    } catch {
+      artAspect = 1;
+    }
+  }
+  const isLandscapeVisual = !isHomeType && (params.type === "video" || params.type === "awards" || params.type === "post" && artAspect > 1.22 || artAspect > 1.38);
+  const artW = isHomeType ? 390 : isLandscapeVisual ? 512 : 464;
+  const artH = isHomeType ? 390 : isLandscapeVisual ? 348 : 464;
+  const artX = isHomeType ? 92 : 66;
+  const artY = Math.round((HEIGHT - artH) / 2) - 4;
+  const artRadius = isHomeType ? 64 : params.type === "profile" || params.type === "artist" ? 38 : 30;
+  let hasArtwork = false;
+  let cardArtBuffer = null;
+  let cardReflectionBuffer = null;
+  let artGlowBuffer = null;
+  let artShadowBuffer = null;
+  let logoTileBuffer = null;
+  if (primaryVisualBuffer) {
+    try {
+      let preparedArtBuffer = primaryVisualBuffer;
+      if (params.type === "video") {
+        try {
+          const origMeta = await sharp(primaryVisualBuffer, { failOn: "none" }).rotate().metadata();
+          const trimmed = await sharp(primaryVisualBuffer, { failOn: "none" }).rotate().trim({ background: { r: 0, g: 0, b: 0 }, threshold: 18 }).toBuffer({ resolveWithObject: true });
+          if (origMeta.width && origMeta.height && trimmed.info.width >= origMeta.width * 0.75 && trimmed.info.height >= origMeta.height * 0.52 && trimmed.info.height < origMeta.height * 0.94) {
+            preparedArtBuffer = trimmed.data;
+          }
+        } catch {
+          preparedArtBuffer = primaryVisualBuffer;
+        }
       }
       const maskSvg = Buffer.from(
         `<svg width="${artW}" height="${artH}" xmlns="http://www.w3.org/2000/svg"><rect x="0" y="0" width="${artW}" height="${artH}" rx="${artRadius}" ry="${artRadius}" fill="#ffffff"/></svg>`
       );
-      cardArtBuffer = await sharp(primaryVisualBuffer, { failOn: "none" }).rotate().resize(artW, artH, {
+      const sheenSvg = Buffer.from(
+        `<svg width="${artW}" height="${artH}" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <linearGradient id="glassSheen" x1="0%" y1="0%" x2="100%" y2="80%">
+              <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.14"/>
+              <stop offset="28%" stop-color="#FFFFFF" stop-opacity="0.03"/>
+              <stop offset="100%" stop-color="#020B1C" stop-opacity="0.0"/>
+            </linearGradient>
+          </defs>
+          <rect width="${artW}" height="${artH}" rx="${artRadius}" ry="${artRadius}" fill="url(#glassSheen)"/>
+        </svg>`
+      );
+      cardArtBuffer = await sharp(preparedArtBuffer, { failOn: "none" }).rotate().resize(artW, artH, {
         fit: isHomeType ? "contain" : "cover",
-        position: isHomeType ? "centre" : "attention",
-        background: { r: 255, g: 255, b: 255, alpha: 0 }
-      }).composite([{ input: maskSvg, blend: "dest-in" }]).png().toBuffer();
+        position: params.type === "nominee" || params.type === "profile" || params.type === "artist" ? "top" : "centre",
+        background: { r: 7, g: 27, b: 58, alpha: 1 }
+      }).composite([
+        { input: sheenSvg, blend: "over" },
+        { input: maskSvg, blend: "dest-in" }
+      ]).png().toBuffer();
+      const reflH = Math.min(72, Math.max(0, HEIGHT - (artY + artH + 8)));
+      if (reflH >= 24) {
+        const reflFadeSvg = Buffer.from(
+          `<svg width="${artW}" height="${reflH}" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="rf" x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>
+                <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+              </linearGradient>
+            </defs>
+            <rect width="${artW}" height="${reflH}" rx="12" ry="12" fill="url(#rf)"/>
+          </svg>`
+        );
+        const bottomStrip = await sharp(cardArtBuffer).extract({ left: 0, top: Math.max(0, artH - reflH), width: artW, height: reflH }).png().toBuffer();
+        cardReflectionBuffer = await sharp(bottomStrip).flip().blur(2.5).composite([{ input: reflFadeSvg, blend: "dest-in" }]).png().toBuffer();
+      }
+      const glowPad = 56;
+      const glowW = artW + glowPad * 2;
+      const glowH = artH + glowPad * 2;
+      const rawGlowSvg = Buffer.from(
+        `<svg width="${glowW}" height="${glowH}" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <linearGradient id="g3d" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#22D3EE" stop-opacity="0.62"/>
+              <stop offset="50%" stop-color="#2563EB" stop-opacity="0.58"/>
+              <stop offset="100%" stop-color="#0EA5E9" stop-opacity="0.45"/>
+            </linearGradient>
+          </defs>
+          <rect x="${glowPad - 6}" y="${glowPad - 6}" width="${artW + 12}" height="${artH + 12}" rx="${artRadius + 8}" fill="url(#g3d)"/>
+        </svg>`
+      );
+      artGlowBuffer = await sharp(rawGlowSvg).blur(26).png().toBuffer();
+      const rawShadowSvg = Buffer.from(
+        `<svg width="${glowW}" height="${glowH}" xmlns="http://www.w3.org/2000/svg">
+          <rect x="${glowPad + 6}" y="${glowPad + 16}" width="${artW}" height="${artH}" rx="${artRadius}" fill="rgba(0,4,14,0.86)"/>
+        </svg>`
+      );
+      artShadowBuffer = await sharp(rawShadowSvg).blur(18).png().toBuffer();
       hasArtwork = true;
     } catch {
       hasArtwork = false;
-      bgBuffer = null;
       cardArtBuffer = null;
+      cardReflectionBuffer = null;
+      artGlowBuffer = null;
+      artShadowBuffer = null;
     }
   }
+  const logoSize = hasArtwork ? 46 : 54;
+  const logoRadius = hasArtwork ? 13 : 15;
   if (params.logoBuffer && params.logoBuffer.length >= 64) {
     try {
       const logoMask = Buffer.from(
-        `<svg width="44" height="44" xmlns="http://www.w3.org/2000/svg"><rect width="44" height="44" rx="11" fill="#ffffff"/></svg>`
+        `<svg width="${logoSize}" height="${logoSize}" xmlns="http://www.w3.org/2000/svg"><rect width="${logoSize}" height="${logoSize}" rx="${logoRadius}" ry="${logoRadius}" fill="#ffffff"/></svg>`
       );
-      logoTileBuffer = await sharp(params.logoBuffer, { failOn: "none" }).resize(44, 44, { fit: "cover" }).composite([{ input: logoMask, blend: "dest-in" }]).png().toBuffer();
+      logoTileBuffer = await sharp(params.logoBuffer, { failOn: "none" }).resize(logoSize, logoSize, { fit: "cover" }).composite([{ input: logoMask, blend: "dest-in" }]).png().toBuffer();
     } catch {
       logoTileBuffer = null;
     }
   }
-  const textX = hasArtwork ? artX + artW + 54 : 84;
-  const maxTextWidth = hasArtwork ? WIDTH - textX - 64 : 1032;
-  const titleMaxChars = hasArtwork ? 21 : 34;
-  const titleFontSize = hasArtwork ? params.title.length > 42 ? 40 : params.title.length > 26 ? 46 : 54 : 62;
-  const titleLineHeight = Math.round(titleFontSize * 1.15);
-  const titleLines = wrapTextLines(params.title || "Zedvevo", titleMaxChars, 3);
-  const subText = (params.subtitle || "").trim();
-  const descText = (params.description || "").trim();
-  const descLines = wrapTextLines(descText, hasArtwork ? 36 : 58, hasArtwork ? 2 : 2);
-  const badgeY = hasArtwork ? Math.max(96, artY + 12) : 168;
-  const titleStartY = badgeY + 76;
-  const subY = titleStartY + titleLines.length * titleLineHeight + 10;
-  const descStartY = subY + (subText ? 44 : 12);
-  const badgeWidth = Math.min(maxTextWidth, Math.max(150, badgeText.length * 11.5 + 38));
-  const titleSvg = titleLines.map(
-    (line, idx) => `<text x="${textX}" y="${titleStartY + idx * titleLineHeight}" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="${titleFontSize}" font-weight="800" fill="#FFFFFF" letter-spacing="-0.5">${escapeXml(line)}</text>`
+  const rightX = hasArtwork ? artX + artW + 56 : 88;
+  const rightMaxW = hasArtwork ? WIDTH - rightX - 60 : WIDTH - 176;
+  const logoX = rightX;
+  const logoY = hasArtwork ? 68 : 96;
+  const wordmarkX = logoX + logoSize + 14;
+  const wordmarkFontSize = hasArtwork ? 25 : 30;
+  const wordmarkY = logoY + (hasArtwork ? 24 : 29);
+  let brandWordmarkPaths = "";
+  if (brandName === "ZEDVEVO") {
+    const zedWidth = measureVectorTextWidth("ZED", wordmarkFontSize, "bold", 2.2, fonts);
+    brandWordmarkPaths = renderVectorTextPath({
+      text: "ZED",
+      x: wordmarkX,
+      y: wordmarkY,
+      fontSize: wordmarkFontSize,
+      weight: "bold",
+      fill: "#FFFFFF",
+      letterSpacing: 2.2,
+      fonts
+    }) + renderVectorTextPath({
+      text: "VEVO",
+      x: wordmarkX + zedWidth + 2.2,
+      y: wordmarkY,
+      fontSize: wordmarkFontSize,
+      weight: "bold",
+      fill: "#22D3EE",
+      letterSpacing: 2.2,
+      fonts
+    });
+  } else {
+    brandWordmarkPaths = renderVectorTextPath({
+      text: brandName,
+      x: wordmarkX,
+      y: wordmarkY,
+      fontSize: wordmarkFontSize,
+      weight: "bold",
+      fill: "#FFFFFF",
+      letterSpacing: 2.2,
+      fonts
+    });
+  }
+  const brandSublinePath = renderVectorTextPath({
+    text: "MUSIC \u2022 VIDEOS \u2022 PODCASTS",
+    x: wordmarkX,
+    y: logoY + (hasArtwork ? 43 : 49),
+    fontSize: 12,
+    weight: "bold",
+    fill: "#7DD3FC",
+    fillOpacity: 0.78,
+    letterSpacing: 1.8,
+    fonts
+  });
+  const eyebrowY = logoY + logoSize + 36;
+  const typeLabelPath = renderVectorTextPath({
+    text: typeLabel,
+    x: rightX + 34,
+    y: eyebrowY,
+    fontSize: 14,
+    weight: "bold",
+    fill: "#67E8F9",
+    letterSpacing: 2,
+    fonts
+  });
+  const cleanTitle = sanitizeUtf8DisplayText(params.title || "Zedvevo") || "Zedvevo";
+  const cleanSubtitle = sanitizeUtf8DisplayText(params.subtitle || "");
+  const cleanFeat = sanitizeUtf8DisplayText(params.featuring || "").replace(/^(?:ft\.?|feat\.?)\s+/i, "").trim();
+  const cleanProducer = sanitizeUtf8DisplayText(params.producer || "").replace(/^(?:prod\.?\s*by|produced\s*by)\s+/i, "").trim();
+  const cleanSecondary = sanitizeUtf8DisplayText(params.secondary || "");
+  const featDisplay = cleanFeat ? `ft. ${cleanFeat}` : "";
+  const metaParts = [];
+  if (cleanProducer) metaParts.push(`Prod. by ${cleanProducer}`);
+  if (cleanSecondary) metaParts.push(cleanSecondary);
+  const combinedMetaLine = metaParts.join(" \u2022 ");
+  const titleFontChoices = hasArtwork ? isLandscapeVisual ? [46, 40, 35, 31, 27] : [54, 47, 41, 36, 31] : [60, 52, 46, 40];
+  const { fontSize: titleFontSize, lines: titleLines } = pickOptimalTitleLayout(
+    cleanTitle,
+    rightMaxW,
+    titleFontChoices,
+    3,
+    fonts
+  );
+  const titleLineH = Math.round(titleFontSize * 1.15);
+  const subFontSize = hasArtwork ? 28 : 30;
+  const subLineH = Math.round(subFontSize * 1.22);
+  const subWrapped = cleanSubtitle ? wrapTextByWidthPx(cleanSubtitle, rightMaxW, subFontSize, 2, "bold", 0, fonts) : { lines: [], overflowed: false };
+  const featFontSize = 21;
+  const featLineH = 26;
+  const featWrapped = featDisplay ? wrapTextByWidthPx(featDisplay, rightMaxW, featFontSize, 2, "bold", 0, fonts) : { lines: [], overflowed: false };
+  const metaFontSize = 19;
+  const metaText = combinedMetaLine ? truncateToWidthPx(combinedMetaLine, rightMaxW, metaFontSize, "regular", 0, fonts) : "";
+  const middleTop = eyebrowY + 22;
+  const middleBottom = HEIGHT - 122;
+  const blockH = titleLines.length * titleLineH + (subWrapped.lines.length > 0 ? 14 + subWrapped.lines.length * subLineH : 0) + (featWrapped.lines.length > 0 ? 8 + featWrapped.lines.length * featLineH : 0) + (metaText ? 26 + 22 : 16);
+  const titleStartY = Math.max(
+    middleTop + Math.round(titleFontSize * 0.85),
+    Math.round(middleTop + Math.max(0, middleBottom - middleTop - blockH) / 2 + titleFontSize * 0.82)
+  );
+  const lastTitleBaselineY = titleStartY + (titleLines.length - 1) * titleLineH;
+  const subStartY = lastTitleBaselineY + Math.round(titleLineH * 0.36) + subFontSize;
+  const lastSubBaselineY = subWrapped.lines.length > 0 ? subStartY + (subWrapped.lines.length - 1) * subLineH : lastTitleBaselineY;
+  const featStartY = lastSubBaselineY + Math.round(subLineH * 0.22) + featFontSize;
+  const lastContentBaselineY = featWrapped.lines.length > 0 ? featStartY + (featWrapped.lines.length - 1) * featLineH : lastSubBaselineY;
+  const dividerY = lastContentBaselineY + 20;
+  const metaY = dividerY + 28;
+  const titlePaths = titleLines.map(
+    (line, idx) => renderVectorTextPath({
+      text: line,
+      x: rightX,
+      y: titleStartY + idx * titleLineH,
+      fontSize: titleFontSize,
+      weight: "bold",
+      fill: "#FFFFFF",
+      letterSpacing: -0.4,
+      fonts
+    })
   ).join("");
-  const subSvg = subText ? `<text x="${textX}" y="${subY}" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="27" font-weight="700" fill="#93C5FD">${escapeXml(subText.slice(0, hasArtwork ? 32 : 52))}</text>` : "";
-  const descSvg = descLines.map(
-    (line, idx) => `<text x="${textX}" y="${descStartY + idx * 32}" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="22" font-weight="400" fill="rgba(226,232,240,0.88)">${escapeXml(line)}</text>`
+  const subPaths = subWrapped.lines.map(
+    (line, idx) => renderVectorTextPath({
+      text: line,
+      x: rightX,
+      y: subStartY + idx * subLineH,
+      fontSize: subFontSize,
+      weight: "bold",
+      fill: "#22D3EE",
+      fonts
+    })
   ).join("");
-  const artFrameShadow = hasArtwork ? `<rect x="${artX - 4}" y="${artY - 4}" width="${artW + 8}" height="${artH + 8}" rx="${artRadius + 4}" fill="none" stroke="rgba(255,255,255,0.22)" stroke-width="3"/>` : "";
-  const brandIconX = hasArtwork ? textX : 84;
-  const brandIconY = hasArtwork ? Math.max(44, HEIGHT - 84) : 74;
-  const brandTextX = logoTileBuffer ? brandIconX + 58 : brandIconX;
-  const brandFallbackBadge = !logoTileBuffer ? `<rect x="${brandIconX}" y="${brandIconY}" width="40" height="40" rx="10" fill="${accent}"/>
-       <text x="${brandIconX + 20}" y="${brandIconY + 29}" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="24" font-weight="900" fill="#FFFFFF">Z</text>` : "";
-  const domainY = hasArtwork ? HEIGHT - 56 : HEIGHT - 64;
-  const dividerY = hasArtwork ? HEIGHT - 96 : HEIGHT - 108;
-  const overlaySvg = Buffer.from(`
+  const featPaths = featWrapped.lines.map(
+    (line, idx) => renderVectorTextPath({
+      text: line,
+      x: rightX,
+      y: featStartY + idx * featLineH,
+      fontSize: featFontSize,
+      weight: "bold",
+      fill: "#BAE6FD",
+      fonts
+    })
+  ).join("");
+  const metaPath = metaText ? renderVectorTextPath({
+    text: metaText,
+    x: rightX,
+    y: metaY,
+    fontSize: metaFontSize,
+    weight: "regular",
+    fill: "#E2E8F0",
+    fillOpacity: 0.84,
+    fonts
+  }) : "";
+  const domainPath = renderVectorTextPath({
+    text: domainLabel,
+    x: WIDTH - 60,
+    y: HEIGHT - 56,
+    fontSize: 19,
+    weight: "bold",
+    fill: "#7DD3FC",
+    align: "right",
+    letterSpacing: 0.4,
+    fonts
+  });
+  const logoFallbackPaths = !logoTileBuffer ? `<rect x="${logoX}" y="${logoY}" width="${logoSize}" height="${logoSize}" rx="${logoRadius}" fill="url(#logoFallbackGrad)" stroke="#38BDF8" stroke-width="1.5"/>` + renderVectorTextPath({
+    text: brandName.slice(0, 1) || "Z",
+    x: logoX + logoSize / 2,
+    y: logoY + Math.round(logoSize * 0.72),
+    fontSize: Math.round(logoSize * 0.58),
+    weight: "bold",
+    fill: "#FFFFFF",
+    align: "center",
+    fonts
+  }) : "";
+  const vizWidth = hasArtwork ? Math.min(340, rightMaxW - 155) : 420;
+  const vizBarCount = hasArtwork ? 24 : 30;
+  const vizBarsSvg = buildVisualizerBarsSvg(
+    rightX,
+    HEIGHT - 62,
+    vizWidth,
+    44,
+    vizBarCount,
+    `${params.type}:${cleanTitle}:${cleanSubtitle}`
+  );
+  const ambientBarsSvg = buildVisualizerBarsSvg(
+    WIDTH - 290,
+    Math.round(HEIGHT * 0.56),
+    260,
+    180,
+    22,
+    `ambient:${params.type}:${cleanTitle}`
+  );
+  const artBorderSvg = hasArtwork ? `<rect x="${artX - 2.5}" y="${artY - 2.5}" width="${artW + 5}" height="${artH + 5}" rx="${artRadius + 2.5}" fill="none" stroke="url(#artFrameBorder)" stroke-width="3.5"/>
+       <rect x="${artX - 9}" y="${artY - 9}" width="${artW + 18}" height="${artH + 18}" rx="${artRadius + 9}" fill="none" stroke="rgba(56,189,248,0.22)" stroke-width="1.5"/>` : "";
+  const backgroundSvg = Buffer.from(`
     <svg width="${WIDTH}" height="${HEIGHT}" viewBox="0 0 ${WIDTH} ${HEIGHT}" xmlns="http://www.w3.org/2000/svg">
       <defs>
-        <linearGradient id="scrim" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stop-color="${primary}" stop-opacity="${hasArtwork ? "0.68" : "0.98"}"/>
-          <stop offset="55%" stop-color="#0B2A59" stop-opacity="${hasArtwork ? "0.78" : "0.96"}"/>
-          <stop offset="100%" stop-color="#041024" stop-opacity="${hasArtwork ? "0.90" : "1.0"}"/>
+        <linearGradient id="navyBg" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="#030D22"/>
+          <stop offset="48%" stop-color="#061A40"/>
+          <stop offset="100%" stop-color="#020B1E"/>
         </linearGradient>
-        <radialGradient id="glow" cx="85%" cy="18%" r="55%">
-          <stop offset="0%" stop-color="${accent}" stop-opacity="0.38"/>
-          <stop offset="100%" stop-color="${accent}" stop-opacity="0"/>
+        <radialGradient id="electricLeftGlow" cx="24%" cy="50%" r="44%">
+          <stop offset="0%" stop-color="#1D6BFF" stop-opacity="0.52"/>
+          <stop offset="48%" stop-color="#0B3B8C" stop-opacity="0.22"/>
+          <stop offset="100%" stop-color="#030D22" stop-opacity="0"/>
         </radialGradient>
+        <radialGradient id="cyanTopRightGlow" cx="88%" cy="14%" r="46%">
+          <stop offset="0%" stop-color="#06B6D4" stop-opacity="0.30"/>
+          <stop offset="55%" stop-color="#1D4ED8" stop-opacity="0.10"/>
+          <stop offset="100%" stop-color="#030D22" stop-opacity="0"/>
+        </radialGradient>
+        <radialGradient id="royalBottomGlow" cx="76%" cy="94%" r="44%">
+          <stop offset="0%" stop-color="#2563EB" stop-opacity="0.34"/>
+          <stop offset="100%" stop-color="#020B1E" stop-opacity="0"/>
+        </radialGradient>
+        <linearGradient id="vizBarGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stop-color="#67E8F9"/>
+          <stop offset="45%" stop-color="#0EA5E9"/>
+          <stop offset="100%" stop-color="#1D4ED8"/>
+        </linearGradient>
+        <linearGradient id="vizReflectGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stop-color="#38BDF8"/>
+          <stop offset="100%" stop-color="#030D22" stop-opacity="0"/>
+        </linearGradient>
+        <linearGradient id="diagBeam" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.10"/>
+          <stop offset="50%" stop-color="#2563EB" stop-opacity="0.02"/>
+          <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+        </linearGradient>
+        <linearGradient id="floorLine" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stop-color="#38BDF8" stop-opacity="0"/>
+          <stop offset="35%" stop-color="#38BDF8" stop-opacity="0.32"/>
+          <stop offset="70%" stop-color="#2563EB" stop-opacity="0.22"/>
+          <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
+        </linearGradient>
+        <pattern id="techGrid" width="48" height="48" patternUnits="userSpaceOnUse">
+          <path d="M 48 0 L 0 0 0 48" fill="none" stroke="rgba(56,189,248,0.045)" stroke-width="1"/>
+        </pattern>
       </defs>
-      <rect width="${WIDTH}" height="${HEIGHT}" fill="url(#scrim)"/>
-      <rect width="${WIDTH}" height="${HEIGHT}" fill="url(#glow)"/>
-      ${artFrameShadow}
 
-      ${!hasArtwork ? `${brandFallbackBadge}
-             <text x="${logoTileBuffer ? brandIconX + 58 : brandIconX + 54}" y="${brandIconY + 30}" font-family="DejaVu Sans, Arial, sans-serif" font-size="28" font-weight="900" fill="#FFFFFF" letter-spacing="2.2">${escapeXml(brandName)}</text>` : ""}
+      <rect width="${WIDTH}" height="${HEIGHT}" fill="url(#navyBg)"/>
+      <rect width="${WIDTH}" height="${HEIGHT}" fill="url(#techGrid)"/>
+      <rect width="${WIDTH}" height="${HEIGHT}" fill="url(#electricLeftGlow)"/>
+      <rect width="${WIDTH}" height="${HEIGHT}" fill="url(#cyanTopRightGlow)"/>
+      <rect width="${WIDTH}" height="${HEIGHT}" fill="url(#royalBottomGlow)"/>
 
-      <rect x="${textX}" y="${badgeY}" width="${badgeWidth}" height="38" rx="19" fill="rgba(35,107,206,0.34)" stroke="rgba(147,197,253,0.55)" stroke-width="1.5"/>
-      <text x="${textX + 20}" y="${badgeY + 25}" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="16" font-weight="800" fill="#DBEAFE" letter-spacing="1.4">${escapeXml(badgeText)}</text>
+      <polygon points="0,0 440,0 180,630 0,630" fill="url(#diagBeam)"/>
+      <polygon points="880,0 1200,0 1200,320 680,630 560,630" fill="url(#diagBeam)" opacity="0.65"/>
 
-      ${titleSvg}
-      ${subSvg}
-      ${descSvg}
+      <circle cx="${artX + Math.round(artW / 2)}" cy="${artY + Math.round(artH / 2)}" r="${Math.round(Math.max(artW, artH) * 0.67)}" fill="none" stroke="rgba(56,189,248,0.12)" stroke-width="1.5"/>
+      <circle cx="${artX + Math.round(artW / 2)}" cy="${artY + Math.round(artH / 2)}" r="${Math.round(Math.max(artW, artH) * 0.8)}" fill="none" stroke="rgba(37,99,235,0.09)" stroke-width="1"/>
 
-      <line x1="${textX}" y1="${dividerY}" x2="${WIDTH - 64}" y2="${dividerY}" stroke="rgba(255,255,255,0.16)" stroke-width="1.5"/>
-      ${hasArtwork ? `${brandFallbackBadge}
-             <text x="${logoTileBuffer ? brandTextX : brandIconX + 54}" y="${brandIconY + 28}" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="900" fill="#FFFFFF" letter-spacing="2">${escapeXml(brandName)}</text>
-             <text x="${WIDTH - 64}" y="${domainY}" text-anchor="end" font-family="DejaVu Sans, Arial, sans-serif" font-size="20" font-weight="600" fill="#93C5FD">${escapeXml(domainLabel)}</text>` : `<text x="${textX}" y="${domainY}" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="700" fill="#93C5FD">${escapeXml(domainLabel)}</text>
-             <text x="${WIDTH - 64}" y="${domainY}" text-anchor="end" font-family="DejaVu Sans, Arial, sans-serif" font-size="20" font-weight="600" fill="rgba(226,232,240,0.75)">Music \u2022 Videos \u2022 Podcasts \u2022 Awards</text>`}
+      <g opacity="0.11">
+        ${ambientBarsSvg}
+      </g>
+
+      <rect x="0" y="${artY + artH + 2}" width="${WIDTH}" height="1.5" fill="url(#floorLine)"/>
+      <rect x="14" y="14" width="${WIDTH - 28}" height="${HEIGHT - 28}" rx="20" fill="none" stroke="rgba(56,189,248,0.18)" stroke-width="1.5"/>
     </svg>
   `);
-  const layers = [{ input: overlaySvg, top: 0, left: 0 }];
-  if (cardArtBuffer) {
+  const foregroundSvg = Buffer.from(`
+    <svg width="${WIDTH}" height="${HEIGHT}" viewBox="0 0 ${WIDTH} ${HEIGHT}" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id="artFrameBorder" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="#E0F2FE" stop-opacity="0.92"/>
+          <stop offset="28%" stop-color="#38BDF8" stop-opacity="0.88"/>
+          <stop offset="68%" stop-color="#2563EB" stop-opacity="0.85"/>
+          <stop offset="100%" stop-color="#22D3EE" stop-opacity="0.9"/>
+        </linearGradient>
+        <linearGradient id="accentRule" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stop-color="#22D3EE" stop-opacity="0.95"/>
+          <stop offset="55%" stop-color="#2563EB" stop-opacity="0.55"/>
+          <stop offset="100%" stop-color="#2563EB" stop-opacity="0"/>
+        </linearGradient>
+        <linearGradient id="vizBarGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stop-color="#67E8F9"/>
+          <stop offset="50%" stop-color="#0EA5E9"/>
+          <stop offset="100%" stop-color="#1E40AF"/>
+        </linearGradient>
+        <linearGradient id="vizReflectGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stop-color="#22D3EE"/>
+          <stop offset="100%" stop-color="#030D22" stop-opacity="0"/>
+        </linearGradient>
+        <linearGradient id="logoFallbackGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="#0EA5E9"/>
+          <stop offset="100%" stop-color="#1D4ED8"/>
+        </linearGradient>
+        <linearGradient id="topAccentBar" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stop-color="#22D3EE" stop-opacity="0"/>
+          <stop offset="50%" stop-color="#38BDF8" stop-opacity="0.9"/>
+          <stop offset="100%" stop-color="#2563EB" stop-opacity="0"/>
+        </linearGradient>
+      </defs>
+
+      <rect x="60" y="13.5" width="${WIDTH - 120}" height="2.5" rx="1.25" fill="url(#topAccentBar)"/>
+
+      ${artBorderSvg}
+
+      ${logoFallbackPaths}
+      ${brandWordmarkPaths}
+      ${brandSublinePath}
+
+      <rect x="${rightX}" y="${eyebrowY - 7}" width="24" height="3.5" rx="1.75" fill="#22D3EE"/>
+      ${typeLabelPath}
+
+      ${titlePaths}
+      ${subPaths}
+      ${featPaths}
+
+      <rect x="${rightX}" y="${dividerY}" width="${Math.min(240, rightMaxW)}" height="3" rx="1.5" fill="url(#accentRule)"/>
+      ${metaPath}
+
+      <line x1="${rightX}" y1="${HEIGHT - 62}" x2="${WIDTH - 60}" y2="${HEIGHT - 62}" stroke="rgba(56,189,248,0.18)" stroke-width="1"/>
+      ${vizBarsSvg}
+      ${domainPath}
+    </svg>
+  `);
+  const layers = [];
+  if (hasArtwork && artGlowBuffer) {
+    layers.push({ input: artGlowBuffer, top: artY - 56, left: artX - 56 });
+  }
+  if (hasArtwork && artShadowBuffer) {
+    layers.push({ input: artShadowBuffer, top: artY - 56, left: artX - 56 });
+  }
+  if (hasArtwork && cardReflectionBuffer) {
+    layers.push({ input: cardReflectionBuffer, top: artY + artH + 8, left: artX });
+  }
+  if (hasArtwork && cardArtBuffer) {
     layers.push({ input: cardArtBuffer, top: artY, left: artX });
   }
+  layers.push({ input: foregroundSvg, top: 0, left: 0 });
   if (logoTileBuffer) {
-    layers.push({ input: logoTileBuffer, top: brandIconY, left: brandIconX });
+    layers.push({ input: logoTileBuffer, top: logoY, left: logoX });
   }
-  const baseSharp = bgBuffer ? sharp(bgBuffer) : sharp({
-    create: {
-      width: WIDTH,
-      height: HEIGHT,
-      channels: 4,
-      background: primary
-    }
-  });
-  const pipeline = baseSharp.resize(WIDTH, HEIGHT, { fit: "cover" }).composite(layers);
-  const outputBuffer = format === "webp" ? await pipeline.webp({ quality: 84 }).toBuffer() : await pipeline.jpeg({ quality: 88, progressive: true, chromaSubsampling: "4:4:4" }).toBuffer();
+  const pipeline = sharp(backgroundSvg).resize(WIDTH, HEIGHT, { fit: "cover" }).composite(layers);
+  const outputBuffer = format === "webp" ? await pipeline.webp({ quality: 86 }).toBuffer() : format === "png" ? await pipeline.png({ compressionLevel: 9, adaptiveFiltering: true }).toBuffer() : await pipeline.jpeg({ quality: 90, progressive: true, chromaSubsampling: "4:4:4" }).toBuffer();
   OG_CACHE.set(cacheId, { buffer: outputBuffer, ts: Date.now(), size: outputBuffer.length });
   ogCacheBytes += outputBuffer.length;
   pruneOgCache();
@@ -1996,14 +2627,16 @@ function loadDefaultLogoBuffer(cwd = process.cwd()) {
   const candidates = [
     path3.resolve(cwd, "public/assets/zedvevo-icon-512.png"),
     path3.resolve(cwd, "public/assets/zedvevo-icon-192.png"),
-    path3.resolve(cwd, "public/assets/zedvevo-og.png")
+    path3.resolve(cwd, "public/assets/zedvevo-og.png"),
+    "public/assets/zedvevo-icon-512.png",
+    "public/assets/zedvevo-icon-192.png",
+    "assets/zedvevo-icon-512.png"
   ];
-  for (const file of candidates) {
+  const resolved = findAssetPath(candidates);
+  if (resolved) {
     try {
-      if (fs3.existsSync(file)) {
-        const buf = fs3.readFileSync(file);
-        if (buf.length > 64) return buf;
-      }
+      const buf = fs3.readFileSync(resolved);
+      if (buf.length > 64) return buf;
     } catch {
     }
   }
@@ -2402,6 +3035,7 @@ Watch on Zedvevo: ${baseRecord.linkUrl}`.slice(0, 2200));
 var DEFAULT_ADSTERRA_PUBLISHER_ID = "3074779";
 var ADSTERRA_API_BASE = "https://api3.adsterratools.com/publisher";
 var MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+var ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 function formatDateIso(date) {
   return date.toISOString().slice(0, 10);
 }
@@ -2413,6 +3047,39 @@ function formatMonthLabel(ym) {
   }
   return ym;
 }
+function formatShortDayLabel(ymd) {
+  const [y, m, d] = ymd.split("-");
+  const idx = Number(m) - 1;
+  if (idx >= 0 && idx < 12 && d && y) {
+    return `${MONTH_NAMES[idx]} ${Number(d)}`;
+  }
+  return ymd;
+}
+function getWeekBounds(ymd) {
+  const ms = Date.parse(`${ymd}T00:00:00Z`);
+  if (Number.isNaN(ms)) return { weekStart: ymd, weekEnd: ymd };
+  const dt = new Date(ms);
+  const day = dt.getUTCDay();
+  const diffToMon = day === 0 ? -6 : 1 - day;
+  const mon = new Date(dt);
+  mon.setUTCDate(dt.getUTCDate() + diffToMon);
+  const sun = new Date(mon);
+  sun.setUTCDate(mon.getUTCDate() + 6);
+  return { weekStart: formatDateIso(mon), weekEnd: formatDateIso(sun) };
+}
+var UNAVAILABLE_WALLET_FINANCIALS = {
+  balanceSupported: false,
+  paymentHistorySupported: false,
+  portalSnapshotConfigured: false,
+  confirmedBalanceUsd: null,
+  accruedSinceSnapshotUsd: null,
+  currentBalance: null,
+  pendingPayments: null,
+  paidWithdrawalsTotal: null,
+  remainingPayableBalance: null,
+  portalUrl: "https://publishers.adsterra.com/",
+  note: "Adsterra Publisher API v3 provides verified reporting metrics (impressions, clicks, CTR, CPM, and revenue) via GET stats/domains/placements, and does not expose payout wallet endpoints directly. Save your current Adsterra portal balance below to track your live current account balance automatically as new API earnings accrue."
+};
 function safeNum(val) {
   const n = Number(val);
   return Number.isFinite(n) ? n : 0;
@@ -2428,6 +3095,24 @@ function computeCtr(clicks, impressions) {
 function roundUsd(val) {
   return Number(val.toFixed(4));
 }
+function isValidIsoDate(val) {
+  return Boolean(val && ISO_DATE_RE.test(val.trim()));
+}
+function clampDaysRange(startIso, finishIso) {
+  const now = /* @__PURE__ */ new Date();
+  const todayIso = formatDateIso(now);
+  let end = isValidIsoDate(finishIso) ? finishIso.trim() : todayIso;
+  if (end > todayIso) end = todayIso;
+  let start = isValidIsoDate(startIso) ? startIso.trim() : end;
+  if (start > end) start = end;
+  const endMs = Date.parse(`${end}T00:00:00Z`);
+  const startMs = Date.parse(`${start}T00:00:00Z`);
+  const maxSpanMs = 364 * 86400 * 1e3;
+  if (!Number.isNaN(endMs) && !Number.isNaN(startMs) && endMs - startMs > maxSpanMs) {
+    start = formatDateIso(new Date(endMs - maxSpanMs));
+  }
+  return { startDate: start, finishDate: end };
+}
 function getEffectiveAdsterraPublisherId() {
   const cleaned = (process.env.ADSTERRA_PUBLISHER_ID || DEFAULT_ADSTERRA_PUBLISHER_ID).trim().replace(/^["']|["']$/g, "");
   return cleaned || DEFAULT_ADSTERRA_PUBLISHER_ID;
@@ -2435,9 +3120,56 @@ function getEffectiveAdsterraPublisherId() {
 function getEffectiveAdsterraApiKey() {
   return (process.env.ADSTERRA_API_KEY || "").trim().replace(/^["']|["']$/g, "");
 }
-function createAdsterraService() {
+function createAdsterraService(serviceOptions) {
   const cache = /* @__PURE__ */ new Map();
   const CACHE_TTL_MS = 6e4;
+  let lastSuccessfulSyncIso;
+  function resolveWalletFinancials(accruedSinceSnapshotUsd, todayIso, apiConnected) {
+    const snap = serviceOptions?.getWalletSnapshot?.();
+    const hasConfirmed = typeof snap?.confirmedBalanceUsd === "number" && Number.isFinite(snap.confirmedBalanceUsd) && snap.confirmedBalanceUsd >= 0;
+    if (!hasConfirmed) {
+      return UNAVAILABLE_WALLET_FINANCIALS;
+    }
+    const baseUsd = roundUsd(Number(snap.confirmedBalanceUsd));
+    const asOfDate = isValidIsoDate(snap?.balanceAsOfDate) ? snap.balanceAsOfDate.trim() : todayIso;
+    const accruedUsd = apiConnected ? roundUsd(Math.max(0, accruedSinceSnapshotUsd)) : 0;
+    const liveBalance = roundUsd(baseUsd + accruedUsd);
+    const pendingUsd = typeof snap?.pendingPaymentsUsd === "number" && Number.isFinite(snap.pendingPaymentsUsd) && snap.pendingPaymentsUsd >= 0 ? roundUsd(snap.pendingPaymentsUsd) : null;
+    const paidUsd = typeof snap?.paidWithdrawalsTotalUsd === "number" && Number.isFinite(snap.paidWithdrawalsTotalUsd) && snap.paidWithdrawalsTotalUsd >= 0 ? roundUsd(snap.paidWithdrawalsTotalUsd) : null;
+    const remainingUsd = roundUsd(Math.max(0, liveBalance - (pendingUsd ?? 0)));
+    return {
+      balanceSupported: true,
+      paymentHistorySupported: paidUsd !== null || pendingUsd !== null,
+      portalSnapshotConfigured: true,
+      confirmedBalanceUsd: baseUsd,
+      balanceAsOfDate: asOfDate,
+      accruedSinceSnapshotUsd: accruedUsd,
+      balanceUpdatedAt: snap?.updatedAt,
+      currentBalance: liveBalance,
+      pendingPayments: pendingUsd,
+      paidWithdrawalsTotal: paidUsd,
+      remainingPayableBalance: remainingUsd,
+      portalUrl: "https://publishers.adsterra.com/",
+      note: apiConnected ? `Current Account Money = Saved Adsterra portal balance ($${baseUsd.toFixed(2)} as of ${asOfDate}) + $${accruedUsd.toFixed(4)} live API earnings accrued since ${asOfDate}.` : `Showing saved Adsterra portal balance ($${baseUsd.toFixed(2)} as of ${asOfDate}). Connect Adsterra API to add live accrued earnings.`
+    };
+  }
+  function resolveApiKey() {
+    const custom = serviceOptions?.getApiKey?.();
+    if (typeof custom === "string" && custom.trim()) {
+      return custom.trim().replace(/^["']|["']$/g, "");
+    }
+    return getEffectiveAdsterraApiKey();
+  }
+  function resolvePublisherId() {
+    const custom = serviceOptions?.getPublisherId?.();
+    if (typeof custom === "string" && custom.trim()) {
+      return custom.trim().replace(/^["']|["']$/g, "");
+    }
+    return getEffectiveAdsterraPublisherId();
+  }
+  function clearCache() {
+    cache.clear();
+  }
   async function adsterraGet(apiKey, endpoint, params) {
     const url = new URL(`${ADSTERRA_API_BASE}/${endpoint}`);
     if (params) {
@@ -2453,13 +3185,13 @@ function createAdsterraService() {
         "X-API-Key": apiKey,
         Accept: "application/json"
       },
-      signal: AbortSignal.timeout(1e4)
+      signal: AbortSignal.timeout(12e3)
     });
     if (!res.ok) {
       const errText = await res.text().catch(() => "");
       let msg = `Adsterra API returned HTTP ${res.status}`;
       if (res.status === 401 || res.status === 403) {
-        msg = "Adsterra API rejected the ADSTERRA_API_KEY secret (HTTP " + res.status + "). Verify the key in Settings \u2192 Secrets.";
+        msg = `Adsterra API rejected the API token (HTTP ${res.status}). Check your Publisher API token and save again.`;
       } else if (res.status === 429) {
         msg = "Adsterra API rate limit reached (HTTP 429). Please wait a moment and click Refresh Live.";
       } else {
@@ -2473,64 +3205,196 @@ function createAdsterraService() {
     }
     return await res.json();
   }
-  function buildUnconfiguredPayload(publisherId, selectedDomainId, errorMsg) {
+  function buildUnconfiguredPayload(publisherId, selectedDomainId, selectedPlacementId, rangeStart, rangeFinish, errorMsg) {
     return {
       configured: false,
       connected: false,
+      connectionStatus: "not_configured",
       publisherId,
       currency: "USD",
-      balanceNote: "Set the ADSTERRA_API_KEY secret on the server to stream real-time Adsterra earnings and monthly revenue.",
+      balanceNote: "Enter your Adsterra Publisher API token under Settings \u2192 Adsterra Integration (or set ADSTERRA_API_KEY on the server) to stream real-time Adsterra statistics from api3.adsterratools.com/publisher.",
+      accountFinancials: resolveWalletFinancials(0, formatDateIso(/* @__PURE__ */ new Date()), false),
       error: errorMsg,
       fetchedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      lastSyncedAt: lastSuccessfulSyncIso,
       selectedDomainId,
+      selectedPlacementId,
+      countrySupported: false,
+      countryNote: "Connect your Adsterra API token to load country statistics.",
+      range: {
+        startDate: rangeStart,
+        finishDate: rangeFinish,
+        revenue: 0,
+        impressions: 0,
+        clicks: 0,
+        cpm: 0,
+        ctr: 0
+      },
       summary: {
         estimatedTotalEarnings: 0,
+        lifetimeImpressions: 0,
+        lifetimeClicks: 0,
+        lifetimeRangeStart: `${(/* @__PURE__ */ new Date()).getUTCFullYear() - 4}-01-01`,
         previousYearEarnings: 0,
         last12MonthsEarnings: 0,
         last12MonthsImpressions: 0,
         last12MonthsClicks: 0,
+        last12MonthsCpm: 0,
+        last12MonthsCtr: 0,
         thisMonthEarnings: 0,
         thisMonthImpressions: 0,
         thisMonthClicks: 0,
         thisMonthCpm: 0,
         thisMonthCtr: 0,
         lastMonthEarnings: 0,
+        lastMonthImpressions: 0,
+        lastMonthClicks: 0,
+        lastMonthCpm: 0,
+        lastMonthCtr: 0,
+        last7DaysEarnings: 0,
+        last7DaysImpressions: 0,
+        last7DaysClicks: 0,
+        last7DaysCpm: 0,
+        last7DaysCtr: 0,
+        last30DaysEarnings: 0,
+        last30DaysImpressions: 0,
+        last30DaysClicks: 0,
+        last30DaysCpm: 0,
+        last30DaysCtr: 0,
         todayEarnings: 0,
         todayImpressions: 0,
         todayClicks: 0,
         todayCpm: 0,
+        todayCtr: 0,
         yesterdayEarnings: 0,
+        yesterdayImpressions: 0,
+        yesterdayClicks: 0,
         zedvevoDomainEarnings12m: 0,
         zedvevoDomainImpressions12m: 0,
         zedvevoDomainClicks12m: 0,
         zedvevoDomainThisMonthEarnings: 0
       },
+      dailyBreakdown: [],
+      weeklyBreakdown: [],
       monthlyBreakdown: [],
       domains: [],
       placements: [],
-      availableDomains: []
+      countryBreakdown: [],
+      availableDomains: [],
+      availablePlacements: []
     };
   }
-  async function fetchLiveStats(options) {
-    const publisherId = getEffectiveAdsterraPublisherId();
-    const apiKey = getEffectiveAdsterraApiKey();
-    const selectedDomainId = typeof options?.domainId === "number" && Number.isFinite(options.domainId) && options.domainId > 0 ? Math.trunc(options.domainId) : null;
+  async function testConnection() {
+    const publisherId = resolvePublisherId();
+    const apiKey = resolveApiKey();
+    const checkedAt = (/* @__PURE__ */ new Date()).toISOString();
     if (!apiKey) {
-      return buildUnconfiguredPayload(publisherId, selectedDomainId);
+      return {
+        configured: false,
+        connected: false,
+        connectionStatus: "not_configured",
+        publisherId,
+        domainsCount: 0,
+        placementsCount: 0,
+        availableDomains: [],
+        availablePlacements: [],
+        latencyMs: 0,
+        checkedAt,
+        lastSyncedAt: lastSuccessfulSyncIso,
+        message: "Adsterra Publisher API token is not configured yet. Enter your token and click Save & Connect."
+      };
     }
-    const cacheKey = selectedDomainId ? `domain_${selectedDomainId}` : "all";
+    const started = Date.now();
+    try {
+      const [domainsRes, placementsRes] = await Promise.all([
+        adsterraGet(apiKey, "domains.json"),
+        adsterraGet(apiKey, "placements.json")
+      ]);
+      const availableDomains = (domainsRes.items || []).filter((d) => typeof d.id === "number" && typeof d.title === "string").map((d) => ({ id: d.id, title: d.title }));
+      const domainMap = /* @__PURE__ */ new Map();
+      for (const d of availableDomains) domainMap.set(d.id, d.title);
+      const availablePlacements = (placementsRes.items || []).filter((p) => typeof p.id === "number").map((p) => {
+        const dId = typeof p.domain_id === "number" ? p.domain_id : 0;
+        return {
+          id: p.id,
+          domainId: dId,
+          domainTitle: domainMap.get(dId),
+          title: p.alias || p.title || `Placement #${p.id}`,
+          alias: p.alias,
+          directUrl: p.direct_url
+        };
+      });
+      lastSuccessfulSyncIso = (/* @__PURE__ */ new Date()).toISOString();
+      return {
+        configured: true,
+        connected: true,
+        connectionStatus: "connected",
+        publisherId,
+        domainsCount: availableDomains.length,
+        placementsCount: availablePlacements.length,
+        availableDomains,
+        availablePlacements,
+        latencyMs: Date.now() - started,
+        checkedAt,
+        lastSyncedAt: lastSuccessfulSyncIso,
+        message: `Connected to Adsterra Publisher API v3. Retrieved ${availableDomains.length} website(s) and ${availablePlacements.length} placement(s).`
+      };
+    } catch (err) {
+      return {
+        configured: true,
+        connected: false,
+        connectionStatus: "failed",
+        publisherId,
+        domainsCount: 0,
+        placementsCount: 0,
+        availableDomains: [],
+        availablePlacements: [],
+        latencyMs: Date.now() - started,
+        checkedAt,
+        lastSyncedAt: lastSuccessfulSyncIso,
+        message: err instanceof Error ? err.message : "Unable to reach Adsterra Publisher API."
+      };
+    }
+  }
+  async function fetchLiveStats(options) {
+    const publisherId = resolvePublisherId();
+    const apiKey = resolveApiKey();
+    const selectedDomainId = typeof options?.domainId === "number" && Number.isFinite(options.domainId) && options.domainId > 0 ? Math.trunc(options.domainId) : null;
+    const selectedPlacementId = typeof options?.placementId === "number" && Number.isFinite(options.placementId) && options.placementId > 0 ? Math.trunc(options.placementId) : null;
+    const now = /* @__PURE__ */ new Date();
+    const todayIso = formatDateIso(now);
+    const d30 = new Date(now);
+    d30.setUTCDate(d30.getUTCDate() - 29);
+    const defaultStart30 = formatDateIso(d30);
+    const { startDate: rangeStart, finishDate: rangeFinish } = clampDaysRange(
+      options?.startDate || defaultStart30,
+      options?.finishDate || todayIso
+    );
+    if (!apiKey) {
+      return buildUnconfiguredPayload(
+        publisherId,
+        selectedDomainId,
+        selectedPlacementId,
+        rangeStart,
+        rangeFinish
+      );
+    }
+    const cacheKey = `${selectedDomainId || "all"}_${selectedPlacementId || "all"}_${rangeStart}_${rangeFinish}`;
     const cached = cache.get(cacheKey);
     if (!options?.forceRefresh && cached && cached.expiresAt > Date.now()) {
       return cached.payload;
     }
-    const now = /* @__PURE__ */ new Date();
-    const todayIso = formatDateIso(now);
     const yesterdayDate = new Date(now);
     yesterdayDate.setUTCDate(yesterdayDate.getUTCDate() - 1);
     const yesterdayIso = formatDateIso(yesterdayDate);
+    const sevenDaysAgo = new Date(now);
+    sevenDaysAgo.setUTCDate(sevenDaysAgo.getUTCDate() - 6);
+    const last7StartIso = formatDateIso(sevenDaysAgo);
+    const thirtyDaysAgo = new Date(now);
+    thirtyDaysAgo.setUTCDate(thirtyDaysAgo.getUTCDate() - 29);
+    const last30StartIso = formatDateIso(thirtyDaysAgo);
     const currentYear = now.getUTCFullYear();
     const currentMonthKey = todayIso.slice(0, 7);
-    const thisMonthStartIso = `${currentMonthKey}-01`;
     const lastMonthDate = new Date(Date.UTC(currentYear, now.getUTCMonth() - 1, 1));
     const lastMonthKey = formatDateIso(lastMonthDate).slice(0, 7);
     const start12mDate = new Date(Date.UTC(currentYear, now.getUTCMonth() - 11, 1));
@@ -2539,14 +3403,23 @@ function createAdsterraService() {
     const rollingStartIso = start12mDate < minAllowedStart ? formatDateIso(minAllowedStart) : formatDateIso(start12mDate);
     const prevYearStartIso = `${currentYear - 1}-01-01`;
     const prevYearEndIso = `${currentYear - 1}-12-31`;
+    const priorYears = [];
+    for (let yr = currentYear - 2; yr >= 2018; yr -= 1) {
+      priorYears.push(yr);
+    }
+    const lifetimeRangeStart = priorYears.length > 0 ? `${priorYears[priorYears.length - 1]}-01-01` : prevYearStartIso;
     const domainFilterParam = selectedDomainId ? String(selectedDomainId) : void 0;
+    const placementFilterParam = selectedPlacementId ? String(selectedPlacementId) : void 0;
     const [
       domainsRes,
       placementsRes,
       daily12mRes,
       prevYearRes,
+      priorYearsResList,
       byDomain12mRes,
-      byPlacementMonthRes
+      byPlacementRangeRes,
+      byCountryRangeRes,
+      dailyRangeRes
     ] = await Promise.all([
       adsterraGet(apiKey, "domains.json"),
       adsterraGet(apiKey, "placements.json"),
@@ -2554,24 +3427,51 @@ function createAdsterraService() {
         start_date: rollingStartIso,
         finish_date: todayIso,
         "group_by[]": "date",
-        domain: domainFilterParam
+        domain: domainFilterParam,
+        placement: placementFilterParam
       }),
       adsterraGet(apiKey, "stats.json", {
         start_date: prevYearStartIso,
         finish_date: prevYearEndIso,
         "group_by[]": "date",
-        domain: domainFilterParam
+        domain: domainFilterParam,
+        placement: placementFilterParam
       }).catch(() => ({ items: [] })),
+      Promise.all(
+        priorYears.map(
+          (yr) => adsterraGet(apiKey, "stats.json", {
+            start_date: `${yr}-01-01`,
+            finish_date: `${yr}-12-31`,
+            "group_by[]": "date",
+            domain: domainFilterParam,
+            placement: placementFilterParam
+          }).catch(() => ({ items: [] }))
+        )
+      ),
       adsterraGet(apiKey, "stats.json", {
         start_date: rollingStartIso,
         finish_date: todayIso,
         "group_by[]": "domain"
       }),
       adsterraGet(apiKey, "stats.json", {
-        start_date: thisMonthStartIso,
-        finish_date: todayIso,
+        start_date: rangeStart,
+        finish_date: rangeFinish,
         "group_by[]": "placement",
         domain: domainFilterParam
+      }),
+      adsterraGet(apiKey, "stats.json", {
+        start_date: rangeStart,
+        finish_date: rangeFinish,
+        "group_by[]": "country",
+        domain: domainFilterParam,
+        placement: placementFilterParam
+      }).then((res) => ({ supported: true, items: res.items || [] })).catch(() => ({ supported: false, items: [] })),
+      adsterraGet(apiKey, "stats.json", {
+        start_date: rangeStart,
+        finish_date: rangeFinish,
+        "group_by[]": "date",
+        domain: domainFilterParam,
+        placement: placementFilterParam
       })
     ]);
     const availableDomains = (domainsRes.items || []).filter((d) => typeof d.id === "number" && typeof d.title === "string").map((d) => ({ id: d.id, title: d.title }));
@@ -2583,18 +3483,21 @@ function createAdsterraService() {
         zedvevoDomainId = d.id;
       }
     }
+    const availablePlacements = [];
     const placementMetaMap = /* @__PURE__ */ new Map();
     for (const p of placementsRes.items || []) {
       if (typeof p.id !== "number") continue;
       const dId = typeof p.domain_id === "number" ? p.domain_id : 0;
-      placementMetaMap.set(p.id, {
+      const item = {
         id: p.id,
         domainId: dId,
         domainTitle: domainTitleMap.get(dId),
         title: p.alias || p.title || `Placement #${p.id}`,
         alias: p.alias,
         directUrl: p.direct_url
-      });
+      };
+      placementMetaMap.set(p.id, item);
+      availablePlacements.push(item);
     }
     const monthlyMap = /* @__PURE__ */ new Map();
     for (let offset = 11; offset >= 0; offset -= 1) {
@@ -2605,10 +3508,18 @@ function createAdsterraService() {
     let last12MonthsEarnings = 0;
     let last12MonthsImpressions = 0;
     let last12MonthsClicks = 0;
+    let last7DaysEarnings = 0;
+    let last7DaysImpressions = 0;
+    let last7DaysClicks = 0;
+    let last30DaysEarnings = 0;
+    let last30DaysImpressions = 0;
+    let last30DaysClicks = 0;
     let todayEarnings = 0;
     let todayImpressions = 0;
     let todayClicks = 0;
     let yesterdayEarnings = 0;
+    let yesterdayImpressions = 0;
+    let yesterdayClicks = 0;
     for (const row of daily12mRes.items || []) {
       const dateStr = String(row.date || "").slice(0, 10);
       const rev = safeNum(row.revenue);
@@ -2623,6 +3534,18 @@ function createAdsterraService() {
         todayClicks += clicks;
       } else if (dateStr === yesterdayIso) {
         yesterdayEarnings += rev;
+        yesterdayImpressions += imp;
+        yesterdayClicks += clicks;
+      }
+      if (dateStr >= last7StartIso && dateStr <= todayIso) {
+        last7DaysEarnings += rev;
+        last7DaysImpressions += imp;
+        last7DaysClicks += clicks;
+      }
+      if (dateStr >= last30StartIso && dateStr <= todayIso) {
+        last30DaysEarnings += rev;
+        last30DaysImpressions += imp;
+        last30DaysClicks += clicks;
       }
       if (dateStr.length >= 7) {
         const ym = dateStr.slice(0, 7);
@@ -2633,6 +3556,52 @@ function createAdsterraService() {
         monthlyMap.set(ym, bucket);
       }
     }
+    const weeklyMap = /* @__PURE__ */ new Map();
+    let rangeRevenue = 0;
+    let rangeImpressions = 0;
+    let rangeClicks = 0;
+    const dailyBreakdown = (dailyRangeRes.items || []).map((row) => {
+      const dateStr = String(row.date || "").slice(0, 10);
+      const rev = safeNum(row.revenue);
+      const imp = Math.round(safeNum(row.impression));
+      const clicks = Math.round(safeNum(row.clicks));
+      rangeRevenue += rev;
+      rangeImpressions += imp;
+      rangeClicks += clicks;
+      if (dateStr) {
+        const { weekStart, weekEnd } = getWeekBounds(dateStr);
+        const wb = weeklyMap.get(weekStart) || {
+          weekStart,
+          weekEnd,
+          revenue: 0,
+          impressions: 0,
+          clicks: 0
+        };
+        wb.revenue += rev;
+        wb.impressions += imp;
+        wb.clicks += clicks;
+        weeklyMap.set(weekStart, wb);
+      }
+      return {
+        date: dateStr,
+        label: formatShortDayLabel(dateStr),
+        revenue: roundUsd(rev),
+        impressions: imp,
+        clicks,
+        cpm: computeCpm(rev, imp),
+        ctr: computeCtr(clicks, imp)
+      };
+    }).sort((a, b) => a.date.localeCompare(b.date));
+    const weeklyBreakdown = Array.from(weeklyMap.values()).sort((a, b) => a.weekStart.localeCompare(b.weekStart)).map((w) => ({
+      weekStart: w.weekStart,
+      weekEnd: w.weekEnd,
+      label: `${formatShortDayLabel(w.weekStart)}\u2013${formatShortDayLabel(w.weekEnd)}`,
+      revenue: roundUsd(w.revenue),
+      impressions: w.impressions,
+      clicks: w.clicks,
+      cpm: computeCpm(w.revenue, w.impressions),
+      ctr: computeCtr(w.clicks, w.impressions)
+    }));
     const monthlyBreakdown = Array.from(monthlyMap.entries()).sort(([a], [b]) => b.localeCompare(a)).map(([month, agg]) => ({
       month,
       label: formatMonthLabel(month),
@@ -2645,10 +3614,25 @@ function createAdsterraService() {
     const thisMonthAgg = monthlyMap.get(currentMonthKey) || { revenue: 0, impressions: 0, clicks: 0 };
     const lastMonthAgg = monthlyMap.get(lastMonthKey) || { revenue: 0, impressions: 0, clicks: 0 };
     let previousYearEarnings = 0;
+    let olderHistoryEarnings = 0;
+    let olderHistoryImpressions = 0;
+    let olderHistoryClicks = 0;
     for (const row of prevYearRes.items || []) {
       const dateStr = String(row.date || "").slice(0, 10);
       if (dateStr && dateStr < rollingStartIso) {
         previousYearEarnings += safeNum(row.revenue);
+        olderHistoryImpressions += Math.round(safeNum(row.impression));
+        olderHistoryClicks += Math.round(safeNum(row.clicks));
+      }
+    }
+    for (const yrRes of priorYearsResList) {
+      for (const row of yrRes.items || []) {
+        const dateStr = String(row.date || "").slice(0, 10);
+        if (dateStr && dateStr < rollingStartIso) {
+          olderHistoryEarnings += safeNum(row.revenue);
+          olderHistoryImpressions += Math.round(safeNum(row.impression));
+          olderHistoryClicks += Math.round(safeNum(row.clicks));
+        }
       }
     }
     const domains = (byDomain12mRes.items || []).map((row) => {
@@ -2667,11 +3651,13 @@ function createAdsterraService() {
         ctr: computeCtr(clicks, imp),
         isPrimaryZedvevo: dId === zedvevoDomainId || title.toLowerCase().includes("zedvevo.xyz")
       };
-    }).sort((a, b) => Number(b.isPrimaryZedvevo) - Number(a.isPrimaryZedvevo) || b.revenue - a.revenue || b.impressions - a.impressions);
+    }).sort(
+      (a, b) => Number(b.isPrimaryZedvevo) - Number(a.isPrimaryZedvevo) || b.revenue - a.revenue || b.impressions - a.impressions
+    );
     let zedvevoDomainThisMonthEarnings = 0;
     if (zedvevoDomainId) {
       const zedMonthRes = await adsterraGet(apiKey, "stats.json", {
-        start_date: thisMonthStartIso,
+        start_date: `${currentMonthKey}-01`,
         finish_date: todayIso,
         "group_by[]": "domain",
         domain: zedvevoDomainId
@@ -2679,7 +3665,7 @@ function createAdsterraService() {
       zedvevoDomainThisMonthEarnings = (zedMonthRes.items || []).reduce((s, r) => s + safeNum(r.revenue), 0);
     }
     const zedDom = domains.find((d) => d.isPrimaryZedvevo);
-    const placements = (byPlacementMonthRes.items || []).map((row) => {
+    const placements = (byPlacementRangeRes.items || []).map((row) => {
       const pId = Number(row.placement || 0);
       const meta = placementMetaMap.get(pId);
       const rev = safeNum(row.revenue);
@@ -2697,47 +3683,130 @@ function createAdsterraService() {
         ctr: computeCtr(clicks, imp)
       };
     }).sort((a, b) => b.revenue - a.revenue || b.impressions - a.impressions);
+    const countryBreakdown = byCountryRangeRes.items.map((row) => {
+      const code = String(row.country || "UNKNOWN").toUpperCase();
+      const rev = safeNum(row.revenue);
+      const imp = Math.round(safeNum(row.impression));
+      const clicks = Math.round(safeNum(row.clicks));
+      return {
+        country: code,
+        revenue: roundUsd(rev),
+        impressions: imp,
+        clicks,
+        cpm: computeCpm(rev, imp),
+        ctr: computeCtr(clicks, imp)
+      };
+    }).sort((a, b) => b.revenue - a.revenue || b.impressions - a.impressions).slice(0, 50);
+    const walletSnap = serviceOptions?.getWalletSnapshot?.();
+    let accruedSinceSnapshotUsd = 0;
+    if (typeof walletSnap?.confirmedBalanceUsd === "number" && Number.isFinite(walletSnap.confirmedBalanceUsd) && walletSnap.confirmedBalanceUsd >= 0) {
+      const asOfIso = isValidIsoDate(walletSnap.balanceAsOfDate) ? walletSnap.balanceAsOfDate.trim() : todayIso;
+      if (asOfIso < todayIso) {
+        if (!domainFilterParam && !placementFilterParam && asOfIso >= rollingStartIso) {
+          for (const row of daily12mRes.items || []) {
+            const dateStr = String(row.date || "").slice(0, 10);
+            if (dateStr > asOfIso && dateStr <= todayIso) {
+              accruedSinceSnapshotUsd += safeNum(row.revenue);
+            }
+          }
+        } else {
+          const nextDayDt = new Date(Date.parse(`${asOfIso}T00:00:00Z`) + 86400 * 1e3);
+          const nextDayIso = formatDateIso(nextDayDt);
+          const clamped = clampDaysRange(nextDayIso, todayIso);
+          const sinceRes = await adsterraGet(apiKey, "stats.json", {
+            start_date: clamped.startDate,
+            finish_date: clamped.finishDate,
+            "group_by[]": "date"
+          }).catch(() => ({ items: [] }));
+          accruedSinceSnapshotUsd = (sinceRes.items || []).reduce((s, r) => s + safeNum(r.revenue), 0);
+        }
+      }
+    }
+    const syncedAt = (/* @__PURE__ */ new Date()).toISOString();
+    lastSuccessfulSyncIso = syncedAt;
+    const accountFinancials = resolveWalletFinancials(accruedSinceSnapshotUsd, todayIso, true);
     const payload = {
       configured: true,
       connected: true,
+      connectionStatus: "connected",
       publisherId,
       currency: "USD",
-      balanceNote: "Adsterra API v3 reports live verified earnings (not net payout withdrawals). Use your Adsterra panel for paid-out balance history.",
-      fetchedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      balanceNote: accountFinancials.note,
+      accountFinancials,
+      fetchedAt: syncedAt,
+      lastSyncedAt: syncedAt,
       dbLastUpdateTime: daily12mRes.dbLastUpdateTime,
       dbDateTime: daily12mRes.dbDateTime,
       selectedDomainId,
+      selectedPlacementId,
+      countrySupported: byCountryRangeRes.supported,
+      countryNote: byCountryRangeRes.supported ? void 0 : "Country-level statistics are not available for the selected date range or API response.",
+      range: {
+        startDate: rangeStart,
+        finishDate: rangeFinish,
+        revenue: roundUsd(rangeRevenue),
+        impressions: rangeImpressions,
+        clicks: rangeClicks,
+        cpm: computeCpm(rangeRevenue, rangeImpressions),
+        ctr: computeCtr(rangeClicks, rangeImpressions)
+      },
       summary: {
-        estimatedTotalEarnings: roundUsd(previousYearEarnings + last12MonthsEarnings),
+        estimatedTotalEarnings: roundUsd(previousYearEarnings + olderHistoryEarnings + last12MonthsEarnings),
+        lifetimeImpressions: last12MonthsImpressions + olderHistoryImpressions,
+        lifetimeClicks: last12MonthsClicks + olderHistoryClicks,
+        lifetimeRangeStart,
         previousYearEarnings: roundUsd(previousYearEarnings),
         last12MonthsEarnings: roundUsd(last12MonthsEarnings),
         last12MonthsImpressions,
         last12MonthsClicks,
+        last12MonthsCpm: computeCpm(last12MonthsEarnings, last12MonthsImpressions),
+        last12MonthsCtr: computeCtr(last12MonthsClicks, last12MonthsImpressions),
         thisMonthEarnings: roundUsd(thisMonthAgg.revenue),
         thisMonthImpressions: thisMonthAgg.impressions,
         thisMonthClicks: thisMonthAgg.clicks,
         thisMonthCpm: computeCpm(thisMonthAgg.revenue, thisMonthAgg.impressions),
         thisMonthCtr: computeCtr(thisMonthAgg.clicks, thisMonthAgg.impressions),
         lastMonthEarnings: roundUsd(lastMonthAgg.revenue),
+        lastMonthImpressions: lastMonthAgg.impressions,
+        lastMonthClicks: lastMonthAgg.clicks,
+        lastMonthCpm: computeCpm(lastMonthAgg.revenue, lastMonthAgg.impressions),
+        lastMonthCtr: computeCtr(lastMonthAgg.clicks, lastMonthAgg.impressions),
+        last7DaysEarnings: roundUsd(last7DaysEarnings),
+        last7DaysImpressions,
+        last7DaysClicks,
+        last7DaysCpm: computeCpm(last7DaysEarnings, last7DaysImpressions),
+        last7DaysCtr: computeCtr(last7DaysClicks, last7DaysImpressions),
+        last30DaysEarnings: roundUsd(last30DaysEarnings),
+        last30DaysImpressions,
+        last30DaysClicks,
+        last30DaysCpm: computeCpm(last30DaysEarnings, last30DaysImpressions),
+        last30DaysCtr: computeCtr(last30DaysClicks, last30DaysImpressions),
         todayEarnings: roundUsd(todayEarnings),
         todayImpressions,
         todayClicks,
         todayCpm: computeCpm(todayEarnings, todayImpressions),
+        todayCtr: computeCtr(todayClicks, todayImpressions),
         yesterdayEarnings: roundUsd(yesterdayEarnings),
+        yesterdayImpressions,
+        yesterdayClicks,
         zedvevoDomainEarnings12m: zedDom ? zedDom.revenue : 0,
         zedvevoDomainImpressions12m: zedDom ? zedDom.impressions : 0,
         zedvevoDomainClicks12m: zedDom ? zedDom.clicks : 0,
         zedvevoDomainThisMonthEarnings: roundUsd(zedvevoDomainThisMonthEarnings)
       },
+      dailyBreakdown,
+      weeklyBreakdown,
       monthlyBreakdown,
       domains,
       placements,
-      availableDomains
+      countryBreakdown,
+      availableDomains,
+      availablePlacements
     };
     cache.set(cacheKey, { expiresAt: Date.now() + CACHE_TTL_MS, payload });
     return payload;
   }
-  return { fetchLiveStats };
+  return { fetchLiveStats, testConnection, clearCache };
 }
 
 // server/facebookPagesManager.ts
@@ -3113,7 +4182,7 @@ function createFacebookPagesManager(options) {
         pagePictureUrl: p.pictureUrl || post.pagePictureUrl,
         pageUrl: p.pageUrl || post.pageUrl
       } : post;
-    });
+    }).sort((a, b) => (Number(b.publishedAtMs) || 0) - (Number(a.publishedAtMs) || 0));
     const total = allPosts.length;
     const offset = Math.max(0, Math.floor(Number(params.cursor || 0)));
     const pageSize = Math.max(1, Math.min(50, Math.floor(Number(params.limit || 15))));
@@ -4153,7 +5222,6 @@ function createFacebookPagesManager(options) {
 
 // server/objectStorage.ts
 import crypto5 from "crypto";
-import fs6 from "fs";
 import path6 from "path";
 function getS3Config() {
   const endpoint = (process.env.S3_ENDPOINT || "").trim().replace(/\/+$/, "");
@@ -4171,19 +5239,6 @@ function getS3Config() {
     }
   }
   return { endpoint, endpointHost, bucket, accessKeyId, secretAccessKey, region, configured };
-}
-function getFirebaseStorageBucket() {
-  const fromEnv = (process.env.FIREBASE_STORAGE_BUCKET || "").trim();
-  if (fromEnv) return fromEnv;
-  try {
-    const cfgPath = path6.resolve(process.cwd(), "firebase-applet-config.json");
-    if (fs6.existsSync(cfgPath)) {
-      const parsed = JSON.parse(fs6.readFileSync(cfgPath, "utf8"));
-      if (parsed.storageBucket) return parsed.storageBucket.trim();
-    }
-  } catch {
-  }
-  return "";
 }
 function sha256Hex(data) {
   return crypto5.createHash("sha256").update(data).digest("hex");
@@ -4236,47 +5291,16 @@ function buildAwsV4Headers(params) {
   }
   return { url, headers };
 }
-var cachedFbProbe = null;
-async function probeFirebaseStorageBucket(force = false) {
-  const bucket = getFirebaseStorageBucket();
-  if (!bucket) return { reachable: false, status: "No storageBucket configured" };
-  const now = Date.now();
-  if (!force && cachedFbProbe && now - cachedFbProbe.checkedAt < 6e4) {
-    return { reachable: cachedFbProbe.reachable, status: cachedFbProbe.status };
-  }
-  try {
-    const res = await fetch(
-      `https://firebasestorage.googleapis.com/v0/b/${encodeURIComponent(bucket)}/o?maxResults=1`,
-      { signal: AbortSignal.timeout(5e3) }
-    );
-    if (res.status === 404) {
-      cachedFbProbe = { checkedAt: now, reachable: false, status: "Not activated (HTTP 404)" };
-    } else if (res.ok || res.status === 401 || res.status === 403) {
-      cachedFbProbe = { checkedAt: now, reachable: true, status: res.ok ? "Active" : `Active (auth required, HTTP ${res.status})` };
-    } else {
-      cachedFbProbe = { checkedAt: now, reachable: false, status: `HTTP ${res.status}` };
-    }
-  } catch (err) {
-    cachedFbProbe = {
-      checkedAt: now,
-      reachable: false,
-      status: err instanceof Error ? err.message : "Unreachable"
-    };
-  }
-  return { reachable: cachedFbProbe.reachable, status: cachedFbProbe.status };
-}
 async function getObjectStorageStatus() {
   const s3 = getS3Config();
-  const fbBucket = getFirebaseStorageBucket();
-  const fbProbe = await probeFirebaseStorageBucket();
-  const recommendedBackend = s3.configured ? "s3_compatible" : fbProbe.reachable ? "firebase_storage" : "firestore_media_blobs";
+  const recommendedBackend = s3.configured ? "s3_compatible" : "ephemeral_disk";
   return {
     s3Configured: s3.configured,
     s3Bucket: s3.configured ? s3.bucket : "",
     s3EndpointHost: s3.configured ? s3.endpointHost : "",
-    firebaseStorageBucket: fbBucket,
-    firebaseStorageReachable: fbProbe.reachable,
-    firebaseStorageStatus: fbProbe.status,
+    firebaseStorageBucket: "",
+    firebaseStorageReachable: false,
+    firebaseStorageStatus: "Disconnected (using Supabase Storage)",
     recommendedBackend
   };
 }
@@ -4323,40 +5347,6 @@ async function putObjectToCloudStorage(params) {
       };
     }
   }
-  const fbBucket = getFirebaseStorageBucket();
-  if (fbBucket && params.authToken) {
-    const fbProbe = await probeFirebaseStorageBucket();
-    if (fbProbe.reachable) {
-      try {
-        const uploadUrl = `https://firebasestorage.googleapis.com/v0/b/${encodeURIComponent(fbBucket)}/o?uploadType=media&name=${encodeURIComponent(objectKey)}`;
-        const res = await fetch(uploadUrl, {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${params.authToken}`,
-            "Content-Type": params.mimeType,
-            "Content-Length": String(params.buffer.length)
-          },
-          body: new Uint8Array(params.buffer),
-          signal: AbortSignal.timeout(9e4)
-        });
-        if (res.ok) {
-          return { ok: true, backend: "firebase_storage" };
-        }
-        const errText = await res.text().catch(() => "");
-        return {
-          ok: false,
-          backend: null,
-          error: `Firebase Storage upload failed (HTTP ${res.status}): ${errText.slice(0, 180)}`
-        };
-      } catch (err) {
-        return {
-          ok: false,
-          backend: null,
-          error: err instanceof Error ? err.message : "Firebase Storage upload request failed."
-        };
-      }
-    }
-  }
   return { ok: false, backend: null };
 }
 async function getObjectFromCloudStorage(filename) {
@@ -4394,33 +5384,48 @@ async function getObjectFromCloudStorage(filename) {
     } catch {
     }
   }
-  const fbBucket = getFirebaseStorageBucket();
-  if (fbBucket) {
-    const fbProbe = await probeFirebaseStorageBucket();
-    if (fbProbe.reachable) {
-      try {
-        const dlUrl = `https://firebasestorage.googleapis.com/v0/b/${encodeURIComponent(fbBucket)}/o/${encodeURIComponent(objectKey)}?alt=media`;
-        const res = await fetch(dlUrl, { signal: AbortSignal.timeout(3e4) });
-        if (res.ok) {
-          const arr = await res.arrayBuffer();
-          const buf = Buffer.from(arr);
-          if (buf.length > 0) {
-            return {
-              buffer: buf,
-              mimeType: res.headers.get("content-type") || "application/octet-stream",
-              backend: "firebase_storage"
-            };
-          }
-        }
-      } catch {
+  return null;
+}
+async function deleteObjectFromCloudStorage(params) {
+  const cleanName = path6.basename(params.filename.trim());
+  if (!cleanName || cleanName === "." || cleanName === "..") {
+    return { ok: false, deletedFrom: [], errors: ["Invalid filename"] };
+  }
+  const objectKey = `uploads/${cleanName}`;
+  const deletedFrom = [];
+  const errors = [];
+  const s3 = getS3Config();
+  if (s3.configured) {
+    try {
+      const signed = buildAwsV4Headers({
+        method: "DELETE",
+        endpoint: s3.endpoint,
+        bucket: s3.bucket,
+        objectKey,
+        region: s3.region,
+        accessKeyId: s3.accessKeyId,
+        secretAccessKey: s3.secretAccessKey,
+        payloadHash: sha256Hex("")
+      });
+      const res = await fetch(signed.url, {
+        method: "DELETE",
+        headers: signed.headers,
+        signal: AbortSignal.timeout(15e3)
+      });
+      if (res.ok || res.status === 204 || res.status === 404) {
+        deletedFrom.push("s3_compatible");
+      } else {
+        errors.push(`S3 DELETE HTTP ${res.status}`);
       }
+    } catch (err) {
+      errors.push(err instanceof Error ? err.message : "S3 DELETE failed");
     }
   }
-  return null;
+  return { ok: errors.length === 0, deletedFrom, errors };
 }
 
 // server/awardsLedger.ts
-import fs7 from "fs";
+import fs6 from "fs";
 import path7 from "path";
 var DATA_DIR = path7.resolve(process.cwd(), "data");
 var LEDGER_FILE = path7.join(DATA_DIR, "awards_runtime_ledger.json");
@@ -4438,8 +5443,8 @@ function createEmptyLedger() {
 function readLedger() {
   if (memoryLedger) return memoryLedger;
   try {
-    if (fs7.existsSync(LEDGER_FILE)) {
-      const parsed = JSON.parse(fs7.readFileSync(LEDGER_FILE, "utf8"));
+    if (fs6.existsSync(LEDGER_FILE)) {
+      const parsed = JSON.parse(fs6.readFileSync(LEDGER_FILE, "utf8"));
       memoryLedger = {
         version: 1,
         nominees: parsed.nominees && typeof parsed.nominees === "object" ? parsed.nominees : {},
@@ -4459,12 +5464,12 @@ function writeLedger(ledger) {
   ledger.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
   memoryLedger = ledger;
   try {
-    if (!fs7.existsSync(DATA_DIR)) {
-      fs7.mkdirSync(DATA_DIR, { recursive: true, mode: 448 });
+    if (!fs6.existsSync(DATA_DIR)) {
+      fs6.mkdirSync(DATA_DIR, { recursive: true, mode: 448 });
     }
     const tmp = `${LEDGER_FILE}.${process.pid}.${Date.now()}.tmp`;
-    fs7.writeFileSync(tmp, JSON.stringify(ledger, null, 2), { mode: 384 });
-    fs7.renameSync(tmp, LEDGER_FILE);
+    fs6.writeFileSync(tmp, JSON.stringify(ledger, null, 2), { mode: 384 });
+    fs6.renameSync(tmp, LEDGER_FILE);
   } catch (err) {
     console.warn("[awards-ledger] Failed to persist runtime ledger to disk:", err instanceof Error ? err.message : err);
   }
@@ -4710,6 +5715,28 @@ function markLedgerVoteSynced(paymentReference) {
     writeLedger(ledger);
   }
 }
+function getAdminLedgerSnapshot() {
+  const ledger = readLedger();
+  const pendingNominees = Object.values(ledger.nominees).filter((n) => !n.syncedToFirestore);
+  const pendingVotes = Object.values(ledger.votes).filter((v) => !v.syncedToFirestore);
+  return {
+    nominees: pendingNominees.map(stripPrivateNomineeFields),
+    registrations: Object.values(ledger.registrations),
+    transactions: Object.values(ledger.transactions),
+    votes: Object.values(ledger.votes),
+    pendingNomineesCount: pendingNominees.filter((n) => n.status === "approved").length,
+    pendingVotesCount: pendingVotes.filter((v) => v.status === "confirmed").length
+  };
+}
+function incrementLedgerNomineeVoteIfPresent(nomineeId, voteQuantity, nowIso) {
+  const ledger = readLedger();
+  const nom = ledger.nominees[nomineeId];
+  if (!nom || nom.syncedToFirestore) return false;
+  nom.voteCount = Math.max(0, Number(nom.voteCount || 0) + Math.max(1, Math.round(voteQuantity)));
+  nom.updatedAt = nowIso;
+  writeLedger(ledger);
+  return true;
+}
 function isPermissionDeniedError(err) {
   if (!err || typeof err !== "object") return false;
   const code = err.code;
@@ -4718,9 +5745,10 @@ function isPermissionDeniedError(err) {
 }
 
 // server/supabaseService.ts
-import fs8 from "fs";
+import fs7 from "fs";
 import path8 from "path";
 import { createClient } from "@supabase/supabase-js";
+var SUPABASE_MEDIA_BUCKET = "zedvevo-media";
 var SUPABASE_TABLES = [
   "public_profiles",
   "artist_profiles",
@@ -4751,8 +5779,8 @@ function readSupabaseConfigFile() {
   ];
   for (const filePath of candidates) {
     try {
-      if (fs8.existsSync(filePath)) {
-        const parsed = JSON.parse(fs8.readFileSync(filePath, "utf8"));
+      if (fs7.existsSync(filePath)) {
+        const parsed = JSON.parse(fs7.readFileSync(filePath, "utf8"));
         if (parsed && typeof parsed === "object") return parsed;
       }
     } catch {
@@ -4760,15 +5788,158 @@ function readSupabaseConfigFile() {
   }
   return {};
 }
+function sanitizeApiKey(raw) {
+  let trimmed = raw.trim().replace(/^['"]|['"]$/g, "").trim();
+  trimmed = trimmed.replace(/^[A-Z0-9_]+=/, "").trim().replace(/^['"]|['"]$/g, "").trim();
+  trimmed = trimmed.replace(/^Bearer\s+/i, "").trim().replace(/^['"]|['"]$/g, "").trim();
+  return trimmed.replace(/https?:\/\/\S+$/i, "").trim();
+}
+function classifyWriteKey(key) {
+  if (!key) return "missing";
+  if (key.startsWith("sb_secret_")) return "sb_secret";
+  if (key.startsWith("sb_publishable_")) return "publishable_key";
+  if (key.startsWith("eyJ") && key.split(".").length === 3) {
+    try {
+      const payloadJson = Buffer.from(key.split(".")[1], "base64url").toString("utf8");
+      const payload = JSON.parse(payloadJson);
+      if (payload.role === "service_role") return "service_role_jwt";
+      if (payload.role === "anon") return "anon_jwt";
+    } catch {
+    }
+  }
+  return "unknown";
+}
+var runtimeOverride = {};
+function setRuntimeSupabaseWriteConfig(override) {
+  runtimeOverride = {
+    url: override.url ? override.url.trim().replace(/\/+$/, "") : void 0,
+    secretKey: override.secretKey ? sanitizeApiKey(override.secretKey) : void 0
+  };
+  cachedWriteClient = null;
+  cachedWriteSig = "";
+  cachedReadClient = null;
+  cachedReadSig = "";
+}
+function maskKeyTail(raw) {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (trimmed.length <= 6) return "\u2022\u2022\u2022\u2022\u2022\u2022";
+  return `\u2022\u2022\u2022\u2022${trimmed.slice(-4)}`;
+}
+var SERVER_SECRET_ENV_NAMES = [
+  "SUPABASE_SECRET_KEY",
+  "SUPABASE_SECRETE_KEY",
+  "SUPABASE_SERVICE_ROLE_KEY",
+  "SUPABASE_SERVICE_KEY",
+  "SUPABASE_SERVICE_ROLE",
+  "SUPABASE_SECRET",
+  "SUPABASE_ADMIN_KEY",
+  "SUPABASE_PRIVATE_KEY",
+  "STORAGE_SUPABASE_SERVICE_ROLE_KEY",
+  "STORAGE_SUPABASE_SECRET_KEY"
+];
+var PUBLIC_CLIENT_ENV_PREFIX_RE = /^(VITE_|NEXT_PUBLIC_|PUBLIC_|REACT_APP_|NUXT_PUBLIC_|EXPO_PUBLIC_|GATSBY_)/i;
+function getMatchingSupabaseEnvKeyNames() {
+  const names = [];
+  for (const [key, val] of Object.entries(process.env)) {
+    if (!/SUPABASE|SB_SECRET|SERVICE_ROLE/i.test(key)) continue;
+    if (typeof val !== "string" || !val.trim()) continue;
+    names.push(key);
+  }
+  return names.sort().slice(0, 15);
+}
+function isServerlessRuntime() {
+  return Boolean(
+    process.env.VERCEL || process.env.VERCEL_ENV || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.LAMBDA_TASK_ROOT
+  );
+}
+function cleanSupabaseUrl(raw) {
+  return raw.trim().replace(/^['"]|['"]$/g, "").trim().replace(/\/+$/, "");
+}
 function getServerSupabaseConfig() {
   const fileCfg = readSupabaseConfigFile();
-  const url = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || fileCfg.url || "").trim().replace(/\/+$/, "");
-  const publishableKey = (process.env.SUPABASE_PUBLISHABLE_KEY || process.env.VITE_SUPABASE_ANON_KEY || fileCfg.publishableKey || "").trim();
-  const secretKey = (process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
+  let envUrl = cleanSupabaseUrl(
+    process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.STORAGE_SUPABASE_URL || process.env.NEXT_PUBLIC_STORAGE_SUPABASE_URL || process.env.VITE_STORAGE_SUPABASE_URL || process.env.SUPABASE_PROJECT_URL || ""
+  );
+  if (!envUrl) {
+    for (const [name, rawVal] of Object.entries(process.env)) {
+      if (!rawVal || typeof rawVal !== "string") continue;
+      if (!/SUPABASE/i.test(name)) continue;
+      const cleaned = cleanSupabaseUrl(rawVal);
+      if (/^https:\/\/[a-z0-9-]+\.supabase\.(co|in|net)$/i.test(cleaned)) {
+        envUrl = cleaned;
+        break;
+      }
+    }
+  }
+  const url = cleanSupabaseUrl(runtimeOverride.url || envUrl || fileCfg.url || "");
+  const publishableKey = sanitizeApiKey(
+    process.env.SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.STORAGE_SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_STORAGE_SUPABASE_ANON_KEY || fileCfg.publishableKey || ""
+  );
+  let envSecretKey = "";
+  let detectedSecretEnvName = null;
+  for (const name of SERVER_SECRET_ENV_NAMES) {
+    const rawVal = process.env[name];
+    if (!rawVal || !rawVal.trim()) continue;
+    const cleaned = sanitizeApiKey(rawVal);
+    if (!cleaned) continue;
+    const k = classifyWriteKey(cleaned);
+    if (!envSecretKey) {
+      envSecretKey = cleaned;
+      detectedSecretEnvName = name;
+    }
+    if (k === "sb_secret" || k === "service_role_jwt") {
+      envSecretKey = cleaned;
+      detectedSecretEnvName = name;
+      break;
+    }
+  }
+  if (!envSecretKey || classifyWriteKey(envSecretKey) !== "sb_secret" && classifyWriteKey(envSecretKey) !== "service_role_jwt") {
+    for (const [name, rawVal] of Object.entries(process.env)) {
+      if (PUBLIC_CLIENT_ENV_PREFIX_RE.test(name)) continue;
+      if (!rawVal || typeof rawVal !== "string" || !rawVal.trim()) continue;
+      if (!/SUPABASE|SECRET|SERVICE/i.test(name)) continue;
+      const cleaned = sanitizeApiKey(rawVal);
+      if (!cleaned) continue;
+      const k = classifyWriteKey(cleaned);
+      if (k === "sb_secret" || k === "service_role_jwt") {
+        envSecretKey = cleaned;
+        detectedSecretEnvName = name;
+        break;
+      }
+    }
+  }
+  let publicPrefixedSecretWarning = false;
+  for (const [name, rawVal] of Object.entries(process.env)) {
+    if (!PUBLIC_CLIENT_ENV_PREFIX_RE.test(name)) continue;
+    if (!rawVal || typeof rawVal !== "string" || !rawVal.trim()) continue;
+    const cleaned = sanitizeApiKey(rawVal);
+    const k = classifyWriteKey(cleaned);
+    if (k === "sb_secret" || k === "service_role_jwt") {
+      publicPrefixedSecretWarning = true;
+      break;
+    }
+  }
+  const envKeyKind = classifyWriteKey(envSecretKey);
+  const savedSecretKey = sanitizeApiKey(runtimeOverride.secretKey || "");
+  const savedKeyKind = classifyWriteKey(savedSecretKey);
+  let secretKey = envSecretKey;
+  let secretSource = envSecretKey ? "env" : "none";
+  if (savedSecretKey && savedKeyKind !== "publishable_key" && savedKeyKind !== "anon_jwt" && (!envSecretKey || envKeyKind === "publishable_key" || envKeyKind === "anon_jwt")) {
+    secretKey = savedSecretKey;
+    secretSource = "encrypted_store";
+  }
+  const writeKeyKind = classifyWriteKey(secretKey);
   return {
     url,
     publishableKey,
     secretKey,
+    secretSource,
+    detectedSecretEnvName,
+    publicPrefixedSecretWarning,
+    maskedWriteKey: maskKeyTail(secretKey),
+    hasSavedOverride: Boolean(savedSecretKey),
+    writeKeyKind,
     configured: Boolean(url && publishableKey),
     writeConfigured: Boolean(url && secretKey)
   };
@@ -4799,6 +5970,35 @@ function getSupabaseWriteClient() {
   });
   cachedWriteSig = sig;
   return cachedWriteClient;
+}
+var SUPABASE_JWT_RE = /^[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}$/;
+function getSupabaseClientForToken(userAccessToken) {
+  const token = typeof userAccessToken === "string" ? userAccessToken.trim() : "";
+  if (!token || token.length > 8192 || !SUPABASE_JWT_RE.test(token)) return null;
+  const cfg = getServerSupabaseConfig();
+  if (!cfg.url || !cfg.publishableKey) return null;
+  return createClient(cfg.url, cfg.publishableKey, {
+    global: {
+      headers: {
+        Authorization: `Bearer ${token}`
+      }
+    },
+    auth: { persistSession: false, autoRefreshToken: false }
+  });
+}
+function resolveWriteClient(userAccessToken) {
+  const writer = getSupabaseWriteClient();
+  if (writer) return { client: writer, mode: "secret" };
+  const tokenClient = getSupabaseClientForToken(userAccessToken);
+  if (tokenClient) return { client: tokenClient, mode: "user_jwt" };
+  return null;
+}
+function resolveReadClient(userAccessToken) {
+  const writer = getSupabaseWriteClient();
+  if (writer) return writer;
+  const tokenClient = getSupabaseClientForToken(userAccessToken);
+  if (tokenClient) return tokenClient;
+  return getSupabaseReadClient();
 }
 function asString(v, fallback = "") {
   return typeof v === "string" ? v : v === void 0 || v === null ? fallback : String(v);
@@ -5028,6 +6228,63 @@ function mapRecordToSupabaseRow(table, raw) {
       return null;
   }
 }
+async function verifySupabaseWriteKey(rawUrl, rawSecretKey) {
+  const cleanUrl = rawUrl.trim().replace(/\/+$/, "");
+  const cleanKey = sanitizeApiKey(rawSecretKey);
+  const kind = classifyWriteKey(cleanKey);
+  if (!cleanUrl || !/^https:\/\/[a-z0-9\-]+\.supabase\.co$/i.test(cleanUrl)) {
+    return {
+      ok: false,
+      cleanUrl,
+      cleanKey,
+      kind,
+      message: "Enter a valid Supabase project URL (https://<ref>.supabase.co)."
+    };
+  }
+  const probe = await probeWriteKeyCapability(cleanUrl, cleanKey, kind);
+  return { ok: probe.valid, cleanUrl, cleanKey, kind, message: probe.message };
+}
+async function probeWriteKeyCapability(url, secretKey, kind) {
+  if (!secretKey) {
+    return {
+      valid: false,
+      message: "No server write key set. Reads and Realtime are live; sign into your Supabase account in Admin -> Supabase Sync to write directly without a server key."
+    };
+  }
+  if (kind === "publishable_key" || kind === "anon_jwt") {
+    return {
+      valid: false,
+      message: "Configured key is a publishable/anon key (which cannot bypass RLS). Use your Secret Key (sb_secret_... or service_role JWT) or sign into Supabase Auth directly."
+    };
+  }
+  try {
+    const res = await fetch(`${url}/rest/v1/`, {
+      headers: {
+        apikey: secretKey,
+        Authorization: `Bearer ${secretKey}`
+      }
+    });
+    if (res.ok) {
+      return { valid: true, message: "Write key verified with full admin database access." };
+    }
+    const text = await res.text().catch(() => "");
+    let parsedMsg = text.slice(0, 180);
+    try {
+      const j = JSON.parse(text);
+      parsedMsg = [j.message, j.hint].filter(Boolean).join(" \u2014 ") || parsedMsg;
+    } catch {
+    }
+    return {
+      valid: false,
+      message: `Supabase rejected the secret key (HTTP ${res.status}): ${parsedMsg}`
+    };
+  } catch (err) {
+    return {
+      valid: false,
+      message: `Unable to verify secret key: ${err instanceof Error ? err.message : String(err)}`
+    };
+  }
+}
 async function getSupabaseAdminStatus() {
   const cfg = getServerSupabaseConfig();
   const tableCounts = {};
@@ -5037,6 +6294,17 @@ async function getSupabaseAdminStatus() {
       ok: false,
       configured: false,
       writeConfigured: false,
+      writeKeyKind: cfg.writeKeyKind,
+      writeKeyValid: false,
+      writeKeyMessage: "Supabase URL or publishable key is not configured.",
+      secretSource: cfg.secretSource,
+      detectedSecretEnvName: cfg.detectedSecretEnvName,
+      publicPrefixedSecretWarning: cfg.publicPrefixedSecretWarning,
+      matchingEnvKeyNames: getMatchingSupabaseEnvKeyNames(),
+      vercelEnv: process.env.VERCEL_ENV || null,
+      isServerless: isServerlessRuntime(),
+      maskedWriteKey: cfg.maskedWriteKey,
+      hasSavedOverride: cfg.hasSavedOverride,
       url: cfg.url,
       tableCounts,
       totalRows: 0,
@@ -5050,6 +6318,12 @@ async function getSupabaseAdminStatus() {
       ok: false,
       configured: true,
       writeConfigured: cfg.writeConfigured,
+      writeKeyKind: cfg.writeKeyKind,
+      writeKeyValid: false,
+      writeKeyMessage: "Failed to initialize Supabase client.",
+      secretSource: cfg.secretSource,
+      maskedWriteKey: cfg.maskedWriteKey,
+      hasSavedOverride: cfg.hasSavedOverride,
       url: cfg.url,
       tableCounts,
       totalRows: 0,
@@ -5057,6 +6331,10 @@ async function getSupabaseAdminStatus() {
       error: "Failed to create Supabase client."
     };
   }
+  const [writeProbe, bucketsResult] = await Promise.all([
+    probeWriteKeyCapability(cfg.url, cfg.secretKey, cfg.writeKeyKind),
+    client.storage.listBuckets().catch(() => ({ data: null, error: null }))
+  ]);
   let totalRows = 0;
   await Promise.all(
     SUPABASE_TABLES.map(async (table) => {
@@ -5070,37 +6348,71 @@ async function getSupabaseAdminStatus() {
       }
     })
   );
-  let storageBuckets = [];
-  try {
-    const { data, error } = await client.storage.listBuckets();
-    if (!error && Array.isArray(data)) {
-      storageBuckets = data.map((b) => String(b.name || "")).filter(Boolean);
-    }
-  } catch {
-    storageBuckets = [];
-  }
+  const storageBuckets = !bucketsResult?.error && Array.isArray(bucketsResult?.data) ? bucketsResult.data.map((b) => String(b.name || "")).filter(Boolean) : [];
   return {
     ok: true,
     configured: true,
     writeConfigured: cfg.writeConfigured,
+    writeKeyKind: cfg.writeKeyKind,
+    writeKeyValid: writeProbe.valid,
+    writeKeyMessage: writeProbe.message,
+    secretSource: cfg.secretSource,
+    detectedSecretEnvName: cfg.detectedSecretEnvName,
+    publicPrefixedSecretWarning: cfg.publicPrefixedSecretWarning,
+    matchingEnvKeyNames: getMatchingSupabaseEnvKeyNames(),
+    vercelEnv: process.env.VERCEL_ENV || null,
+    isServerless: isServerlessRuntime(),
+    maskedWriteKey: cfg.maskedWriteKey,
+    hasSavedOverride: cfg.hasSavedOverride,
     url: cfg.url,
     tableCounts,
     totalRows,
     storageBuckets
   };
 }
-async function pushBatchToSupabase(collections) {
-  const writer = getSupabaseWriteClient();
-  if (!writer) {
+function formatSupabaseError(error) {
+  const parts = [
+    error.code ? `[${error.code}]` : "",
+    error.message || "Unknown Supabase error",
+    error.hint ? `(${error.hint})` : ""
+  ].filter(Boolean);
+  return parts.join(" ").slice(0, 260);
+}
+async function pushBatchToSupabase(collections, options) {
+  const cfg = getServerSupabaseConfig();
+  const writeCtx = resolveWriteClient(options?.userAccessToken);
+  if (!writeCtx) {
     return {
       ok: false,
       results: [],
       totalPushed: 0,
-      error: "Server write key missing. Add SUPABASE_SECRET_KEY (or SUPABASE_SERVICE_ROLE_KEY) in Settings -> Secrets to allow RLS-safe pushes."
+      writeKeyKind: cfg.writeKeyKind,
+      error: "Supabase write access is not authenticated yet. Either configure SUPABASE_SECRET_KEY on the server or sign into your Supabase account in Admin -> Supabase Sync."
     };
+  }
+  const writer = writeCtx.client;
+  if (writeCtx.mode === "secret") {
+    const probe = await probeWriteKeyCapability(cfg.url, cfg.secretKey, cfg.writeKeyKind);
+    if (!probe.valid) {
+      return {
+        ok: false,
+        results: SUPABASE_TABLES.filter((t) => Array.isArray(collections[t]) && collections[t].length > 0).map(
+          (table) => ({
+            table,
+            attempted: collections[table].length,
+            pushed: 0,
+            error: probe.message
+          })
+        ),
+        totalPushed: 0,
+        writeKeyKind: cfg.writeKeyKind,
+        error: probe.message
+      };
+    }
   }
   const results = [];
   let totalPushed = 0;
+  let globalFirstError;
   for (const [rawTable, rawItems] of Object.entries(collections)) {
     if (!isValidSupabaseTable(rawTable) || !Array.isArray(rawItems)) continue;
     const rows = rawItems.slice(0, 1e3).map(
@@ -5117,7 +6429,26 @@ async function pushBatchToSupabase(collections) {
       const chunk = rows.slice(i, i + chunkSize);
       const { error } = await writer.from(rawTable).upsert(chunk, { onConflict: "id" });
       if (error) {
-        firstError = firstError || error.message;
+        if (error.code === "PGRST204" || error.code === "42703") {
+          const minimalChunk = chunk.map((r) => ({
+            id: r.id,
+            payload: r.payload,
+            updated_at: r.updated_at
+          }));
+          const retry = await writer.from(rawTable).upsert(minimalChunk, { onConflict: "id" });
+          if (!retry.error) {
+            pushed += chunk.length;
+            continue;
+          }
+          const formatted2 = formatSupabaseError(retry.error);
+          firstError = firstError || formatted2;
+          globalFirstError = globalFirstError || `${rawTable}: ${formatted2}`;
+          continue;
+        }
+        const formatted = formatSupabaseError(error);
+        const rlsHint = writeCtx.mode === "user_jwt" && (error.code === "42501" || /row-level security|permission denied/i.test(error.message || "")) ? " Run the One-Time SQL in Admin -> Supabase Sync or sign into Supabase Auth with an authorized email." : "";
+        firstError = firstError || `${formatted}${rlsHint}`;
+        globalFirstError = globalFirstError || `${rawTable}: ${formatted}${rlsHint}`;
       } else {
         pushed += chunk.length;
       }
@@ -5133,20 +6464,386 @@ async function pushBatchToSupabase(collections) {
   return {
     ok: results.every((r) => !r.error),
     results,
-    totalPushed
+    totalPushed,
+    writeKeyKind: cfg.writeKeyKind,
+    ...globalFirstError ? { error: globalFirstError } : {}
   };
 }
-async function deleteRowFromSupabase(table, id) {
+async function deleteRowFromSupabase(table, id, options) {
   if (!isValidSupabaseTable(table) || !id.trim()) {
     return { ok: false, error: "Invalid table or ID." };
   }
+  const writeCtx = resolveWriteClient(options?.userAccessToken);
+  if (!writeCtx) {
+    return {
+      ok: false,
+      error: "Supabase delete requires either SUPABASE_SECRET_KEY on the server or an active Supabase sign-in session in Admin -> Supabase Sync."
+    };
+  }
+  const { error } = await writeCtx.client.from(table).delete().eq("id", id.trim());
+  if (error) {
+    const formatted = formatSupabaseError(error);
+    const rlsHint = writeCtx.mode === "user_jwt" && (error.code === "42501" || /row-level security|permission denied/i.test(error.message || "")) ? " Run the One-Time SQL in Admin -> Supabase Sync to allow deletes for authenticated users." : "";
+    return { ok: false, error: `${formatted}${rlsHint}` };
+  }
+  return { ok: true };
+}
+async function fetchExistingSupabasePayload(table, id, options) {
+  if (!isValidSupabaseTable(table) || !id.trim()) return null;
+  const reader = resolveReadClient(options?.userAccessToken);
+  if (!reader) return null;
+  const { data, error } = await reader.from(table).select("id,payload").eq("id", id.trim()).maybeSingle();
+  if (error || !data) return null;
+  const payload = data.payload;
+  return payload && typeof payload === "object" && !Array.isArray(payload) ? payload : null;
+}
+var STORAGE_MIME_MAP = {
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".png": "image/png",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".svg": "image/svg+xml",
+  ".mp3": "audio/mpeg",
+  ".m4a": "audio/mp4",
+  ".wav": "audio/wav",
+  ".ogg": "audio/ogg",
+  ".mp4": "video/mp4",
+  ".webm": "video/webm"
+};
+var ensuredBucketOk = false;
+function getSupabasePublicMediaUrl(filename) {
+  const cfg = getServerSupabaseConfig();
+  const cleanName = path8.basename(filename.trim());
+  if (!cfg.configured || !cleanName || cleanName === "." || cleanName === "..") return null;
+  return `${cfg.url}/storage/v1/object/public/${SUPABASE_MEDIA_BUCKET}/${encodeURIComponent(cleanName)}`;
+}
+async function ensureSupabaseMediaBucket(options) {
+  if (ensuredBucketOk) return { ok: true };
+  const writeCtx = resolveWriteClient(options?.userAccessToken);
+  if (!writeCtx) return { ok: false, error: "Supabase write access not configured." };
+  const writer = writeCtx.client;
+  try {
+    const { data: buckets, error: listErr } = await writer.storage.listBuckets();
+    if (!listErr && Array.isArray(buckets) && buckets.some((b) => b.name === SUPABASE_MEDIA_BUCKET)) {
+      ensuredBucketOk = true;
+      return { ok: true };
+    }
+    const { error: createErr } = await writer.storage.createBucket(SUPABASE_MEDIA_BUCKET, {
+      public: true
+    });
+    if (createErr && !String(createErr.message || "").toLowerCase().includes("already exists")) {
+      return { ok: false, error: createErr.message };
+    }
+    ensuredBucketOk = true;
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+async function putBufferToSupabaseStorage(filename, buffer, mimeType, options) {
+  const cleanName = path8.basename(filename.trim());
+  if (!cleanName || cleanName === "." || cleanName === "..") {
+    return { ok: false, error: "Invalid filename." };
+  }
+  const writeCtx = resolveWriteClient(options?.userAccessToken);
+  if (!writeCtx) {
+    return { ok: false, error: "Supabase write access not configured." };
+  }
+  const bucketRes = await ensureSupabaseMediaBucket(options);
+  if (!bucketRes.ok) return { ok: false, error: bucketRes.error };
+  const ext = path8.extname(cleanName).toLowerCase();
+  const contentType = mimeType && mimeType !== "application/octet-stream" ? mimeType : STORAGE_MIME_MAP[ext] || "application/octet-stream";
+  const { error } = await writeCtx.client.storage.from(SUPABASE_MEDIA_BUCKET).upload(cleanName, buffer, {
+    contentType,
+    upsert: true,
+    cacheControl: "31536000"
+  });
+  if (error) return { ok: false, error: error.message };
+  return { ok: true, publicUrl: getSupabasePublicMediaUrl(cleanName) || void 0 };
+}
+async function getBufferFromSupabaseStorage(filename) {
+  const publicUrl = getSupabasePublicMediaUrl(filename);
+  if (!publicUrl) return null;
+  try {
+    const res = await fetch(publicUrl, { signal: AbortSignal.timeout(15e3) });
+    if (!res.ok) return null;
+    const arr = await res.arrayBuffer();
+    const buffer = Buffer.from(arr);
+    if (buffer.length === 0) return null;
+    const ext = path8.extname(filename).toLowerCase();
+    const headerType = res.headers.get("content-type") || "";
+    const mimeType = headerType && headerType !== "application/octet-stream" ? headerType : STORAGE_MIME_MAP[ext] || "application/octet-stream";
+    return { buffer, mimeType };
+  } catch {
+    return null;
+  }
+}
+async function deleteObjectFromSupabaseStorage(filename, options) {
+  const cleanName = path8.basename(filename.trim());
+  if (!cleanName || cleanName === "." || cleanName === "..") {
+    return { ok: false, error: "Invalid filename." };
+  }
+  const writeCtx = resolveWriteClient(options?.userAccessToken);
+  if (!writeCtx) {
+    return { ok: false, error: "Supabase write access is not configured." };
+  }
+  try {
+    const { error } = await writeCtx.client.storage.from(SUPABASE_MEDIA_BUCKET).remove([cleanName]);
+    if (error && !String(error.message || "").toLowerCase().includes("not found")) {
+      return { ok: false, error: error.message };
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+function sanitizeStorageObjectPath(rawPath) {
+  const normalized = rawPath.replace(/\\/g, "/").replace(/^\/+/, "").trim();
+  if (!normalized || normalized.includes("..") || normalized.includes("\0")) return null;
+  const parts = normalized.split("/").filter(Boolean);
+  if (parts.length === 0) return null;
+  if (parts.some((p) => p === "." || p === ".." || !/^[a-zA-Z0-9._\-]+$/.test(p))) return null;
+  return parts.join("/");
+}
+async function createSignedUploadUrlInSupabase(filename, options) {
+  const cleanName = path8.basename(filename.trim());
+  if (!cleanName || cleanName === "." || cleanName === ".." || !/^[a-zA-Z0-9._\-]+$/.test(cleanName)) {
+    return { ok: false, error: "Invalid filename." };
+  }
+  const writeCtx = resolveWriteClient(options?.userAccessToken);
+  if (!writeCtx) {
+    return { ok: false, error: "Supabase write access not configured." };
+  }
+  const bucketRes = await ensureSupabaseMediaBucket(options);
+  if (!bucketRes.ok) return { ok: false, error: bucketRes.error };
+  try {
+    const { data, error } = await writeCtx.client.storage.from(SUPABASE_MEDIA_BUCKET).createSignedUploadUrl(cleanName, { upsert: true });
+    if (error || !data?.signedUrl) {
+      return { ok: false, error: error?.message || "Failed to create signed upload URL." };
+    }
+    return {
+      ok: true,
+      signedUrl: data.signedUrl,
+      token: data.token,
+      path: data.path || cleanName,
+      publicUrl: getSupabasePublicMediaUrl(cleanName) || void 0
+    };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+async function putSupabaseStorageObjectAtPath(objectPath, buffer, mimeType = "application/octet-stream", options) {
+  const safePath = sanitizeStorageObjectPath(objectPath);
+  if (!safePath) return { ok: false, error: "Invalid storage object path." };
+  const writeCtx = resolveWriteClient(options?.userAccessToken);
+  if (!writeCtx) return { ok: false, error: "Supabase write access not configured." };
+  const bucketRes = await ensureSupabaseMediaBucket(options);
+  if (!bucketRes.ok) return { ok: false, error: bucketRes.error };
+  try {
+    const { error } = await writeCtx.client.storage.from(SUPABASE_MEDIA_BUCKET).upload(safePath, buffer, { contentType: mimeType, upsert: true, cacheControl: "300" });
+    if (error) return { ok: false, error: error.message };
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+async function getSupabaseStorageObjectAtPath(objectPath, options) {
+  const safePath = sanitizeStorageObjectPath(objectPath);
+  if (!safePath) return null;
+  const writeCtx = resolveWriteClient(options?.userAccessToken);
+  if (!writeCtx) return null;
+  try {
+    const { data, error } = await writeCtx.client.storage.from(SUPABASE_MEDIA_BUCKET).download(safePath);
+    if (error || !data) return null;
+    const arr = await data.arrayBuffer();
+    const buf = Buffer.from(arr);
+    return buf.length > 0 ? buf : null;
+  } catch {
+    return null;
+  }
+}
+async function removeSupabaseStoragePaths(objectPaths, options) {
+  const safePaths = objectPaths.map((p) => sanitizeStorageObjectPath(p)).filter((p) => Boolean(p));
+  if (safePaths.length === 0) return;
+  const writeCtx = resolveWriteClient(options?.userAccessToken);
+  if (!writeCtx) return;
+  try {
+    await writeCtx.client.storage.from(SUPABASE_MEDIA_BUCKET).remove(safePaths);
+  } catch {
+  }
+}
+async function listSupabaseRows(table, limit = 500, options) {
+  if (!isValidSupabaseTable(table)) return [];
+  const reader = resolveReadClient(options?.userAccessToken);
+  if (!reader) return [];
+  try {
+    const { data, error } = await reader.from(table).select("id,payload,updated_at").limit(Math.min(Math.max(1, limit), 1e3));
+    if (error || !Array.isArray(data)) return [];
+    return data.map((row) => {
+      const rec = row;
+      const p = rec.payload && typeof rec.payload === "object" && !Array.isArray(rec.payload) ? rec.payload : {};
+      const resolvedId = String(p.id || p.uid || rec.id || "").trim();
+      return resolvedId ? { ...p, id: resolvedId } : null;
+    }).filter((r) => r !== null);
+  } catch {
+    return [];
+  }
+}
+async function migrateLocalUploadsToSupabaseStorage(uploadsDir) {
+  const uploaded = [];
+  const skipped = [];
+  const errors = [];
   const writer = getSupabaseWriteClient();
   if (!writer) {
-    return { ok: false, error: "SUPABASE_SECRET_KEY not configured on server." };
+    return { ok: false, uploaded, skipped, errors: ["Server write key not configured."] };
   }
-  const { error } = await writer.from(table).delete().eq("id", id.trim());
-  if (error) return { ok: false, error: error.message };
-  return { ok: true };
+  if (!fs7.existsSync(uploadsDir)) {
+    return { ok: true, uploaded, skipped, errors };
+  }
+  const bucketRes = await ensureSupabaseMediaBucket();
+  if (!bucketRes.ok) {
+    return { ok: false, uploaded, skipped, errors: [bucketRes.error || "Could not ensure media bucket."] };
+  }
+  let entries = [];
+  try {
+    entries = fs7.readdirSync(uploadsDir);
+  } catch (err) {
+    return { ok: false, uploaded, skipped, errors: [err instanceof Error ? err.message : String(err)] };
+  }
+  for (const name of entries) {
+    if (!/^[a-zA-Z0-9._\-]+$/.test(name)) continue;
+    const fullPath = path8.resolve(uploadsDir, name);
+    if (!fullPath.startsWith(path8.resolve(uploadsDir) + path8.sep)) continue;
+    try {
+      const stat = fs7.statSync(fullPath);
+      if (!stat.isFile() || stat.size <= 0) continue;
+      const existingUrl = getSupabasePublicMediaUrl(name);
+      if (existingUrl) {
+        const head = await fetch(existingUrl, { method: "HEAD", signal: AbortSignal.timeout(5e3) }).catch(() => null);
+        if (head && head.ok) {
+          skipped.push(name);
+          continue;
+        }
+      }
+      const buf = fs7.readFileSync(fullPath);
+      const res = await putBufferToSupabaseStorage(name, buf);
+      if (res.ok) uploaded.push(name);
+      else errors.push(`${name}: ${res.error || "upload failed"}`);
+    } catch (err) {
+      errors.push(`${name}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  return { ok: errors.length === 0, uploaded, skipped, errors };
+}
+async function syncAdminUserToSupabaseAuth(email, password) {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail || !cleanEmail.includes("@")) {
+    return { ok: false, error: "A valid verified administrator email is required." };
+  }
+  if (!password || password.length < 8) {
+    return { ok: false, error: "Choose a password with at least 8 characters." };
+  }
+  const writer = getSupabaseWriteClient();
+  if (!writer) {
+    return {
+      ok: false,
+      error: "Server write key is not configured on this host. Use Create Account or Reset Password below instead."
+    };
+  }
+  try {
+    let existingUserId = null;
+    for (let page = 1; page <= 5; page += 1) {
+      const { data: listed, error: listErr } = await writer.auth.admin.listUsers({
+        page,
+        perPage: 200
+      });
+      if (listErr) break;
+      const users = listed?.users || [];
+      const match = users.find((u) => (u.email || "").trim().toLowerCase() === cleanEmail);
+      if (match?.id) {
+        existingUserId = match.id;
+        break;
+      }
+      if (users.length < 200) break;
+    }
+    if (existingUserId) {
+      const { data: data2, error: error2 } = await writer.auth.admin.updateUserById(existingUserId, {
+        password,
+        email_confirm: true
+      });
+      if (error2 || !data2.user) {
+        return { ok: false, error: error2?.message || "Unable to update Supabase Auth account." };
+      }
+      return {
+        ok: true,
+        action: "updated",
+        user: { id: data2.user.id, email: data2.user.email || cleanEmail }
+      };
+    }
+    const { data, error } = await writer.auth.admin.createUser({
+      email: cleanEmail,
+      password,
+      email_confirm: true
+    });
+    if (error || !data.user) {
+      return { ok: false, error: error?.message || "Unable to create Supabase Auth account." };
+    }
+    return {
+      ok: true,
+      action: "created",
+      user: { id: data.user.id, email: data.user.email || cleanEmail }
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "Unable to sync administrator account to Supabase Auth."
+    };
+  }
+}
+async function readEncryptedServerConfigFromSupabase(configId) {
+  const cleanId = configId.trim().toLowerCase();
+  if (!/^[a-z0-9_\-]{1,64}$/.test(cleanId)) return null;
+  const writer = getSupabaseWriteClient();
+  if (!writer) return null;
+  try {
+    const { data, error } = await writer.from("server_config").select("encrypted_payload").eq("id", cleanId).maybeSingle();
+    if (error || !data) return null;
+    const encrypted = data.encrypted_payload;
+    return typeof encrypted === "string" && encrypted.trim() ? encrypted.trim() : null;
+  } catch {
+    return null;
+  }
+}
+async function writeEncryptedServerConfigToSupabase(configId, encryptedPayload, updatedBy) {
+  const cleanId = configId.trim().toLowerCase();
+  if (!/^[a-z0-9_\-]{1,64}$/.test(cleanId)) {
+    return { ok: false, error: "Invalid server config identifier." };
+  }
+  if (!encryptedPayload || encryptedPayload.length > 24e3) {
+    return { ok: false, error: "Encrypted config payload is empty or too large." };
+  }
+  const writer = getSupabaseWriteClient();
+  if (!writer) {
+    return { ok: false, error: "Supabase write key is not configured." };
+  }
+  try {
+    const { error } = await writer.from("server_config").upsert(
+      [
+        {
+          id: cleanId,
+          encrypted_payload: encryptedPayload,
+          updated_by: (updatedBy || "admin").slice(0, 128),
+          updated_at: (/* @__PURE__ */ new Date()).toISOString()
+        }
+      ],
+      { onConflict: "id" }
+    );
+    if (error) return { ok: false, error: error.message };
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
 }
 
 // serverApp.ts
@@ -5156,6 +6853,7 @@ var ADMIN_EMAILS = /* @__PURE__ */ new Set([
   "topkuchalo@gmail.com",
   "aluyetaxizambia@gmail.com",
   "bantuplayservice@gmail.com",
+  "zedvevopro@gmail.com",
   ...(process.env.ADMIN_EMAILS || "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean)
 ]);
 function isAdminEmail(email) {
@@ -5164,6 +6862,36 @@ function isAdminEmail(email) {
 function isVerifiedAdminRequest(req) {
   return Boolean(req.isAdmin || isAdminEmail(req.userEmail));
 }
+var DISABLE_FIRESTORE_DB = true;
+var SUPABASE_JWT_HEADER_RE = /^[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}$/;
+function extractSupabaseToken(req) {
+  const raw = req.headers["x-supabase-access-token"];
+  const token = typeof raw === "string" ? raw.trim() : Array.isArray(raw) && typeof raw[0] === "string" ? raw[0].trim() : "";
+  if (!token || token.length > 8192 || !SUPABASE_JWT_HEADER_RE.test(token)) return void 0;
+  return token;
+}
+var FIRESTORE_COL_TO_SUPABASE_TABLE = {
+  publicProfiles: "public_profiles",
+  public_profiles: "public_profiles",
+  artist_profiles: "artist_profiles",
+  musicTracks: "music_tracks",
+  music_tracks: "music_tracks",
+  albums: "albums",
+  playlists: "playlists",
+  videos: "videos",
+  podcasts: "podcasts",
+  podcast_episodes: "podcast_episodes",
+  weekly_top_songs: "weekly_top_songs",
+  advertisements: "advertisements",
+  advertising_campaigns: "advertising_campaigns",
+  feedPosts: "feed_posts",
+  feed_posts: "feed_posts",
+  heroBanners: "hero_banners",
+  hero_banners: "hero_banners",
+  awards_campaigns: "awards_campaigns",
+  award_categories: "award_categories",
+  award_nominees: "award_nominees"
+};
 var UPLOAD_FEE_ZMW = 12;
 var ALLOWED_MOBILE_MONEY_METHODS = ["MTN Mobile Money", "Airtel Money", "Zamtel Money"];
 function resolveWritableRuntimeDir() {
@@ -5174,16 +6902,16 @@ function resolveWritableRuntimeDir() {
   try {
     const preferredDataDir = path9.resolve(preferred, ".zedvevo-data");
     const preferredUploadsDir = path9.resolve(preferred, "uploads");
-    fs9.mkdirSync(preferredDataDir, { recursive: true });
-    fs9.mkdirSync(preferredUploadsDir, { recursive: true });
-    fs9.accessSync(preferredDataDir, fs9.constants.W_OK);
-    fs9.accessSync(preferredUploadsDir, fs9.constants.W_OK);
+    fs8.mkdirSync(preferredDataDir, { recursive: true });
+    fs8.mkdirSync(preferredUploadsDir, { recursive: true });
+    fs8.accessSync(preferredDataDir, fs8.constants.W_OK);
+    fs8.accessSync(preferredUploadsDir, fs8.constants.W_OK);
     return preferred;
   } catch {
     const fallback = "/tmp/zedvevo";
     try {
-      fs9.mkdirSync(path9.resolve(fallback, ".zedvevo-data"), { recursive: true });
-      fs9.mkdirSync(path9.resolve(fallback, "uploads"), { recursive: true });
+      fs8.mkdirSync(path9.resolve(fallback, ".zedvevo-data"), { recursive: true });
+      fs8.mkdirSync(path9.resolve(fallback, "uploads"), { recursive: true });
     } catch {
     }
     return fallback;
@@ -5199,7 +6927,11 @@ var YT_SETTINGS_FILE = path9.resolve(DATA_DIR2, "youtube-settings.json");
 var YT_CONFIG_FILE = path9.resolve(DATA_DIR2, "youtube-config.enc.json");
 var SHARE_META_FILE = path9.resolve(DATA_DIR2, "share-meta.json");
 var SITE_METRICS_FILE = path9.resolve(DATA_DIR2, "site-metrics.json");
+var ENGAGEMENT_LEDGER_FILE = path9.resolve(DATA_DIR2, "engagement-ledger.json");
+var ACTIVITY_LOGS_FILE = path9.resolve(DATA_DIR2, "activity-logs.json");
 var JINGLE_SETTINGS_FILE = path9.resolve(DATA_DIR2, "jingle-settings.json");
+var ADSTERRA_CONFIG_FILE = path9.resolve(DATA_DIR2, "adsterra-config.enc.json");
+var SUPABASE_CONFIG_FILE = path9.resolve(DATA_DIR2, "supabase-config.enc.json");
 var PUBLIC_SHARE_BASE_URL = (process.env.PUBLIC_SHARE_BASE_URL || "https://zedvevo.xyz").replace(/\/$/, "");
 var DEFAULT_LIPILA_API_KEY = "lsk_01a25d62-702d-7c67-9727-abcce7a487b8";
 var DEFAULT_LIPILA_WEBHOOK_SECRET = "ADhCAjfX7jSl8fKG8CWpurNsM5Q63O7IoUd6eJwa4MM=";
@@ -5213,18 +6945,18 @@ function getUploadSigningSecret() {
   );
   if (!isServerless) {
     try {
-      if (fs9.existsSync(SIGNING_KEY_FILE)) {
-        const saved = fs9.readFileSync(SIGNING_KEY_FILE, "utf8").trim();
+      if (fs8.existsSync(SIGNING_KEY_FILE)) {
+        const saved = fs8.readFileSync(SIGNING_KEY_FILE, "utf8").trim();
         if (saved.length >= 32) return saved;
       }
       const generated = crypto6.randomBytes(32).toString("hex");
-      fs9.writeFileSync(SIGNING_KEY_FILE, generated, { mode: 384 });
+      fs8.writeFileSync(SIGNING_KEY_FILE, generated, { mode: 384 });
       return generated;
     } catch {
     }
   }
-  const projectSeed = process.env.FIREBASE_PROJECT_ID || "plenary-cat-4c43l";
-  const dbSeed = process.env.FIREBASE_DATABASE_ID || "ai-studio-zedvevo-f9f6ad68-1d73-4159-a278-fde289e500de";
+  const projectSeed = process.env.FIREBASE_PROJECT_ID || RESOLVED_FIREBASE_PROJECT_ID || "gen-lang-client-0523194160";
+  const dbSeed = process.env.FIREBASE_DATABASE_ID || RESOLVED_FIRESTORE_DATABASE_ID || "ai-studio-zedvevo-4d0850e1-74ad-4e0c-8c67-5dcd997b2965";
   return crypto6.createHash("sha256").update(`zedvevo-runtime-secret:${projectSeed}:${dbSeed}`).digest("hex");
 }
 var UPLOAD_SIGNING_SECRET = getUploadSigningSecret();
@@ -5267,7 +6999,7 @@ function maskSecretKey(raw) {
 }
 function ensureDataDir() {
   try {
-    fs9.mkdirSync(DATA_DIR2, { recursive: true });
+    fs8.mkdirSync(DATA_DIR2, { recursive: true });
   } catch {
   }
 }
@@ -5295,8 +7027,8 @@ function normalizeYouTubeHandle(raw) {
 var inMemoryLipilaConfig = null;
 function readStoredLipilaConfig() {
   try {
-    if (fs9.existsSync(LIPILA_CONFIG_FILE)) {
-      const dec = decryptConfigJson(fs9.readFileSync(LIPILA_CONFIG_FILE, "utf8"));
+    if (fs8.existsSync(LIPILA_CONFIG_FILE)) {
+      const dec = decryptConfigJson(fs8.readFileSync(LIPILA_CONFIG_FILE, "utf8"));
       if (dec && typeof dec === "object") {
         inMemoryLipilaConfig = dec;
         return dec;
@@ -5320,8 +7052,8 @@ function writeStoredLipilaConfig(cfg) {
   try {
     ensureDataDir();
     const tmpFile = `${LIPILA_CONFIG_FILE}.${process.pid}.${Date.now()}.tmp`;
-    fs9.writeFileSync(tmpFile, encryptConfigJson(cfg), { mode: 384 });
-    fs9.renameSync(tmpFile, LIPILA_CONFIG_FILE);
+    fs8.writeFileSync(tmpFile, encryptConfigJson(cfg), { mode: 384 });
+    fs8.renameSync(tmpFile, LIPILA_CONFIG_FILE);
   } catch (err) {
     console.warn("Unable to persist Lipila config to disk; using in-memory config:", err);
   }
@@ -5343,12 +7075,62 @@ function getEffectiveLipilaConfig() {
     updatedBy: stored.updatedBy
   };
 }
+var inMemoryAdsterraConfig = null;
+function readStoredAdsterraConfig() {
+  try {
+    if (fs8.existsSync(ADSTERRA_CONFIG_FILE)) {
+      const dec = decryptConfigJson(fs8.readFileSync(ADSTERRA_CONFIG_FILE, "utf8"));
+      if (dec && typeof dec === "object") {
+        inMemoryAdsterraConfig = dec;
+        return dec;
+      }
+    }
+  } catch {
+  }
+  return inMemoryAdsterraConfig ? { ...inMemoryAdsterraConfig } : {};
+}
+function writeStoredAdsterraConfig(cfg) {
+  inMemoryAdsterraConfig = { ...cfg };
+  try {
+    ensureDataDir();
+    const tmpFile = `${ADSTERRA_CONFIG_FILE}.${process.pid}.${Date.now()}.tmp`;
+    fs8.writeFileSync(tmpFile, encryptConfigJson(cfg), { mode: 384 });
+    fs8.renameSync(tmpFile, ADSTERRA_CONFIG_FILE);
+  } catch (err) {
+    console.warn("Unable to persist Adsterra config to disk; using in-memory config:", err);
+  }
+}
+function getEffectiveAdsterraConfig() {
+  const stored = readStoredAdsterraConfig();
+  const storedKey = typeof stored.apiKey === "string" ? sanitizeCredentialInput(stored.apiKey) : "";
+  const envKey = getEffectiveAdsterraApiKey();
+  const effectiveKey = storedKey || envKey;
+  const source = storedKey ? "admin_settings" : envKey ? "env" : "none";
+  const storedPub = typeof stored.publisherId === "string" ? stored.publisherId.trim() : "";
+  const publisherId = storedPub || getEffectiveAdsterraPublisherId();
+  return {
+    apiKey: effectiveKey,
+    publisherId,
+    source,
+    hasStoredToken: Boolean(storedKey),
+    hasEnvFallback: Boolean(envKey),
+    updatedAt: stored.updatedAt,
+    updatedBy: stored.updatedBy,
+    lastSyncedAt: stored.lastSyncedAt,
+    confirmedBalanceUsd: typeof stored.confirmedBalanceUsd === "number" ? stored.confirmedBalanceUsd : null,
+    pendingPaymentsUsd: typeof stored.pendingPaymentsUsd === "number" ? stored.pendingPaymentsUsd : null,
+    paidWithdrawalsTotalUsd: typeof stored.paidWithdrawalsTotalUsd === "number" ? stored.paidWithdrawalsTotalUsd : null,
+    balanceAsOfDate: typeof stored.balanceAsOfDate === "string" ? stored.balanceAsOfDate : void 0,
+    balanceUpdatedAt: typeof stored.balanceUpdatedAt === "string" ? stored.balanceUpdatedAt : void 0,
+    balanceUpdatedBy: typeof stored.balanceUpdatedBy === "string" ? stored.balanceUpdatedBy : void 0
+  };
+}
 var inMemoryYouTubeConfig = null;
 var inMemoryYouTubeFlags = null;
 function readStoredYouTubeConfig() {
   try {
-    if (fs9.existsSync(YT_CONFIG_FILE)) {
-      const dec = decryptConfigJson(fs9.readFileSync(YT_CONFIG_FILE, "utf8"));
+    if (fs8.existsSync(YT_CONFIG_FILE)) {
+      const dec = decryptConfigJson(fs8.readFileSync(YT_CONFIG_FILE, "utf8"));
       if (dec && typeof dec === "object") {
         inMemoryYouTubeConfig = dec;
         return dec;
@@ -5363,8 +7145,8 @@ function writeStoredYouTubeConfig(cfg) {
   try {
     ensureDataDir();
     const tmpFile = `${YT_CONFIG_FILE}.${process.pid}.${Date.now()}.tmp`;
-    fs9.writeFileSync(tmpFile, encryptConfigJson(cfg), { mode: 384 });
-    fs9.renameSync(tmpFile, YT_CONFIG_FILE);
+    fs8.writeFileSync(tmpFile, encryptConfigJson(cfg), { mode: 384 });
+    fs8.renameSync(tmpFile, YT_CONFIG_FILE);
     return true;
   } catch (err) {
     console.warn("Unable to persist YouTube config to disk; using in-memory config:", err);
@@ -5373,8 +7155,8 @@ function writeStoredYouTubeConfig(cfg) {
 }
 function readYouTubePublishingFlags() {
   try {
-    if (fs9.existsSync(YT_SETTINGS_FILE)) {
-      const raw = JSON.parse(fs9.readFileSync(YT_SETTINGS_FILE, "utf8"));
+    if (fs8.existsSync(YT_SETTINGS_FILE)) {
+      const raw = JSON.parse(fs8.readFileSync(YT_SETTINGS_FILE, "utf8"));
       const flags = {
         autoPublishYouTube: typeof raw.autoPublishYouTube === "boolean" ? raw.autoPublishYouTube : true,
         updatedAt: raw.updatedAt,
@@ -5392,8 +7174,8 @@ function writeYouTubePublishingFlags(flags) {
   try {
     ensureDataDir();
     const tmp = `${YT_SETTINGS_FILE}.${process.pid}.${Date.now()}.tmp`;
-    fs9.writeFileSync(tmp, JSON.stringify(flags, null, 2), { mode: 384 });
-    fs9.renameSync(tmp, YT_SETTINGS_FILE);
+    fs8.writeFileSync(tmp, JSON.stringify(flags, null, 2), { mode: 384 });
+    fs8.renameSync(tmp, YT_SETTINGS_FILE);
     return true;
   } catch (err) {
     console.warn("Unable to persist YouTube flags to disk; using in-memory flags:", err);
@@ -5458,8 +7240,8 @@ function normalizeJingleConfig(raw) {
 }
 function readLocalJingleConfig() {
   try {
-    if (fs9.existsSync(JINGLE_SETTINGS_FILE)) {
-      const parsed = JSON.parse(fs9.readFileSync(JINGLE_SETTINGS_FILE, "utf8"));
+    if (fs8.existsSync(JINGLE_SETTINGS_FILE)) {
+      const parsed = JSON.parse(fs8.readFileSync(JINGLE_SETTINGS_FILE, "utf8"));
       const normalized = normalizeJingleConfig(parsed);
       inMemoryJingleConfig = normalized;
       return normalized;
@@ -5474,8 +7256,8 @@ function writeLocalJingleConfig(cfg) {
   try {
     ensureDataDir();
     const tmp = `${JINGLE_SETTINGS_FILE}.${process.pid}.${Date.now()}.tmp`;
-    fs9.writeFileSync(tmp, JSON.stringify(normalized, null, 2), { mode: 384 });
-    fs9.renameSync(tmp, JINGLE_SETTINGS_FILE);
+    fs8.writeFileSync(tmp, JSON.stringify(normalized, null, 2), { mode: 384 });
+    fs8.renameSync(tmp, JINGLE_SETTINGS_FILE);
   } catch {
   }
 }
@@ -5486,8 +7268,8 @@ function slugifySharePart(text) {
 var inMemoryShareMeta = null;
 function readShareMetaStore() {
   try {
-    if (fs9.existsSync(SHARE_META_FILE)) {
-      const parsed = JSON.parse(fs9.readFileSync(SHARE_META_FILE, "utf8"));
+    if (fs8.existsSync(SHARE_META_FILE)) {
+      const parsed = JSON.parse(fs8.readFileSync(SHARE_META_FILE, "utf8"));
       if (parsed && typeof parsed === "object") {
         inMemoryShareMeta = parsed;
         return parsed;
@@ -5510,8 +7292,8 @@ function writeShareMetaStore(store) {
   try {
     ensureDataDir();
     const tmp = `${SHARE_META_FILE}.${process.pid}.${Date.now()}.tmp`;
-    fs9.writeFileSync(tmp, JSON.stringify(store, null, 2), { mode: 384 });
-    fs9.renameSync(tmp, SHARE_META_FILE);
+    fs8.writeFileSync(tmp, JSON.stringify(store, null, 2), { mode: 384 });
+    fs8.renameSync(tmp, SHARE_META_FILE);
   } catch (err) {
     console.warn("Unable to persist share metadata to disk; using in-memory store:", err);
   }
@@ -5551,8 +7333,8 @@ var awardsNominationRateLimiter = createRateLimiter({ windowMs: 6e4, max: 10, la
 var inMemoryLedger = null;
 function readLedger2() {
   try {
-    if (fs9.existsSync(LEDGER_FILE2)) {
-      const raw = JSON.parse(fs9.readFileSync(LEDGER_FILE2, "utf8"));
+    if (fs8.existsSync(LEDGER_FILE2)) {
+      const raw = JSON.parse(fs8.readFileSync(LEDGER_FILE2, "utf8"));
       const store = {
         transactions: raw.transactions && typeof raw.transactions === "object" ? raw.transactions : {},
         webhooks: Array.isArray(raw.webhooks) ? raw.webhooks : []
@@ -5569,8 +7351,8 @@ function writeLedger2(store) {
   try {
     ensureDataDir();
     const tmpFile = `${LEDGER_FILE2}.${process.pid}.${Date.now()}.tmp`;
-    fs9.writeFileSync(tmpFile, JSON.stringify(store, null, 2), { mode: 384 });
-    fs9.renameSync(tmpFile, LEDGER_FILE2);
+    fs8.writeFileSync(tmpFile, JSON.stringify(store, null, 2), { mode: 384 });
+    fs8.renameSync(tmpFile, LEDGER_FILE2);
   } catch (err) {
     console.warn("Unable to persist Lipila ledger to disk; using in-memory store:", err);
   }
@@ -5583,258 +7365,35 @@ function mintUploadAuthToken(payload) {
 function toMediaBlobDocId(filename) {
   return path9.basename(filename).replace(/[^a-zA-Z0-9_\-]/g, "_").slice(0, 140);
 }
-var FIRESTORE_QUOTA_COOLDOWN_MS = 6e4;
-var firestoreQuotaCooldownUntil = 0;
-function isFirestoreQuotaError(statusOrText, bodyText = "") {
-  if (typeof statusOrText === "number" && statusOrText === 429) return true;
-  const hay = `${typeof statusOrText === "string" ? statusOrText : ""} ${bodyText}`.toLowerCase();
-  return hay.includes("resource_exhausted") || hay.includes("quota limit exceeded") || hay.includes("quota exceeded") || hay.includes("free daily read units") || hay.includes("free daily write units");
-}
-function getFirestoreQuotaMessage() {
-  const upgradeHint = firebaseProjectId && firestoreDatabaseId ? ` Upgrade at https://console.firebase.google.com/project/${firebaseProjectId}/firestore/databases/${firestoreDatabaseId}/data?openUpgradeDialog=true or enable Firebase Storage / S3 / R2.` : " Enable Firebase Storage or configure S3/R2 for unlimited persistent audio storage.";
-  return `Firestore daily free-tier quota is exhausted (resets midnight Pacific).${upgradeHint}`;
-}
 async function persistUploadToMediaStoreDetailed(params) {
   const MAX_FIRESTORE_PERSIST_BYTES = 32 * 1024 * 1024;
   try {
-    const stat = await fs9.promises.stat(params.filePath);
+    const stat = await fs8.promises.stat(params.filePath);
     if (!stat.isFile() || stat.size <= 0) {
       return { persisted: false, backend: "ephemeral_disk", error: "Uploaded file is empty or unreadable." };
     }
-    const raw = await fs9.promises.readFile(params.filePath);
+    const raw = await fs8.promises.readFile(params.filePath);
+    const sbPut = await putBufferToSupabaseStorage(params.filename, raw, params.mimeType);
+    if (sbPut.ok) {
+      return { persisted: true, backend: "supabase_storage", publicUrl: sbPut.publicUrl };
+    }
     const objPut = await putObjectToCloudStorage({
       filename: params.filename,
       buffer: raw,
-      mimeType: params.mimeType,
-      authToken: params.authToken
+      mimeType: params.mimeType
     });
     if (objPut.ok && objPut.backend) {
       return { persisted: true, backend: objPut.backend };
     }
-    let lastError = objPut.error || "";
-    if (stat.size > MAX_FIRESTORE_PERSIST_BYTES) {
-      return {
-        persisted: false,
-        backend: "ephemeral_disk",
-        error: lastError || "File exceeds 32 MB Firestore media_blobs fallback cap. Enable Firebase Storage or configure S3/R2 for unlimited file sizes."
-      };
-    }
-    const b64 = raw.toString("base64");
-    const CHUNK_LEN = 58e4;
-    const chunks = [];
-    for (let i = 0; i < b64.length; i += CHUNK_LEN) {
-      chunks.push(b64.slice(i, i + CHUNK_LEN));
-    }
-    const blobId = toMediaBlobDocId(params.filename);
-    if (!blobId) return { persisted: false, backend: "ephemeral_disk", error: "Invalid media filename." };
-    const chunkCount = chunks.length;
-    if (chunkCount < 1 || chunkCount > 80) {
-      console.warn(`[media_blobs] File ${params.filename} requires ${chunkCount} chunks (max 80).`);
-      return { persisted: false, backend: "ephemeral_disk", error: `File requires ${chunkCount} storage chunks (limit 80).` };
-    }
-    const persistViaRest = async () => {
-      if (!firebaseProjectId || !firestoreDatabaseId || !params.authToken || !params.uploadedBy) {
-        return { ok: false, error: "Missing Firebase auth context for durable storage." };
-      }
-      if (Date.now() < firestoreQuotaCooldownUntil) {
-        return { ok: false, error: getFirestoreQuotaMessage(), quotaExceeded: true };
-      }
-      const commitUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents:commit`;
-      const basePath = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents/media_blobs`;
-      const commitSingleWrite = async (writeObj, label) => {
-        let lastErr = "";
-        let hitQuota = false;
-        for (let attempt = 1; attempt <= 3; attempt++) {
-          try {
-            const res = await fetch(commitUrl, {
-              method: "POST",
-              headers: {
-                Authorization: `Bearer ${params.authToken}`,
-                "Content-Type": "application/json"
-              },
-              body: JSON.stringify({ writes: [writeObj] }),
-              signal: AbortSignal.timeout(45e3)
-            });
-            if (res.ok) return { ok: true };
-            const errBody = await res.text().catch(() => "");
-            if (isFirestoreQuotaError(res.status, errBody)) {
-              firestoreQuotaCooldownUntil = Date.now() + FIRESTORE_QUOTA_COOLDOWN_MS;
-              hitQuota = true;
-              lastErr = getFirestoreQuotaMessage();
-              break;
-            }
-            lastErr = `HTTP ${res.status}: ${errBody.slice(0, 260)}`;
-            if (res.status >= 400 && res.status < 500 && res.status !== 408) {
-              break;
-            }
-          } catch (fetchErr) {
-            lastErr = fetchErr instanceof Error ? fetchErr.message : String(fetchErr);
-          }
-          await new Promise((r) => setTimeout(r, 350 * attempt));
-        }
-        console.warn(`[media_blobs] Firestore REST commit failed for ${params.filename} (${label}): ${lastErr}`);
-        return { ok: false, error: lastErr, quotaExceeded: hitQuota };
-      };
-      if (chunkCount > 1) {
-        const CONCURRENCY = 4;
-        for (let offset = 0; offset < chunkCount; offset += CONCURRENCY) {
-          const end = Math.min(chunkCount, offset + CONCURRENCY);
-          const results = await Promise.all(
-            Array.from({ length: end - offset }, (_v, idx) => {
-              const i = offset + idx;
-              const chunkId = `${blobId}__c${i}`;
-              return commitSingleWrite(
-                {
-                  update: {
-                    name: `${basePath}/${chunkId}`,
-                    fields: {
-                      id: { stringValue: chunkId },
-                      filename: { stringValue: path9.basename(params.filename) },
-                      mimeType: { stringValue: params.mimeType },
-                      size: { integerValue: String(stat.size) },
-                      chunkCount: { integerValue: String(chunkCount) },
-                      dataBase64: { stringValue: chunks[i] },
-                      uploadedBy: { stringValue: params.uploadedBy }
-                    }
-                  },
-                  updateTransforms: [{ fieldPath: "createdAt", setToServerValue: "REQUEST_TIME" }]
-                },
-                `chunk ${i + 1}/${chunkCount}`
-              );
-            })
-          );
-          const failed = results.find((r) => !r.ok);
-          if (failed) {
-            return { ok: false, error: failed.error, quotaExceeded: failed.quotaExceeded };
-          }
-        }
-      }
-      const parentRes = await commitSingleWrite(
-        {
-          update: {
-            name: `${basePath}/${blobId}`,
-            fields: {
-              id: { stringValue: blobId },
-              filename: { stringValue: path9.basename(params.filename) },
-              mimeType: { stringValue: params.mimeType },
-              size: { integerValue: String(stat.size) },
-              chunkCount: { integerValue: String(chunkCount) },
-              dataBase64: { stringValue: chunkCount === 1 ? chunks[0] : "" },
-              uploadedBy: { stringValue: params.uploadedBy }
-            }
-          },
-          updateTransforms: [{ fieldPath: "createdAt", setToServerValue: "REQUEST_TIME" }]
-        },
-        "parent"
-      );
-      if (!parentRes.ok) {
-        return { ok: false, error: parentRes.error, quotaExceeded: parentRes.quotaExceeded };
-      }
-      if (Date.now() < firestoreQuotaCooldownUntil) {
-        return { ok: true };
-      }
-      const verify = await readMediaBlobDoc(blobId);
-      if (!verify) {
-        if (Date.now() < firestoreQuotaCooldownUntil) {
-          return { ok: true };
-        }
-        return { ok: false, error: "Firestore storage write could not be verified on readback." };
-      }
-      if (chunkCount > 1) {
-        const verifyChunk0 = await readMediaBlobDoc(`${blobId}__c0`);
-        if (!verifyChunk0?.dataBase64) {
-          if (Date.now() < firestoreQuotaCooldownUntil) {
-            return { ok: true };
-          }
-          return { ok: false, error: "Firestore storage chunk verification failed on readback." };
-        }
-      }
-      return { ok: true };
-    };
-    const persistViaAdminSdk = async () => {
-      const adminDb = getAdminFirestore();
-      if (!adminDb) return { ok: false, error: "Admin SDK unavailable." };
-      try {
-        const docs = [];
-        if (chunkCount > 1) {
-          for (let i = 0; i < chunkCount; i++) {
-            const chunkId = `${blobId}__c${i}`;
-            docs.push({
-              id: chunkId,
-              payload: {
-                id: chunkId,
-                filename: path9.basename(params.filename),
-                mimeType: params.mimeType,
-                size: stat.size,
-                chunkCount,
-                dataBase64: chunks[i],
-                uploadedBy: params.uploadedBy || "system",
-                createdAt: FieldValue.serverTimestamp()
-              }
-            });
-          }
-        }
-        docs.push({
-          id: blobId,
-          payload: {
-            id: blobId,
-            filename: path9.basename(params.filename),
-            mimeType: params.mimeType,
-            size: stat.size,
-            chunkCount,
-            dataBase64: chunkCount === 1 ? chunks[0] : "",
-            uploadedBy: params.uploadedBy || "system",
-            createdAt: FieldValue.serverTimestamp()
-          }
-        });
-        const BATCH_SIZE = 2;
-        for (let offset = 0; offset < docs.length; offset += BATCH_SIZE) {
-          const batch = adminDb.batch();
-          for (const item of docs.slice(offset, offset + BATCH_SIZE)) {
-            batch.set(adminDb.collection("media_blobs").doc(item.id), item.payload);
-          }
-          await batch.commit();
-        }
-        return { ok: true };
-      } catch (adminErr) {
-        const msg = recordAdminSdkFailure(adminErr);
-        return { ok: false, error: msg };
-      }
-    };
-    const preferAdminSdk = getAdminSdkStatus().credentialSource === "service_account_env";
-    if (preferAdminSdk) {
-      const adminRes2 = await persistViaAdminSdk();
-      if (adminRes2.ok) return { persisted: true, backend: "firestore_media_blobs" };
-      lastError = adminRes2.error || lastError;
-      const restRes = await persistViaRest();
-      if (restRes.ok) return { persisted: true, backend: "firestore_media_blobs" };
-      return { persisted: false, backend: "ephemeral_disk", error: restRes.error || lastError };
-    }
-    if (params.authToken && params.uploadedBy) {
-      const restRes = await persistViaRest();
-      if (restRes.ok) return { persisted: true, backend: "firestore_media_blobs" };
-      if (restRes.quotaExceeded) {
-        return {
-          persisted: false,
-          backend: "ephemeral_disk",
-          error: restRes.error || getFirestoreQuotaMessage(),
-          quotaExceeded: true
-        };
-      }
-      lastError = restRes.error || lastError;
-    }
-    const adminRes = await persistViaAdminSdk();
-    if (adminRes.ok) return { persisted: true, backend: "firestore_media_blobs" };
-    const hitAdminQuota = isFirestoreQuotaError(adminRes.error || "");
+    let lastError = objPut.error || sbPut.error || "";
     return {
       persisted: false,
       backend: "ephemeral_disk",
-      error: hitAdminQuota ? getFirestoreQuotaMessage() : lastError || adminRes.error || "Could not save file to durable storage.",
-      ...hitAdminQuota ? { quotaExceeded: true } : {}
+      error: lastError || "Supabase Storage write key (SUPABASE_SECRET_KEY) is not configured on the server."
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    console.warn("[media_blobs] persistUploadToMediaStoreDetailed error:", msg);
+    console.warn("[media_store] persistUploadToMediaStoreDetailed error:", msg);
     return { persisted: false, backend: "ephemeral_disk", error: msg };
   }
 }
@@ -5842,61 +7401,16 @@ async function persistUploadToMediaStore(params) {
   const res = await persistUploadToMediaStoreDetailed(params);
   return res.persisted;
 }
-async function readMediaBlobDoc(docId) {
-  if (getAdminSdkStatus().credentialSource === "service_account_env") {
-    const adminDb = getAdminFirestore();
-    if (adminDb) {
-      try {
-        const snap = await adminDb.collection("media_blobs").doc(docId).get();
-        if (snap.exists) {
-          const d = snap.data();
-          return {
-            mimeType: typeof d.mimeType === "string" ? d.mimeType : void 0,
-            chunkCount: typeof d.chunkCount === "number" ? d.chunkCount : 1,
-            dataBase64: typeof d.dataBase64 === "string" ? d.dataBase64 : ""
-          };
-        }
-      } catch {
-      }
-    }
-  }
-  if (!firebaseProjectId || !firestoreDatabaseId) return null;
-  if (Date.now() < firestoreQuotaCooldownUntil) return null;
-  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/media_blobs/${encodeURIComponent(docId)}`;
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(2e4) });
-      if (res.status === 404) return null;
-      if (res.status === 429) {
-        const bodyText = await res.text().catch(() => "");
-        if (isFirestoreQuotaError(429, bodyText)) {
-          firestoreQuotaCooldownUntil = Date.now() + FIRESTORE_QUOTA_COOLDOWN_MS;
-        }
-        return null;
-      }
-      if (!res.ok) {
-        if (attempt === 3) return null;
-        await new Promise((r) => setTimeout(r, 250 * attempt));
-        continue;
-      }
-      const doc = await res.json();
-      const f = doc.fields;
-      if (!f) return null;
-      return {
-        mimeType: f.mimeType?.stringValue,
-        chunkCount: Number(f.chunkCount?.integerValue || f.chunkCount?.doubleValue || "1"),
-        dataBase64: f.dataBase64?.stringValue || ""
-      };
-    } catch {
-      if (attempt === 3) return null;
-      await new Promise((r) => setTimeout(r, 250 * attempt));
-    }
-  }
+async function readMediaBlobDoc(_docId) {
   return null;
 }
 async function readUploadFromMediaStore(filename) {
   const cleanName = path9.basename(filename);
   const ext = path9.extname(cleanName).toLowerCase();
+  const fromSupabase = await getBufferFromSupabaseStorage(cleanName);
+  if (fromSupabase && fromSupabase.buffer.length > 0) {
+    return fromSupabase;
+  }
   const fromCloud = await getObjectFromCloudStorage(cleanName);
   if (fromCloud && fromCloud.buffer.length > 0) {
     return {
@@ -5904,6 +7418,7 @@ async function readUploadFromMediaStore(filename) {
       mimeType: fromCloud.mimeType && fromCloud.mimeType !== "application/octet-stream" ? fromCloud.mimeType : UPLOAD_MIME_BY_EXT[ext] || "application/octet-stream"
     };
   }
+  if (DISABLE_FIRESTORE_DB) return null;
   const blobId = toMediaBlobDocId(cleanName);
   if (!blobId) return null;
   const meta = await readMediaBlobDoc(blobId);
@@ -6170,9 +7685,9 @@ function classifyLipilaGatewayStatus(rawStatus, rawMessage) {
   }
   return "pending";
 }
-var firebaseProjectId = RESOLVED_FIREBASE_PROJECT_ID || "plenary-cat-4c43l";
-var firestoreDatabaseId = RESOLVED_FIRESTORE_DATABASE_ID || "ai-studio-zedvevo-f9f6ad68-1d73-4159-a278-fde289e500de";
-var firebaseOAuthClientId = RESOLVED_FIREBASE_OAUTH_CLIENT_ID || "1064288291317-di0q9vtvggptrd4ulhv9g2h5dmi60l63.apps.googleusercontent.com";
+var firebaseProjectId = RESOLVED_FIREBASE_PROJECT_ID || "gen-lang-client-0523194160";
+var firestoreDatabaseId = RESOLVED_FIRESTORE_DATABASE_ID || "ai-studio-zedvevo-4d0850e1-74ad-4e0c-8c67-5dcd997b2965";
+var firebaseOAuthClientId = RESOLVED_FIREBASE_OAUTH_CLIENT_ID || "137678739797-emfard88hg6vps9d4l82f8uugesj30kq.apps.googleusercontent.com";
 try {
   const candidatePaths = [path9.resolve(process.cwd(), "firebase-applet-config.json")];
   try {
@@ -6183,8 +7698,8 @@ try {
   } catch {
   }
   for (const configPath of candidatePaths) {
-    if (fs9.existsSync(configPath)) {
-      const parsed = JSON.parse(fs9.readFileSync(configPath, "utf8"));
+    if (fs8.existsSync(configPath)) {
+      const parsed = JSON.parse(fs8.readFileSync(configPath, "utf8"));
       if (parsed.projectId && parsed.projectId !== "remixed-project-id") {
         firebaseProjectId = parsed.projectId;
       }
@@ -6208,6 +7723,16 @@ function extractFirestoreBoolField(fields, key) {
   return typeof val?.booleanValue === "boolean" ? val.booleanValue : void 0;
 }
 async function readServerConfigFromFirestore(configId, authToken) {
+  if (configId !== "supabase") {
+    const encrypted = await readEncryptedServerConfigFromSupabase(configId);
+    if (encrypted) {
+      const decoded = decryptConfigJson(encrypted);
+      if (decoded) return decoded;
+    }
+  }
+  if (DISABLE_FIRESTORE_DB) {
+    return null;
+  }
   const preferAdminSdk = getAdminSdkStatus().credentialSource === "service_account_env";
   const readViaAdminSdk = async () => {
     const adminDb = getAdminFirestore();
@@ -6256,6 +7781,10 @@ async function writeServerConfigToFirestoreDetailed(configId, payload, updatedBy
   const encryptedPayload = encryptConfigJson(payload);
   if (encryptedPayload.length > 16e3) {
     return { ok: false, status: 400, error: "Encrypted configuration payload exceeds 16KB limit." };
+  }
+  let supabaseRes = null;
+  if (configId !== "supabase") {
+    supabaseRes = await writeEncryptedServerConfigToSupabase(configId, encryptedPayload, updatedBy);
   }
   const preferAdminSdk = getAdminSdkStatus().credentialSource === "service_account_env";
   let adminErrMsg = "";
@@ -6332,6 +7861,23 @@ async function writeServerConfigToFirestoreDetailed(configId, payload, updatedBy
       return { ok: false, error: adminErrMsg ? `${adminErrMsg} | ${msg}` : msg };
     }
   };
+  if (supabaseRes?.ok) {
+    if (!DISABLE_FIRESTORE_DB) {
+      void (preferAdminSdk || !authToken ? writeViaAdminSdk() : writeViaRest()).catch(() => {
+      });
+    }
+    return { ok: true, status: 200, backend: "supabase_encrypted" };
+  }
+  if (DISABLE_FIRESTORE_DB) {
+    if (configId === "supabase") {
+      return { ok: true, status: 200, backend: "supabase_encrypted" };
+    }
+    return {
+      ok: false,
+      status: 503,
+      error: supabaseRes?.error || "Supabase server write key is not configured for encrypted config storage."
+    };
+  }
   if (preferAdminSdk || !authToken) {
     const adminRes2 = await writeViaAdminSdk();
     if (adminRes2?.ok) return adminRes2;
@@ -6359,6 +7905,21 @@ async function writeAdminSettingsLipilaPublicToFirestore(params) {
     hasWebhookSecret: params.hasWebhookSecret,
     updatedAt: (/* @__PURE__ */ new Date()).toISOString()
   };
+  if (DISABLE_FIRESTORE_DB) {
+    const existing = await fetchExistingSupabasePayload("app_settings", "admin_settings") || {};
+    const res = await pushBatchToSupabase({
+      app_settings: [
+        {
+          ...existing,
+          id: "admin_settings",
+          lipilaEnabled: params.lipilaEnabled,
+          lipilaPublicConfig: publicLipilaMeta,
+          updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+        }
+      ]
+    });
+    return res.ok;
+  }
   const adminDb = getAdminFirestore();
   if (adminDb) {
     try {
@@ -6437,6 +7998,24 @@ async function writeAdminSettingsLipilaPublicToFirestore(params) {
   }
 }
 async function readAdminSettingsLipilaPublicFromFirestore(authToken) {
+  if (DISABLE_FIRESTORE_DB) {
+    const settings = await fetchExistingSupabasePayload("app_settings", "admin_settings");
+    if (!settings) return null;
+    const pub = settings.lipilaPublicConfig;
+    const enabled = settings.lipilaEnabled;
+    if (pub && typeof pub === "object") {
+      return {
+        enabled: typeof enabled === "boolean" ? enabled : typeof pub.enabled === "boolean" ? pub.enabled : void 0,
+        apiUrl: typeof pub.apiUrl === "string" ? pub.apiUrl : void 0,
+        merchantId: typeof pub.merchantId === "string" ? pub.merchantId : void 0,
+        merchantChatId: typeof pub.merchantChatId === "string" ? pub.merchantChatId : void 0,
+        currency: typeof pub.currency === "string" ? pub.currency : void 0,
+        verificationMode: typeof pub.verificationMode === "string" ? pub.verificationMode : void 0,
+        webhookUrl: typeof pub.webhookUrl === "string" ? pub.webhookUrl : void 0
+      };
+    }
+    return null;
+  }
   const adminDb = getAdminFirestore();
   if (adminDb) {
     try {
@@ -6484,6 +8063,9 @@ async function readAdminSettingsLipilaPublicFromFirestore(authToken) {
   }
 }
 async function writeAdminAuditLog(params) {
+  if (DISABLE_FIRESTORE_DB) {
+    return;
+  }
   const adminDb = getAdminFirestore();
   if (!adminDb) return;
   try {
@@ -6503,6 +8085,7 @@ async function writeAdminAuditLog(params) {
   }
 }
 async function deleteServerConfigFromFirestore(configId, authToken) {
+  if (DISABLE_FIRESTORE_DB) return true;
   if (!firebaseProjectId || !firestoreDatabaseId || !authToken) return false;
   try {
     const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/serverConfig/${encodeURIComponent(configId)}`;
@@ -6517,6 +8100,10 @@ async function deleteServerConfigFromFirestore(configId, authToken) {
   }
 }
 async function readPublicAutoPublishYouTubeFlag() {
+  if (DISABLE_FIRESTORE_DB) {
+    const settings = await fetchExistingSupabasePayload("app_settings", "admin_settings");
+    return typeof settings?.autoPublishYouTube === "boolean" ? settings.autoPublishYouTube : void 0;
+  }
   if (!firebaseProjectId || !firestoreDatabaseId) return void 0;
   try {
     const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/publicConfig/global`;
@@ -6529,6 +8116,19 @@ async function readPublicAutoPublishYouTubeFlag() {
   }
 }
 async function readAdminSettingsYouTubeFromFirestore(authToken) {
+  if (DISABLE_FIRESTORE_DB) {
+    const settings = await fetchExistingSupabasePayload("app_settings", "admin_settings");
+    if (!settings) return null;
+    const yt = settings.officialYouTubeStatus || {};
+    const officialHandle = typeof yt.channelHandle === "string" ? yt.channelHandle : void 0;
+    const oauthClientId = typeof yt.oauthClientId === "string" ? yt.oauthClientId : void 0;
+    const autoPublishYouTube = typeof settings.autoPublishYouTube === "boolean" ? settings.autoPublishYouTube : void 0;
+    return {
+      ...officialHandle ? { officialHandle } : {},
+      ...oauthClientId ? { oauthClientId } : {},
+      ...typeof autoPublishYouTube === "boolean" ? { autoPublishYouTube } : {}
+    };
+  }
   if (!firebaseProjectId || !firestoreDatabaseId || !authToken) return null;
   try {
     const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/adminSettings/global`;
@@ -6554,6 +8154,30 @@ async function readAdminSettingsYouTubeFromFirestore(authToken) {
   }
 }
 async function writeAdminSettingsYouTubeToFirestore(params) {
+  if (DISABLE_FIRESTORE_DB) {
+    const existing = await fetchExistingSupabasePayload("app_settings", "admin_settings") || {};
+    const prevYt = existing.officialYouTubeStatus || {};
+    const res = await pushBatchToSupabase({
+      app_settings: [
+        {
+          ...existing,
+          id: "admin_settings",
+          autoPublishYouTube: params.autoPublishYouTube,
+          officialYouTubeStatus: {
+            connected: false,
+            channelVerified: false,
+            channelTitle: "Zedvevo Videos",
+            ...prevYt,
+            channelHandle: (params.officialHandle || "@ZedvevoVideos").slice(0, 80),
+            oauthClientId: (params.oauthClientId || "").slice(0, 200)
+          },
+          youtubeSyncVersion: Date.now(),
+          updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+        }
+      ]
+    });
+    return res.ok;
+  }
   if (!firebaseProjectId || !firestoreDatabaseId || !params.authToken) return false;
   try {
     const docUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/adminSettings/global`;
@@ -6668,6 +8292,19 @@ async function hydrateLipilaConfigFromFirestore(authToken) {
   }
   writeStoredLipilaConfig(merged);
 }
+async function hydrateAdsterraConfigFromFirestore(authToken) {
+  const remote = await readServerConfigFromFirestore("adsterra", authToken);
+  if (!remote || typeof remote !== "object") return;
+  const current = readStoredAdsterraConfig();
+  const currentTs = current.updatedAt ? Date.parse(current.updatedAt) : 0;
+  const remoteTs = remote.updatedAt ? Date.parse(remote.updatedAt) : 0;
+  if (!current.updatedAt || remoteTs >= currentTs) {
+    writeStoredAdsterraConfig({
+      ...current,
+      ...remote
+    });
+  }
+}
 var FIREBASE_CERTS_URL = "https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com";
 var cachedFirebaseCerts = null;
 async function getFirebasePublicCerts(forceRefresh = false) {
@@ -6759,11 +8396,25 @@ var firestoreAdminUidCache = /* @__PURE__ */ new Map();
 async function resolveIsAdminStatus(uid, email, idToken, decoded) {
   if (isAdminEmail(email)) return true;
   if (decoded.admin === true || decoded.role === "admin") return true;
-  if (!uid || !idToken || !firebaseProjectId) return false;
+  if (!uid) return false;
   const cached = firestoreAdminUidCache.get(uid);
   if (cached && cached.expiresAt > Date.now()) {
     return cached.isAdmin;
   }
+  if (DISABLE_FIRESTORE_DB) {
+    try {
+      const sbProfile = await fetchExistingSupabasePayload("public_profiles", uid);
+      const isSbAdmin = Boolean(sbProfile && sbProfile.role === "admin" && sbProfile.verified === true);
+      firestoreAdminUidCache.set(uid, {
+        isAdmin: isSbAdmin,
+        expiresAt: Date.now() + (isSbAdmin ? 6e4 : 1e4)
+      });
+      return isSbAdmin;
+    } catch {
+      return false;
+    }
+  }
+  if (!idToken || !firebaseProjectId) return false;
   try {
     const dbName = firestoreDatabaseId || "(default)";
     const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(dbName)}/documents/admins/${encodeURIComponent(uid)}`;
@@ -6975,7 +8626,7 @@ var UPLOAD_MIME_BY_EXT = {
 var storage = multer.diskStorage({
   destination: (_req, _file, cb) => {
     try {
-      fs9.mkdirSync(UPLOADS_DIR, { recursive: true });
+      fs8.mkdirSync(UPLOADS_DIR, { recursive: true });
     } catch {
     }
     cb(null, UPLOADS_DIR);
@@ -7023,6 +8674,37 @@ function createApiApp(options = {}) {
   const isProd = typeof options.isProd === "boolean" ? options.isProd : process.env.NODE_ENV === "production" || Boolean(process.env.VERCEL || process.env.VERCEL_ENV || process.env.AWS_LAMBDA_FUNCTION_NAME);
   const app2 = express();
   app2.set("trust proxy", 1);
+  app2.set("etag", false);
+  const SERVER_BUILD_ID = (() => {
+    const deployEnvId = (process.env.VERCEL_DEPLOYMENT_ID || process.env.VERCEL_GIT_COMMIT_SHA || "").trim();
+    if (deployEnvId) {
+      return `v_${deployEnvId.slice(0, 16)}`;
+    }
+    try {
+      const distHtml = path9.resolve(process.cwd(), "dist", "index.html");
+      if (fs8.existsSync(distHtml)) {
+        const htmlBytes = fs8.readFileSync(distHtml);
+        const hash = crypto6.createHash("sha256").update(htmlBytes).digest("hex").slice(0, 12);
+        return `dist_${hash}`;
+      }
+      const pkgJson = path9.resolve(process.cwd(), "package.json");
+      if (fs8.existsSync(pkgJson)) {
+        const st = fs8.statSync(pkgJson);
+        return `dev_${Math.trunc(st.mtimeMs)}_${process.pid}`;
+      }
+    } catch {
+    }
+    return `boot_${Date.now()}`;
+  })();
+  app2.use("/api", (_req, res, next) => {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+    res.setHeader("Pragma", "no-cache");
+    res.setHeader("Expires", "0");
+    res.setHeader("Surrogate-Control", "no-store");
+    res.setHeader("CDN-Cache-Control", "no-store");
+    res.setHeader("Vercel-CDN-Cache-Control", "no-store");
+    next();
+  });
   app2.use((req, _res, next) => {
     try {
       const contentType = String(req.headers["content-type"] || "").toLowerCase();
@@ -7050,7 +8732,15 @@ function createApiApp(options = {}) {
       ok: true,
       service: "zedvevo-backend",
       runtime: process.env.VERCEL ? "vercel" : "node",
+      buildId: SERVER_BUILD_ID,
       youtubeConfigured: Boolean(getEffectiveYouTubeConfig().apiKey),
+      timestamp: (/* @__PURE__ */ new Date()).toISOString()
+    });
+  });
+  app2.get("/api/version", (_req, res) => {
+    res.json({
+      ok: true,
+      buildId: SERVER_BUILD_ID,
       timestamp: (/* @__PURE__ */ new Date()).toISOString()
     });
   });
@@ -7085,26 +8775,81 @@ function createApiApp(options = {}) {
       res.status(404).json({ error: "Media file not found on server." });
       return;
     }
-    const stored = await readUploadFromMediaStore(cleanName);
+    let stored = await readUploadFromMediaStore(cleanName);
+    let isRecoveredFallback = false;
+    if (!stored) {
+      const mvMatch = cleanName.match(/^(mv_[a-zA-Z0-9_-]+)_(cover1000|thumb1280|og1200|mob480)\.(jpg|jpeg|png|webp)$/i);
+      if (mvMatch) {
+        const [, token, variantKey, rawExt] = mvMatch;
+        const lowerExt = rawExt.toLowerCase();
+        const wantWebp = lowerExt === "webp";
+        const vKeyLower = variantKey.toLowerCase();
+        const pickVariantBuffer = (res2) => {
+          if (!res2) return null;
+          if (vKeyLower === "cover1000") return wantWebp ? res2.variants.cover1000Webp : res2.variants.cover1000Jpg;
+          if (vKeyLower === "thumb1280") return wantWebp ? res2.variants.thumb1280Webp : res2.variants.thumb1280Jpg;
+          if (vKeyLower === "og1200") return wantWebp ? res2.variants.og1200Webp : res2.variants.og1200Jpg;
+          return wantWebp ? res2.variants.mobile480Webp : res2.variants.mobile480Jpg;
+        };
+        const siblingNames = [
+          `${token}_cover1000.jpg`,
+          `${token}_thumb1280.jpg`,
+          `${token}_og1200.jpg`,
+          `${token}_mob480.jpg`,
+          `${token}_cover1000.webp`,
+          `${token}_thumb1280.webp`,
+          `${token}_og1200.webp`,
+          `${token}_mob480.webp`
+        ].filter((n) => n !== cleanName);
+        for (const sib of siblingNames) {
+          let sibStored = null;
+          const sibDiskPath = path9.resolve(UPLOADS_DIR, sib);
+          if (sibDiskPath.startsWith(UPLOADS_DIR + path9.sep) && fs8.existsSync(sibDiskPath)) {
+            const diskBuf = await fs8.promises.readFile(sibDiskPath).catch(() => null);
+            if (diskBuf && diskBuf.length > 0) {
+              const sibExt = path9.extname(sib).toLowerCase();
+              sibStored = {
+                buffer: diskBuf,
+                mimeType: UPLOAD_MIME_BY_EXT[sibExt] || "image/jpeg"
+              };
+            }
+          }
+          if (!sibStored) {
+            sibStored = await readUploadFromMediaStore(sib).catch(() => null);
+          }
+          if (sibStored && sibStored.buffer.length > 0) {
+            const optimized = await optimizeUploadedImageVariants(sibStored.buffer).catch(() => null);
+            const targetBuf = pickVariantBuffer(optimized) || sibStored.buffer;
+            stored = {
+              buffer: targetBuf,
+              mimeType: optimized ? wantWebp ? "image/webp" : "image/jpeg" : sibStored.mimeType
+            };
+            break;
+          }
+        }
+      }
+    }
     if (!stored) {
       res.status(404).json({ error: "Media file not found on server." });
       return;
     }
-    try {
-      fs9.mkdirSync(UPLOADS_DIR, { recursive: true });
-      const diskPath = path9.resolve(UPLOADS_DIR, cleanName);
-      if (diskPath.startsWith(UPLOADS_DIR + path9.sep)) {
-        fs9.promises.writeFile(diskPath, stored.buffer).catch(() => {
-        });
+    if (!isRecoveredFallback) {
+      try {
+        fs8.mkdirSync(UPLOADS_DIR, { recursive: true });
+        const diskPath = path9.resolve(UPLOADS_DIR, cleanName);
+        if (diskPath.startsWith(UPLOADS_DIR + path9.sep)) {
+          fs8.promises.writeFile(diskPath, stored.buffer).catch(() => {
+          });
+        }
+      } catch {
       }
-    } catch {
     }
     const ext = path9.extname(cleanName).toLowerCase();
     const totalLength = stored.buffer.length;
     res.setHeader("Content-Type", stored.mimeType);
     res.setHeader("Accept-Ranges", "bytes");
     res.setHeader("X-Content-Type-Options", "nosniff");
-    res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+    res.setHeader("Cache-Control", isRecoveredFallback ? "public, max-age=300" : "public, max-age=31536000, immutable");
     if (ext === ".svg") {
       res.setHeader("Content-Security-Policy", "sandbox");
     }
@@ -7368,16 +9113,18 @@ function createApiApp(options = {}) {
           uploadedBy: req.uid,
           authToken: req.authToken
         });
+        const resolvedCategory = info ? info.category : "other";
+        const resolvedUrl = resolvedCategory === "image" && persistRes.publicUrl ? persistRes.publicUrl : `/uploads/${uploadedFile.filename}`;
         res.json({
-          url: `/uploads/${uploadedFile.filename}`,
+          url: resolvedUrl,
+          ...persistRes.publicUrl ? { supabaseUrl: persistRes.publicUrl } : {},
           filename: uploadedFile.filename,
           originalName: uploadedFile.originalname,
           mimeType: canonicalMime,
           size: uploadedFile.size,
-          category: info ? info.category : "other",
+          category: resolvedCategory,
           persisted: persistRes.persisted,
           storageBackend: persistRes.backend,
-          ...persistRes.quotaExceeded ? { quotaExceeded: true } : {},
           ...persistRes.error ? { persistError: persistRes.error } : {}
         });
       } catch (uploadErr) {
@@ -7443,15 +9190,39 @@ function createApiApp(options = {}) {
     lastChunkSweepAt = now;
     sweepMemoryChunkSessions();
     try {
-      const entries = await fs9.promises.readdir(CHUNKS_ROOT_DIR, { withFileTypes: true });
+      const entries = await fs8.promises.readdir(CHUNKS_ROOT_DIR, { withFileTypes: true });
       for (const entry of entries) {
         if (!entry.isDirectory()) continue;
         const dirPath = path9.resolve(CHUNKS_ROOT_DIR, entry.name);
         if (!dirPath.startsWith(CHUNKS_ROOT_DIR + path9.sep)) continue;
-        const stat = await fs9.promises.stat(dirPath).catch(() => null);
+        const stat = await fs8.promises.stat(dirPath).catch(() => null);
         if (stat && now - stat.mtimeMs > 45 * 60 * 1e3) {
-          await fs9.promises.rm(dirPath, { recursive: true, force: true }).catch(() => {
+          await fs8.promises.rm(dirPath, { recursive: true, force: true }).catch(() => {
           });
+        }
+      }
+    } catch {
+    }
+    try {
+      const writeCtx = resolveWriteClient();
+      if (writeCtx) {
+        const { data: folders } = await writeCtx.client.storage.from(SUPABASE_MEDIA_BUCKET).list("_chunks", { limit: 50 });
+        const stalePaths = [];
+        for (const folder of folders || []) {
+          if (!folder?.name) continue;
+          const folderUpdatedMs = folder.updated_at ? Date.parse(folder.updated_at) : 0;
+          if (folderUpdatedMs && now - folderUpdatedMs < 60 * 60 * 1e3) continue;
+          const { data: parts } = await writeCtx.client.storage.from(SUPABASE_MEDIA_BUCKET).list(`_chunks/${folder.name}`, { limit: 200 });
+          for (const part of parts || []) {
+            if (!part?.name) continue;
+            const partMs = part.updated_at ? Date.parse(part.updated_at) : 0;
+            if (!partMs || now - partMs > 60 * 60 * 1e3) {
+              stalePaths.push(`_chunks/${folder.name}/${part.name}`);
+            }
+          }
+        }
+        if (stalePaths.length > 0) {
+          await removeSupabaseStoragePaths(stalePaths.slice(0, 200));
         }
       }
     } catch {
@@ -7470,6 +9241,146 @@ function createApiApp(options = {}) {
     }
     return { key, dir };
   }
+  app2.post("/api/upload/sign", requireFirebaseAuth, uploadRateLimiter, safeAsync(async (req, res) => {
+    const body = req.body || {};
+    const originalName = typeof body.originalName === "string" && body.originalName.trim() ? body.originalName.trim() : "media.bin";
+    const rawMime = typeof body.mimeType === "string" ? body.mimeType : "";
+    const fileSize = Number(body.size || 0);
+    const MAX_DIRECT_BYTES = 200 * 1024 * 1024;
+    if (fileSize > MAX_DIRECT_BYTES) {
+      res.status(413).json({ ok: false, error: "File exceeds the 200 MB upload limit." });
+      return;
+    }
+    const info = resolveAllowedUploadType(rawMime, originalName);
+    if (!info) {
+      res.status(400).json({
+        ok: false,
+        error: `Unsupported file format (${rawMime || path9.extname(originalName) || "unknown"}). Allowed: MP3, WAV, FLAC, M4A, AAC, OGG, MP4, MOV, WEBM, JPG, PNG, WEBP, SVG, ICO.`
+      });
+      return;
+    }
+    await hydrateSupabaseSecretConfig(req.authToken);
+    if (!resolveWriteClient(extractSupabaseToken(req))) {
+      res.status(200).json({ ok: false, fallback: "chunked" });
+      return;
+    }
+    const filename = `${crypto6.randomUUID()}${info.ext}`;
+    const signed = await createSignedUploadUrlInSupabase(filename, { userAccessToken: extractSupabaseToken(req) });
+    if (!signed.ok || !signed.signedUrl) {
+      res.status(200).json({ ok: false, fallback: "chunked", error: signed.error || "Direct upload unavailable." });
+      return;
+    }
+    res.json({
+      ok: true,
+      uploadUrl: signed.signedUrl,
+      token: signed.token,
+      filename,
+      publicUrl: signed.publicUrl || "",
+      originalName: path9.basename(originalName),
+      mimeType: info.mime,
+      category: info.category
+    });
+  }));
+  app2.post("/api/upload/confirm", requireFirebaseAuth, uploadRateLimiter, safeAsync(async (req, res) => {
+    const body = req.body || {};
+    const rawFilename = typeof body.filename === "string" ? path9.basename(body.filename.trim()) : "";
+    const originalName = typeof body.originalName === "string" && body.originalName.trim() ? path9.basename(body.originalName.trim()) : rawFilename;
+    const rawMime = typeof body.mimeType === "string" ? body.mimeType : "";
+    const reportedSize = Math.max(0, Number(body.size || 0) || 0);
+    if (!rawFilename || rawFilename === "." || rawFilename === ".." || !/^[a-zA-Z0-9._\-]+$/.test(rawFilename)) {
+      res.status(400).json({ ok: false, error: "Invalid uploaded filename." });
+      return;
+    }
+    const info = resolveAllowedUploadType(rawMime, rawFilename);
+    if (!info) {
+      res.status(400).json({ ok: false, error: "Unsupported uploaded file format." });
+      return;
+    }
+    const publicUrl = getSupabasePublicMediaUrl(rawFilename);
+    let verifiedSize = reportedSize;
+    if (publicUrl) {
+      try {
+        const headRes = await fetch(publicUrl, { method: "HEAD", signal: AbortSignal.timeout(8e3) });
+        if (!headRes.ok) {
+          res.status(404).json({ ok: false, error: "Uploaded file was not found in storage. Please retry." });
+          return;
+        }
+        const lenHeader = Number(headRes.headers.get("content-length") || 0);
+        if (Number.isFinite(lenHeader) && lenHeader > 0) {
+          verifiedSize = lenHeader;
+        }
+      } catch {
+      }
+    }
+    const resolvedUrl = info.category === "image" && publicUrl ? publicUrl : `/uploads/${rawFilename}`;
+    res.json({
+      ok: true,
+      url: resolvedUrl,
+      ...publicUrl ? { supabaseUrl: publicUrl } : {},
+      filename: rawFilename,
+      originalName,
+      mimeType: info.mime,
+      size: verifiedSize,
+      category: info.category,
+      persisted: true,
+      storageBackend: "supabase_storage"
+    });
+  }));
+  app2.get("/api/upload/status", requireFirebaseAuth, uploadRateLimiter, safeAsync(async (req, res) => {
+    const sessionInfo = resolveUserChunkSessionInfo(req.uid, req.query.uploadSessionId);
+    const totalChunks = Number(req.query.totalChunks || 0);
+    if (!sessionInfo || !Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > 200) {
+      res.status(400).json({ ok: false, error: "Valid uploadSessionId and totalChunks required." });
+      return;
+    }
+    const memSession = uploadChunkMemoryCache.get(sessionInfo.key);
+    const sbToken = extractSupabaseToken(req);
+    await hydrateSupabaseSecretConfig(req.authToken);
+    const writeCtx = resolveWriteClient(sbToken);
+    const uploadedSet = /* @__PURE__ */ new Set();
+    if (memSession) {
+      for (const [idx, buf] of memSession.chunks.entries()) {
+        if (idx >= 0 && idx < totalChunks && buf && buf.length > 0) {
+          uploadedSet.add(idx);
+        }
+      }
+    }
+    try {
+      const entries = await fs8.promises.readdir(sessionInfo.dir);
+      for (const name of entries) {
+        const m = name.match(/^part_(\d+)$/);
+        if (!m) continue;
+        const idx = Number(m[1]);
+        if (!Number.isInteger(idx) || idx < 0 || idx >= totalChunks) continue;
+        const st = await fs8.promises.stat(path9.resolve(sessionInfo.dir, name)).catch(() => null);
+        if (st && st.isFile() && st.size > 0) {
+          uploadedSet.add(idx);
+        }
+      }
+    } catch {
+    }
+    if (writeCtx && uploadedSet.size < totalChunks) {
+      try {
+        const { data: cloudParts } = await writeCtx.client.storage.from(SUPABASE_MEDIA_BUCKET).list(`_chunks/${sessionInfo.key}`, { limit: 200 });
+        for (const p of cloudParts || []) {
+          const m = String(p?.name || "").match(/^part_(\d+)$/);
+          if (!m) continue;
+          const idx = Number(m[1]);
+          if (Number.isInteger(idx) && idx >= 0 && idx < totalChunks) {
+            uploadedSet.add(idx);
+          }
+        }
+      } catch {
+      }
+    }
+    res.setHeader("Cache-Control", "no-store");
+    res.json({
+      ok: true,
+      uploadSessionId: String(req.query.uploadSessionId || ""),
+      totalChunks,
+      uploadedChunkIndices: Array.from(uploadedSet).sort((a, b) => a - b)
+    });
+  }));
   app2.post("/api/upload/chunk", requireFirebaseAuth, chunkUploadRateLimiter, (req, res) => {
     chunkUpload.single("chunk")(req, res, async (err) => {
       try {
@@ -7503,8 +9414,23 @@ function createApiApp(options = {}) {
           return;
         }
         storeMemoryChunk(sessionInfo.key, chunkIndex, totalChunks, req.file.buffer);
+        let stagedInCloud = false;
         try {
-          await fs9.promises.mkdir(sessionDir, { recursive: true });
+          await hydrateSupabaseSecretConfig(req.authToken);
+          const sbChunkPath = `_chunks/${sessionInfo.key}/part_${chunkIndex}`;
+          if (resolveWriteClient(extractSupabaseToken(req))) {
+            const sbPut = await putSupabaseStorageObjectAtPath(
+              sbChunkPath,
+              req.file.buffer,
+              "application/octet-stream",
+              { userAccessToken: extractSupabaseToken(req) }
+            );
+            stagedInCloud = sbPut.ok;
+          }
+        } catch {
+        }
+        try {
+          await fs8.promises.mkdir(sessionDir, { recursive: true });
           void sweepStaleUploadChunks();
           const chunkPath = path9.resolve(sessionDir, `part_${chunkIndex}`);
           if (!chunkPath.startsWith(sessionDir + path9.sep)) {
@@ -7512,20 +9438,21 @@ function createApiApp(options = {}) {
             return;
           }
           const tmpChunkPath = `${chunkPath}.${process.pid}.${Date.now()}.tmp`;
-          await fs9.promises.writeFile(tmpChunkPath, req.file.buffer);
-          await fs9.promises.rename(tmpChunkPath, chunkPath);
-          const writtenStat = await fs9.promises.stat(chunkPath).catch(() => null);
+          await fs8.promises.writeFile(tmpChunkPath, req.file.buffer);
+          await fs8.promises.rename(tmpChunkPath, chunkPath);
+          const writtenStat = await fs8.promises.stat(chunkPath).catch(() => null);
           if (!writtenStat || writtenStat.size !== req.file.buffer.length) {
-            console.warn(`[api-upload-chunk] Disk verify mismatch for ${sessionInfo.key} part_${chunkIndex}; keeping in memory cache.`);
+            console.warn(`[api-upload-chunk] Disk verify mismatch for ${sessionInfo.key} part_${chunkIndex}; keeping in memory/cloud cache.`);
           }
         } catch (diskErr) {
-          console.warn(`[api-upload-chunk] Disk write failed for ${sessionInfo.key} part_${chunkIndex}; keeping in memory cache:`, diskErr);
+          console.warn(`[api-upload-chunk] Disk write failed for ${sessionInfo.key} part_${chunkIndex}; keeping in memory/cloud cache:`, diskErr);
         }
         res.json({
           ok: true,
           chunkIndex,
           totalChunks,
-          bytes: req.file.buffer.length
+          bytes: req.file.buffer.length,
+          stagedInCloud
         });
       } catch (chunkErr) {
         console.error("[api-upload-chunk-error]", chunkErr);
@@ -7560,10 +9487,15 @@ function createApiApp(options = {}) {
       });
       return;
     }
+    const sbTokenForChunks = extractSupabaseToken(req);
+    await hydrateSupabaseSecretConfig(req.authToken);
+    const hasCloudChunks = Boolean(resolveWriteClient(sbTokenForChunks));
+    const chunkStoragePaths = Array.from({ length: totalChunks }, (_v, idx) => `_chunks/${sessionInfo.key}/part_${idx}`);
+    const fetchedCloudChunks = /* @__PURE__ */ new Map();
     const hasChunkOnDisk = async (idx) => {
       const partPath = path9.resolve(sessionDir, `part_${idx}`);
       if (!partPath.startsWith(sessionDir + path9.sep)) return null;
-      const st = await fs9.promises.stat(partPath).catch(() => null);
+      const st = await fs8.promises.stat(partPath).catch(() => null);
       return st && st.isFile() && st.size > 0 ? partPath : null;
     };
     const missingChunkIndices = [];
@@ -7571,6 +9503,13 @@ function createApiApp(options = {}) {
       const diskPath = await hasChunkOnDisk(i);
       const memBuf = memSession?.chunks.get(i);
       if (!diskPath && (!memBuf || memBuf.length === 0)) {
+        if (hasCloudChunks) {
+          const cloudBuf = await getSupabaseStorageObjectAtPath(chunkStoragePaths[i], { userAccessToken: sbTokenForChunks });
+          if (cloudBuf && cloudBuf.length > 0) {
+            fetchedCloudChunks.set(i, cloudBuf);
+            continue;
+          }
+        }
         missingChunkIndices.push(i);
       }
     }
@@ -7582,7 +9521,7 @@ function createApiApp(options = {}) {
       });
       return;
     }
-    await fs9.promises.mkdir(UPLOADS_DIR, { recursive: true });
+    await fs8.promises.mkdir(UPLOADS_DIR, { recursive: true });
     const finalFilename = `${crypto6.randomUUID()}${info.ext}`;
     const finalPath = path9.resolve(UPLOADS_DIR, finalFilename);
     if (!finalPath.startsWith(UPLOADS_DIR + path9.sep)) {
@@ -7591,11 +9530,14 @@ function createApiApp(options = {}) {
     }
     let totalSize = 0;
     const MAX_ASSEMBLED_BYTES = 200 * 1024 * 1024;
-    const writeStream = fs9.createWriteStream(finalPath);
+    const writeStream = fs8.createWriteStream(finalPath);
     try {
       for (let i = 0; i < totalChunks; i++) {
         const diskPath = await hasChunkOnDisk(i);
-        const buf = diskPath ? await fs9.promises.readFile(diskPath) : memSession?.chunks.get(i);
+        let buf = diskPath ? await fs8.promises.readFile(diskPath) : memSession?.chunks.get(i) || fetchedCloudChunks.get(i);
+        if ((!buf || buf.length === 0) && hasCloudChunks) {
+          buf = await getSupabaseStorageObjectAtPath(chunkStoragePaths[i], { userAccessToken: sbTokenForChunks }) || void 0;
+        }
         if (!buf || buf.length === 0) {
           throw Object.assign(new Error(`Upload chunk ${i + 1} of ${totalChunks} was missing on server.`), {
             status: 409,
@@ -7620,14 +9562,17 @@ function createApiApp(options = {}) {
       });
     } catch (assembleErr) {
       writeStream.destroy();
-      await fs9.promises.unlink(finalPath).catch(() => {
+      await fs8.promises.unlink(finalPath).catch(() => {
       });
       const errWithMeta = assembleErr;
       const status = typeof errWithMeta?.status === "number" ? errWithMeta.status : 500;
       if (status !== 409) {
-        await fs9.promises.rm(sessionDir, { recursive: true, force: true }).catch(() => {
+        await fs8.promises.rm(sessionDir, { recursive: true, force: true }).catch(() => {
         });
         dropMemoryChunkSession(sessionInfo.key);
+        if (hasCloudChunks) {
+          void removeSupabaseStoragePaths(chunkStoragePaths, { userAccessToken: sbTokenForChunks });
+        }
       }
       res.status(status).json({
         error: assembleErr instanceof Error ? assembleErr.message : "Failed to assemble uploaded chunks.",
@@ -7635,9 +9580,12 @@ function createApiApp(options = {}) {
       });
       return;
     }
-    await fs9.promises.rm(sessionDir, { recursive: true, force: true }).catch(() => {
+    await fs8.promises.rm(sessionDir, { recursive: true, force: true }).catch(() => {
     });
     dropMemoryChunkSession(sessionInfo.key);
+    if (hasCloudChunks) {
+      void removeSupabaseStoragePaths(chunkStoragePaths, { userAccessToken: sbTokenForChunks });
+    }
     const persistRes = await persistUploadToMediaStoreDetailed({
       filename: finalFilename,
       filePath: finalPath,
@@ -7645,8 +9593,10 @@ function createApiApp(options = {}) {
       uploadedBy: req.uid,
       authToken: req.authToken
     });
+    const resolvedChunkUrl = info.category === "image" && persistRes.publicUrl ? persistRes.publicUrl : `/uploads/${finalFilename}`;
     res.json({
-      url: `/uploads/${finalFilename}`,
+      url: resolvedChunkUrl,
+      ...persistRes.publicUrl ? { supabaseUrl: persistRes.publicUrl } : {},
       filename: finalFilename,
       originalName: path9.basename(originalName),
       mimeType: info.mime,
@@ -7654,7 +9604,6 @@ function createApiApp(options = {}) {
       category: info.category,
       persisted: persistRes.persisted,
       storageBackend: persistRes.backend,
-      ...persistRes.quotaExceeded ? { quotaExceeded: true } : {},
       ...persistRes.error ? { persistError: persistRes.error } : {}
     });
   }));
@@ -7662,14 +9611,15 @@ function createApiApp(options = {}) {
     await extractOptionalAuth(req);
     const isAdminCaller = isVerifiedAdminRequest(req);
     const objStatus = await getObjectStorageStatus();
+    const sbCfg = getServerSupabaseConfig();
     let localFiles = 0;
     let localBytes = 0;
     try {
-      if (fs9.existsSync(UPLOADS_DIR)) {
-        const entries = await fs9.promises.readdir(UPLOADS_DIR, { withFileTypes: true });
+      if (fs8.existsSync(UPLOADS_DIR)) {
+        const entries = await fs8.promises.readdir(UPLOADS_DIR, { withFileTypes: true });
         for (const entry of entries) {
           if (!entry.isFile()) continue;
-          const st = await fs9.promises.stat(path9.join(UPLOADS_DIR, entry.name)).catch(() => null);
+          const st = await fs8.promises.stat(path9.join(UPLOADS_DIR, entry.name)).catch(() => null);
           if (st) {
             localFiles += 1;
             localBytes += st.size;
@@ -7678,21 +9628,27 @@ function createApiApp(options = {}) {
       }
     } catch {
     }
+    const activeBackend = sbCfg.writeConfigured ? "supabase_storage" : objStatus.s3Configured ? "s3_compatible" : "ephemeral_disk";
+    const unlimitedConfigured = sbCfg.writeConfigured || objStatus.s3Configured;
     res.json({
       ok: true,
-      activeBackend: objStatus.recommendedBackend,
-      unlimitedConfigured: objStatus.s3Configured || objStatus.firebaseStorageReachable,
+      activeBackend,
+      unlimitedConfigured,
+      supabaseConfigured: sbCfg.configured,
+      supabaseWriteConfigured: sbCfg.writeConfigured,
+      supabaseBucket: SUPABASE_MEDIA_BUCKET,
+      supabaseUrl: sbCfg.url,
       s3Configured: objStatus.s3Configured,
-      firebaseStorageReachable: objStatus.firebaseStorageReachable,
-      firebaseStorageStatus: objStatus.firebaseStorageStatus,
-      firestoreQuotaExceeded: Date.now() < firestoreQuotaCooldownUntil,
-      ephemeralDisk: true,
-      firestoreFallbackLimitMb: 32,
+      firebaseStorageReachable: false,
+      firebaseStorageStatus: "Disconnected (using Supabase Storage)",
+      firestoreQuotaExceeded: false,
+      ephemeralDisk: !unlimitedConfigured,
+      firestoreFallbackLimitMb: 0,
       ...isAdminCaller ? {
         s3Bucket: objStatus.s3Bucket,
         s3EndpointHost: objStatus.s3EndpointHost,
-        firebaseStorageBucket: objStatus.firebaseStorageBucket,
-        firestoreUpgradeUrl: firebaseProjectId && firestoreDatabaseId ? `https://console.firebase.google.com/project/${firebaseProjectId}/firestore/databases/${firestoreDatabaseId}/data?openUpgradeDialog=true` : "",
+        firebaseStorageBucket: "",
+        firestoreUpgradeUrl: "",
         localCacheFiles: localFiles,
         localCacheBytes: localBytes
       } : {}
@@ -7720,13 +9676,13 @@ function createApiApp(options = {}) {
           res.status(400).json({ error: "Only authorized audio files can be restored." });
           return;
         }
-        await fs9.promises.mkdir(UPLOADS_DIR, { recursive: true });
+        await fs8.promises.mkdir(UPLOADS_DIR, { recursive: true });
         const targetPath = path9.resolve(UPLOADS_DIR, requestedName);
         if (!targetPath.startsWith(UPLOADS_DIR + path9.sep)) {
           res.status(400).json({ error: "Invalid restore path." });
           return;
         }
-        await fs9.promises.writeFile(targetPath, req.file.buffer);
+        await fs8.promises.writeFile(targetPath, req.file.buffer);
         const persistRes = await persistUploadToMediaStoreDetailed({
           filename: requestedName,
           filePath: targetPath,
@@ -7749,11 +9705,22 @@ function createApiApp(options = {}) {
     });
   });
   function extractCleanUploadFilename(mediaUrl) {
-    if (typeof mediaUrl !== "string" || !mediaUrl.startsWith("/uploads/")) return null;
-    const withoutQuery = mediaUrl.slice("/uploads/".length).split("?")[0].split("#")[0];
-    const filename = path9.basename(withoutQuery.trim());
-    if (!filename || filename === "." || filename === ".." || filename.includes("..")) return null;
-    return filename;
+    if (typeof mediaUrl !== "string") return null;
+    const marker = `/storage/v1/object/public/${SUPABASE_MEDIA_BUCKET}/`;
+    if (mediaUrl.startsWith("/uploads/")) {
+      const withoutQuery = mediaUrl.slice("/uploads/".length).split("?")[0].split("#")[0];
+      const filename = path9.basename(decodeURIComponent(withoutQuery.trim()));
+      if (!filename || filename === "." || filename === ".." || filename.includes("..")) return null;
+      return filename;
+    }
+    const markerIdx = mediaUrl.indexOf(marker);
+    if (markerIdx !== -1) {
+      const after = mediaUrl.slice(markerIdx + marker.length).split("?")[0].split("#")[0];
+      const filename = path9.basename(decodeURIComponent(after.trim()));
+      if (!filename || filename === "." || filename === ".." || filename.includes("..")) return null;
+      return filename;
+    }
+    return null;
   }
   function resolveUploadUrlPath(mediaUrl) {
     const filename = extractCleanUploadFilename(mediaUrl);
@@ -7761,7 +9728,7 @@ function createApiApp(options = {}) {
     const resolved = path9.resolve(UPLOADS_DIR, filename);
     if (!resolved.startsWith(UPLOADS_DIR + path9.sep)) return null;
     try {
-      const st = fs9.statSync(resolved);
+      const st = fs8.statSync(resolved);
       if (!st.isFile() || st.size <= 0) return null;
     } catch {
       return null;
@@ -7777,10 +9744,10 @@ function createApiApp(options = {}) {
     if (!resolved.startsWith(UPLOADS_DIR + path9.sep)) return null;
     const stored = await readUploadFromMediaStore(filename);
     if (!stored || stored.buffer.length <= 0) return null;
-    fs9.mkdirSync(UPLOADS_DIR, { recursive: true });
+    fs8.mkdirSync(UPLOADS_DIR, { recursive: true });
     const tmpPath = `${resolved}.${process.pid}.${Date.now()}.tmp`;
-    await fs9.promises.writeFile(tmpPath, stored.buffer);
-    await fs9.promises.rename(tmpPath, resolved);
+    await fs8.promises.writeFile(tmpPath, stored.buffer);
+    await fs8.promises.rename(tmpPath, resolved);
     return resolved;
   }
   async function probeAudioDuration(filePath) {
@@ -7799,9 +9766,9 @@ function createApiApp(options = {}) {
     } catch {
     }
     try {
-      const stat = await fs9.promises.stat(filePath);
+      const stat = await fs8.promises.stat(filePath);
       if (stat.isFile() && stat.size > 256 && stat.size <= 35 * 1024 * 1024) {
-        const buf = await fs9.promises.readFile(filePath);
+        const buf = await fs8.promises.readFile(filePath);
         const mp3Dur = probeMp3DurationSync(buf);
         if (mp3Dur > 0) return mp3Dur;
       }
@@ -7857,12 +9824,12 @@ function createApiApp(options = {}) {
       else if (rawUrl.toLowerCase().includes(".png")) ext = ".png";
       else if (rawUrl.toLowerCase().includes(".webp")) ext = ".webp";
       const typedPath = `${tempFile}${ext}`;
-      await fs9.promises.writeFile(typedPath, buf);
+      await fs8.promises.writeFile(typedPath, buf);
       return typedPath;
     } catch {
       return null;
     } finally {
-      fs9.promises.unlink(tempFile).catch(() => {
+      fs8.promises.unlink(tempFile).catch(() => {
       });
     }
   }
@@ -7881,7 +9848,7 @@ function createApiApp(options = {}) {
         path9.resolve(process.cwd(), "dist", rel)
       ];
       for (const candidate of candidates) {
-        if (fs9.existsSync(candidate)) {
+        if (fs8.existsSync(candidate)) {
           return { filePath: candidate, isTemp: false };
         }
       }
@@ -7914,7 +9881,7 @@ function createApiApp(options = {}) {
         ],
         { timeout: 25e3 }
       );
-      const stat = await fs9.promises.stat(outPath).catch(() => null);
+      const stat = await fs8.promises.stat(outPath).catch(() => null);
       return Boolean(stat && stat.isFile() && stat.size > 200);
     } catch {
       return false;
@@ -7960,7 +9927,7 @@ function createApiApp(options = {}) {
     for (const args of attempts) {
       try {
         await execFileAsync2("ffmpeg", args, { timeout: 25e3 });
-        const stat = await fs9.promises.stat(outFramePath).catch(() => null);
+        const stat = await fs8.promises.stat(outFramePath).catch(() => null);
         if (stat && stat.isFile() && stat.size > 500) {
           return true;
         }
@@ -7990,7 +9957,7 @@ function createApiApp(options = {}) {
         ["-y", "-v", "error", "-f", "lavfi", "-i", "nullsrc=s=1000x1000:d=0.1", "-vf", filter, "-frames:v", "1", "-q:v", "2", params.outPath],
         { timeout: 2e4 }
       );
-      const stat = await fs9.promises.stat(params.outPath).catch(() => null);
+      const stat = await fs8.promises.stat(params.outPath).catch(() => null);
       return Boolean(stat && stat.isFile() && stat.size > 500);
     } catch {
       try {
@@ -7999,7 +9966,7 @@ function createApiApp(options = {}) {
           ["-y", "-v", "error", "-f", "lavfi", "-i", "color=c=0x0B254D:s=1000x1000:d=0.1", "-frames:v", "1", "-q:v", "2", params.outPath],
           { timeout: 1e4 }
         );
-        return fs9.existsSync(params.outPath);
+        return fs8.existsSync(params.outPath);
       } catch {
         return false;
       }
@@ -8015,7 +9982,7 @@ function createApiApp(options = {}) {
       const [exists] = await bucket.exists();
       if (!exists) return null;
       const file = bucket.file(objectName);
-      await file.save(await fs9.promises.readFile(localPath), {
+      await file.save(await fs8.promises.readFile(localPath), {
         metadata: {
           contentType: mimeType,
           cacheControl: "public, max-age=31536000, immutable"
@@ -8028,7 +9995,7 @@ function createApiApp(options = {}) {
     }
   }
   async function generateStandardizedThumbnails(params) {
-    await fs9.promises.mkdir(UPLOADS_DIR, { recursive: true });
+    await fs8.promises.mkdir(UPLOADS_DIR, { recursive: true });
     const tempFiles = [];
     let masterSourcePath = null;
     let generatedFrom = "studio_artwork";
@@ -8068,6 +10035,25 @@ function createApiApp(options = {}) {
         }
       }
       if (!masterSourcePath) {
+        if (params.mediaType === "song" || params.mediaType === "album") {
+          if (rawSourceImg && !isPlaceholderLogo) {
+            return {
+              primaryUrl: rawSourceImg,
+              coverUrl: rawSourceImg,
+              thumbnailUrl: rawSourceImg,
+              ogImageUrl: rawSourceImg,
+              mobileThumbnailUrl: rawSourceImg,
+              thumbnailVariants: {
+                cover1000: rawSourceImg,
+                thumb1280: rawSourceImg,
+                og1200: rawSourceImg,
+                mobile480: rawSourceImg
+              },
+              generatedFrom: rawSourceImg.startsWith("/uploads/") ? "uploaded_image" : "remote_image"
+            };
+          }
+          return null;
+        }
         const artPath = path9.resolve(os2.tmpdir(), `zv_art_${crypto6.randomUUID()}.jpg`);
         tempFiles.push(artPath);
         const okArt = await generateStudioArtworkWithFfmpeg({
@@ -8101,9 +10087,9 @@ function createApiApp(options = {}) {
       const token = `mv_${crypto6.randomUUID().replace(/-/g, "").slice(0, 16)}`;
       const variantUrls = {};
       const isIconMode = params.mediaType === "icon";
-      if (!isIconMode && fs9.existsSync(masterSourcePath)) {
+      if (!isIconMode && fs8.existsSync(masterSourcePath)) {
         try {
-          const masterBuf = await fs9.promises.readFile(masterSourcePath);
+          const masterBuf = await fs8.promises.readFile(masterSourcePath);
           const sharpResult = await optimizeUploadedImageVariants(masterBuf);
           if (sharpResult) {
             const sharpSpecs = [
@@ -8115,16 +10101,16 @@ function createApiApp(options = {}) {
             for (const s of sharpSpecs) {
               const jpgPath = path9.resolve(UPLOADS_DIR, s.jpgName);
               const webpPath = path9.resolve(UPLOADS_DIR, s.webpName);
-              await fs9.promises.writeFile(jpgPath, s.jpg);
-              await fs9.promises.writeFile(webpPath, s.webp);
-              await persistUploadToMediaStore({
+              await fs8.promises.writeFile(jpgPath, s.jpg);
+              await fs8.promises.writeFile(webpPath, s.webp);
+              const jpgPersist = await persistUploadToMediaStoreDetailed({
                 filename: s.jpgName,
                 filePath: jpgPath,
                 mimeType: "image/jpeg",
                 uploadedBy: params.uploadedBy || "system",
                 authToken: params.authToken
               });
-              await persistUploadToMediaStore({
+              await persistUploadToMediaStoreDetailed({
                 filename: s.webpName,
                 filePath: webpPath,
                 mimeType: "image/webp",
@@ -8132,8 +10118,7 @@ function createApiApp(options = {}) {
                 authToken: params.authToken
               }).catch(() => {
               });
-              await tryUploadFileToFirebaseStorage(jpgPath, `thumbnails/${s.jpgName}`, "image/jpeg").catch(() => null);
-              variantUrls[s.key] = `/uploads/${s.jpgName}`;
+              variantUrls[s.key] = jpgPersist.publicUrl || `/uploads/${s.jpgName}`;
             }
             const coverUrl2 = variantUrls.cover1000;
             const thumbnailUrl2 = variantUrls.thumb1280;
@@ -8170,7 +10155,7 @@ function createApiApp(options = {}) {
         const outName = `${token}_${spec.suffix}`;
         const outPath = path9.resolve(UPLOADS_DIR, outName);
         let ok = await renderVariantWithFfmpeg(masterSourcePath, spec.w, spec.h, outPath, spec.q);
-        if (!ok && generatedFrom !== "studio_artwork") {
+        if (!ok && generatedFrom !== "studio_artwork" && params.mediaType !== "song" && params.mediaType !== "album") {
           const artFallbackPath = path9.resolve(os2.tmpdir(), `zv_art_fb_${crypto6.randomUUID()}.jpg`);
           tempFiles.push(artFallbackPath);
           if (await generateStudioArtworkWithFfmpeg({
@@ -8204,15 +10189,14 @@ function createApiApp(options = {}) {
           return null;
         }
         const mime = spec.suffix.endsWith(".png") ? "image/png" : "image/jpeg";
-        await persistUploadToMediaStore({
+        const persistRes = await persistUploadToMediaStoreDetailed({
           filename: outName,
           filePath: outPath,
           mimeType: mime,
           uploadedBy: params.uploadedBy || "system",
           authToken: params.authToken
         });
-        await tryUploadFileToFirebaseStorage(outPath, `thumbnails/${outName}`, mime).catch(() => null);
-        variantUrls[spec.key] = `/uploads/${outName}`;
+        variantUrls[spec.key] = persistRes.publicUrl || `/uploads/${outName}`;
       }
       const coverUrl = variantUrls.cover1000;
       const thumbnailUrl = variantUrls.thumb1280;
@@ -8233,7 +10217,7 @@ function createApiApp(options = {}) {
       };
     } finally {
       for (const tmp of tempFiles) {
-        fs9.promises.unlink(tmp).catch(() => {
+        fs8.promises.unlink(tmp).catch(() => {
         });
       }
     }
@@ -8319,14 +10303,14 @@ function createApiApp(options = {}) {
       if (ctype.includes("audio/") || ctype.includes("octet-stream")) {
         const arr = Buffer.from(await res.arrayBuffer());
         if (arr.length > 512) {
-          await fs9.promises.writeFile(params.outPath, arr);
+          await fs8.promises.writeFile(params.outPath, arr);
           return { ok: true, durationSec: probeMp3DurationSync(arr) };
         }
       } else {
         const data = await res.json().catch(() => ({}));
         if (typeof data.audioBase64 === "string" && data.audioBase64.length > 100) {
           const buf = Buffer.from(data.audioBase64, "base64");
-          await fs9.promises.writeFile(params.outPath, buf);
+          await fs8.promises.writeFile(params.outPath, buf);
           return { ok: true, durationSec: data.durationSec || probeMp3DurationSync(buf) };
         }
       }
@@ -8376,7 +10360,7 @@ function createApiApp(options = {}) {
         params.outPath
       );
       await execFileAsync2("ffmpeg", args, { timeout: 55e3 });
-      const stat = await fs9.promises.stat(params.outPath).catch(() => null);
+      const stat = await fs8.promises.stat(params.outPath).catch(() => null);
       return Boolean(stat && stat.isFile() && stat.size > 512);
     } catch {
       return false;
@@ -8499,7 +10483,7 @@ function createApiApp(options = {}) {
       res.status(403).json({ error: "Only verified administrators can generate the official jingle." });
       return;
     }
-    await fs9.promises.mkdir(UPLOADS_DIR, { recursive: true });
+    await fs8.promises.mkdir(UPLOADS_DIR, { recursive: true });
     const outName = `jingle_${crypto6.randomUUID()}.mp3`;
     const outPath = path9.resolve(UPLOADS_DIR, outName);
     if (!outPath.startsWith(UPLOADS_DIR + path9.sep)) {
@@ -8539,7 +10523,7 @@ function createApiApp(options = {}) {
     } catch {
       generator = "pure_node";
       const starterBuf = generateStarterMp3Buffer();
-      await fs9.promises.writeFile(outPath, starterBuf);
+      await fs8.promises.writeFile(outPath, starterBuf);
     }
     await persistUploadToMediaStore({
       filename: outName,
@@ -8548,7 +10532,7 @@ function createApiApp(options = {}) {
       uploadedBy: req.uid,
       authToken: req.authToken
     });
-    const stat = await fs9.promises.stat(outPath).catch(() => null);
+    const stat = await fs8.promises.stat(outPath).catch(() => null);
     const dur = stat ? await probeAudioDuration(outPath) : 1.5;
     res.json({
       url: `/uploads/${outName}`,
@@ -8615,7 +10599,7 @@ function createApiApp(options = {}) {
     const hasCompatibleCover = Boolean(
       coverPath && [".jpg", ".jpeg", ".png"].includes(path9.extname(coverPath).toLowerCase())
     );
-    await fs9.promises.mkdir(UPLOADS_DIR, { recursive: true });
+    await fs8.promises.mkdir(UPLOADS_DIR, { recursive: true });
     const outFilename = `branded_${crypto6.randomUUID()}.mp3`;
     const outPath = path9.resolve(UPLOADS_DIR, outFilename);
     if (!outPath.startsWith(UPLOADS_DIR + path9.sep)) {
@@ -8667,9 +10651,9 @@ function createApiApp(options = {}) {
     }
     if (!produced) {
       try {
-        const songBuf = await fs9.promises.readFile(originalPath);
-        const jingleBuf = jinglePath ? await fs9.promises.readFile(jinglePath).catch(() => null) : null;
-        const coverBuf = hasCompatibleCover && coverPath ? await fs9.promises.readFile(coverPath).catch(() => null) : null;
+        const songBuf = await fs8.promises.readFile(originalPath);
+        const jingleBuf = jinglePath ? await fs8.promises.readFile(jinglePath).catch(() => null) : null;
+        const coverBuf = hasCompatibleCover && coverPath ? await fs8.promises.readFile(coverPath).catch(() => null) : null;
         const coverMime = coverPath && path9.extname(coverPath).toLowerCase() === ".png" ? "image/png" : "image/jpeg";
         const concat = concatenateMp3WithId3({
           jingleBuffer: safePosition === "beginning" ? jingleBuf : null,
@@ -8682,7 +10666,7 @@ function createApiApp(options = {}) {
           coverMime
         });
         if (concat.ok && concat.buffer.length > 512) {
-          await fs9.promises.writeFile(outPath, concat.buffer);
+          await fs8.promises.writeFile(outPath, concat.buffer);
           produced = true;
           producedDuration = concat.durationSec || originalDuration;
           engine = "pure_node_mp3";
@@ -8784,7 +10768,7 @@ function createApiApp(options = {}) {
     const safeArtistName = (artistParam || resolvedTrackMeta?.creatorName || "").replace(/[^a-zA-Z0-9._\-\s]/g, "").trim().slice(0, 70);
     const baseFilename = safeArtistName && !safeDisplayTitle.toLowerCase().includes(safeArtistName.toLowerCase()) ? `${safeArtistName} - ${safeDisplayTitle}` : safeDisplayTitle;
     const sendFileAttachment = async (targetPath, mimeType, downloadFilename) => {
-      const stat = await fs9.promises.stat(targetPath);
+      const stat = await fs8.promises.stat(targetPath);
       res.setHeader("Content-Type", mimeType);
       res.setHeader("Content-Length", String(stat.size));
       res.setHeader("Accept-Ranges", "bytes");
@@ -8824,9 +10808,9 @@ function createApiApp(options = {}) {
         outPath: tmpOut
       });
       if (!combinedReady) {
-        const songBuf = await fs9.promises.readFile(songFilePath);
-        const jingleBuf = jinglePath ? await fs9.promises.readFile(jinglePath).catch(() => null) : null;
-        const coverBuf = hasCompatibleCover && coverPath ? await fs9.promises.readFile(coverPath).catch(() => null) : null;
+        const songBuf = await fs8.promises.readFile(songFilePath);
+        const jingleBuf = jinglePath ? await fs8.promises.readFile(jinglePath).catch(() => null) : null;
+        const coverBuf = hasCompatibleCover && coverPath ? await fs8.promises.readFile(coverPath).catch(() => null) : null;
         const coverMime = coverPath && path9.extname(coverPath).toLowerCase() === ".png" ? "image/png" : "image/jpeg";
         const concat = concatenateMp3WithId3({
           jingleBuffer: jingleBuf,
@@ -8850,7 +10834,7 @@ function createApiApp(options = {}) {
         }
       }
       if (combinedReady) {
-        const stat = await fs9.promises.stat(tmpOut);
+        const stat = await fs8.promises.stat(tmpOut);
         res.setHeader("Content-Type", "audio/mpeg");
         res.setHeader("Content-Length", String(stat.size));
         res.setHeader("Accept-Ranges", "bytes");
@@ -8869,7 +10853,7 @@ function createApiApp(options = {}) {
       const mime = UPLOAD_MIME_BY_EXT[ext] || "audio/mpeg";
       await sendFileAttachment(songFilePath, mime, `${baseFilename}${ext}`);
     } finally {
-      fs9.promises.unlink(tmpOut).catch(() => {
+      fs8.promises.unlink(tmpOut).catch(() => {
       });
     }
   }));
@@ -8891,7 +10875,7 @@ function createApiApp(options = {}) {
     const cleanName = titleParam.replace(/[^a-zA-Z0-9._\-\s]/g, "").trim().slice(0, 100) || "Zedvevo-Video";
     const cleanArtist = artistParam.replace(/[^a-zA-Z0-9._\-\s]/g, "").trim().slice(0, 80) || "Zedvevo";
     if (formatParam === "mp4") {
-      const stat = await fs9.promises.stat(resolved);
+      const stat = await fs8.promises.stat(resolved);
       res.setHeader("Content-Type", ext === ".webm" ? "video/webm" : "video/mp4");
       res.setHeader("Content-Length", String(stat.size));
       res.setHeader("Content-Disposition", `attachment; filename="${cleanName} (Zedvevo HD)${ext === ".webm" ? ".webm" : ".mp4"}"`);
@@ -8924,7 +10908,7 @@ function createApiApp(options = {}) {
         ],
         { timeout: 12e4 }
       );
-      const stat = await fs9.promises.stat(tmpOut);
+      const stat = await fs8.promises.stat(tmpOut);
       res.setHeader("Content-Type", "audio/mpeg");
       res.setHeader("Content-Length", String(stat.size));
       res.setHeader("Content-Disposition", `attachment; filename="${cleanName} - ${cleanArtist} (Zedvevo 320kbps).mp3"`);
@@ -8936,7 +10920,7 @@ function createApiApp(options = {}) {
         });
       });
     } finally {
-      fs9.promises.unlink(tmpOut).catch(() => {
+      fs8.promises.unlink(tmpOut).catch(() => {
       });
     }
   }));
@@ -9111,46 +11095,300 @@ function createApiApp(options = {}) {
     const tempStorage = await downloadManager.getTempStorageUsage();
     res.json({ ok: true, ...result, tempStorage });
   }));
-  const adsterraService = createAdsterraService();
+  const adsterraService = createAdsterraService({
+    getApiKey: () => getEffectiveAdsterraConfig().apiKey,
+    getPublisherId: () => getEffectiveAdsterraConfig().publisherId,
+    getWalletSnapshot: () => {
+      const cfg = getEffectiveAdsterraConfig();
+      return {
+        confirmedBalanceUsd: cfg.confirmedBalanceUsd,
+        pendingPaymentsUsd: cfg.pendingPaymentsUsd,
+        paidWithdrawalsTotalUsd: cfg.paidWithdrawalsTotalUsd,
+        balanceAsOfDate: cfg.balanceAsOfDate,
+        updatedAt: cfg.balanceUpdatedAt,
+        updatedBy: cfg.balanceUpdatedBy
+      };
+    }
+  });
+  function buildAdsterraConfigSummary(extra) {
+    const eff = getEffectiveAdsterraConfig();
+    return {
+      configured: Boolean(eff.apiKey),
+      source: eff.source,
+      hasStoredToken: eff.hasStoredToken,
+      hasEnvFallback: eff.hasEnvFallback,
+      maskedToken: eff.apiKey ? maskSecretKey(eff.apiKey) : "",
+      publisherId: eff.publisherId,
+      updatedAt: eff.updatedAt || "",
+      updatedBy: eff.updatedBy || "",
+      lastSyncedAt: eff.lastSyncedAt || "",
+      confirmedBalanceUsd: eff.confirmedBalanceUsd ?? null,
+      pendingPaymentsUsd: eff.pendingPaymentsUsd ?? null,
+      paidWithdrawalsTotalUsd: eff.paidWithdrawalsTotalUsd ?? null,
+      balanceAsOfDate: eff.balanceAsOfDate || "",
+      balanceUpdatedAt: eff.balanceUpdatedAt || "",
+      ...extra || {}
+    };
+  }
+  app2.get("/api/admin/adsterra/config", requireFirebaseAuth, adminRateLimiter, safeAsync(async (req, res) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: "Only verified administrators can view Adsterra API settings." });
+      return;
+    }
+    await hydrateAdsterraConfigFromFirestore(req.authToken);
+    res.json(buildAdsterraConfigSummary());
+  }));
+  app2.post("/api/admin/adsterra/config", requireFirebaseAuth, adminRateLimiter, safeAsync(async (req, res) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: "Only verified administrators can update the Adsterra API token." });
+      return;
+    }
+    await hydrateAdsterraConfigFromFirestore(req.authToken);
+    const existing = readStoredAdsterraConfig();
+    const body = req.body || {};
+    const clearToken = body.clearApiToken === true;
+    let submittedToken = typeof body.apiToken === "string" ? sanitizeCredentialInput(body.apiToken) : "";
+    if (/^x-api-key\s*:/i.test(submittedToken)) {
+      submittedToken = submittedToken.replace(/^x-api-key\s*:/i, "").trim();
+    }
+    if (submittedToken && (submittedToken.length < 8 || submittedToken.length > 256 || /\s/.test(submittedToken))) {
+      res.status(400).json({ error: "Enter a valid Adsterra Publisher API token (8\u2013256 characters, no spaces)." });
+      return;
+    }
+    const rawPubId = typeof body.publisherId === "string" ? body.publisherId.trim() : "";
+    if (rawPubId && !/^[a-zA-Z0-9_-]{1,32}$/.test(rawPubId)) {
+      res.status(400).json({ error: "Publisher ID must contain only letters, digits, hyphens, or underscores." });
+      return;
+    }
+    const parseMoneyField = (val, label) => {
+      if (val === void 0) return void 0;
+      if (val === null || val === "") return null;
+      const num = Number(val);
+      if (!Number.isFinite(num) || num < 0 || num > 1e7) {
+        throw new Error(`${label} must be a valid non-negative USD amount.`);
+      }
+      return Number(num.toFixed(4));
+    };
+    let nextConfirmedBalance = existing.confirmedBalanceUsd ?? null;
+    let nextPendingPayments = existing.pendingPaymentsUsd ?? null;
+    let nextPaidWithdrawals = existing.paidWithdrawalsTotalUsd ?? null;
+    let nextBalanceAsOfDate = existing.balanceAsOfDate || "";
+    let nextBalanceUpdatedAt = existing.balanceUpdatedAt || "";
+    let nextBalanceUpdatedBy = existing.balanceUpdatedBy || "";
+    const clearBalanceSnapshot = body.clearBalanceSnapshot === true;
+    if (clearBalanceSnapshot) {
+      nextConfirmedBalance = null;
+      nextPendingPayments = null;
+      nextPaidWithdrawals = null;
+      nextBalanceAsOfDate = "";
+      nextBalanceUpdatedAt = (/* @__PURE__ */ new Date()).toISOString();
+      nextBalanceUpdatedBy = req.userEmail || req.uid || "admin";
+    } else {
+      try {
+        const parsedBal = parseMoneyField(body.confirmedBalanceUsd, "Current Adsterra balance");
+        const parsedPending = parseMoneyField(body.pendingPaymentsUsd, "Pending payments");
+        const parsedPaid = parseMoneyField(body.paidWithdrawalsTotalUsd, "Paid withdrawals");
+        let walletChanged = false;
+        if (parsedBal !== void 0) {
+          nextConfirmedBalance = parsedBal;
+          walletChanged = true;
+        }
+        if (parsedPending !== void 0) {
+          nextPendingPayments = parsedPending;
+          walletChanged = true;
+        }
+        if (parsedPaid !== void 0) {
+          nextPaidWithdrawals = parsedPaid;
+          walletChanged = true;
+        }
+        if (typeof body.balanceAsOfDate === "string" && body.balanceAsOfDate.trim()) {
+          const cleanDate = body.balanceAsOfDate.trim();
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+            res.status(400).json({ error: "Balance as-of date must use YYYY-MM-DD format." });
+            return;
+          }
+          nextBalanceAsOfDate = cleanDate;
+          walletChanged = true;
+        } else if (walletChanged && !nextBalanceAsOfDate) {
+          nextBalanceAsOfDate = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+        }
+        if (walletChanged) {
+          nextBalanceUpdatedAt = (/* @__PURE__ */ new Date()).toISOString();
+          nextBalanceUpdatedBy = req.userEmail || req.uid || "admin";
+        }
+      } catch (valErr) {
+        res.status(400).json({ error: valErr instanceof Error ? valErr.message : "Invalid USD amount." });
+        return;
+      }
+    }
+    const nextCfg = {
+      apiKey: clearToken ? "" : submittedToken || existing.apiKey || "",
+      publisherId: rawPubId || existing.publisherId || getEffectiveAdsterraPublisherId(),
+      updatedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      updatedBy: req.userEmail || req.uid || "admin",
+      lastSyncedAt: existing.lastSyncedAt,
+      confirmedBalanceUsd: nextConfirmedBalance,
+      pendingPaymentsUsd: nextPendingPayments,
+      paidWithdrawalsTotalUsd: nextPaidWithdrawals,
+      balanceAsOfDate: nextBalanceAsOfDate || void 0,
+      balanceUpdatedAt: nextBalanceUpdatedAt || void 0,
+      balanceUpdatedBy: nextBalanceUpdatedBy || void 0
+    };
+    writeStoredAdsterraConfig(nextCfg);
+    adsterraService.clearCache();
+    const persistResult = await writeServerConfigToFirestoreDetailed(
+      "adsterra",
+      nextCfg,
+      req.userEmail || req.uid || "admin",
+      req.authToken
+    );
+    let testResult;
+    if (!clearToken && body.testConnection !== false && getEffectiveAdsterraConfig().apiKey) {
+      testResult = await adsterraService.testConnection();
+      if (testResult.connected && testResult.lastSyncedAt) {
+        nextCfg.lastSyncedAt = testResult.lastSyncedAt;
+        writeStoredAdsterraConfig(nextCfg);
+        await writeServerConfigToFirestoreDetailed(
+          "adsterra",
+          nextCfg,
+          req.userEmail || req.uid || "admin",
+          req.authToken
+        );
+      }
+    }
+    await writeAdminAuditLog({
+      adminId: req.uid || "admin",
+      adminEmail: req.userEmail || "admin",
+      action: clearToken ? "Removed Adsterra API Token" : clearBalanceSnapshot ? "Cleared Adsterra Balance Snapshot" : "Updated Adsterra Config",
+      targetType: "adsterra_config",
+      targetId: "adsterra",
+      details: `publisherId=${nextCfg.publisherId}, hasToken=${Boolean(nextCfg.apiKey)}, balance=${nextCfg.confirmedBalanceUsd ?? "unset"}, durable=${persistResult.ok}`.slice(0, 950)
+    });
+    res.json(
+      buildAdsterraConfigSummary({
+        saved: true,
+        persistedDurably: persistResult.ok,
+        storageBackend: persistResult.backend || "server_encrypted",
+        persistenceWarning: persistResult.ok ? void 0 : "Saved actively on this server. Set SUPABASE_SECRET_KEY (or ADSTERRA_API_KEY env var) to persist across all serverless restarts automatically.",
+        testResult
+      })
+    );
+  }));
+  app2.post("/api/admin/adsterra/test", requireFirebaseAuth, adminRateLimiter, safeAsync(async (req, res) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: "Only verified administrators can test the Adsterra connection." });
+      return;
+    }
+    await hydrateAdsterraConfigFromFirestore(req.authToken);
+    const result = await adsterraService.testConnection();
+    if (result.connected && result.lastSyncedAt) {
+      const existing = readStoredAdsterraConfig();
+      const updated = { ...existing, lastSyncedAt: result.lastSyncedAt };
+      writeStoredAdsterraConfig(updated);
+      void writeServerConfigToFirestore("adsterra", updated, req.userEmail || req.uid || "admin", req.authToken);
+    }
+    res.json(result);
+  }));
   app2.get("/api/admin/adsterra/stats", requireFirebaseAuth, adminRateLimiter, safeAsync(async (req, res) => {
     if (!isVerifiedAdminRequest(req)) {
       res.status(403).json({ error: "Only verified administrators can view Adsterra earnings." });
       return;
     }
+    await hydrateAdsterraConfigFromFirestore(req.authToken);
     const forceRefresh = req.query.refresh === "1" || req.query.refresh === "true";
     const rawDomainId = typeof req.query.domainId === "string" ? Number(req.query.domainId) : NaN;
     const domainId = Number.isFinite(rawDomainId) && rawDomainId > 0 ? Math.trunc(rawDomainId) : null;
+    const rawPlacementId = typeof req.query.placementId === "string" ? Number(req.query.placementId) : NaN;
+    const placementId = Number.isFinite(rawPlacementId) && rawPlacementId > 0 ? Math.trunc(rawPlacementId) : null;
+    const startDate = typeof req.query.startDate === "string" ? req.query.startDate.trim() : void 0;
+    const finishDate = typeof req.query.finishDate === "string" ? req.query.finishDate.trim() : void 0;
     try {
-      const stats = await adsterraService.fetchLiveStats({ forceRefresh, domainId });
+      const stats = await adsterraService.fetchLiveStats({
+        forceRefresh,
+        domainId,
+        placementId,
+        startDate,
+        finishDate
+      });
       res.json(stats);
     } catch (err) {
       const message = err instanceof Error ? err.message : "Unable to reach Adsterra Publisher API.";
+      const effCfg = getEffectiveAdsterraConfig();
+      const configured = Boolean(effCfg.apiKey);
+      const hasSnap = typeof effCfg.confirmedBalanceUsd === "number" && Number.isFinite(effCfg.confirmedBalanceUsd);
+      const snapBal = hasSnap ? Number(effCfg.confirmedBalanceUsd) : null;
+      const snapPending = typeof effCfg.pendingPaymentsUsd === "number" && Number.isFinite(effCfg.pendingPaymentsUsd) ? Number(effCfg.pendingPaymentsUsd) : null;
+      const snapPaid = typeof effCfg.paidWithdrawalsTotalUsd === "number" && Number.isFinite(effCfg.paidWithdrawalsTotalUsd) ? Number(effCfg.paidWithdrawalsTotalUsd) : null;
       res.status(502).json({
-        configured: Boolean(getEffectiveAdsterraApiKey()),
+        configured,
         connected: false,
-        publisherId: getEffectiveAdsterraPublisherId(),
+        connectionStatus: configured ? "failed" : "not_configured",
+        publisherId: effCfg.publisherId,
         currency: "USD",
-        balanceNote: "Live Adsterra API fetch failed. Check ADSTERRA_API_KEY and network connectivity.",
+        balanceNote: "Live Adsterra API fetch failed. Check your Adsterra Publisher API token and network connectivity.",
         error: message,
         fetchedAt: (/* @__PURE__ */ new Date()).toISOString(),
         selectedDomainId: domainId,
+        selectedPlacementId: placementId,
+        countrySupported: false,
+        dailyBreakdown: [],
+        weeklyBreakdown: [],
+        countryBreakdown: [],
+        availablePlacements: [],
+        accountFinancials: {
+          balanceSupported: hasSnap,
+          paymentHistorySupported: snapPaid !== null,
+          portalSnapshotConfigured: hasSnap,
+          confirmedBalanceUsd: snapBal,
+          balanceAsOfDate: effCfg.balanceAsOfDate || void 0,
+          accruedSinceSnapshotUsd: null,
+          balanceUpdatedAt: effCfg.balanceUpdatedAt || void 0,
+          currentBalance: snapBal,
+          pendingPayments: snapPending,
+          paidWithdrawalsTotal: snapPaid,
+          remainingPayableBalance: snapBal !== null ? Math.max(0, Number((snapBal - (snapPending ?? 0)).toFixed(4))) : null,
+          portalUrl: "https://publishers.adsterra.com/",
+          note: hasSnap ? `Live Adsterra API connection failed, so live accrued earnings could not be added. Showing your saved portal balance snapshot ($${snapBal.toFixed(2)} as of ${effCfg.balanceAsOfDate || "last update"}).` : "Wallet balance and payout history are unavailable when the API connection fails or is not exposed by Publisher API v3."
+        },
         summary: {
           estimatedTotalEarnings: 0,
+          lifetimeImpressions: 0,
+          lifetimeClicks: 0,
+          lifetimeRangeStart: `${(/* @__PURE__ */ new Date()).getUTCFullYear() - 4}-01-01`,
           previousYearEarnings: 0,
           last12MonthsEarnings: 0,
           last12MonthsImpressions: 0,
           last12MonthsClicks: 0,
+          last12MonthsCpm: 0,
+          last12MonthsCtr: 0,
           thisMonthEarnings: 0,
           thisMonthImpressions: 0,
           thisMonthClicks: 0,
           thisMonthCpm: 0,
           thisMonthCtr: 0,
           lastMonthEarnings: 0,
+          lastMonthImpressions: 0,
+          lastMonthClicks: 0,
+          lastMonthCpm: 0,
+          lastMonthCtr: 0,
+          last7DaysEarnings: 0,
+          last7DaysImpressions: 0,
+          last7DaysClicks: 0,
+          last7DaysCpm: 0,
+          last7DaysCtr: 0,
+          last30DaysEarnings: 0,
+          last30DaysImpressions: 0,
+          last30DaysClicks: 0,
+          last30DaysCpm: 0,
+          last30DaysCtr: 0,
           todayEarnings: 0,
           todayImpressions: 0,
           todayClicks: 0,
           todayCpm: 0,
+          todayCtr: 0,
           yesterdayEarnings: 0,
+          yesterdayImpressions: 0,
+          yesterdayClicks: 0,
           zedvevoDomainEarnings12m: 0,
           zedvevoDomainImpressions12m: 0,
           zedvevoDomainClicks12m: 0,
@@ -9163,20 +11401,194 @@ function createApiApp(options = {}) {
       });
     }
   }));
-  app2.get("/api/downloads/probe", safeAsync(async (req, res) => {
-    const fileUrl = typeof req.query.file === "string" ? req.query.file.trim() : "";
-    const mediaType = req.query.type === "video" ? "video" : "song";
-    const mediaId = typeof req.query.mediaId === "string" ? req.query.mediaId.trim() : "";
-    if (!fileUrl || !fileUrl.startsWith("/uploads/")) {
+  app2.get("/api/downloads/resolve-video", safeAsync(async (req, res) => {
+    const rawUrl = typeof req.query.url === "string" ? req.query.url.trim().slice(0, 600) : "";
+    const rawId = typeof req.query.id === "string" ? req.query.id.trim().slice(0, 160) : "";
+    let detectedYoutubeId = extractYouTubeId(rawUrl);
+    if (!detectedYoutubeId && rawId && /^[a-zA-Z0-9_-]{11}$/.test(rawId.replace(/^yt_/, ""))) {
+      const stripped = rawId.replace(/^yt_/, "");
+      if (rawId.startsWith("yt_")) detectedYoutubeId = stripped;
+    }
+    let zedKeyOrSlug = rawId.replace(/^yt_/, "").trim();
+    let directUploadPath = rawUrl.startsWith("/uploads/") ? rawUrl : "";
+    if (!directUploadPath && rawUrl) {
+      try {
+        const parsed = new URL(rawUrl, "https://zedvevo.xyz");
+        if (parsed.pathname.startsWith("/uploads/")) {
+          directUploadPath = parsed.pathname;
+        }
+        const shareVid = parsed.searchParams.get("shareVideo");
+        if (shareVid && !zedKeyOrSlug) {
+          zedKeyOrSlug = shareVid;
+        }
+        const pathMatch = parsed.pathname.match(/^\/(?:share\/)?video\/([^/?#]+)/);
+        if (pathMatch && !zedKeyOrSlug) {
+          zedKeyOrSlug = decodeURIComponent(pathMatch[1]);
+        }
+        const urlParam = parsed.searchParams.get("url");
+        if (urlParam && !detectedYoutubeId) {
+          detectedYoutubeId = extractYouTubeId(urlParam);
+        }
+      } catch {
+      }
+    }
+    let matchedDoc = null;
+    if (zedKeyOrSlug) {
+      matchedDoc = await readFirestoreDocByKeyOrSlug("videos", zedKeyOrSlug).catch(() => null);
+    }
+    if (!matchedDoc && (detectedYoutubeId || directUploadPath || zedKeyOrSlug)) {
+      const allVideoDocs = await listFirestoreCollectionDocs("videos").catch(() => []);
+      matchedDoc = allVideoDocs.find((v) => {
+        if (detectedYoutubeId && v.youtubeId === detectedYoutubeId) return true;
+        if (directUploadPath && (v.allowedDownloadUrl === directUploadPath || v.videoUrl === directUploadPath)) {
+          return true;
+        }
+        if (zedKeyOrSlug && (v.id === zedKeyOrSlug || v.slug === zedKeyOrSlug)) return true;
+        return false;
+      }) || null;
+    }
+    const ytId = detectedYoutubeId || (typeof matchedDoc?.youtubeId === "string" && /^[a-zA-Z0-9_-]{11}$/.test(matchedDoc.youtubeId) ? matchedDoc.youtubeId : null);
+    const candidateUrls = Array.from(
+      new Set(
+        [
+          typeof matchedDoc?.allowedDownloadUrl === "string" ? matchedDoc.allowedDownloadUrl.trim() : "",
+          typeof matchedDoc?.videoUrl === "string" ? matchedDoc.videoUrl.trim() : "",
+          directUploadPath
+        ].filter((u) => u.startsWith("/uploads/"))
+      )
+    );
+    const downloadPermitted = matchedDoc ? matchedDoc.downloadPermitted !== false : Boolean(directUploadPath);
+    let resolvedFileUrl = "";
+    let diskPath = null;
+    if (downloadPermitted) {
+      for (const candidate of candidateUrls) {
+        const found = await ensureUploadFileOnDisk(candidate);
+        if (found) {
+          diskPath = found;
+          resolvedFileUrl = candidate;
+          break;
+        }
+      }
+    }
+    let ytMeta = null;
+    if (ytId && (!matchedDoc || !matchedDoc.title)) {
+      const officialToken = await refreshOfficialTokenIfNeeded().catch(() => null);
+      const ytApiKey = getEffectiveYouTubeConfig().apiKey || "";
+      if (officialToken || ytApiKey) {
+        try {
+          const lookupUrl = new URL("https://www.googleapis.com/youtube/v3/videos");
+          lookupUrl.searchParams.set("part", "snippet,contentDetails");
+          lookupUrl.searchParams.set("id", ytId);
+          if (!officialToken && ytApiKey) lookupUrl.searchParams.set("key", ytApiKey);
+          const apiRes = await fetch(lookupUrl.toString(), {
+            headers: officialToken ? { Authorization: `Bearer ${officialToken}` } : {},
+            signal: AbortSignal.timeout(5e3)
+          });
+          const apiData = await apiRes.json().catch(() => null);
+          const item = Array.isArray(apiData?.items) ? apiData.items[0] : null;
+          if (apiRes.ok && item) {
+            ytMeta = {
+              title: item.snippet?.title,
+              channelTitle: item.snippet?.channelTitle,
+              description: item.snippet?.description,
+              thumbnailUrl: item.snippet?.thumbnails?.maxres?.url || item.snippet?.thumbnails?.high?.url || item.snippet?.thumbnails?.medium?.url || `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`,
+              duration: formatIsoDuration(item.contentDetails?.duration)
+            };
+          }
+        } catch {
+        }
+      }
+      if (!ytMeta) {
+        try {
+          const oembedUrl = new URL("https://www.youtube.com/oembed");
+          oembedUrl.searchParams.set("url", `https://www.youtube.com/watch?v=${ytId}`);
+          oembedUrl.searchParams.set("format", "json");
+          const oRes = await fetch(oembedUrl.toString(), { signal: AbortSignal.timeout(5e3) });
+          if (oRes.ok) {
+            const oJson = await oRes.json().catch(() => null);
+            if (oJson) {
+              ytMeta = {
+                title: oJson.title,
+                channelTitle: oJson.author_name,
+                thumbnailUrl: oJson.thumbnail_url || `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`
+              };
+            }
+          }
+        } catch {
+        }
+      }
+    }
+    const recognized = Boolean(matchedDoc || ytId || directUploadPath);
+    if (!recognized) {
       res.json({
         ok: false,
+        recognized: false,
         authorized: false,
-        error: "Streaming available \u2014 Download is only authorized for files uploaded directly to Zedvevo or explicitly cleared by the rights holder.",
-        qualities: []
+        error: "Could not recognize a valid YouTube or Zedvevo video link."
       });
       return;
     }
-    let resolvedFileUrl = fileUrl;
+    const cfg = await hydrateDownloadSettings();
+    let probe = null;
+    if (diskPath && resolvedFileUrl) {
+      const rawProbe = await downloadManager.probeMediaFile(diskPath, cfg);
+      probe = {
+        ...rawProbe,
+        authorized: true,
+        resolvedFileUrl,
+        settings: {
+          mp3Enabled: cfg.mp3Enabled,
+          mp4Enabled: cfg.mp4Enabled,
+          originalEnabled: cfg.originalEnabled,
+          requireAuth: cfg.requireAuth
+        }
+      };
+    }
+    const title = typeof matchedDoc?.title === "string" && matchedDoc.title || ytMeta?.title || (ytId ? `YouTube Video (${ytId})` : "Zedvevo Video");
+    const artistName = typeof matchedDoc?.artistName === "string" && matchedDoc.artistName || typeof matchedDoc?.channelName === "string" && matchedDoc.channelName || ytMeta?.channelTitle || "Zedvevo Creator";
+    const thumbnailUrl = typeof matchedDoc?.thumbnailUrl === "string" && matchedDoc.thumbnailUrl || ytMeta?.thumbnailUrl || (ytId ? `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg` : "");
+    const duration = typeof matchedDoc?.duration === "string" && matchedDoc.duration || ytMeta?.duration || (typeof probe?.durationFormatted === "string" ? probe.durationFormatted : "") || "";
+    const authorized = Boolean(diskPath && resolvedFileUrl && downloadPermitted);
+    const canonicalUrl = ytId ? `https://www.youtube.com/watch?v=${ytId}` : resolvedFileUrl || rawUrl;
+    let reason = "";
+    if (!authorized) {
+      if (matchedDoc && matchedDoc.downloadPermitted === false) {
+        reason = "Downloads have been disabled by the rights holder for this video.";
+      } else if (ytId && !resolvedFileUrl) {
+        reason = "Streaming & preview are available. Direct MP4/MP3 file downloads are only permitted when the creator or rights holder uploads the authorized source video file on Zedvevo.";
+      } else if (candidateUrls.length > 0 && !diskPath) {
+        reason = "The authorized video source file is missing from Zedvevo cloud storage.";
+      } else {
+        reason = "No authorized downloadable source file is attached to this video yet.";
+      }
+    }
+    res.json({
+      ok: true,
+      recognized: true,
+      authorized,
+      reason: reason || void 0,
+      canonicalUrl,
+      video: {
+        id: typeof matchedDoc?.id === "string" && matchedDoc.id || (ytId ? `yt_${ytId}` : rawId || "video"),
+        slug: typeof matchedDoc?.slug === "string" ? matchedDoc.slug : void 0,
+        title,
+        artistName,
+        thumbnailUrl,
+        duration,
+        description: typeof matchedDoc?.description === "string" && matchedDoc.description || ytMeta?.description || "",
+        youtubeId: ytId || void 0,
+        sourceType: diskPath ? "device" : "youtube",
+        videoUrl: typeof matchedDoc?.videoUrl === "string" && matchedDoc.videoUrl || resolvedFileUrl || void 0,
+        resolvedFileUrl: resolvedFileUrl || void 0,
+        downloadPermitted
+      },
+      probe
+    });
+  }));
+  app2.get("/api/downloads/probe", safeAsync(async (req, res) => {
+    let fileUrl = typeof req.query.file === "string" ? req.query.file.trim() : "";
+    const mediaType = req.query.type === "video" ? "video" : "song";
+    const mediaId = typeof req.query.mediaId === "string" ? req.query.mediaId.trim() : "";
     let fsDoc = null;
     if (mediaId) {
       const col = mediaType === "video" ? "videos" : "musicTracks";
@@ -9190,7 +11602,23 @@ function createApiApp(options = {}) {
         });
         return;
       }
+      if ((!fileUrl || !fileUrl.startsWith("/uploads/")) && fsDoc) {
+        const candidate = mediaType === "video" ? typeof fsDoc.allowedDownloadUrl === "string" && fsDoc.allowedDownloadUrl || typeof fsDoc.videoUrl === "string" && fsDoc.videoUrl || "" : typeof fsDoc.originalAudioUrl === "string" && fsDoc.originalAudioUrl || typeof fsDoc.audioUrl === "string" && fsDoc.audioUrl || "";
+        if (candidate.startsWith("/uploads/")) {
+          fileUrl = candidate;
+        }
+      }
     }
+    if (!fileUrl || !fileUrl.startsWith("/uploads/")) {
+      res.json({
+        ok: false,
+        authorized: false,
+        error: "Streaming available \u2014 Download is only authorized for files uploaded directly to Zedvevo or explicitly cleared by the rights holder.",
+        qualities: []
+      });
+      return;
+    }
+    let resolvedFileUrl = fileUrl;
     let diskPath = await ensureUploadFileOnDisk(resolvedFileUrl);
     if (!diskPath && fsDoc) {
       const altUrls = mediaType === "song" ? [fsDoc.originalAudioUrl, fsDoc.audioUrl, fsDoc.brandedAudioUrl] : [fsDoc.allowedDownloadUrl, fsDoc.videoUrl];
@@ -9327,7 +11755,7 @@ function createApiApp(options = {}) {
       if (candidate.startsWith("/assets/")) {
         const assetRel = candidate.replace(/^\/+/, "");
         const publicFile = path9.resolve(process.cwd(), "public", assetRel);
-        if (publicFile.startsWith(path9.resolve(process.cwd(), "public") + path9.sep) && fs9.existsSync(publicFile)) {
+        if (publicFile.startsWith(path9.resolve(process.cwd(), "public") + path9.sep) && fs8.existsSync(publicFile)) {
           return publicFile;
         }
         return null;
@@ -9340,7 +11768,7 @@ function createApiApp(options = {}) {
           const buf = Buffer.from(m[2], "base64");
           if (buf.length < 32 || buf.length > 5 * 1024 * 1024) return null;
           const tmpCover = path9.join(os2.tmpdir(), `zv-cover-${crypto6.randomBytes(6).toString("hex")}${ext}`);
-          await fs9.promises.writeFile(tmpCover, buf);
+          await fs8.promises.writeFile(tmpCover, buf);
           return tmpCover;
         } catch {
           return null;
@@ -9364,7 +11792,7 @@ function createApiApp(options = {}) {
             if (arr.byteLength < 32 || arr.byteLength > 5 * 1024 * 1024) return null;
             const ext = ct.includes("png") ? ".png" : ct.includes("webp") ? ".webp" : ".jpg";
             const tmpCover = path9.join(os2.tmpdir(), `zv-cover-${crypto6.randomBytes(6).toString("hex")}${ext}`);
-            await fs9.promises.writeFile(tmpCover, Buffer.from(arr));
+            await fs8.promises.writeFile(tmpCover, Buffer.from(arr));
             return tmpCover;
           } finally {
             clearTimeout(timer);
@@ -9459,11 +11887,11 @@ function createApiApp(options = {}) {
       return;
     }
     const job = downloadManager.getJob(jobId);
-    if (!job || !job.outputPath || !fs9.existsSync(job.outputPath)) {
+    if (!job || !job.outputPath || !fs8.existsSync(job.outputPath)) {
       res.status(404).json({ error: "Converted file is no longer available. Please start a new download." });
       return;
     }
-    const stat = await fs9.promises.stat(job.outputPath);
+    const stat = await fs8.promises.stat(job.outputPath);
     if (stat.size <= 0) {
       res.status(500).json({ error: "Generated download file is empty. Please retry conversion." });
       return;
@@ -9705,12 +12133,16 @@ function createApiApp(options = {}) {
     if (collectionName === "facebook_page_secrets" && !authToken) {
       return [];
     }
+    if (!authToken) {
+      const publicDocs = await queryPublicFirestoreCollectionRest(collectionName, maxRows);
+      return publicDocs || [];
+    }
     try {
       const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/${encodeURIComponent(collectionName)}?pageSize=${Math.min(maxRows, 300)}`;
-      const headers = authToken ? { Authorization: `Bearer ${authToken}` } : {};
+      const headers = { Authorization: `Bearer ${authToken}` };
       const res = await fetch(url, { headers, signal: AbortSignal.timeout(5e3) });
       if (!res.ok) {
-        if ((res.status === 401 || res.status === 403) && collectionName !== "facebook_page_secrets") {
+        if (res.status === 401 || res.status === 403) {
           const publicDocs = await queryPublicFirestoreCollectionRest(collectionName, maxRows);
           if (publicDocs && publicDocs.length > 0) return publicDocs;
         }
@@ -11158,7 +13590,7 @@ function createApiApp(options = {}) {
       return;
     }
     try {
-      const entries = await fs9.promises.readdir(UPLOADS_DIR, { withFileTypes: true });
+      const entries = await fs8.promises.readdir(UPLOADS_DIR, { withFileTypes: true });
       let totalBytes = 0;
       let totalFiles = 0;
       let audioCount = 0;
@@ -11173,7 +13605,7 @@ function createApiApp(options = {}) {
         if (!entry.isFile()) continue;
         totalFiles += 1;
         const fullPath = path9.join(UPLOADS_DIR, entry.name);
-        const stat = await fs9.promises.stat(fullPath).catch(() => null);
+        const stat = await fs8.promises.stat(fullPath).catch(() => null);
         const sz = stat ? stat.size : 0;
         totalBytes += sz;
         const ext = path9.extname(entry.name).toLowerCase();
@@ -12126,7 +14558,7 @@ function createApiApp(options = {}) {
         error: "YouTube did not return a resumable upload session URL."
       };
     }
-    const fileBuffer = await fs9.promises.readFile(params.filePath);
+    const fileBuffer = await fs8.promises.readFile(params.filePath);
     const putRes = await fetch(uploadLocation, {
       method: "PUT",
       headers: {
@@ -12144,9 +14576,9 @@ function createApiApp(options = {}) {
       };
     }
     let uploadedThumbUrl = "";
-    if (params.thumbnailPath && fs9.existsSync(params.thumbnailPath)) {
+    if (params.thumbnailPath && fs8.existsSync(params.thumbnailPath)) {
       try {
-        const thumbBytes = await fs9.promises.readFile(params.thumbnailPath);
+        const thumbBytes = await fs8.promises.readFile(params.thumbnailPath);
         const thumbMime = params.thumbnailMimeType || "image/jpeg";
         const thumbRes = await fetch(
           `https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=${encodeURIComponent(ytVideo.id)}&uploadType=media`,
@@ -12223,7 +14655,7 @@ function createApiApp(options = {}) {
           res.status(400).json({ error: "Video title is required for publishing." });
           return;
         }
-        const fileBytes = await fs9.promises.readFile(resolvedPath);
+        const fileBytes = await fs8.promises.readFile(resolvedPath);
         const fileHash = crypto6.createHash("sha256").update(fileBytes).digest("hex");
         let clientHashes = [];
         try {
@@ -12246,7 +14678,7 @@ function createApiApp(options = {}) {
           if (filename.startsWith("yt_retry_")) return filename;
           const retryName = `yt_retry_${filename}`;
           const retryPath = path9.resolve(UPLOADS_DIR, retryName);
-          await fs9.promises.rename(resolvedPath, retryPath);
+          await fs8.promises.rename(resolvedPath, retryPath);
           if (fileBytes.length <= 4 * 1024 * 1024) {
             void persistUploadToMediaStore({
               filename: retryName,
@@ -12310,7 +14742,7 @@ function createApiApp(options = {}) {
           ytToken
         });
         if (tempAutoThumb) {
-          fs9.promises.unlink(tempAutoThumb).catch(() => {
+          fs8.promises.unlink(tempAutoThumb).catch(() => {
           });
         }
         if (!result.ok || !result.video) {
@@ -12334,6 +14766,15 @@ function createApiApp(options = {}) {
           return;
         }
         seenUploadFileHashes.add(fileHash);
+        const allowedDownloadUrl = `/uploads/${filename}`;
+        void persistUploadToMediaStore({
+          filename,
+          filePath: resolvedPath,
+          mimeType,
+          uploadedBy: req.uid || "anonymous",
+          authToken: req.authToken
+        }).catch(() => {
+        });
         if (verifiedPaymentRef) {
           const ledger = readLedger2();
           const tx = ledger.transactions[verifiedPaymentRef];
@@ -12346,7 +14787,8 @@ function createApiApp(options = {}) {
         }
         res.json({
           ...result.video,
-          fileHash
+          fileHash,
+          allowedDownloadUrl
         });
       } catch {
         if (verifiedPaymentRef) {
@@ -12364,12 +14806,12 @@ function createApiApp(options = {}) {
         }
       } finally {
         if (!preserveForRetry && unlinkSourceOnFinish) {
-          fs9.promises.unlink(resolvedPath).catch(() => {
+          fs8.promises.unlink(resolvedPath).catch(() => {
           });
         }
         if (thumbFile) {
           const thumbResolved = path9.resolve(UPLOADS_DIR, thumbFile.filename);
-          fs9.promises.unlink(thumbResolved).catch(() => {
+          fs8.promises.unlink(thumbResolved).catch(() => {
           });
         }
       }
@@ -12383,7 +14825,7 @@ function createApiApp(options = {}) {
             res.status(400).json({ error: "Staged video file not found in /uploads/ storage." });
             return;
           }
-          const stat = await fs9.promises.stat(resolvedPath);
+          const stat = await fs8.promises.stat(resolvedPath);
           const filename = path9.basename(resolvedPath);
           const allowed = resolveAllowedUploadType(
             typeof req.body?.mimeType === "string" ? req.body.mimeType : "",
@@ -12400,7 +14842,7 @@ function createApiApp(options = {}) {
             mimeType: allowed.mime,
             fileSize: stat.size,
             uploadedThumbPath,
-            unlinkSourceOnFinish: true
+            unlinkSourceOnFinish: false
           });
         } catch (err) {
           console.error("[central-upload-json-error]", err);
@@ -12441,7 +14883,7 @@ function createApiApp(options = {}) {
         fileSize: videoFile.size,
         thumbFile,
         uploadedThumbPath,
-        unlinkSourceOnFinish: true
+        unlinkSourceOnFinish: false
       });
     });
   });
@@ -12466,7 +14908,7 @@ function createApiApp(options = {}) {
       return;
     }
     try {
-      const stat = await fs9.promises.stat(resolved);
+      const stat = await fs8.promises.stat(resolved);
       const ext = path9.extname(resolved).toLowerCase();
       const mimeType = ext === ".mov" ? "video/quicktime" : ext === ".webm" ? "video/webm" : "video/mp4";
       const safePrivacy = privacyStatus === "unlisted" || privacyStatus === "private" ? privacyStatus : "public";
@@ -12487,7 +14929,7 @@ function createApiApp(options = {}) {
       if (typeof fileHash === "string" && fileHash) {
         seenUploadFileHashes.add(fileHash);
       }
-      fs9.promises.unlink(resolved).catch(() => {
+      fs8.promises.unlink(resolved).catch(() => {
       });
       res.json(result.video);
     } catch {
@@ -12497,9 +14939,14 @@ function createApiApp(options = {}) {
   app2.post("/api/media/process-thumbnail", requireFirebaseAuth, uploadRateLimiter, safeAsync(async (req, res) => {
     const body = req.body || {};
     const mediaType = body.mediaType === "video" ? "video" : body.mediaType === "album" ? "album" : body.mediaType === "icon" ? "icon" : body.mediaType === "logo" ? "logo" : "song";
+    const sourceImgParam = typeof body.sourceImageUrl === "string" ? body.sourceImageUrl.trim() : "";
+    if ((mediaType === "song" || mediaType === "album") && (!sourceImgParam || sourceImgParam.includes("zedvevo-logo.svg") || sourceImgParam.includes("zedvevo-og.png"))) {
+      res.status(400).json({ error: "Real cover artwork is required. Please upload a valid image file." });
+      return;
+    }
     const result = await generateStandardizedThumbnails({
       mediaType,
-      sourceImageUrl: typeof body.sourceImageUrl === "string" ? body.sourceImageUrl : void 0,
+      sourceImageUrl: sourceImgParam || void 0,
       sourceVideoUrl: typeof body.sourceVideoUrl === "string" ? body.sourceVideoUrl : void 0,
       youtubeId: typeof body.youtubeId === "string" ? body.youtubeId : void 0,
       title: typeof body.title === "string" ? body.title : void 0,
@@ -12509,7 +14956,7 @@ function createApiApp(options = {}) {
       authToken: req.authToken
     });
     if (!result) {
-      res.status(500).json({ error: "Unable to generate standardized thumbnail variants." });
+      res.status(500).json({ error: "Unable to process the uploaded artwork image. Please re-upload a valid JPG, PNG, or WebP image." });
       return;
     }
     res.json({ ok: true, ...result });
@@ -12568,6 +15015,27 @@ function createApiApp(options = {}) {
     return { stringValue: String(val) };
   }
   async function queryPublicFirestoreCollectionRest(collectionName, maxRows = 200) {
+    if (DISABLE_FIRESTORE_DB) {
+      const sbTable = FIRESTORE_COL_TO_SUPABASE_TABLE[collectionName];
+      if (!sbTable) return [];
+      const rows = await listSupabaseRows(sbTable, Math.min(Math.max(1, maxRows), 500)).catch(() => []);
+      if (collectionName === "musicTracks" || collectionName === "videos" || collectionName === "podcasts" || collectionName === "podcast_episodes" || collectionName === "albums") {
+        return rows.filter((r) => r.isPublished !== false);
+      }
+      if (collectionName === "awards_campaigns") {
+        return rows.filter((r) => ["active", "paused", "closed"].includes(String(r.status || "")));
+      }
+      if (collectionName === "award_nominees") {
+        return rows.filter((r) => r.status === "approved");
+      }
+      if (collectionName === "playlists") {
+        return rows.filter((r) => r.isPublic !== false);
+      }
+      if (collectionName === "advertisements") {
+        return rows.filter((r) => r.active !== false);
+      }
+      return rows;
+    }
     if (!firebaseProjectId || !firestoreDatabaseId) return [];
     let where = null;
     if (collectionName === "musicTracks" || collectionName === "videos" || collectionName === "podcasts" || collectionName === "podcast_episodes" || collectionName === "albums") {
@@ -12664,6 +15132,14 @@ function createApiApp(options = {}) {
           value: { integerValue: "0" }
         }
       };
+    } else if (collectionName === "artist_profiles") {
+      where = {
+        fieldFilter: {
+          field: { fieldPath: "followersCount" },
+          op: "GREATER_THAN_OR_EQUAL",
+          value: { integerValue: "0" }
+        }
+      };
     } else if (collectionName === "advertisements") {
       where = {
         fieldFilter: {
@@ -12676,26 +15152,60 @@ function createApiApp(options = {}) {
     if (!where) return null;
     try {
       const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents:runQuery`;
-      const res = await fetch(url, {
+      const structuredQuery = {
+        from: [{ collectionId: collectionName }],
+        where,
+        limit: Math.min(Math.max(1, maxRows), 300)
+      };
+      if (collectionName === "facebook_posts") {
+        structuredQuery.orderBy = [{ field: { fieldPath: "publishedAtMs" }, direction: "DESCENDING" }];
+      }
+      let res = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          structuredQuery: {
-            from: [{ collectionId: collectionName }],
-            where,
-            limit: Math.min(Math.max(1, maxRows), 300)
-          }
-        }),
+        body: JSON.stringify({ structuredQuery }),
         signal: AbortSignal.timeout(8e3)
       });
+      if (!res.ok && structuredQuery.orderBy) {
+        delete structuredQuery.orderBy;
+        res = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ structuredQuery }),
+          signal: AbortSignal.timeout(8e3)
+        });
+      }
       if (!res.ok) return [];
       const rows = await res.json();
-      return rows.map((r) => r.document ? decodeFirestoreDocument(r.document) : null).filter((d) => Boolean(d));
+      const decoded = rows.map((r) => r.document ? decodeFirestoreDocument(r.document) : null).filter((d) => Boolean(d));
+      if (collectionName === "facebook_posts") {
+        decoded.sort((a, b) => Number(b.publishedAtMs || 0) - Number(a.publishedAtMs || 0));
+      }
+      return decoded;
     } catch {
       return [];
     }
   }
   async function listFirestoreCollectionDocs(collectionName, authToken) {
+    if (DISABLE_FIRESTORE_DB) {
+      if (collectionName === "jingleSettings") {
+        const doc = await fetchExistingSupabasePayload("app_settings", "jingle_settings").catch(() => null);
+        return doc ? [doc] : [];
+      }
+      if (collectionName === "adminSettings" || collectionName === "publicConfig") {
+        const doc = await fetchExistingSupabasePayload("app_settings", "admin_settings").catch(() => null);
+        return doc ? [doc] : [];
+      }
+      if (collectionName === "award_settings") {
+        const doc = await fetchExistingSupabasePayload("app_settings", "award_settings").catch(() => null);
+        return doc ? [doc] : [];
+      }
+      const sbTable = FIRESTORE_COL_TO_SUPABASE_TABLE[collectionName];
+      if (sbTable) {
+        return await listSupabaseRows(sbTable, 500).catch(() => []);
+      }
+      return [];
+    }
     const adminDb = getAdminFirestore();
     if (adminDb) {
       try {
@@ -12733,7 +15243,34 @@ function createApiApp(options = {}) {
   }
   async function readFirestoreDocByKeyOrSlug(collectionName, key, authToken) {
     const clean = key.trim();
-    if (!clean || !firebaseProjectId || !firestoreDatabaseId) return null;
+    if (!clean) return null;
+    if (DISABLE_FIRESTORE_DB) {
+      const sbTable = FIRESTORE_COL_TO_SUPABASE_TABLE[collectionName];
+      if (!sbTable) return null;
+      const direct = await fetchExistingSupabasePayload(sbTable, clean).catch(() => null);
+      if (direct) return { ...direct, id: String(direct.id || direct.uid || clean) };
+      const rows = await listSupabaseRows(sbTable, 500).catch(() => []);
+      const cleanLower = clean.toLowerCase();
+      const tailMatch = cleanLower.match(/-([a-z0-9]{5,10})$/)?.[1] || "";
+      const found = rows.find((d) => {
+        const docId = String(d.id || d.uid || "").trim();
+        const docSlug = String(d.slug || "").trim().toLowerCase();
+        const uname = String(d.username || "").trim().toLowerCase();
+        if (docId === clean || docSlug && docSlug === cleanLower || uname && uname === cleanLower) {
+          return true;
+        }
+        const rawTitle = String(d.title || d.name || d.displayName || d.stageName || "").trim();
+        const computedSlug = `${slugifySharePart(rawTitle || "zedvevo")}-${docId.replace(/[^a-zA-Z0-9]/g, "").slice(-6)}`.toLowerCase();
+        if (computedSlug === cleanLower) return true;
+        if (tailMatch && tailMatch.length >= 6) {
+          const idTail6 = docId.replace(/[^a-zA-Z0-9]/g, "").slice(-6).toLowerCase();
+          if (idTail6 && idTail6 === tailMatch) return true;
+        }
+        return false;
+      });
+      return found || null;
+    }
+    if (!firebaseProjectId || !firestoreDatabaseId) return null;
     const adminDb = getAdminFirestore();
     if (adminDb) {
       try {
@@ -12813,6 +15350,19 @@ function createApiApp(options = {}) {
     return null;
   }
   async function patchFirestoreMediaDoc(collectionName, docId, fullUpdates, coreUpdates, authToken) {
+    if (DISABLE_FIRESTORE_DB) {
+      const sbTable = FIRESTORE_COL_TO_SUPABASE_TABLE[collectionName];
+      if (!sbTable) return { ok: false, usedFallbackCore: false };
+      const existing = await fetchExistingSupabasePayload(sbTable, docId).catch(() => null) || {};
+      const merged = {
+        ...existing,
+        ...fullUpdates,
+        id: docId,
+        updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+      };
+      const sbRes = await pushBatchToSupabase({ [sbTable]: [merged] });
+      return { ok: sbRes.ok, usedFallbackCore: false };
+    }
     const adminDb = getAdminFirestore();
     if (adminDb) {
       try {
@@ -12886,6 +15436,192 @@ function createApiApp(options = {}) {
       needsMetadata
     };
   }
+  const realtimeClients = /* @__PURE__ */ new Set();
+  const MAX_REALTIME_CLIENTS = 500;
+  let realtimeVersionTs = Date.now();
+  function broadcastRealtimeEvent(evt) {
+    realtimeVersionTs = Date.now();
+    const payload = { ...evt, ts: realtimeVersionTs };
+    if (realtimeClients.size === 0) return;
+    const frame = `event: update
+data: ${JSON.stringify(payload)}
+
+`;
+    for (const client of Array.from(realtimeClients)) {
+      try {
+        if (client.writableEnded || client.destroyed) {
+          realtimeClients.delete(client);
+          continue;
+        }
+        client.write(frame);
+      } catch {
+        realtimeClients.delete(client);
+      }
+    }
+  }
+  function broadcastBatchMutation(batch, eventType = "UPDATE") {
+    for (const [tbl, rows] of Object.entries(batch)) {
+      if (!Array.isArray(rows) || rows.length === 0) continue;
+      if (rows.length > 25) {
+        broadcastRealtimeEvent({ table: tbl, eventType: "REFRESH", id: "*", record: null });
+        continue;
+      }
+      for (const row of rows) {
+        const rid = String(row.id || row.uid || "").trim();
+        if (!rid) continue;
+        broadcastRealtimeEvent({ table: tbl, eventType, id: rid, record: row });
+      }
+    }
+  }
+  app2.get("/api/realtime/events", (req, res) => {
+    res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+    res.setHeader("Cache-Control", "no-cache, no-store, no-transform");
+    res.setHeader("Connection", "keep-alive");
+    res.setHeader("X-Accel-Buffering", "no");
+    if (typeof res.flushHeaders === "function") {
+      res.flushHeaders();
+    }
+    if (realtimeClients.size >= MAX_REALTIME_CLIENTS) {
+      res.write(`event: connected
+data: ${JSON.stringify({ ok: true, mode: "poll", ts: realtimeVersionTs })}
+
+`);
+      res.end();
+      return;
+    }
+    realtimeClients.add(res);
+    res.write(`retry: 3000
+event: connected
+data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
+
+`);
+    const heartbeat = setInterval(() => {
+      try {
+        if (res.writableEnded || res.destroyed) {
+          clearInterval(heartbeat);
+          realtimeClients.delete(res);
+          return;
+        }
+        res.write(`: ping ${Date.now()}
+
+`);
+      } catch {
+        clearInterval(heartbeat);
+        realtimeClients.delete(res);
+      }
+    }, 2e4);
+    req.on("close", () => {
+      clearInterval(heartbeat);
+      realtimeClients.delete(res);
+    });
+  });
+  let publicCatalogCache = null;
+  app2.get("/api/public/catalog", safeAsync(async (req, res) => {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+    res.setHeader("Pragma", "no-cache");
+    res.setHeader("Expires", "0");
+    let basePayload;
+    if (publicCatalogCache && Date.now() - publicCatalogCache.ts < 3e3 && req.query.fresh !== "1") {
+      basePayload = publicCatalogCache.data;
+    } else {
+      const [
+        artistProfiles,
+        publicProfiles,
+        rawTracks,
+        rawAlbums,
+        rawPlaylists,
+        rawVideos,
+        rawPodcasts,
+        rawPodcastEpisodes,
+        rawAwardsCampaigns,
+        awardCategories,
+        rawAwardNominees,
+        heroBanners,
+        advertisements,
+        ads,
+        feedPosts,
+        weeklyTopSongs,
+        appSettings
+      ] = await Promise.all([
+        listSupabaseRows("artist_profiles", 300).catch(() => []),
+        listSupabaseRows("public_profiles", 300).catch(() => []),
+        listSupabaseRows("music_tracks", 400).catch(() => []),
+        listSupabaseRows("albums", 200).catch(() => []),
+        listSupabaseRows("playlists", 200).catch(() => []),
+        listSupabaseRows("videos", 250).catch(() => []),
+        listSupabaseRows("podcasts", 100).catch(() => []),
+        listSupabaseRows("podcast_episodes", 200).catch(() => []),
+        listSupabaseRows("awards_campaigns", 60).catch(() => []),
+        listSupabaseRows("award_categories", 200).catch(() => []),
+        listSupabaseRows("award_nominees", 300).catch(() => []),
+        listSupabaseRows("hero_banners", 60).catch(() => []),
+        listSupabaseRows("advertisements", 100).catch(() => []),
+        listSupabaseRows("advertising_campaigns", 100).catch(() => []),
+        listSupabaseRows("feed_posts", 200).catch(() => []),
+        listSupabaseRows("weekly_top_songs", 100).catch(() => []),
+        listSupabaseRows("app_settings", 20).catch(() => [])
+      ]);
+      const tracks = rawTracks.filter((r) => r.isPublished !== false);
+      const albums = rawAlbums.filter((r) => r.isPublished !== false);
+      const playlists = rawPlaylists.filter((r) => r.isPublic !== false);
+      const videos = rawVideos.filter((r) => r.isPublished !== false);
+      const podcasts = rawPodcasts.filter((r) => r.isPublished !== false);
+      const podcastEpisodes = rawPodcastEpisodes.filter((r) => r.isPublished !== false);
+      const awardsCampaigns = rawAwardsCampaigns.filter((r) => ["active", "paused", "closed"].includes(String(r.status || "")));
+      const awardNominees = rawAwardNominees.filter((r) => r.status === "approved");
+      basePayload = {
+        ok: true,
+        ts: realtimeVersionTs,
+        artistProfiles: artistProfiles || [],
+        profiles: publicProfiles || [],
+        tracks: tracks || [],
+        albums: albums || [],
+        playlists: playlists || [],
+        videos: videos || [],
+        podcasts: podcasts || [],
+        podcastEpisodes: podcastEpisodes || [],
+        awardsCampaigns: awardsCampaigns || [],
+        awardCategories: awardCategories || [],
+        awardNominees: awardNominees || [],
+        heroBanners: heroBanners || [],
+        advertisements: advertisements || [],
+        ads: ads || [],
+        feedPosts: feedPosts || [],
+        weeklyTopSongs: weeklyTopSongs || [],
+        appSettings: appSettings || []
+      };
+      publicCatalogCache = { ts: Date.now(), data: basePayload };
+    }
+    if (req.query.raw === "1") {
+      res.json(basePayload);
+      return;
+    }
+    const engStore = readEngagementLedger();
+    const mergeEng = (bucket, rows) => (Array.isArray(rows) ? rows : []).map((row) => {
+      const rid = String(row.id || row.uid || "").trim();
+      const rec = rid ? engStore.counts[bucket]?.[rid] : void 0;
+      if (!rec) return row;
+      const next = { ...row };
+      if (typeof rec.plays === "number") next.plays = Math.max(Number(row.plays || 0), rec.plays);
+      if (typeof rec.views === "number") next.views = Math.max(Number(row.views || 0), rec.views);
+      if (typeof rec.downloads === "number") next.downloads = Math.max(Number(row.downloads || 0), rec.downloads);
+      if (typeof rec.likes === "number") {
+        next.likes = Math.max(0, Number(row.likes || 0) + rec.likes);
+      }
+      if (typeof rec.commentsCount === "number") {
+        next.commentsCount = Math.max(Number(row.commentsCount || 0), rec.commentsCount);
+      }
+      return next;
+    });
+    res.json({
+      ...basePayload,
+      tracks: mergeEng("song", basePayload.tracks),
+      albums: mergeEng("album", basePayload.albums),
+      videos: mergeEng("video", basePayload.videos),
+      podcasts: mergeEng("podcast", basePayload.podcasts),
+      podcastEpisodes: mergeEng("podcast_episode", basePayload.podcastEpisodes)
+    });
+  }));
   app2.get("/api/media/migration-audit", requireFirebaseAuth, adminRateLimiter, safeAsync(async (req, res) => {
     if (!isVerifiedAdminRequest(req)) {
       res.status(403).json({ error: "Only verified administrators can audit catalog thumbnails." });
@@ -13178,8 +15914,8 @@ function createApiApp(options = {}) {
   let sharingConfigCache = null;
   function readSharingConfig() {
     try {
-      if (fs9.existsSync(SHARING_CONFIG_FILE)) {
-        const raw = JSON.parse(fs9.readFileSync(SHARING_CONFIG_FILE, "utf8"));
+      if (fs8.existsSync(SHARING_CONFIG_FILE)) {
+        const raw = JSON.parse(fs8.readFileSync(SHARING_CONFIG_FILE, "utf8"));
         const merged = {
           siteName: typeof raw.siteName === "string" && raw.siteName.trim() ? raw.siteName.trim().slice(0, 60) : DEFAULT_SHARING_CONFIG.siteName,
           defaultTitle: typeof raw.defaultTitle === "string" && raw.defaultTitle.trim() ? raw.defaultTitle.trim().slice(0, 140) : DEFAULT_SHARING_CONFIG.defaultTitle,
@@ -13204,15 +15940,16 @@ function createApiApp(options = {}) {
     try {
       ensureDataDir();
       const tmp = `${SHARING_CONFIG_FILE}.${process.pid}.${Date.now()}.tmp`;
-      fs9.writeFileSync(tmp, JSON.stringify(next, null, 2), { mode: 384 });
-      fs9.renameSync(tmp, SHARING_CONFIG_FILE);
+      fs8.writeFileSync(tmp, JSON.stringify(next, null, 2), { mode: 384 });
+      fs8.renameSync(tmp, SHARING_CONFIG_FILE);
     } catch {
     }
     return next;
   }
   app2.get("/api/share/config", (_req, res) => {
     const cfg = readSharingConfig();
-    res.setHeader("Cache-Control", "public, max-age=60");
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+    res.setHeader("Pragma", "no-cache");
     res.json({ ok: true, config: cfg });
   });
   app2.post("/api/admin/share/config", requireFirebaseAuth, adminRateLimiter, safeAsync(async (req, res) => {
@@ -13309,7 +16046,7 @@ function createApiApp(options = {}) {
       title,
       description,
       creatorName,
-      thumbnailUrl: ogImageUrl || thumbnailUrl,
+      thumbnailUrl: thumbnailUrl || ogImageUrl,
       ogImageUrl: ogImageUrl || void 0,
       mobileThumbnailUrl: mobileThumbnailUrl || void 0,
       imageAlt: typeof body.imageAlt === "string" ? body.imageAlt.trim().slice(0, 240) : `${title} \u2014 ${creatorName}`,
@@ -13320,6 +16057,7 @@ function createApiApp(options = {}) {
       category: typeof body.category === "string" ? body.category.trim().slice(0, 60) : void 0,
       categoryName: typeof body.categoryName === "string" ? body.categoryName.trim().slice(0, 120) : void 0,
       featuring: typeof body.featuring === "string" ? body.featuring.trim().slice(0, 160) : void 0,
+      producer: typeof body.producer === "string" ? body.producer.trim().slice(0, 120) : void 0,
       releaseDate: typeof body.releaseDate === "string" ? body.releaseDate.trim().slice(0, 40) : void 0,
       mediaType: type,
       views: typeof body.views === "number" && Number.isFinite(body.views) ? body.views : void 0,
@@ -13432,33 +16170,42 @@ function createApiApp(options = {}) {
       let title = String(fsDoc.title || fsDoc.displayName || fsDoc.name || sharingCfg.siteName);
       let creatorName = String(fsDoc.artistName || fsDoc.channelName || fsDoc.userName || fsDoc.hostName || fsDoc.ownerName || sharingCfg.siteName);
       let featuring = typeof fsDoc.featuring === "string" && fsDoc.featuring.trim() ? fsDoc.featuring.trim() : "";
+      let producer = typeof fsDoc.producer === "string" && fsDoc.producer.trim() ? fsDoc.producer.trim() : "";
       let categoryName = "";
       let description = "";
       let rawImage = "";
       let badge = "";
       if (type === "song") {
-        title = String(fsDoc.title || "Zedvevo Song");
-        creatorName = String(fsDoc.artistName || "Zedvevo Artist");
+        title = String(fsDoc.title || "Zedvevo Song").trim();
+        creatorName = String(fsDoc.artistName || "Zedvevo Artist").trim();
         const featSuffix = featuring ? ` ft. ${featuring}` : "";
         const viewCount = Number(fsDoc.views ?? fsDoc.plays ?? 0);
         const viewsText = `${(Number.isFinite(viewCount) ? viewCount : 0).toLocaleString()} views`;
-        rawImage = String(fsDoc.coverUrl || fsDoc.ogImageUrl || "");
+        rawImage = String(
+          fsDoc.originalCoverUrl || fsDoc.coverUrl || fsDoc.imageUrl || fsDoc.thumbnailUrl || fsDoc.ogImageUrl || ""
+        ).trim();
         description = `${creatorName}${featSuffix} \u2022 ${title} \u2022 ${viewsText}${fsDoc.description ? ` \u2014 ${String(fsDoc.description)}` : ""}`.slice(0, 280);
-        badge = `${viewsText.toUpperCase()}`;
+        const parts = [];
+        if (fsDoc.genre) parts.push(String(fsDoc.genre).trim());
+        if (fsDoc.duration) parts.push(String(fsDoc.duration).trim());
+        badge = parts.join(" \u2022 ");
       } else if (type === "album") {
-        title = String(fsDoc.title || "Zedvevo Album");
-        creatorName = String(fsDoc.artistName || "Zedvevo Artist");
+        title = String(fsDoc.title || "Zedvevo Album").trim();
+        creatorName = String(fsDoc.artistName || "Zedvevo Artist").trim();
         const trackTotal = Array.isArray(fsDoc.trackIds) ? fsDoc.trackIds.length : 0;
-        rawImage = String(fsDoc.coverUrl || fsDoc.ogImageUrl || "");
+        rawImage = String(fsDoc.coverUrl || fsDoc.imageUrl || fsDoc.ogImageUrl || "");
         description = String(
           fsDoc.description || `Stream the album "${title}" by ${creatorName}${trackTotal > 0 ? ` (${trackTotal} tracks)` : ""} on ${sharingCfg.siteName}.`
         ).slice(0, 280);
-        badge = fsDoc.genre ? String(fsDoc.genre).toUpperCase() : "OFFICIAL ALBUM";
+        const parts = [];
+        if (trackTotal > 0) parts.push(`${trackTotal} tracks`);
+        if (fsDoc.genre) parts.push(String(fsDoc.genre).trim());
+        badge = parts.join(" \u2022 ");
       } else if (type === "playlist") {
-        title = String(fsDoc.title || "Zedvevo Playlist");
-        creatorName = String(fsDoc.ownerName || sharingCfg.siteName);
+        title = String(fsDoc.title || "Zedvevo Playlist").trim();
+        creatorName = String(fsDoc.ownerName || sharingCfg.siteName).trim();
         const trackIds = Array.isArray(fsDoc.trackIds) ? fsDoc.trackIds.map(String) : [];
-        rawImage = String(fsDoc.coverUrl || fsDoc.ogImageUrl || "");
+        rawImage = String(fsDoc.coverUrl || fsDoc.imageUrl || fsDoc.ogImageUrl || "");
         if (!rawImage && trackIds.length > 0) {
           const firstTrack = await readFirestoreDocByKeyOrSlug("musicTracks", trackIds[0]).catch(() => null);
           if (firstTrack?.coverUrl) rawImage = String(firstTrack.coverUrl);
@@ -13466,61 +16213,87 @@ function createApiApp(options = {}) {
         description = String(
           fsDoc.description || `Listen to "${title}" curated by ${creatorName} (${trackIds.length} songs) on ${sharingCfg.siteName}.`
         ).slice(0, 280);
-        badge = `${trackIds.length} SONGS \xB7 PLAYLIST`;
+        badge = `${trackIds.length} songs`;
       } else if (type === "video") {
-        title = String(fsDoc.title || "Zedvevo Video");
-        creatorName = String(fsDoc.artistName || fsDoc.channelName || "Zedvevo Videos");
+        title = String(fsDoc.title || "Zedvevo Video").trim();
+        creatorName = String(fsDoc.artistName || fsDoc.channelName || "Zedvevo Videos").trim();
         const featSuffix = featuring ? ` ft. ${featuring}` : "";
         const viewCount = Number(fsDoc.views ?? fsDoc.plays ?? 0);
         const viewsText = `${(Number.isFinite(viewCount) ? viewCount : 0).toLocaleString()} views`;
-        rawImage = String(fsDoc.thumbnailUrl || fsDoc.ogImageUrl || (fsDoc.youtubeId ? `https://i.ytimg.com/vi/${fsDoc.youtubeId}/hqdefault.jpg` : ""));
+        rawImage = String(
+          fsDoc.thumbnailUrl || fsDoc.coverUrl || fsDoc.ogImageUrl || (fsDoc.youtubeId ? `https://i.ytimg.com/vi/${fsDoc.youtubeId}/hqdefault.jpg` : "")
+        );
         description = `${creatorName}${featSuffix} \u2022 ${title} \u2022 ${viewsText}${fsDoc.description ? ` \u2014 ${String(fsDoc.description)}` : ""}`.slice(0, 280);
-        badge = `${viewsText.toUpperCase()}`;
+        badge = fsDoc.duration ? String(fsDoc.duration).trim() : "";
       } else if (type === "post") {
-        creatorName = String(fsDoc.userName || "Zedvevo Creator");
-        const snippet = String(fsDoc.content || "").trim();
-        title = snippet ? snippet.slice(0, 72) : `${creatorName} on ${sharingCfg.siteName}`;
+        creatorName = String(fsDoc.userName || fsDoc.authorName || "Zedvevo Creator").trim();
+        const snippet = String(fsDoc.content || fsDoc.caption || "").trim();
+        const explicitTitle = String(fsDoc.title || "").trim();
+        title = explicitTitle || (snippet ? snippet.slice(0, 84) : `${creatorName} on ${sharingCfg.siteName}`);
         description = snippet ? snippet.slice(0, 280) : `See this post by ${creatorName} on ${sharingCfg.siteName}.`;
-        rawImage = String(fsDoc.mediaType === "image" ? fsDoc.mediaUrl || "" : fsDoc.thumbnailUrl || fsDoc.userAvatar || "");
-        badge = "CREATOR POST";
+        const mt = String(fsDoc.mediaType || "").toLowerCase();
+        rawImage = String(
+          mt === "image" || mt === "photo" || mt === "gallery" ? fsDoc.mediaUrl || fsDoc.imageUrl || fsDoc.thumbnailUrl || fsDoc.userAvatar || "" : fsDoc.thumbnailUrl || fsDoc.imageUrl || fsDoc.mediaUrl || fsDoc.userAvatar || ""
+        );
+        badge = "";
       } else if (type === "podcast") {
-        title = String(fsDoc.title || "Zedvevo Podcast");
-        creatorName = String(fsDoc.hostName || fsDoc.creatorName || sharingCfg.siteName);
-        rawImage = String(fsDoc.coverUrl || fsDoc.artworkUrl || "");
+        title = String(fsDoc.title || "Zedvevo Podcast").trim();
+        creatorName = String(fsDoc.hostName || fsDoc.creatorName || sharingCfg.siteName).trim();
+        rawImage = String(fsDoc.coverUrl || fsDoc.artworkUrl || fsDoc.imageUrl || "");
         description = String(fsDoc.description || `Listen to ${title} hosted by ${creatorName} on ${sharingCfg.siteName}.`).slice(0, 280);
-        badge = String(fsDoc.category || "PODCAST SHOW");
+        badge = fsDoc.category ? String(fsDoc.category).trim() : "";
       } else if (type === "episode") {
-        title = String(fsDoc.title || "Podcast Episode");
-        creatorName = String(fsDoc.podcastTitle || fsDoc.hostName || fsDoc.creatorName || sharingCfg.siteName);
-        rawImage = String(fsDoc.coverUrl || fsDoc.artworkUrl || fsDoc.podcastCoverUrl || "");
-        description = String(fsDoc.description || `Stream episode "${title}" from ${creatorName} on ${sharingCfg.siteName}.`).slice(0, 280);
-        badge = "PODCAST EPISODE";
+        title = String(fsDoc.title || "Podcast Episode").trim();
+        rawImage = String(fsDoc.coverUrl || fsDoc.artworkUrl || fsDoc.podcastCoverUrl || fsDoc.imageUrl || "");
+        let hostName = String(fsDoc.hostName || fsDoc.creatorName || "").trim();
+        let showTitle = String(fsDoc.podcastTitle || "").trim();
+        if ((!rawImage || !hostName) && typeof fsDoc.podcastId === "string" && fsDoc.podcastId.trim()) {
+          const showDoc = await readFirestoreDocByKeyOrSlug("podcasts", fsDoc.podcastId.trim()).catch(() => null);
+          if (showDoc) {
+            if (!rawImage) rawImage = String(showDoc.coverUrl || showDoc.artworkUrl || "");
+            if (!hostName) hostName = String(showDoc.hostName || showDoc.creatorName || "").trim();
+            if (!showTitle) showTitle = String(showDoc.title || "").trim();
+          }
+        }
+        creatorName = hostName || showTitle || sharingCfg.siteName;
+        description = String(fsDoc.description || `Stream episode "${title}" with ${creatorName} on ${sharingCfg.siteName}.`).slice(0, 280);
+        badge = showTitle && showTitle !== creatorName ? showTitle : fsDoc.duration ? String(fsDoc.duration).trim() : "";
       } else if (type === "artist" || type === "profile") {
-        title = String(fsDoc.artistName || fsDoc.stageName || fsDoc.displayName || fsDoc.name || "Zedvevo Artist");
-        creatorName = sharingCfg.siteName || "Zedvevo";
+        const display = String(fsDoc.artistName || fsDoc.stageName || fsDoc.displayName || fsDoc.name || "Zedvevo Member").trim();
+        const uname = typeof fsDoc.username === "string" && fsDoc.username.trim() ? fsDoc.username.trim() : "";
+        title = display || (uname ? `@${uname.replace(/^@/, "")}` : "Zedvevo Member");
+        const rawRole = String(fsDoc.role || (type === "artist" ? "artist" : "member")).trim().toLowerCase();
+        const roleLabel = rawRole === "artist" ? "Artist" : rawRole === "creator" ? "Creator" : rawRole === "label" ? "Record Label" : rawRole === "influencer" ? "Influencer" : rawRole === "listener" ? "Listener" : rawRole === "admin" ? "Verified Member" : rawRole.charAt(0).toUpperCase() + rawRole.slice(1);
+        creatorName = roleLabel;
         rawImage = String(fsDoc.avatarUrl || fsDoc.photoUrl || fsDoc.coverUrl || fsDoc.bannerUrl || "");
-        description = String(fsDoc.bio || `Follow ${title} and explore official music, videos, and updates on ${sharingCfg.siteName}.`).slice(0, 280);
-        badge = type === "artist" ? "ARTIST PROFILE" : "CREATOR PROFILE";
+        description = String(fsDoc.bio || `Follow ${title} (${roleLabel}) and explore official releases on ${sharingCfg.siteName}.`).slice(0, 280);
+        const metaParts = [];
+        if (uname && uname.toLowerCase() !== display.toLowerCase()) metaParts.push(`@${uname.replace(/^@/, "")}`);
+        if (fsDoc.genre) metaParts.push(String(fsDoc.genre).trim());
+        else if (fsDoc.location) metaParts.push(String(fsDoc.location).trim());
+        else if (fsDoc.city && fsDoc.country) metaParts.push(`${String(fsDoc.city).trim()}, ${String(fsDoc.country).trim()}`);
+        badge = metaParts.join(" \u2022 ");
       } else if (type === "nominee") {
-        title = String(fsDoc.name || fsDoc.nomineeName || fsDoc.title || "Awards Nominee");
-        categoryName = String(fsDoc.categoryName || "");
+        title = String(fsDoc.name || fsDoc.nomineeName || fsDoc.title || "Awards Nominee").trim();
+        categoryName = String(fsDoc.categoryName || "").trim();
         if (!categoryName && typeof fsDoc.categoryId === "string" && fsDoc.categoryId) {
           const catDoc = await readFirestoreDocByKeyOrSlug("award_categories", fsDoc.categoryId).catch(() => null);
-          if (catDoc?.name) categoryName = String(catDoc.name);
+          if (catDoc?.name) categoryName = String(catDoc.name).trim();
         }
         creatorName = categoryName || "Zedvevo Local Awards";
-        rawImage = String(fsDoc.photoUrl || fsDoc.imageUrl || fsDoc.avatarUrl || "");
+        rawImage = String(fsDoc.photoUrl || fsDoc.promoImageUrl || fsDoc.imageUrl || fsDoc.avatarUrl || "");
         description = `${title} \u2022 ${categoryName || "Zedvevo Local Awards"}${fsDoc.location ? ` \u2022 ${String(fsDoc.location)}` : ""}`.slice(0, 280);
-        badge = "LOCAL AWARDS NOMINEE";
+        badge = fsDoc.location ? String(fsDoc.location).trim() : "Vote live on Zedvevo Local Awards";
       } else if (type === "awards") {
-        title = String(fsDoc.title || fsDoc.name || "Zedvevo Local Awards");
-        creatorName = sharingCfg.siteName;
+        title = String(fsDoc.title || fsDoc.name || "Zedvevo Local Awards").trim();
+        creatorName = "Official Voting Open";
         rawImage = String(fsDoc.bannerUrl || fsDoc.coverUrl || "");
         description = String(fsDoc.description || `Vote live for your favorite artists and creators in ${title} on ${sharingCfg.siteName}.`).slice(0, 280);
-        badge = "LOCAL AWARDS";
+        badge = "";
       }
       const derived = deriveServerManagedVariants(rawImage);
-      const resolvedThumb = String(fsDoc.ogImageUrl || derived?.og1200 || rawImage || "");
+      const primaryArtwork = rawImage || String(fsDoc.ogImageUrl || derived?.og1200 || "");
+      const resolvedOgVariant = String(fsDoc.ogImageUrl || derived?.og1200 || rawImage || "");
       const updatedIso = serializeTimestampMaybe(fsDoc.updatedAt) || (/* @__PURE__ */ new Date()).toISOString();
       const rec = {
         type,
@@ -13529,17 +16302,19 @@ function createApiApp(options = {}) {
         title,
         description,
         creatorName,
-        thumbnailUrl: resolvedThumb,
-        ogImageUrl: resolvedThumb || void 0,
-        mobileThumbnailUrl: String(fsDoc.mobileThumbnailUrl || derived?.mobile480 || resolvedThumb || ""),
+        thumbnailUrl: primaryArtwork,
+        ...typeof fsDoc.originalCoverUrl === "string" && fsDoc.originalCoverUrl.trim() ? { originalCoverUrl: fsDoc.originalCoverUrl.trim() } : {},
+        ogImageUrl: resolvedOgVariant || void 0,
+        mobileThumbnailUrl: String(fsDoc.mobileThumbnailUrl || derived?.mobile480 || primaryArtwork || ""),
         imageAlt: String(fsDoc.imageAlt || `${title} \u2014 ${creatorName}`),
         seoTitle: typeof fsDoc.seoTitle === "string" ? fsDoc.seoTitle : void 0,
         seoDescription: typeof fsDoc.seoDescription === "string" ? fsDoc.seoDescription : void 0,
         duration: typeof fsDoc.duration === "string" ? fsDoc.duration : void 0,
         genre: typeof fsDoc.genre === "string" ? fsDoc.genre : void 0,
-        category: badge || (typeof fsDoc.category === "string" ? fsDoc.category : void 0),
+        category: badge,
         categoryName: categoryName || void 0,
         featuring: featuring || void 0,
+        producer: producer || void 0,
         releaseDate: typeof fsDoc.releaseDate === "string" ? fsDoc.releaseDate : void 0,
         mediaType: type,
         views: typeof fsDoc.views === "number" ? fsDoc.views : void 0,
@@ -13609,15 +16384,23 @@ function createApiApp(options = {}) {
     if (candidate.startsWith("/uploads/")) {
       const diskPath = await ensureUploadFileOnDisk(candidate);
       if (diskPath) {
-        return fs9.promises.readFile(diskPath).catch(() => null);
+        const diskBuf = await fs8.promises.readFile(diskPath).catch(() => null);
+        if (diskBuf && diskBuf.length >= 32) return diskBuf;
+      }
+      const filename = extractCleanUploadFilename(candidate);
+      if (filename) {
+        const stored = await readUploadFromMediaStore(filename).catch(() => null);
+        if (stored?.buffer && stored.buffer.length >= 32) {
+          return stored.buffer;
+        }
       }
       return null;
     }
     if (candidate.startsWith("/assets/")) {
       const assetRel = candidate.replace(/^\/+/, "");
       const pubFile = path9.resolve(process.cwd(), "public", assetRel);
-      if (pubFile.startsWith(path9.resolve(process.cwd(), "public") + path9.sep) && fs9.existsSync(pubFile)) {
-        return fs9.promises.readFile(pubFile).catch(() => null);
+      if (pubFile.startsWith(path9.resolve(process.cwd(), "public") + path9.sep) && fs8.existsSync(pubFile)) {
+        return fs8.promises.readFile(pubFile).catch(() => null);
       }
       return null;
     }
@@ -13651,6 +16434,8 @@ function createApiApp(options = {}) {
     const type = parseShareContentType(req.params.type);
     const keyFile = String(req.params.keyFile || "");
     const isWebp = /\.webp$/i.test(keyFile);
+    const isPng = /\.png$/i.test(keyFile);
+    const format = isPng ? "png" : isWebp ? "webp" : "jpeg";
     const key = keyFile.replace(/\.(jpe?g|png|webp)$/i, "");
     if (!type) {
       res.status(400).json({ error: "Unsupported preview type." });
@@ -13658,30 +16443,83 @@ function createApiApp(options = {}) {
     }
     const sharingCfg = readSharingConfig();
     const meta = await resolvePublicShareMeta(type, key) || await resolvePublicShareMeta("home", "home");
-    const artworkBuf = meta && meta.thumbnailUrl && !meta.thumbnailUrl.endsWith(".svg") ? await loadImageBufferForOg(meta.thumbnailUrl) : null;
+    const rawArtworkCandidates = [
+      meta?.originalCoverUrl,
+      meta?.thumbnailUrl,
+      meta?.ogImageUrl,
+      meta?.mobileThumbnailUrl,
+      meta?.youtubeId ? `https://i.ytimg.com/vi/${meta.youtubeId}/hqdefault.jpg` : ""
+    ].map((u) => (u || "").trim()).filter((u) => u && !u.toLowerCase().endsWith(".svg"));
+    const expandedCandidates = [];
+    for (const candidate of rawArtworkCandidates) {
+      expandedCandidates.push(candidate);
+      const fname = extractCleanUploadFilename(candidate);
+      if (fname) {
+        const sbUrl = getSupabasePublicMediaUrl(fname);
+        if (sbUrl && !expandedCandidates.includes(sbUrl)) {
+          expandedCandidates.push(sbUrl);
+        }
+      }
+    }
+    const artworkCandidates = Array.from(new Set(expandedCandidates));
+    let artworkBuf = null;
+    for (const candidate of artworkCandidates) {
+      artworkBuf = await loadImageBufferForOg(candidate);
+      if (artworkBuf) break;
+    }
     const logoBuf = await loadImageBufferForOg(sharingCfg.defaultLogoUrl) || loadDefaultLogoBuffer();
     const resolvedType = meta?.type || type;
-    const cardSubtitle = meta && (resolvedType === "song" || resolvedType === "video") && meta.featuring ? `${meta.creatorName} ft. ${meta.featuring}` : meta && resolvedType === "nominee" && meta.categoryName ? meta.categoryName : meta?.creatorName || sharingCfg.siteName;
-    const cardBadge = meta && (resolvedType === "song" || resolvedType === "video") ? `${Number(meta.views ?? meta.plays ?? 0).toLocaleString()} VIEWS` : meta?.category || void 0;
+    const rawTitle = (meta?.title || sharingCfg.defaultTitle).trim();
+    const rawCreator = (meta?.creatorName || sharingCfg.siteName).trim();
+    const cleanTitle = rawCreator && rawTitle.toLowerCase().endsWith(` \u2014 ${rawCreator.toLowerCase()}`) ? rawTitle.slice(0, -(rawCreator.length + 3)).trim() : rawTitle;
+    const cardSubtitle = resolvedType === "home" ? "Music, Videos, Podcasts & Local Awards" : meta && resolvedType === "nominee" && meta.categoryName ? meta.categoryName : rawCreator;
+    const cardFeaturing = meta && (resolvedType === "song" || resolvedType === "video") && meta.featuring ? meta.featuring : void 0;
+    const cardProducer = meta && resolvedType === "song" && meta.producer ? meta.producer : void 0;
+    const secondaryLine = resolvedType === "home" ? "Stream \u2022 Discover \u2022 Share" : meta?.category || void 0;
+    const artworkSig = artworkBuf ? crypto6.createHash("sha1").update(artworkBuf).digest("hex").slice(0, 12) : "no-artwork";
+    const cardCacheKey = crypto6.createHash("sha1").update(
+      [
+        "v6-real-artwork",
+        type,
+        key,
+        sharingCfg.cacheVersion,
+        format,
+        cleanTitle,
+        cardSubtitle,
+        cardFeaturing || "",
+        cardProducer || "",
+        secondaryLine || "",
+        meta?.originalCoverUrl || "",
+        meta?.thumbnailUrl || "",
+        meta?.ogImageUrl || "",
+        meta?.updatedAt || "",
+        artworkSig
+      ].join("|")
+    ).digest("hex");
     const cardBuf = await generateBrandedOgCard({
       type: resolvedType,
-      title: meta?.title || sharingCfg.defaultTitle,
+      title: cleanTitle,
       subtitle: cardSubtitle,
+      featuring: cardFeaturing,
+      producer: cardProducer,
+      secondary: secondaryLine,
       description: meta?.description || sharingCfg.defaultDescription,
-      badge: cardBadge,
       brandName: sharingCfg.siteName,
       domainLabel: sharingCfg.domainLabel,
       primaryColor: sharingCfg.primaryColor,
       accentColor: sharingCfg.accentColor,
       artworkBuffer: artworkBuf,
       logoBuffer: logoBuf,
-      format: isWebp ? "webp" : "jpeg",
-      cacheKey: `${type}:${key}:${sharingCfg.cacheVersion}:${isWebp ? "webp" : "jpg"}:${meta?.updatedAt || ""}`
+      format,
+      cacheKey: cardCacheKey
     });
-    res.setHeader("Content-Type", isWebp ? "image/webp" : "image/jpeg");
+    res.setHeader("Content-Type", format === "png" ? "image/png" : format === "webp" ? "image/webp" : "image/jpeg");
     res.setHeader("Content-Length", String(cardBuf.length));
     res.setHeader("Access-Control-Allow-Origin", "*");
-    res.setHeader("Cache-Control", "public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800");
+    res.setHeader(
+      "Cache-Control",
+      artworkBuf && req.query.v ? "public, max-age=300, must-revalidate" : "no-store, no-cache, must-revalidate, max-age=0"
+    );
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.status(200).send(cardBuf);
   }));
@@ -13697,7 +16535,8 @@ function createApiApp(options = {}) {
       res.status(404).json({ error: "Public share metadata not found." });
       return;
     }
-    res.setHeader("Cache-Control", "public, max-age=60, s-maxage=300");
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+    res.setHeader("Pragma", "no-cache");
     res.json(meta);
   }));
   app2.get("/api/admin/share/diagnose", requireFirebaseAuth, adminRateLimiter, safeAsync(async (req, res) => {
@@ -13830,8 +16669,8 @@ function createApiApp(options = {}) {
   function readSiteMetricsStore() {
     const today = (/* @__PURE__ */ new Date()).toISOString().split("T")[0];
     try {
-      if (fs9.existsSync(SITE_METRICS_FILE)) {
-        const parsed = JSON.parse(fs9.readFileSync(SITE_METRICS_FILE, "utf8"));
+      if (fs8.existsSync(SITE_METRICS_FILE)) {
+        const parsed = JSON.parse(fs8.readFileSync(SITE_METRICS_FILE, "utf8"));
         const dayMatch = parsed.dayKey === today;
         const store = {
           totalViews: typeof parsed.totalViews === "number" && Number.isFinite(parsed.totalViews) ? parsed.totalViews : 0,
@@ -13871,8 +16710,8 @@ function createApiApp(options = {}) {
     try {
       ensureDataDir();
       const tmp = `${SITE_METRICS_FILE}.${process.pid}.${Date.now()}.tmp`;
-      fs9.writeFileSync(tmp, JSON.stringify(store, null, 2));
-      fs9.renameSync(tmp, SITE_METRICS_FILE);
+      fs8.writeFileSync(tmp, JSON.stringify(store, null, 2));
+      fs8.renameSync(tmp, SITE_METRICS_FILE);
     } catch {
     }
   }
@@ -13914,6 +16753,185 @@ function createApiApp(options = {}) {
     const formatted = pruneAndFormatSiteMetrics(store);
     writeSiteMetricsStore(store);
     res.json(formatted);
+  });
+  const ENGAGEMENT_BUCKETS = /* @__PURE__ */ new Set([
+    "song",
+    "video",
+    "album",
+    "podcast",
+    "podcast_episode",
+    "feed",
+    "fb_post"
+  ]);
+  const ENGAGEMENT_ACTIONS = /* @__PURE__ */ new Set([
+    "play",
+    "view",
+    "like",
+    "unlike",
+    "download",
+    "comment"
+  ]);
+  const engagementWriteCooldown = /* @__PURE__ */ new Map();
+  function createEmptyEngagementStore() {
+    return {
+      counts: {
+        song: {},
+        video: {},
+        album: {},
+        podcast: {},
+        podcast_episode: {},
+        feed: {},
+        fb_post: {}
+      },
+      comments: {},
+      updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+    };
+  }
+  let inMemoryEngagement = null;
+  function readEngagementLedger() {
+    if (inMemoryEngagement) return inMemoryEngagement;
+    try {
+      if (fs8.existsSync(ENGAGEMENT_LEDGER_FILE)) {
+        const parsed = JSON.parse(fs8.readFileSync(ENGAGEMENT_LEDGER_FILE, "utf8"));
+        const empty = createEmptyEngagementStore();
+        const counts = empty.counts;
+        if (parsed.counts && typeof parsed.counts === "object") {
+          for (const bucket of Object.keys(counts)) {
+            const rawBucket = parsed.counts[bucket];
+            if (rawBucket && typeof rawBucket === "object") {
+              counts[bucket] = rawBucket;
+            }
+          }
+        }
+        inMemoryEngagement = {
+          counts,
+          comments: parsed.comments && typeof parsed.comments === "object" ? parsed.comments : {},
+          updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : (/* @__PURE__ */ new Date()).toISOString()
+        };
+        return inMemoryEngagement;
+      }
+    } catch {
+    }
+    inMemoryEngagement = createEmptyEngagementStore();
+    return inMemoryEngagement;
+  }
+  function writeEngagementLedger(store) {
+    store.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+    inMemoryEngagement = store;
+    try {
+      ensureDataDir();
+      const tmp = `${ENGAGEMENT_LEDGER_FILE}.${process.pid}.${Date.now()}.tmp`;
+      fs8.writeFileSync(tmp, JSON.stringify(store));
+      fs8.renameSync(tmp, ENGAGEMENT_LEDGER_FILE);
+    } catch {
+    }
+  }
+  app2.get("/api/metrics/engagement", (_req, res) => {
+    res.setHeader("Cache-Control", "no-store, max-age=0");
+    const store = readEngagementLedger();
+    res.json({
+      ok: true,
+      counts: store.counts,
+      updatedAt: store.updatedAt
+    });
+  });
+  app2.get("/api/metrics/comments/:postId", (req, res) => {
+    res.setHeader("Cache-Control", "no-store, max-age=0");
+    const postId = String(req.params.postId || "").replace(/[^a-zA-Z0-9_.\-]/g, "_").slice(0, 128);
+    if (!postId) {
+      res.status(400).json({ ok: false, error: "Invalid post ID." });
+      return;
+    }
+    const store = readEngagementLedger();
+    const bucketKey = req.query.kind === "fb_post" ? `fb_post:${postId}` : `feed:${postId}`;
+    res.json({
+      ok: true,
+      comments: Array.isArray(store.comments[bucketKey]) ? store.comments[bucketKey] : []
+    });
+  });
+  app2.post("/api/metrics/engagement", (req, res) => {
+    const body = req.body || {};
+    const targetType = String(body.targetType || "").trim();
+    const targetId = String(body.targetId || "").replace(/[^a-zA-Z0-9_.\-]/g, "_").slice(0, 128);
+    const action = String(body.action || "").trim();
+    if (!ENGAGEMENT_BUCKETS.has(targetType) || !targetId || !ENGAGEMENT_ACTIONS.has(action)) {
+      res.status(400).json({ ok: false, error: "Invalid engagement payload." });
+      return;
+    }
+    if (action === "play" || action === "view" || action === "download") {
+      const ipHint = (req.headers["x-forwarded-for"] || req.ip || "anon").toString().split(",")[0].trim();
+      const coolKey = `${ipHint}:${targetType}:${targetId}:${action}`;
+      const lastTs = engagementWriteCooldown.get(coolKey) || 0;
+      const minGapMs = action === "download" ? 5e3 : 15e3;
+      if (Date.now() - lastTs < minGapMs) {
+        const store2 = readEngagementLedger();
+        const existing = store2.counts[targetType][targetId] || {};
+        res.json({ ok: true, throttled: true, entry: existing });
+        return;
+      }
+      if (engagementWriteCooldown.size > 5e3) engagementWriteCooldown.clear();
+      engagementWriteCooldown.set(coolKey, Date.now());
+    }
+    const store = readEngagementLedger();
+    const bucket = store.counts[targetType];
+    const current = bucket[targetId] ? { ...bucket[targetId] } : {};
+    const baseCount = typeof body.baseCount === "number" && Number.isFinite(body.baseCount) && body.baseCount >= 0 ? Math.floor(body.baseCount) : 0;
+    const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+    let savedComment;
+    if (action === "play") {
+      current.plays = Math.max(current.plays || 0, baseCount) + 1;
+    } else if (action === "view") {
+      current.views = Math.max(current.views || 0, baseCount) + 1;
+    } else if (action === "download") {
+      current.downloads = Math.max(current.downloads || 0, baseCount) + 1;
+    } else if (action === "like") {
+      current.likes = (current.likes || 0) + 1;
+    } else if (action === "unlike") {
+      current.likes = (current.likes || 0) - 1;
+    } else if (action === "comment") {
+      const c = body.comment;
+      const content = typeof c?.content === "string" ? c.content.trim().slice(0, 1e3) : "";
+      if (content) {
+        const commentKey = targetType === "fb_post" ? `fb_post:${targetId}` : `feed:${targetId}`;
+        const existingList = Array.isArray(store.comments[commentKey]) ? store.comments[commentKey] : [];
+        const id = typeof c?.id === "string" && c.id.trim() ? c.id.replace(/[^a-zA-Z0-9_.\-]/g, "_").slice(0, 100) : `cmt_${Date.now()}_${crypto6.randomBytes(3).toString("hex")}`;
+        if (!existingList.some((x) => x.id === id)) {
+          savedComment = {
+            id,
+            postId: targetId,
+            userId: typeof c?.userId === "string" ? c.userId.slice(0, 128) : "guest",
+            userName: typeof c?.userName === "string" && c.userName.trim() ? c.userName.trim().slice(0, 120) : "Listener",
+            ...typeof c?.userAvatar === "string" && c.userAvatar.trim() ? { userAvatar: c.userAvatar.trim().slice(0, 1024) } : {},
+            content,
+            ...typeof c?.parentCommentId === "string" && c.parentCommentId.trim() ? { parentCommentId: c.parentCommentId.trim().slice(0, 100) } : {},
+            ...typeof c?.replyToUserName === "string" && c.replyToUserName.trim() ? { replyToUserName: c.replyToUserName.trim().slice(0, 120) } : {},
+            createdAt: nowIso
+          };
+          const nextList = [...existingList, savedComment].slice(-150);
+          store.comments[commentKey] = nextList;
+          const postKeys = Object.keys(store.comments);
+          if (postKeys.length > 500) {
+            delete store.comments[postKeys[0]];
+          }
+          current.commentsCount = Math.max(current.commentsCount || 0, baseCount) + 1;
+        }
+      }
+    }
+    current.updatedAt = nowIso;
+    bucket[targetId] = current;
+    writeEngagementLedger(store);
+    publicCatalogCache = null;
+    broadcastRealtimeEvent({
+      table: "engagement",
+      eventType: "UPDATE",
+      id: targetId,
+      record: { bucket: targetType, targetId, ...current }
+    });
+    res.json({
+      ok: true,
+      entry: current,
+      ...savedComment ? { comment: savedComment } : {}
+    });
   });
   function parseFirestoreRestValue(val) {
     if (!val || typeof val !== "object") return void 0;
@@ -13974,7 +16992,7 @@ function createApiApp(options = {}) {
       return null;
     }
   }
-  async function listAwardCollection(collectionName, maxRows = 300) {
+  async function listAwardCollection(collectionName, maxRows = 300, authToken) {
     const adminDb = getAdminFirestore();
     if (adminDb) {
       try {
@@ -13985,13 +17003,18 @@ function createApiApp(options = {}) {
       }
     }
     if (!firebaseProjectId || !firestoreDatabaseId) return [];
-    const filteredPublic = await queryPublicFirestoreCollectionRest(collectionName, maxRows);
-    if (filteredPublic !== null) {
-      return filteredPublic;
+    if (!authToken) {
+      const filteredPublic = await queryPublicFirestoreCollectionRest(collectionName, maxRows);
+      if (filteredPublic !== null) {
+        return filteredPublic;
+      }
     }
     try {
       const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/${encodeURIComponent(collectionName)}?pageSize=${Math.min(maxRows, 300)}`;
-      const res = await fetch(url, { signal: AbortSignal.timeout(5e3) });
+      const res = await fetch(url, {
+        headers: authToken ? { Authorization: `Bearer ${authToken}` } : void 0,
+        signal: AbortSignal.timeout(5e3)
+      });
       if (!res.ok) return [];
       const data = await res.json();
       return (data.documents || []).map((d) => parseFirestoreRestDoc(d)).filter((d) => Boolean(d));
@@ -14652,9 +17675,11 @@ function createApiApp(options = {}) {
     for (const n of nominees) {
       if (n.status !== "approved") continue;
       const id = String(n.id || "");
+      const bonus = voteCredits.byNominee[id] || 0;
       mergedById.set(id, {
         ...n,
-        voteCount: Number(n.voteCount || 0) + (voteCredits.byNominee[id] || 0)
+        ledgerBonusVotes: bonus,
+        voteCount: Number(n.voteCount || 0) + bonus
       });
     }
     for (const ln of ledgerNominees) {
@@ -15390,55 +18415,60 @@ function createApiApp(options = {}) {
         }
       }
       if (!voteWroteDurably && isAdminVoteFallback && firebaseProjectId && firestoreDatabaseId) {
-        const dbPath = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents`;
-        const commitUrl = `https://firestore.googleapis.com/v1/${dbPath}:commit`;
-        const restRes = await fetch(commitUrl, {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${req.authToken}`,
-            "Content-Type": "application/json"
-          },
-          body: JSON.stringify({
-            writes: [
-              {
-                transform: {
-                  document: `${dbPath}/award_nominees/${nomineeId}`,
-                  fieldTransforms: [
-                    { fieldPath: "voteCount", increment: { integerValue: String(voteQuantity) } },
-                    { fieldPath: "updatedAt", setToServerValue: "REQUEST_TIME" }
-                  ]
+        const isLedgerOnlyNom = Boolean(getLedgerNomineeById(nomineeId));
+        if (isLedgerOnlyNom) {
+          incrementLedgerNomineeVoteIfPresent(nomineeId, voteQuantity, nowIso);
+        } else {
+          const dbPath = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents`;
+          const commitUrl = `https://firestore.googleapis.com/v1/${dbPath}:commit`;
+          const restRes = await fetch(commitUrl, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${req.authToken}`,
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+              writes: [
+                {
+                  transform: {
+                    document: `${dbPath}/award_nominees/${nomineeId}`,
+                    fieldTransforms: [
+                      { fieldPath: "voteCount", increment: { integerValue: String(voteQuantity) } },
+                      { fieldPath: "updatedAt", setToServerValue: "REQUEST_TIME" }
+                    ]
+                  }
+                },
+                {
+                  transform: {
+                    document: `${dbPath}/award_categories/${categoryId}`,
+                    fieldTransforms: [
+                      { fieldPath: "totalVotes", increment: { integerValue: String(voteQuantity) } },
+                      { fieldPath: "updatedAt", setToServerValue: "REQUEST_TIME" }
+                    ]
+                  }
+                },
+                {
+                  transform: {
+                    document: `${dbPath}/awards_campaigns/${campaignId}`,
+                    fieldTransforms: [
+                      { fieldPath: "totalVotes", increment: { integerValue: String(voteQuantity) } },
+                      { fieldPath: "updatedAt", setToServerValue: "REQUEST_TIME" }
+                    ]
+                  }
                 }
-              },
-              {
-                transform: {
-                  document: `${dbPath}/award_categories/${categoryId}`,
-                  fieldTransforms: [
-                    { fieldPath: "totalVotes", increment: { integerValue: String(voteQuantity) } },
-                    { fieldPath: "updatedAt", setToServerValue: "REQUEST_TIME" }
-                  ]
-                }
-              },
-              {
-                transform: {
-                  document: `${dbPath}/awards_campaigns/${campaignId}`,
-                  fieldTransforms: [
-                    { fieldPath: "totalVotes", increment: { integerValue: String(voteQuantity) } },
-                    { fieldPath: "updatedAt", setToServerValue: "REQUEST_TIME" }
-                  ]
-                }
-              }
-            ]
-          }),
-          signal: AbortSignal.timeout(8e3)
-        });
-        if (!restRes.ok) {
-          const txt = await restRes.text().catch(() => "");
-          res.status(restRes.status).json({
-            error: `Could not record admin vote in Firestore (HTTP ${restRes.status}): ${txt.slice(0, 180)}`
+              ]
+            }),
+            signal: AbortSignal.timeout(8e3)
           });
-          return;
+          if (!restRes.ok) {
+            const txt = await restRes.text().catch(() => "");
+            res.status(restRes.status).json({
+              error: `Could not record admin vote in Firestore (HTTP ${restRes.status}): ${txt.slice(0, 180)}`
+            });
+            return;
+          }
+          voteWroteDurably = true;
         }
-        voteWroteDurably = true;
       }
       if (!voteWroteDurably) {
         recordInstantFreeVoteInLedger(
@@ -15878,32 +18908,48 @@ function createApiApp(options = {}) {
       return;
     }
     const [campaigns, categories, nominees, transactions, payments, votes, registrations, webhooks, auditLogs] = await Promise.all([
-      listAwardCollection("awards_campaigns", 200),
-      listAwardCollection("award_categories", 300),
-      listAwardCollection("award_nominees", 1e3),
-      listAwardCollection("award_transactions", 400),
-      listAwardCollection("award_payments", 400),
-      listAwardCollection("award_votes", 400),
-      listAwardCollection("award_registrations", 400),
-      listAwardCollection("award_webhook_events", 250),
-      listAwardCollection("admin_audit_logs", 200)
+      listAwardCollection("awards_campaigns", 200, req.authToken),
+      listAwardCollection("award_categories", 300, req.authToken),
+      listAwardCollection("award_nominees", 1e3, req.authToken),
+      listAwardCollection("award_transactions", 400, req.authToken),
+      listAwardCollection("award_payments", 400, req.authToken),
+      listAwardCollection("award_votes", 400, req.authToken),
+      listAwardCollection("award_registrations", 400, req.authToken),
+      listAwardCollection("award_webhook_events", 250, req.authToken),
+      listAwardCollection("admin_audit_logs", 200, req.authToken)
     ]);
+    const ledgerSnap = getAdminLedgerSnapshot();
+    const mergeUniqueById = (primary, fallback) => {
+      const byId = /* @__PURE__ */ new Map();
+      for (const row of fallback) {
+        if (row?.id) byId.set(String(row.id), row);
+      }
+      for (const row of primary) {
+        if (row?.id) byId.set(String(row.id), row);
+      }
+      return Array.from(byId.values());
+    };
     const normalizeList = (rows) => rows.map((r) => ({
       ...r,
       createdAt: serializeTimestampMaybe(r.createdAt) || r.createdAt,
       updatedAt: serializeTimestampMaybe(r.updatedAt) || r.updatedAt,
       verifiedAt: serializeTimestampMaybe(r.verifiedAt) || r.verifiedAt
     })).sort((a, b) => Date.parse(String(b.createdAt || "")) - Date.parse(String(a.createdAt || "")));
+    const mergedNominees = mergeUniqueById(nominees, ledgerSnap.nominees);
+    const mergedTransactions = mergeUniqueById(transactions, ledgerSnap.transactions);
+    const mergedVotes = mergeUniqueById(votes, ledgerSnap.votes);
+    const mergedRegistrations = mergeUniqueById(registrations, ledgerSnap.registrations);
     res.json({
       campaigns: normalizeList(campaigns),
       categories: normalizeList(categories),
-      nominees: normalizeList(nominees),
-      transactions: normalizeList(transactions),
+      nominees: normalizeList(mergedNominees),
+      transactions: normalizeList(mergedTransactions),
       payments: normalizeList(payments),
-      votes: normalizeList(votes),
-      registrations: normalizeList(registrations),
+      votes: normalizeList(mergedVotes),
+      registrations: normalizeList(mergedRegistrations),
       webhooks: normalizeList(webhooks),
-      auditLogs: normalizeList(auditLogs)
+      auditLogs: normalizeList(auditLogs),
+      pendingSyncCount: ledgerSnap.pendingNomineesCount + ledgerSnap.pendingVotesCount
     });
   }));
   app2.post("/api/admin/awards/reconcile/:referenceId", requireFirebaseAuth, adminRateLimiter, safeAsync(async (req, res) => {
@@ -16013,12 +19059,29 @@ function createApiApp(options = {}) {
     const creatorDiffersFromSite = Boolean(meta.creatorName) && meta.creatorName.trim().toLowerCase() !== siteName.trim().toLowerCase();
     const fullTitle = options2?.noindex ? `Content Unavailable | ${siteName}` : meta.type === "home" ? siteName : meta.type === "song" || meta.type === "video" ? `${meta.title} \u2014 ${artistWithFeat} (${viewsLabel}) | ${siteName}` : meta.type === "nominee" ? `${meta.title} \u2014 ${meta.categoryName || meta.creatorName} | Zedvevo Local Awards` : meta.seoTitle || (hasSiteInTitle ? meta.title : creatorDiffersFromSite ? `${meta.title} \xB7 ${meta.creatorName} | ${siteName}` : `${meta.title} | ${siteName}`);
     const fullDesc = (options2?.noindex ? `This item on ${siteName} is unavailable or private.` : meta.type === "home" ? sharingCfg.defaultDescription || `${siteName} \u2014 Music, Videos, Podcasts & Local Awards.` : meta.type === "song" || meta.type === "video" ? `${artistWithFeat} \u2022 ${meta.title} \u2022 ${viewsLabel}${meta.type === "song" ? " \u2022 Stream & Download on " : " \u2022 Watch on "}${siteName}.` : meta.type === "nominee" ? `${meta.title} \u2022 Category: ${meta.categoryName || meta.creatorName} \u2022 Vote live on Zedvevo Local Awards.` : meta.seoDescription || meta.description || sharingCfg.defaultDescription).slice(0, 280);
-    const versionTag = encodeURIComponent(
-      `${sharingCfg.cacheVersion}-${String(meta.updatedAt || "").replace(/[^0-9]/g, "").slice(-6) || "1"}`
-    );
+    const contentSig = crypto6.createHash("sha1").update(
+      [
+        "v6",
+        meta.type,
+        meta.id || "",
+        meta.slug || "",
+        meta.title || "",
+        meta.creatorName || "",
+        meta.featuring || "",
+        meta.producer || "",
+        meta.originalCoverUrl || "",
+        meta.thumbnailUrl || "",
+        meta.ogImageUrl || "",
+        meta.updatedAt || ""
+      ].join("|")
+    ).digest("hex").slice(0, 10);
+    const versionTag = encodeURIComponent(`${sharingCfg.cacheVersion}-${contentSig}`);
     const useRawIdKey = (meta.type === "artist" || meta.type === "profile") && Boolean(meta.id) && (!meta.slug || meta.slug.toLowerCase() === meta.id.toLowerCase());
     const ogKey = encodeURIComponent(useRawIdKey ? meta.id : meta.slug || meta.id || meta.type);
-    const absImage = options2?.noindex ? `${origin}/api/og/home/home.jpg?v=${versionTag}` : `${origin}/api/og/${encodeURIComponent(meta.type)}/${ogKey}.jpg?v=${versionTag}`;
+    const publicBase = process.env.PUBLIC_SHARE_BASE_URL ? PUBLIC_SHARE_BASE_URL : origin;
+    const isLocalHost = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(publicBase);
+    const imageOrigin = isLocalHost ? publicBase : publicBase.replace(/^http:\/\//i, "https://");
+    const absImage = options2?.noindex ? `${imageOrigin}/api/og/home/home.jpg?v=${versionTag}` : `${imageOrigin}/api/og/${encodeURIComponent(meta.type)}/${ogKey}.jpg?v=${versionTag}`;
     const canonicalBase = process.env.PUBLIC_SHARE_BASE_URL ? PUBLIC_SHARE_BASE_URL : origin;
     const canonicalUrl = `${canonicalBase}${canonicalPath}`;
     const imgAlt = options2?.noindex ? `${sharingCfg.siteName || "Zedvevo"} Preview` : meta.imageAlt || `${meta.title} \u2014 ${meta.creatorName}`;
@@ -16132,7 +19195,7 @@ function createApiApp(options = {}) {
       path9.resolve(process.cwd(), "public", "assets", "favicon-32x32.png")
     ];
     for (const file of candidates) {
-      if (fs9.existsSync(file)) {
+      if (fs8.existsSync(file)) {
         res.setHeader("Content-Type", file.endsWith(".png") ? "image/png" : "image/x-icon");
         res.setHeader("Cache-Control", "public, max-age=86400");
         res.sendFile(file);
@@ -16254,11 +19317,11 @@ function createApiApp(options = {}) {
           return;
         }
         const htmlPath = isProd ? path9.join(distDir, "index.html") : path9.resolve(process.cwd(), "index.html");
-        if (!fs9.existsSync(htmlPath)) {
+        if (!fs8.existsSync(htmlPath)) {
           next();
           return;
         }
-        let template = await fs9.promises.readFile(htmlPath, "utf8");
+        let template = await fs8.promises.readFile(htmlPath, "utf8");
         if (options.transformHtml) {
           template = await options.transformHtml(req.originalUrl, template);
         }
@@ -16267,7 +19330,12 @@ function createApiApp(options = {}) {
         const output = injectOgMetaIntoHtml(template, tags);
         res.status(isMissingOrPrivate ? 404 : 200).set({
           "Content-Type": "text/html; charset=utf-8",
-          "Cache-Control": isMissingOrPrivate ? "no-store" : "public, max-age=60, s-maxage=300, stale-while-revalidate=600"
+          "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+          Pragma: "no-cache",
+          Expires: "0",
+          "Surrogate-Control": "no-store",
+          "CDN-Cache-Control": "no-store",
+          "Vercel-CDN-Cache-Control": "no-store"
         }).end(output);
       } catch {
         next();
@@ -16277,6 +19345,55 @@ function createApiApp(options = {}) {
   if (typeof options.postApiFallback === "function") {
     options.postApiFallback(app2);
   }
+  const loadLocalSupabaseSecretConfig = () => {
+    try {
+      if (fs8.existsSync(SUPABASE_CONFIG_FILE)) {
+        const dec = decryptConfigJson(
+          fs8.readFileSync(SUPABASE_CONFIG_FILE, "utf8")
+        );
+        if (dec && typeof dec === "object") return dec;
+      }
+    } catch {
+    }
+    return null;
+  };
+  const saveLocalSupabaseSecretConfig = (payload) => {
+    try {
+      fs8.mkdirSync(DATA_DIR2, { recursive: true });
+      const encrypted = encryptConfigJson(payload);
+      const tmpFile = `${SUPABASE_CONFIG_FILE}.${process.pid}.${Date.now()}.tmp`;
+      fs8.writeFileSync(tmpFile, encrypted, { mode: 384 });
+      fs8.renameSync(tmpFile, SUPABASE_CONFIG_FILE);
+    } catch {
+    }
+  };
+  const clearLocalSupabaseSecretConfig = () => {
+    try {
+      if (fs8.existsSync(SUPABASE_CONFIG_FILE)) {
+        fs8.unlinkSync(SUPABASE_CONFIG_FILE);
+      }
+    } catch {
+    }
+  };
+  const initialSavedSupabase = loadLocalSupabaseSecretConfig();
+  if (initialSavedSupabase?.secretKey) {
+    setRuntimeSupabaseWriteConfig({
+      url: initialSavedSupabase.url,
+      secretKey: initialSavedSupabase.secretKey
+    });
+  }
+  const hydrateSupabaseSecretConfig = async (authToken) => {
+    const local = loadLocalSupabaseSecretConfig();
+    if (local?.secretKey) {
+      setRuntimeSupabaseWriteConfig({ url: local.url, secretKey: local.secretKey });
+      return;
+    }
+    const remote = await readServerConfigFromFirestore("supabase", authToken);
+    if (remote?.secretKey) {
+      setRuntimeSupabaseWriteConfig({ url: remote.url, secretKey: remote.secretKey });
+      saveLocalSupabaseSecretConfig(remote);
+    }
+  };
   app2.get(
     "/api/supabase/status",
     safeAsync(async (_req, res) => {
@@ -16285,7 +19402,14 @@ function createApiApp(options = {}) {
         ok: true,
         configured: cfg.configured,
         writeConfigured: cfg.writeConfigured,
+        writeKeyKind: cfg.writeKeyKind,
+        secretSource: cfg.secretSource,
+        detectedSecretEnvName: cfg.detectedSecretEnvName,
+        publicPrefixedSecretWarning: cfg.publicPrefixedSecretWarning,
+        vercelEnv: process.env.VERCEL_ENV || null,
         url: cfg.url,
+        mediaBucket: SUPABASE_MEDIA_BUCKET,
+        firebaseCatalogDisconnected: true,
         tables: [...SUPABASE_TABLES]
       });
     })
@@ -16299,8 +19423,125 @@ function createApiApp(options = {}) {
         res.status(403).json({ error: "Only verified administrators can inspect Supabase status." });
         return;
       }
+      await hydrateSupabaseSecretConfig(req.authToken);
       const status = await getSupabaseAdminStatus();
       res.json(status);
+    })
+  );
+  app2.post(
+    "/api/admin/supabase/config",
+    requireFirebaseAuth,
+    adminRateLimiter,
+    safeAsync(async (req, res) => {
+      if (!isVerifiedAdminRequest(req)) {
+        res.status(403).json({ error: "Only verified administrators can configure the Supabase write key." });
+        return;
+      }
+      const body = req.body || {};
+      const currentCfg = getServerSupabaseConfig();
+      const targetUrl = typeof body.url === "string" && body.url.trim() ? body.url.trim() : currentCfg.url;
+      const rawKey = typeof body.secretKey === "string" ? body.secretKey : "";
+      if (!rawKey.trim()) {
+        res.status(400).json({ error: "Enter your Supabase Secret Key (sb_secret_... or service_role JWT)." });
+        return;
+      }
+      const verification = await verifySupabaseWriteKey(targetUrl, rawKey);
+      if (!verification.ok) {
+        res.status(400).json({
+          ok: false,
+          error: verification.message,
+          writeKeyKind: verification.kind
+        });
+        return;
+      }
+      const stored = {
+        url: verification.cleanUrl,
+        secretKey: verification.cleanKey,
+        updatedBy: req.userEmail || req.uid || "admin",
+        updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+      };
+      setRuntimeSupabaseWriteConfig({ url: stored.url, secretKey: stored.secretKey });
+      saveLocalSupabaseSecretConfig(stored);
+      const remoteRes = await writeServerConfigToFirestoreDetailed(
+        "supabase",
+        stored,
+        req.userEmail || req.uid || "admin",
+        req.authToken
+      );
+      const isServerless = Boolean(
+        process.env.VERCEL || process.env.VERCEL_ENV || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.LAMBDA_TASK_ROOT
+      );
+      const status = await getSupabaseAdminStatus();
+      res.json({
+        ok: true,
+        persistedToFirestore: remoteRes.ok,
+        status,
+        message: remoteRes.ok ? "Supabase write key verified, encrypted, and saved." : isServerless ? "Verified and active for this warm serverless instance only. Add SUPABASE_SECRET_KEY in Vercel \u2192 Settings \u2192 Environment Variables (Production checked) and Redeploy so it persists across every cold start for all users." : "Supabase write key verified and encrypted on this server."
+      });
+    })
+  );
+  app2.post(
+    "/api/admin/supabase/migrate-media",
+    requireFirebaseAuth,
+    adminRateLimiter,
+    safeAsync(async (req, res) => {
+      if (!isVerifiedAdminRequest(req)) {
+        res.status(403).json({ error: "Only verified administrators can migrate media to Supabase Storage." });
+        return;
+      }
+      await hydrateSupabaseSecretConfig(req.authToken);
+      const result = await migrateLocalUploadsToSupabaseStorage(UPLOADS_DIR);
+      if (!result.ok && result.uploaded.length === 0 && result.skipped.length === 0) {
+        res.status(503).json(result);
+        return;
+      }
+      res.json({ ...result, bucket: SUPABASE_MEDIA_BUCKET });
+    })
+  );
+  app2.post(
+    "/api/admin/supabase/auth-sync",
+    requireFirebaseAuth,
+    adminRateLimiter,
+    safeAsync(async (req, res) => {
+      if (!isVerifiedAdminRequest(req) || !req.userEmail) {
+        res.status(403).json({ error: "Only verified administrators can sync their Supabase Auth account." });
+        return;
+      }
+      await hydrateSupabaseSecretConfig(req.authToken);
+      const body = req.body || {};
+      const password = typeof body.password === "string" ? body.password : "";
+      if (password.length < 8) {
+        res.status(400).json({ error: "Choose a password with at least 8 characters." });
+        return;
+      }
+      const result = await syncAdminUserToSupabaseAuth(req.userEmail, password);
+      if (!result.ok) {
+        res.status(400).json(result);
+        return;
+      }
+      res.json(result);
+    })
+  );
+  app2.delete(
+    "/api/admin/supabase/config",
+    requireFirebaseAuth,
+    adminRateLimiter,
+    safeAsync(async (req, res) => {
+      if (!isVerifiedAdminRequest(req)) {
+        res.status(403).json({ error: "Only verified administrators can clear the saved Supabase write key." });
+        return;
+      }
+      setRuntimeSupabaseWriteConfig({});
+      clearLocalSupabaseSecretConfig();
+      if (!DISABLE_FIRESTORE_DB) {
+        const adminDb = getAdminFirestore();
+        if (adminDb) {
+          await adminDb.collection("serverConfig").doc("supabase").delete().catch(() => {
+          });
+        }
+      }
+      const status = await getSupabaseAdminStatus();
+      res.json({ ok: true, status });
     })
   );
   app2.post(
@@ -16312,6 +19553,8 @@ function createApiApp(options = {}) {
         res.status(403).json({ error: "Only verified administrators can push data to Supabase." });
         return;
       }
+      await hydrateSupabaseSecretConfig(req.authToken);
+      const sbToken = extractSupabaseToken(req);
       const body = req.body || {};
       const rawCollections = body.collections && typeof body.collections === "object" && !Array.isArray(body.collections) ? body.collections : null;
       if (!rawCollections) {
@@ -16324,11 +19567,13 @@ function createApiApp(options = {}) {
         if (!Array.isArray(items)) continue;
         sanitized[tableName] = items.filter((item) => Boolean(item && typeof item === "object" && !Array.isArray(item))).slice(0, 1e3);
       }
-      const result = await pushBatchToSupabase(sanitized);
+      const result = await pushBatchToSupabase(sanitized, { userAccessToken: sbToken });
       if (!result.ok && result.totalPushed === 0 && result.error) {
         res.status(503).json(result);
         return;
       }
+      publicCatalogCache = null;
+      broadcastBatchMutation(sanitized, "UPDATE");
       res.json(result);
     })
   );
@@ -16341,6 +19586,8 @@ function createApiApp(options = {}) {
         res.status(403).json({ error: "Only verified administrators can delete rows from Supabase." });
         return;
       }
+      await hydrateSupabaseSecretConfig(req.authToken);
+      const sbToken = extractSupabaseToken(req);
       const body = req.body || {};
       const table = typeof body.table === "string" ? body.table.trim() : "";
       const id = typeof body.id === "string" ? body.id.trim() : "";
@@ -16348,14 +19595,1668 @@ function createApiApp(options = {}) {
         res.status(400).json({ error: "Valid table name and record id are required." });
         return;
       }
-      const result = await deleteRowFromSupabase(table, id);
+      const result = await deleteRowFromSupabase(table, id, { userAccessToken: sbToken });
       if (!result.ok) {
         res.status(503).json(result);
         return;
       }
+      publicCatalogCache = null;
+      broadcastRealtimeEvent({ table, eventType: "DELETE", id, record: null });
       res.json(result);
     })
   );
+  const USER_OWNED_SUPABASE_TABLES = /* @__PURE__ */ new Set([
+    "public_profiles",
+    "artist_profiles",
+    "music_tracks",
+    "albums",
+    "playlists",
+    "videos",
+    "feed_posts"
+  ]);
+  const ALLOWED_NON_ADMIN_ROLES = /* @__PURE__ */ new Set(["listener", "artist", "creator", "label", "influencer"]);
+  app2.post(
+    "/api/supabase/upsert",
+    requireFirebaseAuth,
+    safeAsync(async (req, res) => {
+      if (!req.uid) {
+        res.status(401).json({ error: "Sign-in required." });
+        return;
+      }
+      const sbToken = extractSupabaseToken(req);
+      const body = req.body || {};
+      const table = typeof body.table === "string" ? body.table.trim() : "";
+      const record = body.record && typeof body.record === "object" && !Array.isArray(body.record) ? body.record : null;
+      if (!isValidSupabaseTable(table) || !record) {
+        res.status(400).json({ error: "Valid table name and record object are required." });
+        return;
+      }
+      const isAdminCaller = isVerifiedAdminRequest(req);
+      if (!isAdminCaller) {
+        if (!USER_OWNED_SUPABASE_TABLES.has(table)) {
+          res.status(403).json({ error: "Only administrators can write to this table." });
+          return;
+        }
+        const ownerFields = table === "public_profiles" || table === "artist_profiles" ? [record.uid, record.id] : table === "playlists" ? [record.ownerId] : table === "feed_posts" ? [record.userId] : [record.artistId, record.userId];
+        const ownsRecord = ownerFields.some((v) => typeof v === "string" && v.trim() === req.uid);
+        if (!ownsRecord) {
+          res.status(403).json({ error: "You can only sync records that belong to your account." });
+          return;
+        }
+      }
+      await hydrateSupabaseSecretConfig(req.authToken);
+      let recordToWrite = record;
+      if (!isAdminCaller) {
+        const recordId = String(record.id || record.uid || "").trim();
+        if (!recordId) {
+          res.status(400).json({ error: "Record id or uid is required." });
+          return;
+        }
+        const existing = await fetchExistingSupabasePayload(table, recordId, { userAccessToken: sbToken });
+        if (existing) {
+          const existingOwners = table === "public_profiles" || table === "artist_profiles" ? [existing.uid, existing.id] : table === "playlists" ? [existing.ownerId] : table === "feed_posts" ? [existing.userId] : [existing.artistId, existing.userId];
+          const ownsExisting = existingOwners.some((v) => typeof v === "string" && v.trim() === req.uid);
+          if (!ownsExisting) {
+            res.status(403).json({ error: "You cannot overwrite a record owned by another account." });
+            return;
+          }
+        }
+        const requestedSelfRole = typeof record.role === "string" && ALLOWED_NON_ADMIN_ROLES.has(record.role.trim()) ? record.role.trim() : null;
+        recordToWrite = {
+          ...existing || {},
+          ...record,
+          id: recordId,
+          ...table === "public_profiles" ? {
+            uid: req.uid,
+            id: req.uid,
+            role: existing?.role === "admin" ? "admin" : requestedSelfRole || (typeof existing?.role === "string" ? existing.role : "listener"),
+            verified: Boolean(existing?.verified ?? false),
+            featured: Boolean(existing?.featured ?? false),
+            followersCount: Number(existing?.followersCount ?? 0),
+            followingCount: Number(existing?.followingCount ?? 0),
+            followerIds: Array.isArray(existing?.followerIds) ? existing.followerIds : [],
+            followingIds: Array.isArray(existing?.followingIds) ? existing.followingIds : []
+          } : table === "artist_profiles" ? {
+            uid: req.uid,
+            id: req.uid,
+            followersCount: Number(existing?.followersCount ?? 0),
+            followingCount: Number(existing?.followingCount ?? 0),
+            followerIds: Array.isArray(existing?.followerIds) ? existing.followerIds : []
+          } : table === "music_tracks" ? {
+            artistId: existing?.artistId || req.uid,
+            artistName: existing?.artistName || record.artistName,
+            featured: Boolean(existing?.featured ?? false)
+          } : table === "albums" || table === "videos" ? {
+            artistId: req.uid,
+            featured: Boolean(existing?.featured ?? false)
+          } : table === "playlists" ? {
+            ownerId: req.uid,
+            isEditorial: Boolean(existing?.isEditorial ?? false)
+          } : table === "feed_posts" ? {
+            userId: req.uid,
+            isSponsored: Boolean(existing?.isSponsored ?? false)
+          } : {}
+        };
+      }
+      const result = await pushBatchToSupabase({ [table]: [recordToWrite] }, { userAccessToken: sbToken });
+      if (!result.ok) {
+        res.status(503).json(result);
+        return;
+      }
+      publicCatalogCache = null;
+      const upsertedId = String(recordToWrite.id || recordToWrite.uid || "").trim();
+      if (upsertedId && table === "music_tracks") {
+        try {
+          const shareStore = readShareMetaStore();
+          const songSlug = String(recordToWrite.slug || slugifySharePart(`${String(recordToWrite.title || "song")}-${upsertedId.slice(-6)}`));
+          const songCover = String(
+            recordToWrite.originalCoverUrl || recordToWrite.coverUrl || recordToWrite.ogImageUrl || ""
+          ).trim();
+          const refreshedMeta = {
+            ...shareStore[`id:song:${upsertedId}`] || shareStore[`song:${songSlug}`] || {},
+            type: "song",
+            id: upsertedId,
+            slug: songSlug,
+            title: String(recordToWrite.title || "Zedvevo Song"),
+            description: String(recordToWrite.description || recordToWrite.seoDescription || ""),
+            creatorName: String(recordToWrite.artistName || "Zedvevo Artist"),
+            thumbnailUrl: songCover,
+            ...songCover ? { originalCoverUrl: songCover } : {},
+            ogImageUrl: typeof recordToWrite.ogImageUrl === "string" ? recordToWrite.ogImageUrl : void 0,
+            mobileThumbnailUrl: typeof recordToWrite.mobileThumbnailUrl === "string" ? recordToWrite.mobileThumbnailUrl : void 0,
+            imageAlt: typeof recordToWrite.imageAlt === "string" ? recordToWrite.imageAlt : void 0,
+            featuring: typeof recordToWrite.featuring === "string" ? recordToWrite.featuring : void 0,
+            producer: typeof recordToWrite.producer === "string" ? recordToWrite.producer : void 0,
+            genre: typeof recordToWrite.genre === "string" ? recordToWrite.genre : void 0,
+            duration: typeof recordToWrite.duration === "string" ? recordToWrite.duration : void 0,
+            updatedAt: String(recordToWrite.updatedAt || (/* @__PURE__ */ new Date()).toISOString())
+          };
+          shareStore[`song:${songSlug}`] = refreshedMeta;
+          shareStore[`id:song:${upsertedId}`] = refreshedMeta;
+          shareStore[`song:${upsertedId}`] = refreshedMeta;
+          writeShareMetaStore(shareStore);
+        } catch {
+        }
+      }
+      if (upsertedId) {
+        broadcastRealtimeEvent({ table, eventType: "UPDATE", id: upsertedId, record: recordToWrite });
+      }
+      res.json(result);
+    })
+  );
+  app2.post(
+    "/api/supabase/delete",
+    requireFirebaseAuth,
+    safeAsync(async (req, res) => {
+      if (!req.uid) {
+        res.status(401).json({ ok: false, error: "Sign-in required." });
+        return;
+      }
+      const sbToken = extractSupabaseToken(req);
+      const body = req.body || {};
+      const table = typeof body.table === "string" ? body.table.trim() : "";
+      const id = typeof body.id === "string" ? body.id.trim() : "";
+      if (!isValidSupabaseTable(table) || !id) {
+        res.status(400).json({ ok: false, error: "Valid table name and record id are required." });
+        return;
+      }
+      await hydrateSupabaseSecretConfig(req.authToken);
+      const isAdminCaller = isVerifiedAdminRequest(req);
+      if (!isAdminCaller) {
+        if (!USER_OWNED_SUPABASE_TABLES.has(table)) {
+          res.status(403).json({ ok: false, error: "Only administrators can delete records from this table." });
+          return;
+        }
+        const existing = await fetchExistingSupabasePayload(table, id, { userAccessToken: sbToken });
+        if (existing) {
+          const existingOwners = table === "public_profiles" || table === "artist_profiles" ? [existing.uid, existing.id] : table === "playlists" ? [existing.ownerId] : table === "feed_posts" ? [existing.userId] : [existing.artistId, existing.userId];
+          const ownsExisting = existingOwners.some((v) => typeof v === "string" && v.trim() === req.uid);
+          if (!ownsExisting) {
+            res.status(403).json({ ok: false, error: "You can only delete records that belong to your account." });
+            return;
+          }
+        }
+      }
+      const result = await deleteRowFromSupabase(table, id, { userAccessToken: sbToken });
+      if (!result.ok) {
+        res.status(503).json(result);
+        return;
+      }
+      publicCatalogCache = null;
+      broadcastRealtimeEvent({ table, eventType: "DELETE", id, record: null });
+      res.json(result);
+    })
+  );
+  app2.post(
+    "/api/supabase/follow",
+    requireFirebaseAuth,
+    safeAsync(async (req, res) => {
+      if (!req.uid) {
+        res.status(401).json({ ok: false, error: "Sign in required to follow creators." });
+        return;
+      }
+      const sbToken = extractSupabaseToken(req);
+      const body = req.body || {};
+      const targetUid = typeof body.targetUid === "string" ? body.targetUid.trim() : "";
+      if (!targetUid || targetUid.length > 160) {
+        res.status(400).json({ ok: false, error: "Valid target creator ID is required." });
+        return;
+      }
+      if (targetUid === req.uid) {
+        res.status(400).json({ ok: false, error: "You cannot follow your own profile." });
+        return;
+      }
+      const requestedAction = body.action === "follow" || body.action === "unfollow" ? body.action : "toggle";
+      await hydrateSupabaseSecretConfig(req.authToken);
+      const writeCtx = resolveWriteClient(sbToken);
+      if (!writeCtx) {
+        res.status(503).json({
+          ok: false,
+          code: "write_unconfigured",
+          error: "Supabase write access is not authenticated yet on this deployment."
+        });
+        return;
+      }
+      const [followerExisting, targetExisting, targetArtistExisting] = await Promise.all([
+        fetchExistingSupabasePayload("public_profiles", req.uid),
+        fetchExistingSupabasePayload("public_profiles", targetUid),
+        fetchExistingSupabasePayload("artist_profiles", targetUid)
+      ]);
+      const toUniqueStringIds = (val) => Array.isArray(val) ? Array.from(
+        new Set(
+          val.map((x) => typeof x === "string" ? x.trim() : "").filter((x) => x.length > 0 && x.length <= 160)
+        )
+      ) : [];
+      const hasFollowingList = Boolean(followerExisting && Array.isArray(followerExisting.followingIds));
+      const hasFollowerList = Boolean(targetExisting && Array.isArray(targetExisting.followerIds));
+      const hasArtistFollowerList = Boolean(
+        targetArtistExisting && Array.isArray(targetArtistExisting.followerIds)
+      );
+      const prevFollowingIds = toUniqueStringIds(followerExisting?.followingIds);
+      const prevFollowerIds = toUniqueStringIds(targetExisting?.followerIds);
+      const prevArtistFollowerIds = toUniqueStringIds(targetArtistExisting?.followerIds);
+      const isCurrentlyFollowing = prevFollowingIds.includes(targetUid) || prevFollowerIds.includes(req.uid) || prevArtistFollowerIds.includes(req.uid);
+      const isTargetAdmin = String(targetExisting?.role || "").toLowerCase() === "admin" || Boolean(targetExisting?.isAdmin) || ADMIN_EMAILS.has(String(targetExisting?.contactEmail || targetExisting?.email || "").trim().toLowerCase());
+      const willFollow = isTargetAdmin ? true : requestedAction === "follow" ? true : requestedAction === "unfollow" ? false : !isCurrentlyFollowing;
+      const delta = willFollow === isCurrentlyFollowing ? 0 : willFollow ? 1 : -1;
+      const nextFollowingIds = willFollow ? Array.from(/* @__PURE__ */ new Set([...prevFollowingIds, targetUid])) : prevFollowingIds.filter((id) => id !== targetUid);
+      const nextFollowerIds = willFollow ? Array.from(/* @__PURE__ */ new Set([...prevFollowerIds, req.uid])) : prevFollowerIds.filter((id) => id !== req.uid);
+      const nextArtistFollowerIds = willFollow ? Array.from(/* @__PURE__ */ new Set([...prevArtistFollowerIds, req.uid])) : prevArtistFollowerIds.filter((id) => id !== req.uid);
+      const prevFollowingCount = Math.max(0, Number(followerExisting?.followingCount ?? 0) || 0);
+      const prevFollowersCount = Math.max(0, Number(targetExisting?.followersCount ?? 0) || 0);
+      const prevArtistFollowersCount = Math.max(
+        0,
+        Number(targetArtistExisting?.followersCount ?? 0) || 0
+      );
+      const nextFollowingCount = hasFollowingList ? Math.max(nextFollowingIds.length, prevFollowingCount + delta) : Math.max(0, prevFollowingCount + delta);
+      const nextFollowersCount = hasFollowerList ? Math.max(nextFollowerIds.length, prevFollowersCount + delta) : Math.max(0, prevFollowersCount + delta);
+      const nextArtistFollowersCount = hasArtistFollowerList ? Math.max(nextArtistFollowerIds.length, prevArtistFollowersCount + delta) : Math.max(0, prevArtistFollowersCount + delta);
+      const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+      const updatedFollowerProfile = {
+        ...followerExisting || {
+          uid: req.uid,
+          id: req.uid,
+          displayName: typeof body.displayName === "string" && body.displayName.trim() || (req.userEmail ? req.userEmail.split("@")[0] : "Zedvevo User"),
+          role: "listener",
+          verified: false,
+          ...typeof body.avatarUrl === "string" && body.avatarUrl.trim() ? { avatarUrl: body.avatarUrl.trim() } : {},
+          followersCount: 0,
+          createdAt: nowIso
+        },
+        id: req.uid,
+        uid: req.uid,
+        followingIds: nextFollowingIds,
+        followingCount: nextFollowingCount,
+        updatedAt: nowIso
+      };
+      const batch = {
+        public_profiles: [updatedFollowerProfile]
+      };
+      if (targetExisting) {
+        batch.public_profiles.push({
+          ...targetExisting,
+          id: targetUid,
+          uid: targetUid,
+          followerIds: nextFollowerIds,
+          followersCount: nextFollowersCount,
+          updatedAt: nowIso
+        });
+      }
+      if (targetArtistExisting) {
+        batch.artist_profiles = [
+          {
+            ...targetArtistExisting,
+            id: targetUid,
+            uid: targetUid,
+            followerIds: nextArtistFollowerIds,
+            followersCount: nextArtistFollowersCount,
+            updatedAt: nowIso
+          }
+        ];
+      }
+      const pushRes = await pushBatchToSupabase(batch, { userAccessToken: sbToken });
+      if (!pushRes.ok) {
+        res.status(503).json({
+          ok: false,
+          code: "supabase_write_failed",
+          error: pushRes.error || "Could not save follow state to Supabase."
+        });
+        return;
+      }
+      publicCatalogCache = null;
+      broadcastBatchMutation(batch, "UPDATE");
+      res.json({
+        ok: true,
+        following: willFollow,
+        followingIds: nextFollowingIds,
+        followerIds: nextFollowerIds,
+        followersCount: targetExisting ? nextFollowersCount : nextArtistFollowersCount,
+        followingCount: nextFollowingCount
+      });
+    })
+  );
+  app2.post(
+    "/api/supabase/auto-follow-admins",
+    requireFirebaseAuth,
+    safeAsync(async (req, res) => {
+      if (!req.uid) {
+        res.status(401).json({ ok: false, error: "Sign in required." });
+        return;
+      }
+      const sbToken = extractSupabaseToken(req);
+      await hydrateSupabaseSecretConfig(req.authToken);
+      const writeCtx = resolveWriteClient(sbToken);
+      if (!writeCtx) {
+        res.status(503).json({
+          ok: false,
+          code: "write_unconfigured",
+          error: "Supabase write access is not authenticated yet on this deployment."
+        });
+        return;
+      }
+      const writer = writeCtx.client;
+      const body = req.body || {};
+      const incomingProfile = body.profile && typeof body.profile === "object" ? body.profile : null;
+      const incomingArtist = body.artistProfile && typeof body.artistProfile === "object" ? body.artistProfile : null;
+      const wantsBackfillAll = Boolean(body.backfillAll && isVerifiedAdminRequest(req));
+      const { data: allProfileRows, error: listErr } = await writer.from("public_profiles").select("id,role,payload").limit(1e3);
+      if (listErr) {
+        res.status(503).json({ ok: false, error: listErr.message });
+        return;
+      }
+      const rows = Array.isArray(allProfileRows) ? allProfileRows : [];
+      const toUnique = (val) => Array.isArray(val) ? Array.from(
+        new Set(
+          val.map((x) => typeof x === "string" ? x.trim() : "").filter((x) => x.length > 0 && x.length <= 160)
+        )
+      ) : [];
+      const isAdminRow = (r) => {
+        const p = r.payload || {};
+        const role = String(p.role || r.role || "").trim().toLowerCase();
+        const email = String(p.contactEmail || p.email || "").trim().toLowerCase();
+        return role === "admin" || Boolean(p.isAdmin) || Boolean(email) && ADMIN_EMAILS.has(email);
+      };
+      const allAdminRows = rows.filter((r) => String(r.id || "").trim() && isAdminRow(r));
+      const allAdminUids = allAdminRows.map((r) => String(r.id)).filter(Boolean);
+      const otherAdminUids = allAdminUids.filter((id) => id !== req.uid);
+      const existingSelfRow = rows.find((r) => String(r.id) === req.uid);
+      const existingSelf = existingSelfRow?.payload || {};
+      const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+      const prevSelfFollowing = toUnique(existingSelf.followingIds);
+      const nextSelfFollowing = Array.from(/* @__PURE__ */ new Set([...prevSelfFollowing, ...otherAdminUids]));
+      const addedCount = nextSelfFollowing.length - prevSelfFollowing.length;
+      const prevSelfFollowingCount = Math.max(0, Number(existingSelf.followingCount ?? 0) || 0);
+      const safeDisplayName = String(
+        existingSelf.displayName || incomingProfile?.displayName || (req.userEmail ? req.userEmail.split("@")[0] : "Zedvevo Member")
+      ).slice(0, 120);
+      const selfIsAdmin = isVerifiedAdminRequest(req) || String(existingSelf.role || "").toLowerCase() === "admin" || ADMIN_EMAILS.has(String(req.userEmail || "").trim().toLowerCase());
+      const selfPayload = {
+        ...existingSelf,
+        uid: req.uid,
+        id: req.uid,
+        displayName: safeDisplayName,
+        role: selfIsAdmin ? "admin" : existingSelf.role || (typeof incomingProfile?.role === "string" && incomingProfile.role !== "admin" ? incomingProfile.role : "listener"),
+        verified: Boolean(existingSelf.verified ?? selfIsAdmin),
+        featured: Boolean(existingSelf.featured ?? false),
+        avatarUrl: existingSelf.avatarUrl || (typeof incomingProfile?.avatarUrl === "string" ? incomingProfile.avatarUrl : ""),
+        bio: existingSelf.bio || (typeof incomingProfile?.bio === "string" ? incomingProfile.bio.slice(0, 1e3) : ""),
+        genre: existingSelf.genre || (typeof incomingProfile?.genre === "string" ? incomingProfile.genre.slice(0, 80) : ""),
+        country: existingSelf.country || (typeof incomingProfile?.country === "string" ? incomingProfile.country.slice(0, 80) : ""),
+        city: existingSelf.city || (typeof incomingProfile?.city === "string" ? incomingProfile.city.slice(0, 80) : ""),
+        location: existingSelf.location || (typeof incomingProfile?.location === "string" ? incomingProfile.location.slice(0, 160) : ""),
+        followersCount: Math.max(0, Number(existingSelf.followersCount ?? 0) || 0),
+        followerIds: toUnique(existingSelf.followerIds),
+        followingIds: nextSelfFollowing,
+        followingCount: Math.max(nextSelfFollowing.length, prevSelfFollowingCount + addedCount),
+        createdAt: existingSelf.createdAt || nowIso,
+        updatedAt: nowIso
+      };
+      const profileUpdatesById = /* @__PURE__ */ new Map();
+      if (!existingSelfRow || incomingProfile || addedCount > 0) {
+        profileUpdatesById.set(req.uid, selfPayload);
+      }
+      const artistBatch = [];
+      if (incomingArtist && ["artist", "creator", "label", "influencer"].includes(String(selfPayload.role || ""))) {
+        const existingArtist = await fetchExistingSupabasePayload("artist_profiles", req.uid);
+        if (!existingArtist) {
+          artistBatch.push({
+            uid: req.uid,
+            id: req.uid,
+            artistName: String(incomingArtist.artistName || safeDisplayName).slice(0, 120),
+            genre: String(incomingArtist.genre || selfPayload.genre || "Music").slice(0, 80),
+            country: String(incomingArtist.country || selfPayload.country || "Zambia").slice(0, 80),
+            city: String(incomingArtist.city || selfPayload.city || "Lusaka").slice(0, 80),
+            bio: String(incomingArtist.bio || selfPayload.bio || "").slice(0, 1e3),
+            avatarUrl: String(incomingArtist.avatarUrl || selfPayload.avatarUrl || ""),
+            verified: false,
+            followersCount: 0,
+            followingCount: selfPayload.followingCount,
+            followerIds: [],
+            createdAt: nowIso,
+            updatedAt: nowIso
+          });
+        }
+      }
+      const targetFollowersToAddByAdmin = /* @__PURE__ */ new Map();
+      for (const aid of otherAdminUids) {
+        const set = targetFollowersToAddByAdmin.get(aid) || /* @__PURE__ */ new Set();
+        set.add(req.uid);
+        targetFollowersToAddByAdmin.set(aid, set);
+      }
+      let backfilledUsersCount = 0;
+      if (wantsBackfillAll && allAdminUids.length > 0) {
+        for (const uRow of rows) {
+          const uid = String(uRow.id || "").trim();
+          if (!uid || uid === req.uid) continue;
+          const up = uRow.payload || {};
+          const neededAdmins = allAdminUids.filter((aid) => aid !== uid);
+          const prevF = toUnique(up.followingIds);
+          const nextF = Array.from(/* @__PURE__ */ new Set([...prevF, ...neededAdmins]));
+          const diff = nextF.length - prevF.length;
+          if (diff > 0) {
+            backfilledUsersCount += 1;
+            const prevCount = Math.max(0, Number(up.followingCount ?? 0) || 0);
+            profileUpdatesById.set(uid, {
+              ...up,
+              id: uid,
+              uid,
+              followingIds: nextF,
+              followingCount: Math.max(nextF.length, prevCount + diff),
+              updatedAt: nowIso
+            });
+          }
+          for (const aid of neededAdmins) {
+            const set = targetFollowersToAddByAdmin.get(aid) || /* @__PURE__ */ new Set();
+            set.add(uid);
+            targetFollowersToAddByAdmin.set(aid, set);
+          }
+        }
+      }
+      for (const aRow of allAdminRows) {
+        const aid = String(aRow.id);
+        const addSet = targetFollowersToAddByAdmin.get(aid);
+        if (!addSet || addSet.size === 0) continue;
+        const base = profileUpdatesById.get(aid) || { ...aRow.payload || {} };
+        const prevFollowers = toUnique(base.followerIds);
+        const nextFollowers = Array.from(/* @__PURE__ */ new Set([...prevFollowers, ...Array.from(addSet)]));
+        const fDiff = nextFollowers.length - prevFollowers.length;
+        if (fDiff > 0) {
+          const prevCount = Math.max(0, Number(base.followersCount ?? 0) || 0);
+          profileUpdatesById.set(aid, {
+            ...base,
+            id: aid,
+            uid: aid,
+            followerIds: nextFollowers,
+            followersCount: Math.max(nextFollowers.length, prevCount + fDiff),
+            updatedAt: nowIso
+          });
+        }
+      }
+      const profileBatch = Array.from(profileUpdatesById.values());
+      if (profileBatch.length > 0 || artistBatch.length > 0) {
+        const pushRes = await pushBatchToSupabase(
+          {
+            ...profileBatch.length > 0 ? { public_profiles: profileBatch } : {},
+            ...artistBatch.length > 0 ? { artist_profiles: artistBatch } : {}
+          },
+          { userAccessToken: sbToken }
+        );
+        if (!pushRes.ok) {
+          res.status(503).json({ ok: false, error: pushRes.error || "Could not auto-follow admin accounts." });
+          return;
+        }
+        publicCatalogCache = null;
+        broadcastBatchMutation({
+          ...profileBatch.length > 0 ? { public_profiles: profileBatch } : {},
+          ...artistBatch.length > 0 ? { artist_profiles: artistBatch } : {}
+        }, "UPDATE");
+      }
+      res.json({
+        ok: true,
+        followedAdminIds: otherAdminUids,
+        followingIds: nextSelfFollowing,
+        followingCount: selfPayload.followingCount,
+        backfilledUsersCount
+      });
+    })
+  );
+  let inMemoryActivityLogs = null;
+  function readServerActivityLogs() {
+    if (inMemoryActivityLogs) return inMemoryActivityLogs;
+    try {
+      if (fs8.existsSync(ACTIVITY_LOGS_FILE)) {
+        const parsed = JSON.parse(fs8.readFileSync(ACTIVITY_LOGS_FILE, "utf8"));
+        if (Array.isArray(parsed)) {
+          inMemoryActivityLogs = parsed.slice(-500);
+          return inMemoryActivityLogs;
+        }
+      }
+    } catch {
+    }
+    inMemoryActivityLogs = [];
+    return inMemoryActivityLogs;
+  }
+  function appendServerActivityLogLocal(entry) {
+    const existing = readServerActivityLogs();
+    const next = [entry, ...existing.filter((x) => x.id !== entry.id)].slice(0, 500);
+    inMemoryActivityLogs = next;
+    try {
+      ensureDataDir();
+      const tmp = `${ACTIVITY_LOGS_FILE}.${process.pid}.${Date.now()}.tmp`;
+      fs8.writeFileSync(tmp, JSON.stringify(next, null, 2));
+      fs8.renameSync(tmp, ACTIVITY_LOGS_FILE);
+    } catch {
+    }
+  }
+  function safeFirestoreDocId(raw) {
+    return raw.trim().replace(/[^a-zA-Z0-9_\-]/g, "_").slice(0, 150);
+  }
+  async function writeFirestoreDocumentRest(params) {
+    if (DISABLE_FIRESTORE_DB) return { ok: true };
+    const cleanDocId = safeFirestoreDocId(params.docId);
+    if (!cleanDocId || !firebaseProjectId || !firestoreDatabaseId) {
+      return { ok: false, error: "Missing Firestore project/doc identifier." };
+    }
+    const adminDb = getAdminSdkStatus().credentialSource === "service_account_env" ? getAdminFirestore() : null;
+    if (adminDb) {
+      try {
+        const payload = { ...params.fields };
+        for (const tsField of params.serverTimestampFields || []) {
+          payload[tsField] = FieldValue.serverTimestamp();
+        }
+        await adminDb.collection(params.collectionName).doc(cleanDocId).set(payload, { merge: true });
+        return { ok: true };
+      } catch (err) {
+        recordAdminSdkFailure(err);
+      }
+    }
+    if (!params.authToken) {
+      return { ok: false, status: 401, error: "Missing Firebase auth token for database write." };
+    }
+    const docName = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents/${params.collectionName}/${cleanDocId}`;
+    const commitUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents:commit`;
+    const encodedFields = {};
+    for (const [k, v] of Object.entries(params.fields)) {
+      if (v === void 0) continue;
+      if (typeof v === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(v) && (k === "createdAt" || k === "updatedAt")) {
+        encodedFields[k] = { timestampValue: new Date(v).toISOString() };
+      } else {
+        encodedFields[k] = encodeFirestoreValue(v);
+      }
+    }
+    const writeObj = {
+      update: {
+        name: docName,
+        fields: encodedFields
+      },
+      ...params.createOnly ? { currentDocument: { exists: false } } : {},
+      ...params.serverTimestampFields?.length ? {
+        updateTransforms: params.serverTimestampFields.map((fieldPath) => ({
+          fieldPath,
+          setToServerValue: "REQUEST_TIME"
+        }))
+      } : {}
+    };
+    try {
+      const res = await fetch(commitUrl, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${params.authToken}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ writes: [writeObj] }),
+        signal: AbortSignal.timeout(12e3)
+      });
+      if (res.ok) return { ok: true };
+      const errText = await res.text().catch(() => "");
+      return { ok: false, status: res.status, error: `Firestore HTTP ${res.status}: ${errText.slice(0, 240)}` };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+  async function patchFirestoreDocumentRest(params) {
+    if (DISABLE_FIRESTORE_DB) return { ok: true };
+    const cleanDocId = safeFirestoreDocId(params.docId);
+    if (!cleanDocId || !firebaseProjectId || !firestoreDatabaseId) {
+      return { ok: false, error: "Missing Firestore project/doc identifier." };
+    }
+    const adminDb = getAdminSdkStatus().credentialSource === "service_account_env" ? getAdminFirestore() : null;
+    if (adminDb) {
+      try {
+        const ref = adminDb.collection(params.collectionName).doc(cleanDocId);
+        const snap = await ref.get();
+        if (!snap.exists) return { ok: false, notFound: true };
+        const updatePayload = { ...params.patchFields };
+        for (const f of params.serverTimestampFields || []) {
+          updatePayload[f] = FieldValue.serverTimestamp();
+        }
+        await ref.update(updatePayload);
+        return { ok: true };
+      } catch (err) {
+        recordAdminSdkFailure(err);
+      }
+    }
+    if (!params.authToken) {
+      return { ok: false, error: "Missing Firebase auth token for Firestore update." };
+    }
+    const docUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/${encodeURIComponent(params.collectionName)}/${encodeURIComponent(cleanDocId)}`;
+    let existingFields = {};
+    try {
+      const getRes = await fetch(docUrl, {
+        headers: { Authorization: `Bearer ${params.authToken}` },
+        signal: AbortSignal.timeout(8e3)
+      });
+      if (getRes.status === 404) return { ok: false, notFound: true };
+      if (!getRes.ok) {
+        const body = await getRes.text().catch(() => "");
+        return { ok: false, error: `Firestore read HTTP ${getRes.status}: ${body.slice(0, 200)}` };
+      }
+      const doc = await getRes.json();
+      existingFields = doc.fields ? { ...doc.fields } : {};
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+    const mergedFields = { ...existingFields };
+    for (const [k, v] of Object.entries(params.patchFields)) {
+      if (v === void 0) {
+        delete mergedFields[k];
+      } else if (typeof v === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(v) && (k === "createdAt" || k === "updatedAt")) {
+        mergedFields[k] = { timestampValue: new Date(v).toISOString() };
+      } else {
+        mergedFields[k] = encodeFirestoreValue(v);
+      }
+    }
+    const docName = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents/${params.collectionName}/${cleanDocId}`;
+    const commitUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents:commit`;
+    try {
+      const res = await fetch(commitUrl, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${params.authToken}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          writes: [
+            {
+              update: { name: docName, fields: mergedFields },
+              currentDocument: { exists: true },
+              ...params.serverTimestampFields?.length ? {
+                updateTransforms: params.serverTimestampFields.map((fieldPath) => ({
+                  fieldPath,
+                  setToServerValue: "REQUEST_TIME"
+                }))
+              } : {}
+            }
+          ]
+        }),
+        signal: AbortSignal.timeout(12e3)
+      });
+      if (res.ok) return { ok: true };
+      const errText = await res.text().catch(() => "");
+      return { ok: false, error: `Firestore update HTTP ${res.status}: ${errText.slice(0, 240)}` };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+  async function deleteFirestoreDocumentRest(params) {
+    if (DISABLE_FIRESTORE_DB) return { ok: true };
+    const cleanDocId = safeFirestoreDocId(params.docId);
+    if (!cleanDocId || !firebaseProjectId || !firestoreDatabaseId) {
+      return { ok: false, error: "Missing Firestore project/doc identifier." };
+    }
+    const adminDb = getAdminSdkStatus().credentialSource === "service_account_env" ? getAdminFirestore() : null;
+    if (adminDb) {
+      try {
+        await adminDb.collection(params.collectionName).doc(cleanDocId).delete();
+        return { ok: true };
+      } catch (err) {
+        recordAdminSdkFailure(err);
+      }
+    }
+    if (!params.authToken) {
+      return { ok: false, error: "Missing Firebase auth token for Firestore deletion." };
+    }
+    const docUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/${encodeURIComponent(params.collectionName)}/${encodeURIComponent(cleanDocId)}`;
+    try {
+      const res = await fetch(docUrl, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${params.authToken}` },
+        signal: AbortSignal.timeout(12e3)
+      });
+      if (res.ok || res.status === 404) return { ok: true };
+      const errText = await res.text().catch(() => "");
+      return { ok: false, error: `Firestore delete HTTP ${res.status}: ${errText.slice(0, 240)}` };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+  async function writeActivityLogServer(params) {
+    const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+    const id = `act_${Date.now()}_${crypto6.randomBytes(4).toString("hex")}`;
+    const serializeVal = (v) => {
+      if (v === void 0 || v === null) return void 0;
+      try {
+        const s = typeof v === "string" ? v : JSON.stringify(v);
+        return s.slice(0, 3900);
+      } catch {
+        return void 0;
+      }
+    };
+    const prevStr = serializeVal(params.previousValues);
+    const nextStr = serializeVal(params.newValues);
+    const entry = {
+      id,
+      userId: safeFirestoreDocId(params.userId || "system") || "system",
+      actionType: String(params.actionType || "profile_updated").slice(0, 80),
+      affectedRecordId: String(params.affectedRecordId || "unknown").slice(0, 150),
+      ...params.targetType ? { targetType: String(params.targetType).slice(0, 60) } : {},
+      ...prevStr ? { previousValues: prevStr } : {},
+      ...nextStr ? { newValues: nextStr } : {},
+      ...params.details ? { details: String(params.details).slice(0, 950) } : {},
+      ...params.adminId ? { adminId: safeFirestoreDocId(params.adminId) } : {},
+      timestamp: nowIso,
+      createdAt: nowIso
+    };
+    appendServerActivityLogLocal(entry);
+    if (DISABLE_FIRESTORE_DB) {
+      const recent = readServerActivityLogs().slice(0, 150);
+      void pushBatchToSupabase({
+        app_settings: [
+          {
+            id: "activity_logs",
+            entries: recent,
+            updatedAt: nowIso
+          }
+        ]
+      }).catch(() => {
+      });
+      return { ok: true, id };
+    }
+    const fsFields = {
+      id: entry.id,
+      userId: entry.userId,
+      actionType: entry.actionType,
+      affectedRecordId: entry.affectedRecordId,
+      ...entry.targetType ? { targetType: entry.targetType } : {},
+      ...entry.previousValues ? { previousValues: entry.previousValues } : {},
+      ...entry.newValues ? { newValues: entry.newValues } : {},
+      ...entry.details ? { details: entry.details } : {},
+      ...entry.adminId ? { adminId: entry.adminId } : {},
+      timestamp: entry.timestamp
+    };
+    const fsRes = await writeFirestoreDocumentRest({
+      collectionName: "activityLogs",
+      docId: id,
+      fields: fsFields,
+      authToken: params.authToken,
+      serverTimestampFields: ["createdAt"],
+      createOnly: true
+    });
+    if (params.adminId) {
+      await writeFirestoreDocumentRest({
+        collectionName: "adminLogs",
+        docId: `alog_${id}`,
+        fields: {
+          id: `alog_${id}`,
+          adminId: safeFirestoreDocId(params.adminId),
+          adminEmail: (params.adminEmail || "admin@zedvevo.xyz").slice(0, 254),
+          action: entry.actionType.slice(0, 160),
+          targetType: (entry.targetType || "system").slice(0, 60),
+          targetId: entry.affectedRecordId.slice(0, 128),
+          ...entry.details ? { details: entry.details.slice(0, 950) } : {}
+        },
+        authToken: params.authToken,
+        serverTimestampFields: ["createdAt"],
+        createOnly: true
+      }).catch(() => {
+      });
+    }
+    return { ok: fsRes.ok || true, id, ...fsRes.ok ? {} : { error: fsRes.error } };
+  }
+  function extractManagedFilenamesFromUrl(rawUrl) {
+    if (typeof rawUrl !== "string") return [];
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return [];
+    const results = [];
+    const uploadsMatch = trimmed.match(/\/uploads\/([^/?#]+)/i);
+    if (uploadsMatch?.[1]) {
+      try {
+        results.push(path9.basename(decodeURIComponent(uploadsMatch[1])));
+      } catch {
+        results.push(path9.basename(uploadsMatch[1]));
+      }
+    }
+    const sbMatch = trimmed.match(/\/storage\/v1\/object\/public\/[^/]+\/([^/?#]+)/i);
+    if (sbMatch?.[1]) {
+      try {
+        results.push(path9.basename(decodeURIComponent(sbMatch[1])));
+      } catch {
+        results.push(path9.basename(sbMatch[1]));
+      }
+    }
+    return results.filter((name) => name && /^[a-zA-Z0-9._\-]{1,160}$/.test(name));
+  }
+  function extractTrackCandidateFilenames(trackObj) {
+    const urls = [
+      trackObj.coverUrl,
+      trackObj.ogImageUrl,
+      trackObj.mobileThumbnailUrl,
+      trackObj.audioUrl,
+      trackObj.originalAudioUrl,
+      trackObj.brandedAudioUrl
+    ];
+    if (trackObj.thumbnailVariants && typeof trackObj.thumbnailVariants === "object") {
+      const v = trackObj.thumbnailVariants;
+      urls.push(v.cover1000, v.thumb1280, v.og1200, v.mobile480);
+    }
+    const set = /* @__PURE__ */ new Set();
+    for (const u of urls) {
+      for (const name of extractManagedFilenamesFromUrl(u)) set.add(name);
+    }
+    return Array.from(set);
+  }
+  async function collectReferencedMediaFilenames(options2) {
+    const refs = /* @__PURE__ */ new Set();
+    const addFromRecord = (rec) => {
+      for (const val of Object.values(rec)) {
+        if (typeof val === "string") {
+          for (const f of extractManagedFilenamesFromUrl(val)) refs.add(f);
+        } else if (val && typeof val === "object" && !Array.isArray(val)) {
+          for (const sub of Object.values(val)) {
+            if (typeof sub === "string") {
+              for (const f of extractManagedFilenamesFromUrl(sub)) refs.add(f);
+            }
+          }
+        }
+      }
+    };
+    const [
+      sbTracks,
+      sbAlbums,
+      sbVideos,
+      sbProfiles,
+      sbArtists,
+      sbPodcasts,
+      sbEpisodes,
+      sbBanners,
+      sbAds,
+      sbSettings
+    ] = await Promise.all([
+      listSupabaseRows("music_tracks", 500).catch(() => []),
+      listSupabaseRows("albums", 300).catch(() => []),
+      listSupabaseRows("videos", 400).catch(() => []),
+      listSupabaseRows("public_profiles", 400).catch(() => []),
+      listSupabaseRows("artist_profiles", 400).catch(() => []),
+      listSupabaseRows("podcasts", 150).catch(() => []),
+      listSupabaseRows("podcast_episodes", 250).catch(() => []),
+      listSupabaseRows("hero_banners", 100).catch(() => []),
+      listSupabaseRows("advertisements", 100).catch(() => []),
+      listSupabaseRows("app_settings", 20).catch(() => [])
+    ]);
+    for (const r of sbTracks) {
+      if (options2.excludeTrackId && String(r.id || "") === options2.excludeTrackId) continue;
+      addFromRecord(r);
+    }
+    for (const r of sbVideos) {
+      if (options2.excludeVideoId && String(r.id || "") === options2.excludeVideoId) continue;
+      addFromRecord(r);
+    }
+    for (const list of [sbAlbums, sbProfiles, sbArtists, sbPodcasts, sbEpisodes, sbBanners, sbAds, sbSettings]) {
+      for (const r of list) addFromRecord(r);
+    }
+    return refs;
+  }
+  async function deleteMediaFilenameAcrossAllBackends(filename, authToken, supabaseToken) {
+    const cleanName = path9.basename(filename.trim());
+    if (!cleanName || cleanName === "." || cleanName === "..") return { deletedFrom: [] };
+    const deletedFrom = [];
+    const localPath = path9.resolve(UPLOADS_DIR, cleanName);
+    if (localPath.startsWith(path9.resolve(UPLOADS_DIR) + path9.sep)) {
+      try {
+        if (fs8.existsSync(localPath)) {
+          await fs8.promises.unlink(localPath);
+          deletedFrom.push("local_disk");
+        }
+      } catch {
+      }
+    }
+    const sbDel = await deleteObjectFromSupabaseStorage(cleanName, { userAccessToken: supabaseToken }).catch(() => ({ ok: false }));
+    if (sbDel.ok) deletedFrom.push("supabase_storage");
+    const cloudDel = await deleteObjectFromCloudStorage({ filename: cleanName, authToken }).catch(() => ({
+      ok: false,
+      deletedFrom: [],
+      errors: []
+    }));
+    if (cloudDel.deletedFrom.length > 0) {
+      deletedFrom.push(...cloudDel.deletedFrom);
+    }
+    if (!DISABLE_FIRESTORE_DB) {
+      const blobId = toMediaBlobDocId(cleanName);
+      if (blobId) {
+        const parentDoc = await readMediaBlobDoc(blobId).catch(() => null);
+        const chunkCount = Math.min(80, Math.max(0, Number(parentDoc?.chunkCount || 0) || 0));
+        if (chunkCount > 1) {
+          const chunkIndices = Array.from({ length: chunkCount }, (_v, idx) => idx);
+          for (let offset = 0; offset < chunkIndices.length; offset += 8) {
+            await Promise.all(
+              chunkIndices.slice(offset, offset + 8).map(
+                (idx) => deleteFirestoreDocumentRest({
+                  collectionName: "media_blobs",
+                  docId: `${blobId}__c${idx}`,
+                  authToken
+                }).catch(() => {
+                })
+              )
+            );
+          }
+        }
+        const parentDel = await deleteFirestoreDocumentRest({
+          collectionName: "media_blobs",
+          docId: blobId,
+          authToken
+        }).catch(() => ({ ok: false }));
+        if (parentDel.ok) deletedFrom.push("firestore_media_blobs");
+      }
+    }
+    return { deletedFrom };
+  }
+  app2.post("/api/activity/log", requireFirebaseAuth, safeAsync(async (req, res) => {
+    if (!req.uid) {
+      res.status(401).json({ ok: false, error: "Authentication required." });
+      return;
+    }
+    const body = req.body || {};
+    const actionType = typeof body.actionType === "string" ? body.actionType.trim() : "";
+    const affectedRecordId = typeof body.affectedRecordId === "string" ? body.affectedRecordId.trim() : "";
+    if (!actionType || !affectedRecordId) {
+      res.status(400).json({ ok: false, error: "actionType and affectedRecordId are required." });
+      return;
+    }
+    const isAdminCaller = isVerifiedAdminRequest(req);
+    const ADMIN_ONLY_ACTIONS = /* @__PURE__ */ new Set(["admin_settings_updated", "admin_user_updated", "advertisement_updated", "payment_status_updated", "report_updated"]);
+    if (!isAdminCaller && ADMIN_ONLY_ACTIONS.has(actionType)) {
+      res.status(403).json({ ok: false, error: "Administrator privileges required for this action type." });
+      return;
+    }
+    const targetUserId = isAdminCaller && typeof body.userId === "string" && body.userId.trim() ? body.userId.trim() : req.uid;
+    const saved = await writeActivityLogServer({
+      userId: targetUserId,
+      actionType,
+      affectedRecordId,
+      targetType: typeof body.targetType === "string" ? body.targetType : void 0,
+      previousValues: body.previousValues,
+      newValues: body.newValues,
+      details: typeof body.details === "string" ? body.details : void 0,
+      ...isAdminCaller ? { adminId: req.uid, adminEmail: req.userEmail } : {},
+      authToken: req.authToken
+    });
+    res.json({ ok: true, id: saved.id });
+  }));
+  app2.get("/api/admin/dashboard-data", requireFirebaseAuth, adminRateLimiter, safeAsync(async (req, res) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ ok: false, error: "Only verified administrators can load full dashboard records." });
+      return;
+    }
+    res.setHeader("Cache-Control", "no-store, max-age=0");
+    await hydrateSupabaseSecretConfig(req.authToken);
+    const sbToken = extractSupabaseToken(req);
+    const [
+      sbProfiles,
+      sbArtists,
+      sbTracks,
+      sbAlbums,
+      sbPlaylists,
+      sbVideos,
+      sbActivityDoc
+    ] = await Promise.all([
+      listSupabaseRows("public_profiles", 500, { userAccessToken: sbToken }).catch(() => []),
+      listSupabaseRows("artist_profiles", 500, { userAccessToken: sbToken }).catch(() => []),
+      listSupabaseRows("music_tracks", 500, { userAccessToken: sbToken }).catch(() => []),
+      listSupabaseRows("albums", 500, { userAccessToken: sbToken }).catch(() => []),
+      listSupabaseRows("playlists", 500, { userAccessToken: sbToken }).catch(() => []),
+      listSupabaseRows("videos", 500, { userAccessToken: sbToken }).catch(() => []),
+      fetchExistingSupabasePayload("app_settings", "activity_logs", { userAccessToken: sbToken }).catch(() => null)
+    ]);
+    const users = sbProfiles.map((p) => {
+      const uid = String(p.uid || p.id || "").trim();
+      if (!uid) return null;
+      return {
+        uid,
+        displayName: String(p.displayName || "User"),
+        email: String(p.contactEmail || p.email || ""),
+        role: String(p.role || "listener"),
+        isSubscribed: Boolean(p.isSubscribed ?? false),
+        suspended: Boolean(p.suspended ?? false),
+        createdAt: String(p.createdAt || (/* @__PURE__ */ new Date()).toISOString()),
+        updatedAt: String(p.updatedAt || (/* @__PURE__ */ new Date()).toISOString())
+      };
+    }).filter((u) => Boolean(u));
+    const lipilaLedger = readLedger2();
+    const ledgerTransactions = Object.values(lipilaLedger.transactions || {}).map((t) => ({
+      id: t.paymentReference || t.id,
+      paymentReference: t.paymentReference,
+      providerTransactionId: t.providerTransactionId,
+      userId: t.userId,
+      userEmail: t.userEmail,
+      type: "song_publish",
+      uploadId: t.uploadId,
+      uploadType: t.uploadType,
+      trackId: t.uploadId,
+      amount: t.amount,
+      currency: t.currency || "ZMW",
+      method: t.paymentMethod || "Mobile Money",
+      paymentMethod: t.paymentMethod || "Mobile Money",
+      accountRef: t.phoneNumber || "",
+      phoneNumber: t.phoneNumber || "",
+      gatewayRef: t.providerTransactionId || t.paymentReference,
+      status: t.status === "paid" ? "verified" : t.status === "pending" ? "pending" : "failed",
+      statusMessage: t.statusMessage,
+      verifiedAt: t.verifiedAt,
+      createdAt: t.createdAt,
+      updatedAt: t.updatedAt
+    })).sort((a, b) => new Date(String(b.createdAt || 0)).getTime() - new Date(String(a.createdAt || 0)).getTime());
+    const localActivities = readServerActivityLogs();
+    const mergedActivityMap = /* @__PURE__ */ new Map();
+    const sbActivityEntries = Array.isArray(sbActivityDoc?.entries) ? sbActivityDoc.entries : [];
+    for (const a of sbActivityEntries) {
+      const id = String(a?.id || "").trim();
+      if (id) mergedActivityMap.set(id, { ...a });
+    }
+    for (const a of localActivities) mergedActivityMap.set(a.id, { ...a });
+    const activityLogsSorted = Array.from(mergedActivityMap.values()).sort(
+      (a, b) => new Date(String(b.timestamp || b.createdAt || 0)).getTime() - new Date(String(a.timestamp || a.createdAt || 0)).getTime()
+    );
+    res.json({
+      ok: true,
+      source: "supabase",
+      users,
+      profiles: sbProfiles,
+      artistProfiles: sbArtists,
+      tracks: sbTracks,
+      albums: sbAlbums,
+      playlists: sbPlaylists,
+      videos: sbVideos,
+      payments: ledgerTransactions,
+      uploads: [],
+      reports: [],
+      adminLogs: [],
+      activityLogs: activityLogsSorted.slice(0, 400)
+    });
+  }));
+  app2.delete("/api/admin/songs/:trackId", requireFirebaseAuth, adminRateLimiter, safeAsync(async (req, res) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ ok: false, error: "Only verified administrators can permanently delete songs." });
+      return;
+    }
+    const trackId = String(req.params.trackId || "").trim();
+    if (!trackId || trackId.length > 160) {
+      res.status(400).json({ ok: false, error: "Invalid song ID." });
+      return;
+    }
+    await hydrateSupabaseSecretConfig(req.authToken);
+    const sbToken = extractSupabaseToken(req);
+    const existingTrack = await fetchExistingSupabasePayload("music_tracks", trackId, { userAccessToken: sbToken }).catch(() => null);
+    const candidateFiles = existingTrack ? extractTrackCandidateFilenames(existingTrack) : [];
+    const sbDel = await deleteRowFromSupabase("music_tracks", trackId, { userAccessToken: sbToken });
+    if (!sbDel.ok) {
+      res.status(503).json({
+        ok: false,
+        error: sbDel.error || "Failed to delete song from Supabase database. Deletion aborted."
+      });
+      return;
+    }
+    let cleanedAlbums = 0;
+    let cleanedPlaylists = 0;
+    const [sbAlbums, sbPlaylists, sbWeekly] = await Promise.all([
+      listSupabaseRows("albums", 500, { userAccessToken: sbToken }).catch(() => []),
+      listSupabaseRows("playlists", 500, { userAccessToken: sbToken }).catch(() => []),
+      listSupabaseRows("weekly_top_songs", 200, { userAccessToken: sbToken }).catch(() => [])
+    ]);
+    const albumUpdatesForSb = [];
+    for (const album of sbAlbums) {
+      const tidList = Array.isArray(album.trackIds) ? album.trackIds.map((x) => String(x)) : [];
+      if (tidList.includes(trackId)) {
+        albumUpdatesForSb.push({ ...album, trackIds: tidList.filter((id) => id !== trackId), updatedAt: (/* @__PURE__ */ new Date()).toISOString() });
+        cleanedAlbums++;
+      }
+    }
+    const playlistUpdatesForSb = [];
+    for (const playlist of sbPlaylists) {
+      const tidList = Array.isArray(playlist.trackIds) ? playlist.trackIds.map((x) => String(x)) : [];
+      if (tidList.includes(trackId)) {
+        playlistUpdatesForSb.push({ ...playlist, trackIds: tidList.filter((id) => id !== trackId), updatedAt: (/* @__PURE__ */ new Date()).toISOString() });
+        cleanedPlaylists++;
+      }
+    }
+    if (albumUpdatesForSb.length > 0 || playlistUpdatesForSb.length > 0) {
+      await pushBatchToSupabase(
+        {
+          ...albumUpdatesForSb.length > 0 ? { albums: albumUpdatesForSb } : {},
+          ...playlistUpdatesForSb.length > 0 ? { playlists: playlistUpdatesForSb } : {}
+        },
+        { userAccessToken: sbToken }
+      ).catch(() => {
+      });
+    }
+    for (const weekly of sbWeekly) {
+      if (String(weekly.trackId || "") === trackId && weekly.id) {
+        await deleteRowFromSupabase("weekly_top_songs", String(weekly.id), { userAccessToken: sbToken }).catch(() => {
+        });
+      }
+    }
+    const shareStore = readShareMetaStore();
+    if (shareStore[`song:${trackId}`] || shareStore[trackId]) {
+      delete shareStore[`song:${trackId}`];
+      delete shareStore[trackId];
+      writeShareMetaStore(shareStore);
+    }
+    const engStore = readEngagementLedger();
+    if (engStore.counts.song?.[trackId]) {
+      delete engStore.counts.song[trackId];
+      writeEngagementLedger(engStore);
+    }
+    const cleanedFiles = [];
+    if (candidateFiles.length > 0) {
+      const stillReferenced = await collectReferencedMediaFilenames({
+        excludeTrackId: trackId,
+        authToken: req.authToken
+      });
+      for (const file of candidateFiles) {
+        if (stillReferenced.has(file)) continue;
+        await deleteMediaFilenameAcrossAllBackends(file, req.authToken, sbToken);
+        cleanedFiles.push(file);
+      }
+    }
+    publicCatalogCache = null;
+    broadcastRealtimeEvent({ table: "music_tracks", eventType: "DELETE", id: trackId, record: null });
+    await writeActivityLogServer({
+      userId: String(existingTrack?.artistId || req.uid || "admin"),
+      actionType: "song_deleted",
+      affectedRecordId: trackId,
+      targetType: "song",
+      previousValues: existingTrack ? {
+        title: existingTrack.title,
+        artistId: existingTrack.artistId,
+        artistName: existingTrack.artistName,
+        coverUrl: existingTrack.coverUrl,
+        audioUrl: existingTrack.audioUrl
+      } : { id: trackId },
+      details: `Permanently deleted song "${String(existingTrack?.title || trackId)}" (${cleanedFiles.length} unreferenced storage objects removed, ${cleanedAlbums} albums & ${cleanedPlaylists} playlists cleaned).`,
+      adminId: req.uid,
+      adminEmail: req.userEmail,
+      authToken: req.authToken
+    });
+    res.json({
+      ok: true,
+      deletedId: trackId,
+      cleanedFiles,
+      cleanedAlbums,
+      cleanedPlaylists
+    });
+  }));
+  app2.patch("/api/admin/songs/:trackId", requireFirebaseAuth, adminRateLimiter, safeAsync(async (req, res) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ ok: false, error: "Only verified administrators can edit any song." });
+      return;
+    }
+    const trackId = String(req.params.trackId || "").trim();
+    if (!trackId || trackId.length > 160) {
+      res.status(400).json({ ok: false, error: "Invalid song ID." });
+      return;
+    }
+    await hydrateSupabaseSecretConfig(req.authToken);
+    const sbToken = extractSupabaseToken(req);
+    const body = req.body || {};
+    const existing = await fetchExistingSupabasePayload("music_tracks", trackId, { userAccessToken: sbToken }).catch(() => null);
+    if (!existing) {
+      res.status(404).json({ ok: false, error: "Song not found in Supabase database." });
+      return;
+    }
+    const prevFiles = extractTrackCandidateFilenames(existing);
+    const allowedStringFields = [
+      { key: "title", maxLen: 160 },
+      { key: "artistId", maxLen: 128 },
+      { key: "artistName", maxLen: 120 },
+      { key: "featuring", maxLen: 160 },
+      { key: "producer", maxLen: 120 },
+      { key: "album", maxLen: 120 },
+      { key: "albumId", maxLen: 128 },
+      { key: "genre", maxLen: 60 },
+      { key: "duration", maxLen: 16 },
+      { key: "coverUrl", maxLen: 2048 },
+      { key: "originalCoverUrl", maxLen: 2048 },
+      { key: "ogImageUrl", maxLen: 2048 },
+      { key: "mobileThumbnailUrl", maxLen: 2048 },
+      { key: "audioUrl", maxLen: 2048 },
+      { key: "originalAudioUrl", maxLen: 2048 },
+      { key: "brandedAudioUrl", maxLen: 2048 },
+      { key: "releaseDate", maxLen: 40 },
+      { key: "lyrics", maxLen: 8e3 },
+      { key: "description", maxLen: 2e3 },
+      { key: "slug", maxLen: 200 },
+      { key: "imageAlt", maxLen: 240 },
+      { key: "seoTitle", maxLen: 200 },
+      { key: "seoDescription", maxLen: 320 },
+      { key: "publicUrl", maxLen: 2048 }
+    ];
+    const allowedBoolFields = ["isPublished", "downloadPermitted", "featured", "editorsPick", "exclusive", "jingleApplied"];
+    const patchFields = {};
+    for (const f of allowedStringFields) {
+      if (typeof body[f.key] === "string") {
+        const val = body[f.key].trim().slice(0, f.maxLen);
+        if ((f.key === "title" || f.key === "artistName" || f.key === "coverUrl" || f.key === "audioUrl") && !val) continue;
+        patchFields[f.key] = val;
+      }
+    }
+    for (const b of allowedBoolFields) {
+      if (typeof body[b] === "boolean") patchFields[b] = body[b];
+    }
+    if (typeof body.durationSec === "number" && Number.isFinite(body.durationSec) && body.durationSec >= 0) {
+      patchFields.durationSec = Math.floor(body.durationSec);
+    }
+    if (body.thumbnailVariants && typeof body.thumbnailVariants === "object") {
+      patchFields.thumbnailVariants = body.thumbnailVariants;
+    }
+    if (typeof body.jingleStatus === "string" && ["completed", "pending_jingle", "none"].includes(body.jingleStatus)) {
+      patchFields.jingleStatus = body.jingleStatus;
+    }
+    const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+    const resolvedTitle = String(patchFields.title || existing.title || "Zedvevo Track").trim();
+    const resolvedArtist = String(patchFields.artistName || existing.artistName || "Zedvevo Artist").trim();
+    const resolvedGenre = String(patchFields.genre || existing.genre || "Music").trim();
+    const resolvedDesc = String(
+      typeof patchFields.description === "string" ? patchFields.description : existing.description || ""
+    ).trim();
+    const resolvedSlug = String(patchFields.slug || existing.slug || trackId).trim();
+    const resolvedCover = String(patchFields.coverUrl || existing.coverUrl || "").trim();
+    if (typeof body.seoTitle !== "string") {
+      patchFields.seoTitle = `${resolvedTitle} \u2014 ${resolvedArtist} | Zedvevo`.slice(0, 200);
+    }
+    if (typeof body.imageAlt !== "string") {
+      patchFields.imageAlt = `${resolvedTitle} by ${resolvedArtist} cover art`.slice(0, 240);
+    }
+    if (typeof body.seoDescription !== "string") {
+      patchFields.seoDescription = (resolvedDesc || `Stream and download ${resolvedTitle} by ${resolvedArtist} (${resolvedGenre}) on Zedvevo.`).slice(0, 320);
+    }
+    if (typeof patchFields.coverUrl === "string" && typeof patchFields.originalCoverUrl !== "string" && !existing.originalCoverUrl) {
+      patchFields.originalCoverUrl = patchFields.coverUrl;
+    }
+    const mergedTrack = {
+      ...existing,
+      ...patchFields,
+      id: trackId,
+      slug: resolvedSlug,
+      title: resolvedTitle,
+      artistName: resolvedArtist,
+      genre: resolvedGenre,
+      coverUrl: resolvedCover,
+      updatedAt: nowIso
+    };
+    const sbRes = await pushBatchToSupabase({ music_tracks: [mergedTrack] }, { userAccessToken: sbToken });
+    if (!sbRes.ok) {
+      res.status(503).json({ ok: false, error: sbRes.error || "Could not update song in Supabase." });
+      return;
+    }
+    try {
+      const [chartRows, feedRows] = await Promise.all([
+        listSupabaseRows("weekly_top_songs", 500, { userAccessToken: sbToken }).catch(() => []),
+        listSupabaseRows("feed_posts", 500, { userAccessToken: sbToken }).catch(() => [])
+      ]);
+      const updatedCharts = chartRows.filter((row) => String(row.trackId || "") === trackId).map((row) => ({
+        ...row,
+        title: resolvedTitle,
+        artistName: resolvedArtist,
+        ...typeof mergedTrack.artistId === "string" ? { artistId: mergedTrack.artistId } : {},
+        ...resolvedCover ? { coverUrl: resolvedCover } : {},
+        updatedAt: nowIso
+      }));
+      const updatedFeeds = feedRows.filter((row) => String(row.trackId || row.mediaId || "") === trackId && String(row.mediaType || row.type || "song") !== "video").map((row) => ({
+        ...row,
+        title: resolvedTitle,
+        artistName: resolvedArtist,
+        ...resolvedCover ? { coverUrl: resolvedCover, imageUrl: resolvedCover, mediaUrl: row.mediaUrl || resolvedCover } : {},
+        updatedAt: nowIso
+      }));
+      const propagateBatch = {};
+      if (updatedCharts.length > 0) propagateBatch.weekly_top_songs = updatedCharts;
+      if (updatedFeeds.length > 0) propagateBatch.feed_posts = updatedFeeds;
+      if (Object.keys(propagateBatch).length > 0) {
+        await pushBatchToSupabase(propagateBatch, { userAccessToken: sbToken }).catch(() => {
+        });
+      }
+    } catch {
+    }
+    const shareStore = readShareMetaStore();
+    const existingMeta = shareStore[`id:song:${trackId}`] || shareStore[`song:${resolvedSlug}`] || shareStore[`song:${trackId}`];
+    const nextCover = String(
+      mergedTrack.originalCoverUrl || mergedTrack.coverUrl || existingMeta?.thumbnailUrl || ""
+    ).trim();
+    const updatedShareMeta = {
+      ...existingMeta || {},
+      type: "song",
+      id: trackId,
+      slug: resolvedSlug,
+      title: resolvedTitle,
+      description: String(mergedTrack.description || mergedTrack.seoDescription || ""),
+      creatorName: resolvedArtist,
+      thumbnailUrl: nextCover,
+      ...nextCover ? { originalCoverUrl: nextCover } : {},
+      ogImageUrl: typeof mergedTrack.ogImageUrl === "string" ? mergedTrack.ogImageUrl : existingMeta?.ogImageUrl,
+      mobileThumbnailUrl: typeof mergedTrack.mobileThumbnailUrl === "string" ? mergedTrack.mobileThumbnailUrl : existingMeta?.mobileThumbnailUrl,
+      imageAlt: typeof mergedTrack.imageAlt === "string" ? mergedTrack.imageAlt : existingMeta?.imageAlt,
+      seoTitle: typeof mergedTrack.seoTitle === "string" ? mergedTrack.seoTitle : existingMeta?.seoTitle,
+      seoDescription: typeof mergedTrack.seoDescription === "string" ? mergedTrack.seoDescription : existingMeta?.seoDescription,
+      duration: typeof mergedTrack.duration === "string" ? mergedTrack.duration : existingMeta?.duration,
+      genre: resolvedGenre,
+      featuring: typeof mergedTrack.featuring === "string" ? mergedTrack.featuring : existingMeta?.featuring,
+      producer: typeof mergedTrack.producer === "string" ? mergedTrack.producer : existingMeta?.producer,
+      releaseDate: typeof mergedTrack.releaseDate === "string" ? mergedTrack.releaseDate : existingMeta?.releaseDate,
+      updatedAt: nowIso
+    };
+    shareStore[`song:${trackId}`] = updatedShareMeta;
+    shareStore[`id:song:${trackId}`] = updatedShareMeta;
+    shareStore[`song:${resolvedSlug}`] = updatedShareMeta;
+    writeShareMetaStore(shareStore);
+    const nextFiles = new Set(extractTrackCandidateFilenames(mergedTrack));
+    const replacedCandidates = prevFiles.filter((f) => !nextFiles.has(f));
+    if (replacedCandidates.length > 0 && body.cleanupReplacedMedia !== false) {
+      const referencedElsewhere = await collectReferencedMediaFilenames({
+        excludeTrackId: trackId,
+        authToken: req.authToken
+      });
+      for (const oldFile of replacedCandidates) {
+        if (!referencedElsewhere.has(oldFile)) {
+          await deleteMediaFilenameAcrossAllBackends(oldFile, req.authToken, sbToken);
+        }
+      }
+    }
+    publicCatalogCache = null;
+    broadcastRealtimeEvent({ table: "music_tracks", eventType: "UPDATE", id: trackId, record: mergedTrack });
+    broadcastRealtimeEvent({ table: "weekly_top_songs", eventType: "REFRESH", id: trackId, record: null });
+    broadcastRealtimeEvent({ table: "feed_posts", eventType: "REFRESH", id: trackId, record: null });
+    const artworkChanged = typeof patchFields.coverUrl === "string" && patchFields.coverUrl !== existing.coverUrl;
+    await writeActivityLogServer({
+      userId: String(mergedTrack.artistId || req.uid || "admin"),
+      actionType: artworkChanged ? "artwork_updated" : "song_updated",
+      affectedRecordId: trackId,
+      targetType: "song",
+      previousValues: {
+        title: existing.title,
+        artistName: existing.artistName,
+        featuring: existing.featuring,
+        coverUrl: existing.coverUrl,
+        audioUrl: existing.audioUrl
+      },
+      newValues: patchFields,
+      details: `Updated song "${String(mergedTrack.title)}" (${Object.keys(patchFields).join(", ")})`,
+      adminId: req.uid,
+      adminEmail: req.userEmail,
+      authToken: req.authToken
+    });
+    res.json({ ok: true, track: mergedTrack });
+  }));
+  app2.patch("/api/admin/videos/:videoId", requireFirebaseAuth, adminRateLimiter, safeAsync(async (req, res) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ ok: false, error: "Only verified administrators can edit any video." });
+      return;
+    }
+    const videoId = String(req.params.videoId || "").trim();
+    if (!videoId || videoId.length > 160) {
+      res.status(400).json({ ok: false, error: "Invalid video ID." });
+      return;
+    }
+    await hydrateSupabaseSecretConfig(req.authToken);
+    const sbToken = extractSupabaseToken(req);
+    const body = req.body || {};
+    const existing = await fetchExistingSupabasePayload("videos", videoId, { userAccessToken: sbToken }).catch(() => null);
+    if (!existing) {
+      res.status(404).json({ ok: false, error: "Video not found in Supabase database." });
+      return;
+    }
+    const patchFields = {};
+    for (const f of [
+      { key: "title", maxLen: 200 },
+      { key: "artistId", maxLen: 128 },
+      { key: "artistName", maxLen: 120 },
+      { key: "channelName", maxLen: 160 },
+      { key: "description", maxLen: 2e3 },
+      { key: "releaseDate", maxLen: 40 },
+      { key: "thumbnailUrl", maxLen: 2048 },
+      { key: "ogImageUrl", maxLen: 2048 },
+      { key: "mobileThumbnailUrl", maxLen: 2048 }
+    ]) {
+      if (typeof body[f.key] === "string") {
+        const val = body[f.key].trim().slice(0, f.maxLen);
+        if ((f.key === "title" || f.key === "artistName" || f.key === "thumbnailUrl") && !val) continue;
+        patchFields[f.key] = val;
+      }
+    }
+    if (typeof body.category === "string" && ["music", "interview", "documentary", "short", "live"].includes(body.category)) {
+      patchFields.category = body.category;
+    }
+    for (const b of ["isPublished", "featured", "recommended", "downloadPermitted", "verified"]) {
+      if (typeof body[b] === "boolean") patchFields[b] = body[b];
+    }
+    if (body.thumbnailVariants && typeof body.thumbnailVariants === "object") {
+      patchFields.thumbnailVariants = body.thumbnailVariants;
+    }
+    const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+    const mergedVideo = { ...existing, ...patchFields, id: videoId, updatedAt: nowIso };
+    const sbRes = await pushBatchToSupabase({ videos: [mergedVideo] }, { userAccessToken: sbToken });
+    if (!sbRes.ok) {
+      res.status(503).json({ ok: false, error: sbRes.error || "Could not update video in Supabase." });
+      return;
+    }
+    publicCatalogCache = null;
+    broadcastRealtimeEvent({ table: "videos", eventType: "UPDATE", id: videoId, record: mergedVideo });
+    await writeActivityLogServer({
+      userId: String(mergedVideo.artistId || req.uid || "admin"),
+      actionType: "video_updated",
+      affectedRecordId: videoId,
+      targetType: "video",
+      previousValues: {
+        title: existing.title,
+        artistName: existing.artistName,
+        category: existing.category,
+        thumbnailUrl: existing.thumbnailUrl
+      },
+      newValues: patchFields,
+      details: `Updated video "${String(mergedVideo.title)}"`,
+      adminId: req.uid,
+      adminEmail: req.userEmail,
+      authToken: req.authToken
+    });
+    res.json({ ok: true, video: mergedVideo });
+  }));
+  app2.delete("/api/admin/comments/:targetType/:targetId/:commentId", requireFirebaseAuth, adminRateLimiter, safeAsync(async (req, res) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ ok: false, error: "Only verified administrators can delete comments." });
+      return;
+    }
+    const targetType = String(req.params.targetType || "").trim();
+    const targetId = String(req.params.targetId || "").replace(/[^a-zA-Z0-9_.\-]/g, "_").slice(0, 128);
+    const commentId = String(req.params.commentId || "").trim();
+    if (!targetId || !commentId) {
+      res.status(400).json({ ok: false, error: "Invalid targetId or commentId." });
+      return;
+    }
+    const commentKey = targetType === "fb_post" ? `fb_post:${targetId}` : `feed:${targetId}`;
+    const store = readEngagementLedger();
+    const list = Array.isArray(store.comments[commentKey]) ? store.comments[commentKey] : [];
+    const nextList = list.filter((c) => c.id !== commentId);
+    if (nextList.length !== list.length) {
+      store.comments[commentKey] = nextList;
+      if (targetType === "fb_post" && store.counts.fb_post[targetId]) {
+        store.counts.fb_post[targetId].commentsCount = Math.max(0, nextList.length);
+      }
+      writeEngagementLedger(store);
+    }
+    await writeActivityLogServer({
+      userId: req.uid || "admin",
+      actionType: "comment_deleted",
+      affectedRecordId: commentId,
+      targetType,
+      details: `Removed comment ${commentId} on ${commentKey}`,
+      adminId: req.uid,
+      adminEmail: req.userEmail,
+      authToken: req.authToken
+    });
+    res.json({ ok: true, commentId });
+  }));
+  app2.patch("/api/admin/users/:uid", requireFirebaseAuth, adminRateLimiter, safeAsync(async (req, res) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ ok: false, error: "Only verified administrators can edit user accounts and roles." });
+      return;
+    }
+    const targetUid = String(req.params.uid || "").trim();
+    if (!targetUid || targetUid.length > 160) {
+      res.status(400).json({ ok: false, error: "Invalid user ID." });
+      return;
+    }
+    await hydrateSupabaseSecretConfig(req.authToken);
+    const sbToken = extractSupabaseToken(req);
+    const body = req.body || {};
+    const ALLOWED_ROLES = /* @__PURE__ */ new Set(["listener", "artist", "creator", "label", "influencer", "admin"]);
+    const requestedRole = typeof body.role === "string" && ALLOWED_ROLES.has(body.role) ? body.role : void 0;
+    const [sbPublic, sbArtist] = await Promise.all([
+      fetchExistingSupabasePayload("public_profiles", targetUid, { userAccessToken: sbToken }).catch(() => null),
+      fetchExistingSupabasePayload("artist_profiles", targetUid, { userAccessToken: sbToken }).catch(() => null)
+    ]);
+    const basePublic = sbPublic || {};
+    const baseArtist = sbArtist || {};
+    const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+    const displayName = typeof body.displayName === "string" && body.displayName.trim() ? body.displayName.trim().slice(0, 120) : String(basePublic.displayName || "Zedvevo User");
+    const finalRole = requestedRole || String(basePublic.role || "listener");
+    const nextEmail = typeof body.email === "string" && body.email.trim().includes("@") ? body.email.trim().toLowerCase().slice(0, 254) : String(basePublic.contactEmail || basePublic.email || "");
+    const nextIsSubscribed = typeof body.isSubscribed === "boolean" ? body.isSubscribed : Boolean(basePublic.isSubscribed ?? false);
+    const nextSuspended = typeof body.suspended === "boolean" ? body.suspended : Boolean(basePublic.suspended ?? false);
+    const nextIsAdmin = typeof body.isAdmin === "boolean" ? body.isAdmin : requestedRole ? requestedRole === "admin" : Boolean(basePublic.isAdmin ?? basePublic.role === "admin");
+    const publicUpdates = {
+      uid: targetUid,
+      displayName,
+      role: finalRole,
+      isAdmin: nextIsAdmin,
+      verified: typeof body.verified === "boolean" ? body.verified : Boolean(basePublic.verified ?? false),
+      featured: typeof body.featured === "boolean" ? body.featured : Boolean(basePublic.featured ?? false),
+      isSubscribed: nextIsSubscribed,
+      suspended: nextSuspended,
+      followersCount: Math.max(0, Number(basePublic.followersCount ?? 0) || 0),
+      followingCount: Math.max(0, Number(basePublic.followingCount ?? 0) || 0),
+      ...typeof body.username === "string" ? { username: body.username.trim().slice(0, 60) } : basePublic.username ? { username: basePublic.username } : {},
+      ...typeof body.genre === "string" ? { genre: body.genre.trim().slice(0, 80) } : basePublic.genre ? { genre: basePublic.genre } : {},
+      ...typeof body.country === "string" ? { country: body.country.trim().slice(0, 80) } : basePublic.country ? { country: basePublic.country } : {},
+      ...typeof body.city === "string" ? { city: body.city.trim().slice(0, 80) } : basePublic.city ? { city: basePublic.city } : {},
+      ...typeof body.location === "string" ? { location: body.location.trim().slice(0, 120) } : basePublic.location ? { location: basePublic.location } : {},
+      ...typeof body.bio === "string" ? { bio: body.bio.trim().slice(0, 1e3) } : basePublic.bio ? { bio: basePublic.bio } : {},
+      ...typeof body.avatarUrl === "string" ? { avatarUrl: body.avatarUrl.trim().slice(0, 2048) } : basePublic.avatarUrl ? { avatarUrl: basePublic.avatarUrl } : {},
+      ...typeof body.coverUrl === "string" ? { coverUrl: body.coverUrl.trim().slice(0, 2048) } : basePublic.coverUrl ? { coverUrl: basePublic.coverUrl } : {},
+      ...typeof body.contactEmail === "string" ? { contactEmail: body.contactEmail.trim().slice(0, 254) } : nextEmail ? { contactEmail: nextEmail } : {},
+      ...typeof body.contactPhone === "string" ? { contactPhone: body.contactPhone.trim().slice(0, 40) } : basePublic.contactPhone ? { contactPhone: basePublic.contactPhone } : {}
+    };
+    const updatedUserDoc = {
+      uid: targetUid,
+      email: nextEmail || `${targetUid}@users.zedvevo.xyz`,
+      displayName,
+      role: finalRole,
+      isSubscribed: nextIsSubscribed,
+      suspended: nextSuspended,
+      createdAt: String(basePublic.createdAt || nowIso),
+      updatedAt: nowIso
+    };
+    let updatedArtistDoc = null;
+    if (finalRole !== "listener" || sbArtist) {
+      updatedArtistDoc = {
+        uid: targetUid,
+        artistName: displayName,
+        genre: String(publicUpdates.genre || baseArtist.genre || "Music").slice(0, 80),
+        country: String(publicUpdates.country || baseArtist.country || "Zambia").slice(0, 80),
+        city: String(publicUpdates.city || baseArtist.city || "Lusaka").slice(0, 80),
+        bio: String(publicUpdates.bio || baseArtist.bio || "").slice(0, 1e3),
+        avatarUrl: String(publicUpdates.avatarUrl || baseArtist.avatarUrl || ""),
+        verified: Boolean(publicUpdates.verified),
+        followersCount: Number(publicUpdates.followersCount ?? 0),
+        followingCount: Number(publicUpdates.followingCount ?? 0),
+        createdAt: String(baseArtist.createdAt || nowIso)
+      };
+    }
+    const mergedPublicForSb = {
+      ...basePublic,
+      ...publicUpdates,
+      id: targetUid,
+      createdAt: String(basePublic.createdAt || nowIso),
+      updatedAt: nowIso
+    };
+    const sbPayload = {
+      public_profiles: [mergedPublicForSb],
+      ...updatedArtistDoc ? { artist_profiles: [{ ...baseArtist, ...updatedArtistDoc, id: targetUid, updatedAt: nowIso }] } : {}
+    };
+    const sbRes = await pushBatchToSupabase(sbPayload, { userAccessToken: sbToken });
+    if (!sbRes.ok) {
+      res.status(503).json({ ok: false, error: sbRes.error || "Could not update user account in Supabase." });
+      return;
+    }
+    let propagatedCount = 0;
+    if (body.propagateArtistName === true && displayName) {
+      const [tracks, albums, videos] = await Promise.all([
+        listSupabaseRows("music_tracks", 500, { userAccessToken: sbToken }).catch(() => []),
+        listSupabaseRows("albums", 500, { userAccessToken: sbToken }).catch(() => []),
+        listSupabaseRows("videos", 500, { userAccessToken: sbToken }).catch(() => [])
+      ]);
+      const sbTracksPatch = [];
+      const sbAlbumsPatch = [];
+      const sbVideosPatch = [];
+      for (const t of tracks) {
+        if (String(t.artistId || "") === targetUid && String(t.artistName || "") !== displayName) {
+          sbTracksPatch.push({ ...t, artistName: displayName, updatedAt: nowIso });
+          propagatedCount++;
+        }
+      }
+      for (const a of albums) {
+        if (String(a.artistId || "") === targetUid && String(a.artistName || "") !== displayName) {
+          sbAlbumsPatch.push({ ...a, artistName: displayName, updatedAt: nowIso });
+          propagatedCount++;
+        }
+      }
+      for (const v of videos) {
+        if (String(v.artistId || "") === targetUid && String(v.artistName || "") !== displayName) {
+          sbVideosPatch.push({ ...v, artistName: displayName, updatedAt: nowIso });
+          propagatedCount++;
+        }
+      }
+      if (sbTracksPatch.length || sbAlbumsPatch.length || sbVideosPatch.length) {
+        await pushBatchToSupabase(
+          {
+            ...sbTracksPatch.length ? { music_tracks: sbTracksPatch } : {},
+            ...sbAlbumsPatch.length ? { albums: sbAlbumsPatch } : {},
+            ...sbVideosPatch.length ? { videos: sbVideosPatch } : {}
+          },
+          { userAccessToken: sbToken }
+        ).catch(() => {
+        });
+      }
+    }
+    publicCatalogCache = null;
+    broadcastBatchMutation(sbPayload, "UPDATE");
+    if (propagatedCount > 0) {
+      broadcastRealtimeEvent({ table: "music_tracks", eventType: "REFRESH", id: "*", record: null });
+      broadcastRealtimeEvent({ table: "albums", eventType: "REFRESH", id: "*", record: null });
+      broadcastRealtimeEvent({ table: "videos", eventType: "REFRESH", id: "*", record: null });
+    }
+    const roleChanged = requestedRole && requestedRole !== String(basePublic.role || "listener");
+    await writeActivityLogServer({
+      userId: targetUid,
+      actionType: roleChanged ? "role_changed" : "admin_user_updated",
+      affectedRecordId: targetUid,
+      targetType: "user",
+      previousValues: {
+        displayName: basePublic.displayName,
+        role: basePublic.role,
+        verified: basePublic.verified,
+        featured: basePublic.featured,
+        suspended: basePublic.suspended,
+        isSubscribed: basePublic.isSubscribed
+      },
+      newValues: {
+        displayName,
+        role: finalRole,
+        verified: publicUpdates.verified,
+        featured: publicUpdates.featured,
+        suspended: updatedUserDoc.suspended,
+        isSubscribed: updatedUserDoc.isSubscribed
+      },
+      details: `Admin updated account "${displayName}" (${targetUid})${propagatedCount ? ` and propagated name to ${propagatedCount} releases` : ""}.`,
+      adminId: req.uid,
+      adminEmail: req.userEmail,
+      authToken: req.authToken
+    });
+    res.json({
+      ok: true,
+      user: updatedUserDoc,
+      profile: mergedPublicForSb,
+      artistProfile: updatedArtistDoc ? { ...baseArtist, ...updatedArtistDoc, id: targetUid, updatedAt: nowIso } : null,
+      propagatedCount
+    });
+  }));
   app2.use("/api", (_req, res) => {
     res.status(404).json({ error: "API endpoint not found." });
   });
@@ -16384,12 +21285,12 @@ function createApiApp(options = {}) {
 function resolveDistIndexHtml() {
   const candidates = [path10.resolve(process.cwd(), "dist", "index.html")];
   try {
-    const dir = path10.dirname(fileURLToPath(import.meta.url));
+    const dir = path10.dirname(fileURLToPath2(import.meta.url));
     candidates.push(path10.resolve(dir, "../dist/index.html"));
   } catch {
   }
   for (const candidate of candidates) {
-    if (fs10.existsSync(candidate)) {
+    if (fs9.existsSync(candidate)) {
       return candidate;
     }
   }
@@ -16419,6 +21320,12 @@ function buildVercelExpressApp() {
           (_req, res) => {
             const indexHtml = resolveDistIndexHtml();
             if (indexHtml) {
+              res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+              res.setHeader("Pragma", "no-cache");
+              res.setHeader("Expires", "0");
+              res.setHeader("Surrogate-Control", "no-store");
+              res.setHeader("CDN-Cache-Control", "no-store");
+              res.setHeader("Vercel-CDN-Cache-Control", "no-store");
               res.status(200).sendFile(indexHtml);
               return;
             }

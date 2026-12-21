@@ -632,6 +632,7 @@ interface ShareMetaRecord {
   description: string;
   creatorName: string;
   thumbnailUrl: string;
+  originalCoverUrl?: string;
   ogImageUrl?: string;
   mobileThumbnailUrl?: string;
   imageAlt?: string;
@@ -3148,7 +3149,37 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         }
       }
     } catch {
-      // Ignore cleanup errors
+      // Ignore local cleanup errors
+    }
+    // Best-effort cleanup of abandoned temporary chunk folders in Supabase Storage (> 60 minutes old)
+    try {
+      const writeCtx = resolveWriteClient();
+      if (writeCtx) {
+        const { data: folders } = await writeCtx.client.storage
+          .from(SUPABASE_MEDIA_BUCKET)
+          .list('_chunks', { limit: 50 });
+        const stalePaths: string[] = [];
+        for (const folder of folders || []) {
+          if (!folder?.name) continue;
+          const folderUpdatedMs = folder.updated_at ? Date.parse(folder.updated_at) : 0;
+          if (folderUpdatedMs && now - folderUpdatedMs < 60 * 60 * 1000) continue;
+          const { data: parts } = await writeCtx.client.storage
+            .from(SUPABASE_MEDIA_BUCKET)
+            .list(`_chunks/${folder.name}`, { limit: 200 });
+          for (const part of parts || []) {
+            if (!part?.name) continue;
+            const partMs = part.updated_at ? Date.parse(part.updated_at) : 0;
+            if (!partMs || now - partMs > 60 * 60 * 1000) {
+              stalePaths.push(`_chunks/${folder.name}/${part.name}`);
+            }
+          }
+        }
+        if (stalePaths.length > 0) {
+          await removeSupabaseStoragePaths(stalePaths.slice(0, 200));
+        }
+      }
+    } catch {
+      // Best-effort cloud cleanup
     }
   }
 
@@ -3256,6 +3287,68 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       category: info.category,
       persisted: true,
       storageBackend: 'supabase_storage',
+    });
+  }));
+
+  // Resumable upload status check: reports chunks already stored on disk, memory, or Supabase Storage
+  app.get('/api/upload/status', requireFirebaseAuth, uploadRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const sessionInfo = resolveUserChunkSessionInfo(req.uid, req.query.uploadSessionId);
+    const totalChunks = Number(req.query.totalChunks || 0);
+    if (!sessionInfo || !Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > 200) {
+      res.status(400).json({ ok: false, error: 'Valid uploadSessionId and totalChunks required.' });
+      return;
+    }
+    const memSession = uploadChunkMemoryCache.get(sessionInfo.key);
+    const sbToken = extractSupabaseToken(req);
+    await hydrateSupabaseSecretConfig(req.authToken);
+    const writeCtx = resolveWriteClient(sbToken);
+    const uploadedSet = new Set<number>();
+
+    if (memSession) {
+      for (const [idx, buf] of memSession.chunks.entries()) {
+        if (idx >= 0 && idx < totalChunks && buf && buf.length > 0) {
+          uploadedSet.add(idx);
+        }
+      }
+    }
+    try {
+      const entries = await fs.promises.readdir(sessionInfo.dir);
+      for (const name of entries) {
+        const m = name.match(/^part_(\d+)$/);
+        if (!m) continue;
+        const idx = Number(m[1]);
+        if (!Number.isInteger(idx) || idx < 0 || idx >= totalChunks) continue;
+        const st = await fs.promises.stat(path.resolve(sessionInfo.dir, name)).catch(() => null);
+        if (st && st.isFile() && st.size > 0) {
+          uploadedSet.add(idx);
+        }
+      }
+    } catch {
+      // Folder may not exist yet
+    }
+    if (writeCtx && uploadedSet.size < totalChunks) {
+      try {
+        const { data: cloudParts } = await writeCtx.client.storage
+          .from(SUPABASE_MEDIA_BUCKET)
+          .list(`_chunks/${sessionInfo.key}`, { limit: 200 });
+        for (const p of cloudParts || []) {
+          const m = String(p?.name || '').match(/^part_(\d+)$/);
+          if (!m) continue;
+          const idx = Number(m[1]);
+          if (Number.isInteger(idx) && idx >= 0 && idx < totalChunks) {
+            uploadedSet.add(idx);
+          }
+        }
+      } catch {
+        // Ignore cloud list error; client will upload any unconfirmed chunk
+      }
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      uploadSessionId: String(req.query.uploadSessionId || ''),
+      totalChunks,
+      uploadedChunkIndices: Array.from(uploadedSet).sort((a, b) => a - b),
     });
   }));
 
@@ -11334,7 +11427,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         const featSuffix = featuring ? ` ft. ${featuring}` : '';
         const viewCount = Number(fsDoc.views ?? fsDoc.plays ?? 0);
         const viewsText = `${(Number.isFinite(viewCount) ? viewCount : 0).toLocaleString()} views`;
-        rawImage = String(fsDoc.coverUrl || fsDoc.imageUrl || fsDoc.thumbnailUrl || fsDoc.ogImageUrl || '');
+        rawImage = String(
+          fsDoc.originalCoverUrl ||
+            fsDoc.coverUrl ||
+            fsDoc.imageUrl ||
+            fsDoc.thumbnailUrl ||
+            fsDoc.ogImageUrl ||
+            ''
+        ).trim();
         description = `${creatorName}${featSuffix} • ${title} • ${viewsText}${fsDoc.description ? ` — ${String(fsDoc.description)}` : ''}`.slice(0, 280);
         const parts: string[] = [];
         if (fsDoc.genre) parts.push(String(fsDoc.genre).trim());
@@ -11478,6 +11578,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         description,
         creatorName,
         thumbnailUrl: primaryArtwork,
+        ...(typeof fsDoc.originalCoverUrl === 'string' && fsDoc.originalCoverUrl.trim()
+          ? { originalCoverUrl: fsDoc.originalCoverUrl.trim() }
+          : {}),
         ogImageUrl: resolvedOgVariant || undefined,
         mobileThumbnailUrl: String(fsDoc.mobileThumbnailUrl || derived?.mobile480 || primaryArtwork || ''),
         imageAlt: String(fsDoc.imageAlt || `${title} — ${creatorName}`),
@@ -11562,7 +11665,16 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     if (candidate.startsWith('/uploads/')) {
       const diskPath = await ensureUploadFileOnDisk(candidate);
       if (diskPath) {
-        return fs.promises.readFile(diskPath).catch(() => null);
+        const diskBuf = await fs.promises.readFile(diskPath).catch(() => null);
+        if (diskBuf && diskBuf.length >= 32) return diskBuf;
+      }
+      // Read-only serverless filesystem fallback: read straight from Supabase Storage / media store in memory
+      const filename = extractCleanUploadFilename(candidate);
+      if (filename) {
+        const stored = await readUploadFromMediaStore(filename).catch(() => null);
+        if (stored?.buffer && stored.buffer.length >= 32) {
+          return stored.buffer;
+        }
       }
       return null;
     }
@@ -11620,17 +11732,28 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
     const sharingCfg = readSharingConfig();
     const meta = (await resolvePublicShareMeta(type, key)) || (await resolvePublicShareMeta('home', 'home'));
-    const artworkCandidates = Array.from(
-      new Set(
-        [
-          meta?.thumbnailUrl,
-          meta?.ogImageUrl,
-          meta?.youtubeId ? `https://i.ytimg.com/vi/${meta.youtubeId}/hqdefault.jpg` : '',
-        ]
-          .map((u) => (u || '').trim())
-          .filter((u) => u && !u.toLowerCase().endsWith('.svg'))
-      )
-    );
+    const rawArtworkCandidates = [
+      meta?.originalCoverUrl,
+      meta?.thumbnailUrl,
+      meta?.ogImageUrl,
+      meta?.mobileThumbnailUrl,
+      meta?.youtubeId ? `https://i.ytimg.com/vi/${meta.youtubeId}/hqdefault.jpg` : '',
+    ]
+      .map((u) => (u || '').trim())
+      .filter((u) => u && !u.toLowerCase().endsWith('.svg'));
+
+    const expandedCandidates: string[] = [];
+    for (const candidate of rawArtworkCandidates) {
+      expandedCandidates.push(candidate);
+      const fname = extractCleanUploadFilename(candidate);
+      if (fname) {
+        const sbUrl = getSupabasePublicMediaUrl(fname);
+        if (sbUrl && !expandedCandidates.includes(sbUrl)) {
+          expandedCandidates.push(sbUrl);
+        }
+      }
+    }
+    const artworkCandidates = Array.from(new Set(expandedCandidates));
     let artworkBuf: Buffer | null = null;
     for (const candidate of artworkCandidates) {
       artworkBuf = await loadImageBufferForOg(candidate);
@@ -11666,11 +11789,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         ? 'Stream • Discover • Share'
         : meta?.category || undefined;
 
+    const artworkSig = artworkBuf
+      ? crypto.createHash('sha1').update(artworkBuf).digest('hex').slice(0, 12)
+      : 'no-artwork';
     const cardCacheKey = crypto
       .createHash('sha1')
       .update(
         [
-          'v5-vector-fonts',
+          'v6-real-artwork',
           type,
           key,
           sharingCfg.cacheVersion,
@@ -11680,8 +11806,11 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           cardFeaturing || '',
           cardProducer || '',
           secondaryLine || '',
+          meta?.originalCoverUrl || '',
           meta?.thumbnailUrl || '',
+          meta?.ogImageUrl || '',
           meta?.updatedAt || '',
+          artworkSig,
         ].join('|')
       )
       .digest('hex');
@@ -11707,9 +11836,10 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     res.setHeader('Content-Type', format === 'png' ? 'image/png' : format === 'webp' ? 'image/webp' : 'image/jpeg');
     res.setHeader('Content-Length', String(cardBuf.length));
     res.setHeader('Access-Control-Allow-Origin', '*');
+    // Never cache a card whose artwork was missing so it refreshes automatically as soon as artwork is available
     res.setHeader(
       'Cache-Control',
-      req.query.v ? 'public, max-age=300, must-revalidate' : 'no-cache, must-revalidate, max-age=0'
+      artworkBuf && req.query.v ? 'public, max-age=300, must-revalidate' : 'no-store, no-cache, must-revalidate, max-age=0'
     );
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.status(200).send(cardBuf);
@@ -14580,7 +14710,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       .createHash('sha1')
       .update(
         [
-          'v5',
+          'v6',
           meta.type,
           meta.id || '',
           meta.slug || '',
@@ -14588,7 +14718,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           meta.creatorName || '',
           meta.featuring || '',
           meta.producer || '',
+          meta.originalCoverUrl || '',
           meta.thumbnailUrl || '',
+          meta.ogImageUrl || '',
           meta.updatedAt || '',
         ].join('|')
       )
@@ -14600,9 +14732,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       Boolean(meta.id) &&
       (!meta.slug || meta.slug.toLowerCase() === meta.id.toLowerCase());
     const ogKey = encodeURIComponent(useRawIdKey ? meta.id : meta.slug || meta.id || meta.type);
+    const publicBase = process.env.PUBLIC_SHARE_BASE_URL ? PUBLIC_SHARE_BASE_URL : origin;
+    const isLocalHost = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(publicBase);
+    const imageOrigin = isLocalHost ? publicBase : publicBase.replace(/^http:\/\//i, 'https://');
     const absImage = options?.noindex
-      ? `${origin}/api/og/home/home.jpg?v=${versionTag}`
-      : `${origin}/api/og/${encodeURIComponent(meta.type)}/${ogKey}.jpg?v=${versionTag}`;
+      ? `${imageOrigin}/api/og/home/home.jpg?v=${versionTag}`
+      : `${imageOrigin}/api/og/${encodeURIComponent(meta.type)}/${ogKey}.jpg?v=${versionTag}`;
 
     const canonicalBase = process.env.PUBLIC_SHARE_BASE_URL ? PUBLIC_SHARE_BASE_URL : origin;
     const canonicalUrl = `${canonicalBase}${canonicalPath}`;
@@ -15343,6 +15478,40 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
       publicCatalogCache = null;
       const upsertedId = String(recordToWrite.id || recordToWrite.uid || '').trim();
+      if (upsertedId && table === 'music_tracks') {
+        try {
+          const shareStore = readShareMetaStore();
+          const songSlug = String(recordToWrite.slug || slugifySharePart(`${String(recordToWrite.title || 'song')}-${upsertedId.slice(-6)}`));
+          const songCover = String(
+            recordToWrite.originalCoverUrl || recordToWrite.coverUrl || recordToWrite.ogImageUrl || ''
+          ).trim();
+          const refreshedMeta: ShareMetaRecord = {
+            ...(shareStore[`id:song:${upsertedId}`] || shareStore[`song:${songSlug}`] || {}),
+            type: 'song',
+            id: upsertedId,
+            slug: songSlug,
+            title: String(recordToWrite.title || 'Zedvevo Song'),
+            description: String(recordToWrite.description || recordToWrite.seoDescription || ''),
+            creatorName: String(recordToWrite.artistName || 'Zedvevo Artist'),
+            thumbnailUrl: songCover,
+            ...(songCover ? { originalCoverUrl: songCover } : {}),
+            ogImageUrl: typeof recordToWrite.ogImageUrl === 'string' ? recordToWrite.ogImageUrl : undefined,
+            mobileThumbnailUrl: typeof recordToWrite.mobileThumbnailUrl === 'string' ? recordToWrite.mobileThumbnailUrl : undefined,
+            imageAlt: typeof recordToWrite.imageAlt === 'string' ? recordToWrite.imageAlt : undefined,
+            featuring: typeof recordToWrite.featuring === 'string' ? recordToWrite.featuring : undefined,
+            producer: typeof recordToWrite.producer === 'string' ? recordToWrite.producer : undefined,
+            genre: typeof recordToWrite.genre === 'string' ? recordToWrite.genre : undefined,
+            duration: typeof recordToWrite.duration === 'string' ? recordToWrite.duration : undefined,
+            updatedAt: String(recordToWrite.updatedAt || new Date().toISOString()),
+          };
+          shareStore[`song:${songSlug}`] = refreshedMeta;
+          shareStore[`id:song:${upsertedId}`] = refreshedMeta;
+          shareStore[`song:${upsertedId}`] = refreshedMeta;
+          writeShareMetaStore(shareStore);
+        } catch {
+          // Non-fatal share cache refresh
+        }
+      }
       if (upsertedId) {
         broadcastRealtimeEvent({ table, eventType: 'UPDATE', id: upsertedId, record: recordToWrite });
       }
@@ -16763,18 +16932,22 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       // Best-effort secondary propagation; primary song record is already saved
     }
 
-    // Update share meta immediately so links/previews reflect edited artist/title/cover
+    // Update ALL share meta lookup keys immediately so WhatsApp/Facebook/Telegram/X reflect edited artist/title/artwork
     const shareStore = readShareMetaStore();
-    const existingMeta = shareStore[`song:${trackId}`];
-    shareStore[`song:${trackId}`] = {
+    const existingMeta = shareStore[`id:song:${trackId}`] || shareStore[`song:${resolvedSlug}`] || shareStore[`song:${trackId}`];
+    const nextCover = String(
+      mergedTrack.originalCoverUrl || mergedTrack.coverUrl || existingMeta?.thumbnailUrl || ''
+    ).trim();
+    const updatedShareMeta: ShareMetaRecord = {
       ...(existingMeta || {}),
       type: 'song',
       id: trackId,
       slug: resolvedSlug,
-      title: `${resolvedTitle} — ${resolvedArtist}`,
+      title: resolvedTitle,
       description: String(mergedTrack.description || mergedTrack.seoDescription || ''),
       creatorName: resolvedArtist,
-      thumbnailUrl: String(mergedTrack.coverUrl || existingMeta?.thumbnailUrl || ''),
+      thumbnailUrl: nextCover,
+      ...(nextCover ? { originalCoverUrl: nextCover } : {}),
       ogImageUrl: typeof mergedTrack.ogImageUrl === 'string' ? mergedTrack.ogImageUrl : existingMeta?.ogImageUrl,
       mobileThumbnailUrl: typeof mergedTrack.mobileThumbnailUrl === 'string' ? mergedTrack.mobileThumbnailUrl : existingMeta?.mobileThumbnailUrl,
       imageAlt: typeof mergedTrack.imageAlt === 'string' ? mergedTrack.imageAlt : existingMeta?.imageAlt,
@@ -16787,6 +16960,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       releaseDate: typeof mergedTrack.releaseDate === 'string' ? mergedTrack.releaseDate : existingMeta?.releaseDate,
       updatedAt: nowIso,
     };
+    shareStore[`song:${trackId}`] = updatedShareMeta;
+    shareStore[`id:song:${trackId}`] = updatedShareMeta;
+    shareStore[`song:${resolvedSlug}`] = updatedShareMeta;
     writeShareMetaStore(shareStore);
 
     // Clean up replaced old storage objects that are no longer referenced anywhere

@@ -547,8 +547,9 @@ export const DownloadCenterModal: React.FC = () => {
   );
 
   const handleRepairAudioFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const inputEl = e.currentTarget;
     const file = e.target.files?.[0];
-    e.target.value = '';
+    window.setTimeout(() => { try { inputEl.value = ''; } catch {} }, 0);
     if (!file || repairingAudio) return;
     setRepairingAudio(true);
     setRepairPct(5);

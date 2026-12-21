@@ -3875,8 +3875,9 @@ export const AdminDashboard: React.FC = () => {
                         : 'image/jpeg,image/png,image/webp,image/svg+xml'
                     }
                     onChange={(e) => {
+                      const inputEl = e.currentTarget;
                       const f = e.target.files?.[0];
-                      e.target.value = '';
+                      window.setTimeout(() => { try { inputEl.value = ''; } catch {} }, 0);
                       if (f) void handleAssetUpload(f, asset.setter, asset.label);
                     }}
                     className="hidden"
@@ -4257,8 +4258,9 @@ export const AdminDashboard: React.FC = () => {
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
                   onChange={(e) => {
+                    const inputEl = e.currentTarget;
                     const f = e.target.files?.[0] || null;
-                    e.target.value = '';
+                    window.setTimeout(() => { try { inputEl.value = ''; } catch {} }, 0);
                     setBannerFile(f);
                   }}
                   className="hidden"
@@ -4300,8 +4302,9 @@ export const AdminDashboard: React.FC = () => {
                         accept="image/jpeg,image/png,image/webp"
                         disabled={updatingBannerId === b.id}
                         onChange={async (e) => {
+                          const inputEl = e.currentTarget;
                           const file = e.target.files?.[0];
-                          e.target.value = '';
+                          window.setTimeout(() => { try { inputEl.value = ''; } catch {} }, 0);
                           if (!file) return;
                           setUpdatingBannerId(b.id);
                           try {
@@ -5593,8 +5596,9 @@ export const AdminDashboard: React.FC = () => {
                           accept="image/jpeg,image/png,image/webp"
                           disabled={updatingUserPhotoUid === p.uid}
                           onChange={async (e) => {
+                            const inputEl = e.currentTarget;
                             const file = e.target.files?.[0];
-                            e.target.value = '';
+                            window.setTimeout(() => { try { inputEl.value = ''; } catch {} }, 0);
                             if (!file) return;
                             setUpdatingUserPhotoUid(p.uid);
                             try {
