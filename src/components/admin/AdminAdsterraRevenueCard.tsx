@@ -7,7 +7,10 @@ import {
   DollarSign,
   Download,
   ExternalLink,
+  Eye,
+  EyeOff,
   Globe,
+  KeyRound,
   RefreshCw,
   ShieldCheck,
   TrendingUp,
@@ -134,6 +137,12 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
   const [savingBalance, setSavingBalance] = useState(false);
   const [balFeedback, setBalFeedback] = useState('');
   const [balError, setBalError] = useState('');
+  const [quickTokenInput, setQuickTokenInput] = useState('');
+  const [quickPubIdInput, setQuickPubIdInput] = useState(DEFAULT_PUB_ID);
+  const [showQuickToken, setShowQuickToken] = useState(false);
+  const [connectingQuick, setConnectingQuick] = useState(false);
+  const [quickConnectMsg, setQuickConnectMsg] = useState('');
+  const [quickConnectErr, setQuickConnectErr] = useState('');
 
   const hasDataRef = useRef(false);
 
@@ -175,9 +184,44 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
     if (!autoSyncEnabled) return undefined;
     const timer = window.setInterval(() => {
       void loadStats({ domainId: selectedDomainId, start: startDate, end: finishDate });
-    }, 5 * 60_000);
+    }, 60_000);
     return () => window.clearInterval(timer);
   }, [isAdmin, selectedDomainId, startDate, finishDate, refreshTrigger, autoSyncEnabled, loadStats]);
+
+  const handleQuickConnectAdsterra = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const token = quickTokenInput.trim();
+    if (token.length < 8) {
+      setQuickConnectErr('Paste your Adsterra Publisher API v3 token (8+ characters).');
+      return;
+    }
+    setConnectingQuick(true);
+    setQuickConnectErr('');
+    setQuickConnectMsg('');
+    try {
+      const saved = await saveAdminAdsterraConfig({
+        apiToken: token,
+        publisherId: (quickPubIdInput || DEFAULT_PUB_ID).trim(),
+        testConnection: true,
+      });
+      setQuickTokenInput('');
+      setShowQuickToken(false);
+      if (saved.testResult?.connected) {
+        setQuickConnectMsg(
+          `Connected once & synced! Live earnings streaming every 60s.${saved.persistenceWarning ? ` (${saved.persistenceWarning})` : ''}`
+        );
+      } else if (saved.testResult && !saved.testResult.connected) {
+        setQuickConnectErr(saved.testResult.message || 'Adsterra rejected the API token.');
+      } else {
+        setQuickConnectMsg('Adsterra API token saved securely on server.');
+      }
+      await loadStats({ forceRefresh: true, domainId: selectedDomainId, start: startDate, end: finishDate });
+    } catch (err) {
+      setQuickConnectErr(err instanceof Error ? err.message : 'Unable to connect Adsterra API.');
+    } finally {
+      setConnectingQuick(false);
+    }
+  };
 
   useEffect(() => {
     const fin = data?.accountFinancials;
@@ -455,7 +499,7 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
               onClick={() => setAutoSyncEnabled((prev) => !prev)}
               className="text-xs font-bold text-[#1D5EC2] hover:underline"
             >
-              Auto-Sync (5m): {autoSyncEnabled ? 'Enabled' : 'Paused'}
+              Auto-Sync (60s): {autoSyncEnabled ? 'Live' : 'Paused'}
             </button>
           </div>
         </div>
@@ -573,14 +617,63 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
       </div>
 
       {!configured && !loading && (
-        <div className="flex items-start gap-3 p-4 rounded-2xl bg-amber-50 border border-amber-300 text-amber-950 text-xs">
-          <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-          <div className="space-y-1">
-            <p className="font-bold">Adsterra Publisher API Token Not Configured</p>
-            <p className="text-amber-900 leading-relaxed">
-              Configure your Adsterra Publisher API token under <strong>Settings &rarr; Adsterra Integration</strong> (stored securely on the server). Zero fabricated earnings or demo balances are displayed.
-            </p>
+        <form
+          onSubmit={(e) => void handleQuickConnectAdsterra(e)}
+          className="p-4 rounded-2xl bg-amber-50 border border-amber-300 text-amber-950 text-xs space-y-3"
+        >
+          <div className="flex items-start gap-2.5">
+            <KeyRound className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <p className="font-bold">One-Time Connect: Adsterra Live Earnings API</p>
+              <p className="text-amber-900 leading-relaxed">
+                Paste your Adsterra Publisher API v3 token once below. It is encrypted on the server and streams live earnings every 60 seconds automatically — no demo or fake figures.
+              </p>
+            </div>
           </div>
+          <div className="grid grid-cols-1 sm:grid-cols-[1fr_140px_auto] gap-2">
+            <div className="relative">
+              <input
+                type={showQuickToken ? 'text' : 'password'}
+                value={quickTokenInput}
+                onChange={(e) => setQuickTokenInput(e.target.value)}
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="Paste Adsterra Publisher API v3 token (X-API-Key)"
+                className="w-full min-h-[38px] bg-white border border-amber-300 rounded-xl pl-3 pr-9 py-2 text-xs font-mono text-[#071B3A] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+              />
+              <button
+                type="button"
+                onClick={() => setShowQuickToken((v) => !v)}
+                aria-label={showQuickToken ? 'Hide token' : 'Show token'}
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-amber-800 hover:text-[#071B3A]"
+              >
+                {showQuickToken ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              </button>
+            </div>
+            <input
+              type="text"
+              value={quickPubIdInput}
+              onChange={(e) => setQuickPubIdInput(e.target.value)}
+              placeholder="Publisher ID"
+              aria-label="Adsterra Publisher ID"
+              className="min-h-[38px] bg-white border border-amber-300 rounded-xl px-3 py-2 text-xs font-mono text-[#071B3A] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+            />
+            <button
+              type="submit"
+              disabled={connectingQuick || quickTokenInput.trim().length < 8}
+              className="min-h-[38px] px-4 py-2 rounded-xl bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-50 text-white text-xs font-extrabold whitespace-nowrap cursor-pointer"
+            >
+              {connectingQuick ? 'Connecting...' : 'Connect Live Earnings'}
+            </button>
+          </div>
+          {quickConnectErr && (
+            <p className="text-rose-800 font-semibold">{quickConnectErr}</p>
+          )}
+        </form>
+      )}
+      {quickConnectMsg && (
+        <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold">
+          {quickConnectMsg}
         </div>
       )}
 

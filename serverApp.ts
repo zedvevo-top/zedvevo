@@ -951,30 +951,6 @@ export interface PersistMediaResult {
   backend: ActiveStorageBackend;
   publicUrl?: string;
   error?: string;
-  quotaExceeded?: boolean;
-}
-
-const FIRESTORE_QUOTA_COOLDOWN_MS = 60_000;
-let firestoreQuotaCooldownUntil = 0;
-
-function isFirestoreQuotaError(statusOrText: number | string, bodyText = ''): boolean {
-  if (typeof statusOrText === 'number' && statusOrText === 429) return true;
-  const hay = `${typeof statusOrText === 'string' ? statusOrText : ''} ${bodyText}`.toLowerCase();
-  return (
-    hay.includes('resource_exhausted') ||
-    hay.includes('quota limit exceeded') ||
-    hay.includes('quota exceeded') ||
-    hay.includes('free daily read units') ||
-    hay.includes('free daily write units')
-  );
-}
-
-function getFirestoreQuotaMessage(): string {
-  const upgradeHint =
-    firebaseProjectId && firestoreDatabaseId
-      ? ` Upgrade at https://console.firebase.google.com/project/${firebaseProjectId}/firestore/databases/${firestoreDatabaseId}/data?openUpgradeDialog=true or enable Firebase Storage / S3 / R2.`
-      : ' Enable Firebase Storage or configure S3/R2 for unlimited persistent audio storage.';
-  return `Firestore daily free-tier quota is exhausted (resets midnight Pacific).${upgradeHint}`;
 }
 
 async function persistUploadToMediaStoreDetailed(params: {
@@ -992,267 +968,31 @@ async function persistUploadToMediaStoreDetailed(params: {
     }
     const raw = await fs.promises.readFile(params.filePath);
 
-    // 0. Try Supabase Storage first (public CDN URL works seamlessly on Vercel with zero secrets)
+    // 0. Try Supabase Storage first (public CDN URL works seamlessly across server restarts & Vercel)
     const sbPut = await putBufferToSupabaseStorage(params.filename, raw, params.mimeType);
     if (sbPut.ok) {
-      return { persisted: true, backend: 's3_compatible', publicUrl: sbPut.publicUrl };
+      return { persisted: true, backend: 'supabase_storage', publicUrl: sbPut.publicUrl };
     }
 
-    // 1. Try true unlimited cloud object storage (S3/R2 -> Firebase Storage)
+    // 1. Optional S3 / Cloudflare R2 / Backblaze B2 object storage
     const objPut = await putObjectToCloudStorage({
       filename: params.filename,
       buffer: raw,
       mimeType: params.mimeType,
-      authToken: params.authToken,
     });
     if (objPut.ok && objPut.backend) {
       return { persisted: true, backend: objPut.backend };
     }
     let lastError = objPut.error || sbPut.error || '';
 
-    // 2. Active durable fallback: Firestore media_blobs with adaptive safe chunking & readback verification
-    if (stat.size > MAX_FIRESTORE_PERSIST_BYTES) {
-      return {
-        persisted: false,
-        backend: 'ephemeral_disk',
-        error:
-          lastError ||
-          'File exceeds 32 MB Firestore media_blobs fallback cap. Enable Firebase Storage or configure S3/R2 for unlimited file sizes.',
-      };
-    }
-
-    const b64 = raw.toString('base64');
-    // 580 KB base64 chunks (multiple of 4) stay safely below the 900 KB firestore.rules limit
-    // while keeping files up to 32 MB under 78 chunks (max 80) and minimizing HTTP round-trips.
-    const CHUNK_LEN = 580_000;
-    const chunks: string[] = [];
-    for (let i = 0; i < b64.length; i += CHUNK_LEN) {
-      chunks.push(b64.slice(i, i + CHUNK_LEN));
-    }
-    const blobId = toMediaBlobDocId(params.filename);
-    if (!blobId) return { persisted: false, backend: 'ephemeral_disk', error: 'Invalid media filename.' };
-    const chunkCount = chunks.length;
-    if (chunkCount < 1 || chunkCount > 80) {
-      console.warn(`[media_blobs] File ${params.filename} requires ${chunkCount} chunks (max 80).`);
-      return { persisted: false, backend: 'ephemeral_disk', error: `File requires ${chunkCount} storage chunks (limit 80).` };
-    }
-
-    const persistViaRest = async (): Promise<{ ok: boolean; error?: string; quotaExceeded?: boolean }> => {
-      if (!firebaseProjectId || !firestoreDatabaseId || !params.authToken || !params.uploadedBy) {
-        return { ok: false, error: 'Missing Firebase auth context for durable storage.' };
-      }
-      if (Date.now() < firestoreQuotaCooldownUntil) {
-        return { ok: false, error: getFirestoreQuotaMessage(), quotaExceeded: true };
-      }
-      const commitUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents:commit`;
-      const basePath = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents/media_blobs`;
-
-      const commitSingleWrite = async (
-        writeObj: Record<string, unknown>,
-        label: string
-      ): Promise<{ ok: boolean; error?: string; quotaExceeded?: boolean }> => {
-        let lastErr = '';
-        let hitQuota = false;
-        for (let attempt = 1; attempt <= 3; attempt++) {
-          try {
-            const res = await fetch(commitUrl, {
-              method: 'POST',
-              headers: {
-                Authorization: `Bearer ${params.authToken}`,
-                'Content-Type': 'application/json',
-              },
-              body: JSON.stringify({ writes: [writeObj] }),
-              signal: AbortSignal.timeout(45_000),
-            });
-            if (res.ok) return { ok: true };
-            const errBody = await res.text().catch(() => '');
-            if (isFirestoreQuotaError(res.status, errBody)) {
-              firestoreQuotaCooldownUntil = Date.now() + FIRESTORE_QUOTA_COOLDOWN_MS;
-              hitQuota = true;
-              lastErr = getFirestoreQuotaMessage();
-              break;
-            }
-            lastErr = `HTTP ${res.status}: ${errBody.slice(0, 260)}`;
-            if (res.status >= 400 && res.status < 500 && res.status !== 408) {
-              break;
-            }
-          } catch (fetchErr) {
-            lastErr = fetchErr instanceof Error ? fetchErr.message : String(fetchErr);
-          }
-          await new Promise((r) => setTimeout(r, 350 * attempt));
-        }
-        console.warn(`[media_blobs] Firestore REST commit failed for ${params.filename} (${label}): ${lastErr}`);
-        return { ok: false, error: lastErr, quotaExceeded: hitQuota };
-      };
-
-      // Write chunk documents FIRST with bounded concurrency (parent metadata doc is committed LAST).
-      if (chunkCount > 1) {
-        const CONCURRENCY = 4;
-        for (let offset = 0; offset < chunkCount; offset += CONCURRENCY) {
-          const end = Math.min(chunkCount, offset + CONCURRENCY);
-          const results = await Promise.all(
-            Array.from({ length: end - offset }, (_v, idx) => {
-              const i = offset + idx;
-              const chunkId = `${blobId}__c${i}`;
-              return commitSingleWrite(
-                {
-                  update: {
-                    name: `${basePath}/${chunkId}`,
-                    fields: {
-                      id: { stringValue: chunkId },
-                      filename: { stringValue: path.basename(params.filename) },
-                      mimeType: { stringValue: params.mimeType },
-                      size: { integerValue: String(stat.size) },
-                      chunkCount: { integerValue: String(chunkCount) },
-                      dataBase64: { stringValue: chunks[i] },
-                      uploadedBy: { stringValue: params.uploadedBy },
-                    },
-                  },
-                  updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }],
-                },
-                `chunk ${i + 1}/${chunkCount}`
-              );
-            })
-          );
-          const failed = results.find((r) => !r.ok);
-          if (failed) {
-            return { ok: false, error: failed.error, quotaExceeded: failed.quotaExceeded };
-          }
-        }
-      }
-
-      const parentRes = await commitSingleWrite(
-        {
-          update: {
-            name: `${basePath}/${blobId}`,
-            fields: {
-              id: { stringValue: blobId },
-              filename: { stringValue: path.basename(params.filename) },
-              mimeType: { stringValue: params.mimeType },
-              size: { integerValue: String(stat.size) },
-              chunkCount: { integerValue: String(chunkCount) },
-              dataBase64: { stringValue: chunkCount === 1 ? chunks[0] : '' },
-              uploadedBy: { stringValue: params.uploadedBy },
-            },
-          },
-          updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }],
-        },
-        'parent'
-      );
-      if (!parentRes.ok) {
-        return { ok: false, error: parentRes.error, quotaExceeded: parentRes.quotaExceeded };
-      }
-
-      // Verify parent metadata doc (and first chunk if multi-chunk) are readable before declaring persisted
-      if (Date.now() < firestoreQuotaCooldownUntil) {
-        return { ok: true };
-      }
-      const verify = await readMediaBlobDoc(blobId);
-      if (!verify) {
-        if (Date.now() < firestoreQuotaCooldownUntil) {
-          // Commit succeeded; read quota hit only during verification readback
-          return { ok: true };
-        }
-        return { ok: false, error: 'Firestore storage write could not be verified on readback.' };
-      }
-      if (chunkCount > 1) {
-        const verifyChunk0 = await readMediaBlobDoc(`${blobId}__c0`);
-        if (!verifyChunk0?.dataBase64) {
-          if (Date.now() < firestoreQuotaCooldownUntil) {
-            return { ok: true };
-          }
-          return { ok: false, error: 'Firestore storage chunk verification failed on readback.' };
-        }
-      }
-      return { ok: true };
-    };
-
-    const persistViaAdminSdk = async (): Promise<{ ok: boolean; error?: string }> => {
-      const adminDb = getAdminFirestore();
-      if (!adminDb) return { ok: false, error: 'Admin SDK unavailable.' };
-      try {
-        const docs: Array<{ id: string; payload: Record<string, unknown> }> = [];
-        if (chunkCount > 1) {
-          for (let i = 0; i < chunkCount; i++) {
-            const chunkId = `${blobId}__c${i}`;
-            docs.push({
-              id: chunkId,
-              payload: {
-                id: chunkId,
-                filename: path.basename(params.filename),
-                mimeType: params.mimeType,
-                size: stat.size,
-                chunkCount,
-                dataBase64: chunks[i],
-                uploadedBy: params.uploadedBy || 'system',
-                createdAt: FieldValue.serverTimestamp(),
-              },
-            });
-          }
-        }
-        docs.push({
-          id: blobId,
-          payload: {
-            id: blobId,
-            filename: path.basename(params.filename),
-            mimeType: params.mimeType,
-            size: stat.size,
-            chunkCount,
-            dataBase64: chunkCount === 1 ? chunks[0] : '',
-            uploadedBy: params.uploadedBy || 'system',
-            createdAt: FieldValue.serverTimestamp(),
-          },
-        });
-        const BATCH_SIZE = 2;
-        for (let offset = 0; offset < docs.length; offset += BATCH_SIZE) {
-          const batch = adminDb.batch();
-          for (const item of docs.slice(offset, offset + BATCH_SIZE)) {
-            batch.set(adminDb.collection('media_blobs').doc(item.id), item.payload);
-          }
-          await batch.commit();
-        }
-        return { ok: true };
-      } catch (adminErr) {
-        const msg = recordAdminSdkFailure(adminErr);
-        return { ok: false, error: msg };
-      }
-    };
-
-    const preferAdminSdk = getAdminSdkStatus().credentialSource === 'service_account_env';
-    if (preferAdminSdk) {
-      const adminRes = await persistViaAdminSdk();
-      if (adminRes.ok) return { persisted: true, backend: 'firestore_media_blobs' };
-      lastError = adminRes.error || lastError;
-      const restRes = await persistViaRest();
-      if (restRes.ok) return { persisted: true, backend: 'firestore_media_blobs' };
-      return { persisted: false, backend: 'ephemeral_disk', error: restRes.error || lastError };
-    }
-
-    if (params.authToken && params.uploadedBy) {
-      const restRes = await persistViaRest();
-      if (restRes.ok) return { persisted: true, backend: 'firestore_media_blobs' };
-      if (restRes.quotaExceeded) {
-        return {
-          persisted: false,
-          backend: 'ephemeral_disk',
-          error: restRes.error || getFirestoreQuotaMessage(),
-          quotaExceeded: true,
-        };
-      }
-      lastError = restRes.error || lastError;
-    }
-    const adminRes = await persistViaAdminSdk();
-    if (adminRes.ok) return { persisted: true, backend: 'firestore_media_blobs' };
-    const hitAdminQuota = isFirestoreQuotaError(adminRes.error || '');
     return {
       persisted: false,
       backend: 'ephemeral_disk',
-      error: hitAdminQuota ? getFirestoreQuotaMessage() : lastError || adminRes.error || 'Could not save file to durable storage.',
-      ...(hitAdminQuota ? { quotaExceeded: true } : {}),
+      error: lastError || 'Supabase Storage write key (SUPABASE_SECRET_KEY) is not configured on the server.',
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    console.warn('[media_blobs] persistUploadToMediaStoreDetailed error:', msg);
+    console.warn('[media_store] persistUploadToMediaStoreDetailed error:', msg);
     return { persisted: false, backend: 'ephemeral_disk', error: msg };
   }
 }
@@ -1268,63 +1008,11 @@ async function persistUploadToMediaStore(params: {
   return res.persisted;
 }
 
-async function readMediaBlobDoc(docId: string): Promise<{
+async function readMediaBlobDoc(_docId: string): Promise<{
   mimeType?: string;
   chunkCount?: number;
   dataBase64?: string;
 } | null> {
-  if (getAdminSdkStatus().credentialSource === 'service_account_env') {
-    const adminDb = getAdminFirestore();
-    if (adminDb) {
-      try {
-        const snap = await adminDb.collection('media_blobs').doc(docId).get();
-        if (snap.exists) {
-          const d = snap.data() as Record<string, unknown>;
-          return {
-            mimeType: typeof d.mimeType === 'string' ? d.mimeType : undefined,
-            chunkCount: typeof d.chunkCount === 'number' ? d.chunkCount : 1,
-            dataBase64: typeof d.dataBase64 === 'string' ? d.dataBase64 : '',
-          };
-        }
-      } catch {
-        // Fallback to REST read
-      }
-    }
-  }
-  if (!firebaseProjectId || !firestoreDatabaseId) return null;
-  if (Date.now() < firestoreQuotaCooldownUntil) return null;
-  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/media_blobs/${encodeURIComponent(docId)}`;
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(20_000) });
-      if (res.status === 404) return null;
-      if (res.status === 429) {
-        const bodyText = await res.text().catch(() => '');
-        if (isFirestoreQuotaError(429, bodyText)) {
-          firestoreQuotaCooldownUntil = Date.now() + FIRESTORE_QUOTA_COOLDOWN_MS;
-        }
-        return null;
-      }
-      if (!res.ok) {
-        if (attempt === 3) return null;
-        await new Promise((r) => setTimeout(r, 250 * attempt));
-        continue;
-      }
-      const doc = (await res.json()) as {
-        fields?: Record<string, { stringValue?: string; integerValue?: string; doubleValue?: number }>;
-      };
-      const f = doc.fields;
-      if (!f) return null;
-      return {
-        mimeType: f.mimeType?.stringValue,
-        chunkCount: Number(f.chunkCount?.integerValue || f.chunkCount?.doubleValue || '1'),
-        dataBase64: f.dataBase64?.stringValue || '',
-      };
-    } catch {
-      if (attempt === 3) return null;
-      await new Promise((r) => setTimeout(r, 250 * attempt));
-    }
-  }
   return null;
 }
 
@@ -1338,7 +1026,7 @@ async function readUploadFromMediaStore(filename: string): Promise<{ buffer: Buf
     return fromSupabase;
   }
 
-  // 1. Check unlimited cloud object storage (S3/R2 -> Firebase Storage)
+  // 1. Check optional S3 / R2 cloud object storage
   const fromCloud = await getObjectFromCloudStorage(cleanName);
   if (fromCloud && fromCloud.buffer.length > 0) {
     return {
@@ -1349,7 +1037,8 @@ async function readUploadFromMediaStore(filename: string): Promise<{ buffer: Buf
     };
   }
 
-  // 2. Fallback to Firestore media_blobs
+  // 2. Legacy Firestore media_blobs fallback (disabled when DISABLE_FIRESTORE_DB is true)
+  if (DISABLE_FIRESTORE_DB) return null;
   const blobId = toMediaBlobDocId(cleanName);
   if (!blobId) return null;
   const meta = await readMediaBlobDoc(blobId);
@@ -3309,7 +2998,6 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           category: resolvedCategory,
           persisted: persistRes.persisted,
           storageBackend: persistRes.backend,
-          ...(persistRes.quotaExceeded ? { quotaExceeded: true } : {}),
           ...(persistRes.error ? { persistError: persistRes.error } : {}),
         });
       } catch (uploadErr) {
@@ -3625,7 +3313,6 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       category: info.category,
       persisted: persistRes.persisted,
       storageBackend: persistRes.backend,
-      ...(persistRes.quotaExceeded ? { quotaExceeded: true } : {}),
       ...(persistRes.error ? { persistError: persistRes.error } : {}),
     });
   }));
@@ -3634,6 +3321,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     await extractOptionalAuth(req);
     const isAdminCaller = isVerifiedAdminRequest(req);
     const objStatus = await getObjectStorageStatus();
+    const sbCfg = getServerSupabaseConfig();
     let localFiles = 0;
     let localBytes = 0;
     try {
@@ -3651,25 +3339,32 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     } catch {
       // ignore disk stat errors
     }
+    const activeBackend: ActiveStorageBackend = sbCfg.writeConfigured
+      ? 'supabase_storage'
+      : objStatus.s3Configured
+        ? 's3_compatible'
+        : 'ephemeral_disk';
+    const unlimitedConfigured = sbCfg.writeConfigured || objStatus.s3Configured;
     res.json({
       ok: true,
-      activeBackend: objStatus.recommendedBackend,
-      unlimitedConfigured: objStatus.s3Configured || objStatus.firebaseStorageReachable,
+      activeBackend,
+      unlimitedConfigured,
+      supabaseConfigured: sbCfg.configured,
+      supabaseWriteConfigured: sbCfg.writeConfigured,
+      supabaseBucket: SUPABASE_MEDIA_BUCKET,
+      supabaseUrl: sbCfg.url,
       s3Configured: objStatus.s3Configured,
-      firebaseStorageReachable: objStatus.firebaseStorageReachable,
-      firebaseStorageStatus: objStatus.firebaseStorageStatus,
-      firestoreQuotaExceeded: Date.now() < firestoreQuotaCooldownUntil,
-      ephemeralDisk: true,
-      firestoreFallbackLimitMb: 32,
+      firebaseStorageReachable: false,
+      firebaseStorageStatus: 'Disconnected (using Supabase Storage)',
+      firestoreQuotaExceeded: false,
+      ephemeralDisk: !unlimitedConfigured,
+      firestoreFallbackLimitMb: 0,
       ...(isAdminCaller
         ? {
             s3Bucket: objStatus.s3Bucket,
             s3EndpointHost: objStatus.s3EndpointHost,
-            firebaseStorageBucket: objStatus.firebaseStorageBucket,
-            firestoreUpgradeUrl:
-              firebaseProjectId && firestoreDatabaseId
-                ? `https://console.firebase.google.com/project/${firebaseProjectId}/firestore/databases/${firestoreDatabaseId}/data?openUpgradeDialog=true`
-                : '',
+            firebaseStorageBucket: '',
+            firestoreUpgradeUrl: '',
             localCacheFiles: localFiles,
             localCacheBytes: localBytes,
           }
@@ -5560,7 +5255,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         storageBackend: persistResult.backend || 'server_encrypted',
         persistenceWarning: persistResult.ok
           ? undefined
-          : 'Saved actively on server; ensure firestore.rules are deployed for multi-instance persistence.',
+          : 'Saved actively on this server. Set SUPABASE_SECRET_KEY (or ADSTERRA_API_KEY env var) to persist across all serverless restarts automatically.',
         testResult,
       })
     );

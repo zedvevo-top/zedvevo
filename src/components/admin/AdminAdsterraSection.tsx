@@ -784,7 +784,7 @@ export const AdminAdsterraSection: React.FC<AdminAdsterraSectionProps> = ({
                 </div>
 
                 <p className="text-[11px] text-[#475569] leading-relaxed">
-                  Tokens are encrypted (AES-256-GCM) on the server and synced to admin-only storage—never returned to browsers or stored in public database records. Connects live immediately upon saving.
+                  One-time connect: tokens are encrypted (AES-256-GCM) on the server and synced to admin-only Supabase storage (<code className="font-mono">server_config</code>)—never returned to browsers or public tables. Connects live immediately and streams real-time earnings automatically.
                 </p>
               </div>
 

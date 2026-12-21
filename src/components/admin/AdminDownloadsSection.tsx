@@ -32,13 +32,17 @@ interface StorageHealthStatus {
   ok: boolean;
   activeBackend: string;
   unlimitedConfigured: boolean;
+  supabaseConfigured?: boolean;
+  supabaseWriteConfigured?: boolean;
+  supabaseBucket?: string;
+  supabaseUrl?: string;
   s3Configured: boolean;
-  firebaseStorageReachable: boolean;
-  firebaseStorageStatus: string;
+  firebaseStorageReachable?: boolean;
+  firebaseStorageStatus?: string;
   firestoreQuotaExceeded?: boolean;
   firestoreUpgradeUrl?: string;
   ephemeralDisk: boolean;
-  firestoreFallbackLimitMb: number;
+  firestoreFallbackLimitMb?: number;
   s3Bucket?: string;
   s3EndpointHost?: string;
   firebaseStorageBucket?: string;
@@ -248,7 +252,7 @@ export const AdminDownloadsSection: React.FC = () => {
                 <Cloud className="w-4 h-4 text-[#236BCE]" /> Persistent Audio Storage Health
               </h4>
               <p className="text-[11px] text-[#5A6B82] mt-0.5">
-                Live verification of backend object storage, fallback persistence, and this browser&apos;s IndexedDB Audio Vault.
+                Live verification of Supabase Storage, optional S3/R2 object storage, and this browser&apos;s IndexedDB Audio Vault.
               </p>
             </div>
             <span
@@ -258,7 +262,11 @@ export const AdminDownloadsSection: React.FC = () => {
                   : 'bg-amber-50 text-amber-800 border border-amber-200'
               }`}
             >
-              {storageStatus.unlimitedConfigured ? 'Cloud Object Storage Active' : 'Fallback Mode (Not Unlimited)'}
+              {storageStatus.supabaseWriteConfigured
+                ? 'Supabase Storage Active'
+                : storageStatus.s3Configured
+                  ? 'Cloud Object Storage Active'
+                  : 'Local Cache Only (Write Key Needed)'}
             </span>
           </div>
 
@@ -268,12 +276,17 @@ export const AdminDownloadsSection: React.FC = () => {
                 <Database className="w-3 h-3 text-[#236BCE]" /> Active Backend
               </p>
               <p className="font-extrabold text-[#071B3A]">
-                {storageStatus.activeBackend === 's3_r2'
-                  ? 'S3 / R2 Object Storage'
-                  : storageStatus.activeBackend === 'firebase_storage'
-                    ? 'Firebase Storage'
-                    : `Firestore media_blobs (≤ ${storageStatus.firestoreFallbackLimitMb} MB/file)`}
+                {storageStatus.activeBackend === 'supabase_storage'
+                  ? 'Supabase Storage'
+                  : storageStatus.activeBackend === 's3_compatible' || storageStatus.activeBackend === 's3_r2'
+                    ? 'S3 / R2 Object Storage'
+                    : 'Server Disk + Browser Vault'}
               </p>
+              {storageStatus.activeBackend === 'supabase_storage' && storageStatus.supabaseBucket && (
+                <p className="text-[10px] text-[#5A6B82] truncate">
+                  Bucket: {storageStatus.supabaseBucket}
+                </p>
+              )}
               {storageStatus.s3Configured && storageStatus.s3Bucket && (
                 <p className="text-[10px] text-[#5A6B82] truncate">
                   {storageStatus.s3Bucket} ({storageStatus.s3EndpointHost || 'custom'})
@@ -282,12 +295,20 @@ export const AdminDownloadsSection: React.FC = () => {
             </div>
 
             <div className="p-3 rounded-xl bg-[#F5F7FA] border border-[#E2E9F3] space-y-1">
-              <p className="text-[10px] font-bold uppercase text-[#5A6B82]">Firebase Storage Bucket</p>
-              <p className={`font-extrabold ${storageStatus.firebaseStorageReachable ? 'text-emerald-700' : 'text-amber-700'}`}>
-                {storageStatus.firebaseStorageReachable ? 'Reachable & Ready' : 'Not Activated'}
+              <p className="text-[10px] font-bold uppercase text-[#5A6B82]">Supabase Storage Bucket</p>
+              <p
+                className={`font-extrabold ${
+                  storageStatus.supabaseWriteConfigured ? 'text-emerald-700' : 'text-amber-700'
+                }`}
+              >
+                {storageStatus.supabaseWriteConfigured
+                  ? 'Connected & Writable'
+                  : storageStatus.supabaseConfigured
+                    ? 'Connected (Read-Only)'
+                    : 'Not Configured'}
               </p>
               <p className="text-[10px] text-[#5A6B82] truncate">
-                {storageStatus.firebaseStorageBucket || storageStatus.firebaseStorageStatus}
+                {storageStatus.supabaseBucket || 'zedvevo-media'}
               </p>
             </div>
 
@@ -316,44 +337,22 @@ export const AdminDownloadsSection: React.FC = () => {
             </div>
           </div>
 
-          {storageStatus.firestoreQuotaExceeded && (
-            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-[11px] text-rose-900 leading-relaxed space-y-1">
-              <p className="font-bold">Firestore daily free-tier quota exceeded (HTTP 429)</p>
-              <p>
-                Audio fallback reads and writes are temporarily paused until quota resets at midnight Pacific.
-                {storageStatus.firestoreUpgradeUrl && (
-                  <>
-                    {' '}
-                    <a
-                      href={storageStatus.firestoreUpgradeUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="font-bold underline text-rose-800 hover:text-rose-950"
-                    >
-                      Open Firestore database upgrade options
-                    </a>
-                    .
-                  </>
-                )}
-              </p>
-            </div>
-          )}
-
           {!storageStatus.unlimitedConfigured && (
             <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900 leading-relaxed space-y-1.5">
               <p>
-                <strong>To enable true unlimited persistent audio storage:</strong> Activate{' '}
-                <strong>Storage</strong> in Firebase Console for bucket{' '}
+                <strong>To enable permanent Supabase Storage uploads:</strong> Set your rotated{' '}
                 <code className="px-1 py-0.5 rounded bg-amber-100 font-mono text-[10px]">
-                  {storageStatus.firebaseStorageBucket || 'your project bucket'}
+                  SUPABASE_SECRET_KEY
                 </code>{' '}
-                (and deploy the updated <code className="px-1 py-0.5 rounded bg-amber-100 font-mono text-[10px]">storage.rules</code>{' '}
-                which now allows <code className="px-1 py-0.5 rounded bg-amber-100 font-mono text-[10px]">/uploads/*</code>),{' '}
-                <em>or</em> configure <code className="px-1 py-0.5 rounded bg-amber-100 font-mono text-[10px]">S3_ENDPOINT</code>,{' '}
+                in server environment variables (or save it in <strong>Admin &rarr; Supabase Sync</strong>) so new
+                audio and artwork mirror permanently to the{' '}
+                <code className="px-1 py-0.5 rounded bg-amber-100 font-mono text-[10px]">
+                  {storageStatus.supabaseBucket || 'zedvevo-media'}
+                </code>{' '}
+                bucket. Optionally, you can also configure <code className="px-1 py-0.5 rounded bg-amber-100 font-mono text-[10px]">S3_ENDPOINT</code>,{' '}
                 <code className="px-1 py-0.5 rounded bg-amber-100 font-mono text-[10px]">S3_BUCKET</code>,{' '}
                 <code className="px-1 py-0.5 rounded bg-amber-100 font-mono text-[10px]">S3_ACCESS_KEY_ID</code>, and{' '}
-                <code className="px-1 py-0.5 rounded bg-amber-100 font-mono text-[10px]">S3_SECRET_ACCESS_KEY</code>{' '}
-                in <strong>Settings &rarr; Secrets</strong> (Cloudflare R2 / S3 / Backblaze B2). Zedvevo automatically promotes uploads to it with no code changes.
+                <code className="px-1 py-0.5 rounded bg-amber-100 font-mono text-[10px]">S3_SECRET_ACCESS_KEY</code>.
               </p>
             </div>
           )}

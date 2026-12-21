@@ -2,18 +2,18 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 
-export type ActiveStorageBackend = 's3_compatible' | 'firebase_storage' | 'firestore_media_blobs' | 'ephemeral_disk';
+export type ActiveStorageBackend = 'supabase_storage' | 's3_compatible' | 'ephemeral_disk';
 
 export interface ObjectStoragePutResult {
   ok: boolean;
-  backend: 's3_compatible' | 'firebase_storage' | null;
+  backend: 's3_compatible' | null;
   error?: string;
 }
 
 export interface ObjectStorageGetResult {
   buffer: Buffer;
   mimeType: string;
-  backend: 's3_compatible' | 'firebase_storage';
+  backend: 's3_compatible';
 }
 
 export interface ObjectStorageStatus {
@@ -132,52 +132,20 @@ function buildAwsV4Headers(params: {
 
 let cachedFbProbe: { checkedAt: number; reachable: boolean; status: string } | null = null;
 
-export async function probeFirebaseStorageBucket(force = false): Promise<{ reachable: boolean; status: string }> {
-  const bucket = getFirebaseStorageBucket();
-  if (!bucket) return { reachable: false, status: 'No storageBucket configured' };
-  const now = Date.now();
-  if (!force && cachedFbProbe && now - cachedFbProbe.checkedAt < 60_000) {
-    return { reachable: cachedFbProbe.reachable, status: cachedFbProbe.status };
-  }
-  try {
-    const res = await fetch(
-      `https://firebasestorage.googleapis.com/v0/b/${encodeURIComponent(bucket)}/o?maxResults=1`,
-      { signal: AbortSignal.timeout(5_000) }
-    );
-    if (res.status === 404) {
-      cachedFbProbe = { checkedAt: now, reachable: false, status: 'Not activated (HTTP 404)' };
-    } else if (res.ok || res.status === 401 || res.status === 403) {
-      // Bucket exists (401/403 just means anonymous listing is restricted by Storage rules)
-      cachedFbProbe = { checkedAt: now, reachable: true, status: res.ok ? 'Active' : `Active (auth required, HTTP ${res.status})` };
-    } else {
-      cachedFbProbe = { checkedAt: now, reachable: false, status: `HTTP ${res.status}` };
-    }
-  } catch (err) {
-    cachedFbProbe = {
-      checkedAt: now,
-      reachable: false,
-      status: err instanceof Error ? err.message : 'Unreachable',
-    };
-  }
-  return { reachable: cachedFbProbe.reachable, status: cachedFbProbe.status };
+export async function probeFirebaseStorageBucket(_force = false): Promise<{ reachable: boolean; status: string }> {
+  return { reachable: false, status: 'Disconnected (using Supabase Storage)' };
 }
 
 export async function getObjectStorageStatus(): Promise<ObjectStorageStatus> {
   const s3 = getS3Config();
-  const fbBucket = getFirebaseStorageBucket();
-  const fbProbe = await probeFirebaseStorageBucket();
-  const recommendedBackend: ActiveStorageBackend = s3.configured
-    ? 's3_compatible'
-    : fbProbe.reachable
-      ? 'firebase_storage'
-      : 'firestore_media_blobs';
+  const recommendedBackend: ActiveStorageBackend = s3.configured ? 's3_compatible' : 'ephemeral_disk';
   return {
     s3Configured: s3.configured,
     s3Bucket: s3.configured ? s3.bucket : '',
     s3EndpointHost: s3.configured ? s3.endpointHost : '',
-    firebaseStorageBucket: fbBucket,
-    firebaseStorageReachable: fbProbe.reachable,
-    firebaseStorageStatus: fbProbe.status,
+    firebaseStorageBucket: '',
+    firebaseStorageReachable: false,
+    firebaseStorageStatus: 'Disconnected (using Supabase Storage)',
     recommendedBackend,
   };
 }
@@ -233,42 +201,6 @@ export async function putObjectToCloudStorage(params: {
     }
   }
 
-  // 2. Firebase Storage REST API (activates automatically once Storage is enabled in Firebase Console)
-  const fbBucket = getFirebaseStorageBucket();
-  if (fbBucket && params.authToken) {
-    const fbProbe = await probeFirebaseStorageBucket();
-    if (fbProbe.reachable) {
-      try {
-        const uploadUrl = `https://firebasestorage.googleapis.com/v0/b/${encodeURIComponent(fbBucket)}/o?uploadType=media&name=${encodeURIComponent(objectKey)}`;
-        const res = await fetch(uploadUrl, {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${params.authToken}`,
-            'Content-Type': params.mimeType,
-            'Content-Length': String(params.buffer.length),
-          },
-          body: new Uint8Array(params.buffer),
-          signal: AbortSignal.timeout(90_000),
-        });
-        if (res.ok) {
-          return { ok: true, backend: 'firebase_storage' };
-        }
-        const errText = await res.text().catch(() => '');
-        return {
-          ok: false,
-          backend: null,
-          error: `Firebase Storage upload failed (HTTP ${res.status}): ${errText.slice(0, 180)}`,
-        };
-      } catch (err) {
-        return {
-          ok: false,
-          backend: null,
-          error: err instanceof Error ? err.message : 'Firebase Storage upload request failed.',
-        };
-      }
-    }
-  }
-
   return { ok: false, backend: null };
 }
 
@@ -307,30 +239,6 @@ export async function getObjectFromCloudStorage(filename: string): Promise<Objec
       }
     } catch {
       // Fall through to Firebase Storage / Firestore
-    }
-  }
-
-  const fbBucket = getFirebaseStorageBucket();
-  if (fbBucket) {
-    const fbProbe = await probeFirebaseStorageBucket();
-    if (fbProbe.reachable) {
-      try {
-        const dlUrl = `https://firebasestorage.googleapis.com/v0/b/${encodeURIComponent(fbBucket)}/o/${encodeURIComponent(objectKey)}?alt=media`;
-        const res = await fetch(dlUrl, { signal: AbortSignal.timeout(30_000) });
-        if (res.ok) {
-          const arr = await res.arrayBuffer();
-          const buf = Buffer.from(arr);
-          if (buf.length > 0) {
-            return {
-              buffer: buf,
-              mimeType: res.headers.get('content-type') || 'application/octet-stream',
-              backend: 'firebase_storage',
-            };
-          }
-        }
-      } catch {
-        // Fall through to Firestore media_blobs
-      }
     }
   }
 
@@ -374,28 +282,6 @@ export async function deleteObjectFromCloudStorage(params: {
       }
     } catch (err) {
       errors.push(err instanceof Error ? err.message : 'S3 DELETE failed');
-    }
-  }
-
-  const fbBucket = getFirebaseStorageBucket();
-  if (fbBucket && params.authToken) {
-    const fbProbe = await probeFirebaseStorageBucket();
-    if (fbProbe.reachable) {
-      try {
-        const delUrl = `https://firebasestorage.googleapis.com/v0/b/${encodeURIComponent(fbBucket)}/o/${encodeURIComponent(objectKey)}`;
-        const res = await fetch(delUrl, {
-          method: 'DELETE',
-          headers: { Authorization: `Bearer ${params.authToken}` },
-          signal: AbortSignal.timeout(15_000),
-        });
-        if (res.ok || res.status === 204 || res.status === 404) {
-          deletedFrom.push('firebase_storage');
-        } else {
-          errors.push(`Firebase Storage DELETE HTTP ${res.status}`);
-        }
-      } catch (err) {
-        errors.push(err instanceof Error ? err.message : 'Firebase Storage DELETE failed');
-      }
     }
   }
 

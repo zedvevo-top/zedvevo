@@ -174,20 +174,6 @@ function inferUploadMimeType(file: File): string {
   return inferImageExtensionAndMime(file)?.mime || 'application/octet-stream';
 }
 
-function isQuotaExceededError(err: unknown): boolean {
-  const msg = (err instanceof Error ? err.message : String(err || '')).toLowerCase();
-  const code = String((err as { code?: string })?.code || '').toLowerCase();
-  return (
-    code === 'resource-exhausted' ||
-    msg.includes('resource_exhausted') ||
-    msg.includes('quota limit exceeded') ||
-    msg.includes('quota exceeded') ||
-    msg.includes('free daily read units') ||
-    msg.includes('free daily write units') ||
-    msg.includes('http 429')
-  );
-}
-
 async function persistMediaBlobFromClient(_file: File, _filename: string, _uid: string): Promise<boolean> {
   // Firestore media_blobs fallback is disconnected. All media files persist directly to Supabase Storage (zedvevo-media).
   return false;
@@ -598,32 +584,7 @@ export async function uploadDeviceFile(
   const preparedMime = inferUploadMimeType(preparedFile);
   const preparedIsAudio = preparedMime.startsWith('audio/');
 
-  const serverResult: UploadedMediaResult = await attemptUpload().catch(async (err): Promise<UploadedMediaResult> => {
-    const canClientPersistFallback =
-      (Boolean(inferredImg) && preparedFile.size <= 4_000_000) ||
-      (preparedIsAudio && preparedFile.size <= 33_554_432);
-    if (canClientPersistFallback) {
-      const fallbackFilename = makeFallbackFilename(preparedFile, preparedMime);
-      const saved = await persistMediaBlobFromClient(preparedFile, fallbackFilename, user.uid).catch((persistErr) => {
-        console.warn('[uploadService] Direct cloud fallback failed:', persistErr);
-        return false;
-      });
-      if (saved) {
-        if (onProgress) onProgress(100);
-        return {
-          url: `/uploads/${fallbackFilename}`,
-          filename: fallbackFilename,
-          originalName: file.name,
-          mimeType: preparedIsAudio ? preparedMime : inferredImg?.mime || preparedMime,
-          size: preparedFile.size,
-          category: preparedIsAudio ? 'audio' : 'image',
-          persisted: true,
-          storageBackend: 'firestore_media_blobs',
-        };
-      }
-    }
-    throw err;
-  });
+  const serverResult: UploadedMediaResult = await attemptUpload();
 
   const isAudioUpload =
     serverResult.category === 'audio' || preparedIsAudio;
@@ -638,74 +599,17 @@ export async function uploadDeviceFile(
     }).catch(() => undefined);
   }
 
-  if (
-    (serverResult.category === 'image' || isAudioUpload || Boolean(inferredImg)) &&
-    serverResult.persisted !== true &&
-    serverResult.filename &&
-    preparedFile.size <= 33_554_432
-  ) {
-    const serverHitQuota =
-      Boolean((serverResult as UploadedMediaResult & { quotaExceeded?: boolean }).quotaExceeded) ||
-      isQuotaExceededError(serverResult.persistError || '');
-
-    if (serverHitQuota && isAudioUpload) {
+  if (isAudioUpload && serverResult.persisted !== true) {
+    if (serverResult.url && serverResult.url.startsWith('/uploads/') && serverResult.filename) {
+      serverResult.storageWarning =
+        serverResult.persistError ||
+        'Saved to server disk and this browser vault. Set SUPABASE_SECRET_KEY on the server to mirror files permanently to Supabase Storage (zedvevo-media).';
+    } else {
       throw new Error(
         serverResult.persistError ||
-          'Audio storage fallback quota exceeded (Firestore free daily limit reached, resets midnight Pacific). Enable Firebase Storage or configure S3/R2 for unlimited persistent audio storage.'
+          'Audio file could not be uploaded to Zedvevo storage. Please check your connection and retry.'
       );
     }
-
-    let clientErrMsg = '';
-    let clientHitQuota = false;
-    let clientPersisted = serverHitQuota
-      ? false
-      : await persistMediaBlobFromClient(preparedFile, serverResult.filename, user.uid).catch((err) => {
-          clientErrMsg = err instanceof Error ? err.message : '';
-          clientHitQuota = isQuotaExceededError(err);
-          return false;
-        });
-
-    // If reusing the server filename failed (e.g., partial immutable chunk conflict), retry once with a fresh filename.
-    // Skip retry immediately if Firestore daily quota is exhausted.
-    if (!clientPersisted && !clientHitQuota && !serverHitQuota && isAudioUpload) {
-      const freshFilename = makeFallbackFilename(preparedFile, serverResult.mimeType || preparedMime);
-      const freshSaved = await persistMediaBlobFromClient(preparedFile, freshFilename, user.uid).catch((err) => {
-        if (!clientErrMsg) clientErrMsg = err instanceof Error ? err.message : '';
-        return false;
-      });
-      if (freshSaved) {
-        clientPersisted = true;
-        serverResult.filename = freshFilename;
-        serverResult.url = `/uploads/${freshFilename}`;
-        void putAudioInVault({
-          filename: freshFilename,
-          url: serverResult.url,
-          blob: preparedFile,
-          mimeType: serverResult.mimeType || preparedMime,
-          originalName: file.name,
-        }).catch(() => undefined);
-      }
-    }
-    if (clientPersisted) {
-      serverResult.persisted = true;
-      serverResult.storageBackend = 'firestore_media_blobs';
-    } else if (isAudioUpload) {
-      const detail = serverResult.persistError || clientErrMsg;
-      if (clientHitQuota || isQuotaExceededError(detail)) {
-        throw new Error(
-          'Audio storage fallback quota exceeded (Firestore free daily limit reached, resets midnight Pacific). Enable Firebase Storage or configure S3/R2 for unlimited persistent audio storage.'
-        );
-      }
-      throw new Error(
-        detail
-          ? `Audio file could not be saved permanently to Zedvevo storage (${detail}). Please retry uploading.`
-          : 'Audio file could not be saved permanently to Zedvevo storage. Please check your connection and retry uploading.'
-      );
-    }
-  } else if (isAudioUpload && serverResult.persisted !== true && preparedFile.size > 33_554_432) {
-    throw new Error(
-      'Audio file exceeds the 32 MB cloud storage limit. Please compress it to MP3 under 32 MB (or configure S3/R2 or Firebase Storage) and retry.'
-    );
   }
 
   if (onProgress) onProgress(100);

@@ -127,17 +127,29 @@ if (!process.env.VERCEL && !process.env.VERCEL_ENV) {
     const server = app.listen(PORT, '0.0.0.0', () => {
       console.log(`Zedvevo server running on http://0.0.0.0:${PORT}`);
       void import('./server/supabaseService.ts')
-        .then(({ migrateLocalUploadsToSupabaseStorage }) =>
-          migrateLocalUploadsToSupabaseStorage(path.resolve(process.cwd(), 'uploads'))
-        )
+        .then(({ getSupabaseWriteClient, migrateLocalUploadsToSupabaseStorage }) => {
+          if (!getSupabaseWriteClient()) {
+            return null;
+          }
+          return migrateLocalUploadsToSupabaseStorage(path.resolve(process.cwd(), 'uploads'));
+        })
         .then((res) => {
+          if (!res) return;
           if (res.uploaded.length > 0 || res.errors.length > 0) {
-            console.log(
-              `[supabase-media-sync] uploaded=${res.uploaded.length} skipped=${res.skipped.length} errors=${res.errors.length}`
-            );
+            const summary = `[supabase-media-sync] uploaded=${res.uploaded.length} skipped=${res.skipped.length} errors=${res.errors.length}`;
+            if (res.errors.length > 0) {
+              console.warn(`${summary} (${res.errors.slice(0, 3).join('; ')})`);
+            } else {
+              console.log(summary);
+            }
           }
         })
-        .catch(() => {});
+        .catch((err) => {
+          console.warn(
+            '[supabase-media-sync] startup sync error:',
+            err instanceof Error ? err.message : String(err)
+          );
+        });
     });
     server.keepAliveTimeout = 65_000;
     server.headersTimeout = 66_000;
