@@ -154,7 +154,6 @@ import { fetchMetaPublicConfig, logDownloadEvent, triggerMetaAutoPublish } from 
 import { triggerAdsterraPopunderOnDownload } from '../utils/adsterraPopunder';
 import {
   fetchAllSupabaseCatalog,
-  getSupabaseAccessToken,
   getSupabaseClient,
   subscribeSupabaseRealtime,
   type SupabaseRealtimeStatus,
@@ -3141,7 +3140,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
   }, []);
 
-  // Track & Sync Real-time Permanent Site Views across Server Database + Firestore
+  // Track & Sync Real-time Site Views across Server Analytics + Firestore
   useEffect(() => {
     let active = true;
     const todayKey = new Date().toISOString().split('T')[0];
@@ -3153,96 +3152,53 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         sessionId = `vis_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
         localStorage.setItem('zedvevo_visitor_id', sessionId);
       }
-      const recordedKey = localStorage.getItem('zedvevo_site_view_day');
+      const recordedKey = sessionStorage.getItem('zedvevo_site_view_day');
       if (recordedKey === todayKey) {
         shouldIncrementServer = false;
+      } else {
+        sessionStorage.setItem('zedvevo_site_view_day', todayKey);
       }
     } catch {
       sessionId = `vis_${Date.now()}`;
     }
 
-    let retryTimer: number | null = null;
-    let visitConfirmed = !shouldIncrementServer;
-
-    const mergeServerMetrics = (next: SiteMetrics) => {
-      setServerSiteMetrics((prev) => {
-        const nextTotal = Math.max(Number(prev.totalViews) || 0, Number(next.totalViews) || 0);
-        const sameDay = next.dayKey === todayKey;
-        const prevSameDay = prev.dayKey === todayKey;
-        return {
-          ...prev,
-          ...next,
-          totalViews: nextTotal,
-          dailyViews: Math.max(
-            prevSameDay ? Number(prev.dailyViews) || 0 : 0,
-            sameDay ? Number(next.dailyViews) || 0 : 0
-          ),
-          yesterdayViews: Math.max(Number(prev.yesterdayViews) || 0, Number(next.yesterdayViews) || 0),
-          weeklyViews: Math.max(Number(prev.weeklyViews) || 0, Number(next.weeklyViews) || 0),
-          monthlyViews: Math.max(Number(prev.monthlyViews) || 0, Number(next.monthlyViews) || 0),
-          registeredVisitors: Math.max(Number(prev.registeredVisitors) || 0, Number(next.registeredVisitors) || 0),
-          activeVisitors: Math.max(1, Number(next.activeVisitors) || 1),
-          dayKey: todayKey,
-        };
-      });
-    };
-
     const syncServerViews = async (incrementFlag: boolean) => {
       try {
-        const sbToken = await getSupabaseAccessToken().catch(() => null);
+        const sbHeaders = await getSupabaseSyncAuthHeaders().catch(() => ({} as Record<string, string>));
         const res = await fetch('/api/analytics/site-views', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            ...(sbToken ? { 'X-Supabase-Access-Token': sbToken } : {}),
+            ...(sbHeaders['x-supabase-access-token']
+              ? { 'x-supabase-access-token': sbHeaders['x-supabase-access-token'] }
+              : {}),
           },
-          cache: 'no-store',
           body: JSON.stringify({ sessionId, increment: incrementFlag }),
+          cache: 'no-store',
         });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = (await res.json()) as SiteMetrics;
-        if (active) {
-          if (incrementFlag) {
-            visitConfirmed = true;
-            try {
-              localStorage.setItem('zedvevo_site_view_day', todayKey);
-            } catch {
-              // Ignore storage restriction
-            }
-          }
-          mergeServerMetrics(data);
+        if (res.ok && active) {
+          const data = (await res.json()) as SiteMetrics;
+          setServerSiteMetrics(data);
         }
       } catch {
-        // Safely retry unconfirmed visits when network recovers
-        if (active && incrementFlag && !visitConfirmed && !retryTimer) {
-          retryTimer = window.setTimeout(() => {
-            retryTimer = null;
-            if (active && !visitConfirmed) void syncServerViews(true);
-          }, 5000);
-        }
+        // Non-fatal if offline
       }
     };
 
-    const handleOnline = () => {
-      if (active) void syncServerViews(!visitConfirmed);
-    };
-    window.addEventListener('online', handleOnline);
-
     void syncServerViews(shouldIncrementServer);
     const heartbeat = setInterval(() => {
-      void syncServerViews(!visitConfirmed);
-    }, 30000);
+      void syncServerViews(false);
+    }, 60000);
 
     return () => {
       active = false;
       clearInterval(heartbeat);
-      if (retryTimer) window.clearTimeout(retryTimer);
-      window.removeEventListener('online', handleOnline);
     };
   }, []);
 
-  // Record atomic Firestore site view once per day for signed-in sessions
+  // Record atomic Firestore site view once per day for signed-in sessions (only when Firestore catalog is active)
   useEffect(() => {
+    if (FIRESTORE_CATALOG_DISCONNECTED) return;
     if (!authReady || !firebaseUser) return;
     const todayKey = new Date().toISOString().split('T')[0];
     try {
@@ -3286,14 +3242,9 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       id: 'global',
       totalViews: Math.max(fsTotal, srvTotal),
       dailyViews: Math.max(fsDaily, srvDaily),
-      yesterdayViews: Number(serverSiteMetrics.yesterdayViews) || 0,
-      weeklyViews: Number(serverSiteMetrics.weeklyViews) || Math.max(fsDaily, srvDaily),
-      monthlyViews: Number(serverSiteMetrics.monthlyViews) || Math.max(fsDaily, srvDaily),
-      registeredVisitors: Number(serverSiteMetrics.registeredVisitors) || 0,
-      persistence: serverSiteMetrics.persistence,
       dayKey: todayKey,
       activeVisitors: Math.max(1, Number(serverSiteMetrics.activeVisitors) || 1),
-      updatedAt: serverSiteMetrics.updatedAt || firestoreSiteMetrics.updatedAt,
+      updatedAt: firestoreSiteMetrics.updatedAt || serverSiteMetrics.updatedAt,
     };
   }, [firestoreSiteMetrics, serverSiteMetrics]);
 
@@ -8144,6 +8095,30 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       throw new Error('No downloadable audio source is available for this track yet.');
     }
 
+    const assignedJingleUrl = track.jingleUrl || resolveAssignedJingleForTrack(track)?.url || '';
+    const downloadEndpoint = getBrandedDownloadUrl(sourceUrl, track.title, track.artistName, {
+      trackId: track.id,
+      jingleUrl: assignedJingleUrl,
+      coverUrl: track.coverUrl,
+      album: track.album,
+    });
+    const cleanBaseName = `${track.artistName} - ${track.title}`
+      .replace(/[\\/:*?"<>|]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    // 1. Start the native device file download FIRST synchronously inside the user click gesture
+    //    so the browser begins downloading BEFORE any pop-under tab/redirect runs.
+    const directLink = document.createElement('a');
+    directLink.href = downloadEndpoint;
+    directLink.download = `${cleanBaseName}.mp3`;
+    directLink.rel = 'noopener';
+    directLink.style.display = 'none';
+    document.body.appendChild(directLink);
+    directLink.click();
+    document.body.removeChild(directLink);
+
+    // 2. Fire pop-under immediately AFTER initiating the download (same trusted click stack)
     triggerAdsterraPopunderOnDownload({
       mediaType: 'song',
       adsterraConfig: adminSettings.adsterraConfig,
@@ -8158,69 +8133,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       },
     });
 
-    const assignedJingleUrl = track.jingleUrl || resolveAssignedJingleForTrack(track)?.url || '';
-    const downloadEndpoint = getBrandedDownloadUrl(sourceUrl, track.title, track.artistName, {
-      trackId: track.id,
-      jingleUrl: assignedJingleUrl,
-      coverUrl: track.coverUrl,
-      album: track.album,
-    });
-    setDownloadProgress((prev) => ({ ...prev, [track.id]: 5 }));
-
-    const cleanBaseName = `${track.artistName} - ${track.title}`
-      .replace(/[\\/:*?"<>|]+/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-
+    setDownloadProgress((prev) => ({ ...prev, [track.id]: 100 }));
     try {
-      const response = await fetch(downloadEndpoint);
-      if (!response.ok) {
-        const errData = await response.json().catch(() => ({}));
-        throw new Error(errData.error || 'Failed to prepare audio download.');
-      }
-
-      const contentType = (response.headers.get('content-type') || 'audio/mpeg').toLowerCase();
-      const ext = contentType.includes('wav')
-        ? '.wav'
-        : contentType.includes('mp4') || contentType.includes('m4a')
-          ? '.m4a'
-          : contentType.includes('ogg')
-            ? '.ogg'
-            : '.mp3';
-
-      const contentLength = Number(response.headers.get('content-length') || 0);
-      let blob: Blob;
-
-      if (response.body && contentLength > 0) {
-        const reader = response.body.getReader();
-        const chunks: BlobPart[] = [];
-        let received = 0;
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (value) {
-            chunks.push(value);
-            received += value.length;
-            const pct = Math.min(99, Math.max(10, Math.round((received / contentLength) * 100)));
-            setDownloadProgress((prev) => ({ ...prev, [track.id]: pct }));
-          }
-        }
-        blob = new Blob(chunks, { type: contentType });
-      } else {
-        blob = await response.blob();
-      }
-
-      setDownloadProgress((prev) => ({ ...prev, [track.id]: 100 }));
-      const objectUrl = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = objectUrl;
-      link.download = `${cleanBaseName}${ext}`;
-      link.rel = 'noopener';
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000);
-
       const nextDownloads = Math.max(0, Number(track.downloads || 0)) + 1;
       setRawPublicTracks((prev) =>
         prev.map((t) => (t.id === track.id ? { ...t, downloads: Math.max(Number(t.downloads || 0) + 1, nextDownloads) } : t))
@@ -8236,6 +8150,13 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         targetId: track.id,
         action: 'download',
         baseCount: Number(track.downloads || 0),
+      });
+      void logDownloadEvent({
+        eventType: 'download_completed',
+        mediaId: track.id,
+        mediaTitle: track.title,
+        format: 'mp3',
+        detail: 'Direct device download initiated',
       });
 
       if (auth.currentUser && !FIRESTORE_CATALOG_DISCONNECTED) {

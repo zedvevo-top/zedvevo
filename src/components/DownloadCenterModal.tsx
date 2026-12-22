@@ -34,6 +34,7 @@ import {
 } from '../utils/adsterraPopunder';
 import { getAudioFromVault } from '../utils/audioVault';
 import {
+  getBrandedDownloadUrl,
   processTrackJingle,
   rehydrateMissingAudioFromVault,
   uploadDeviceFile,
@@ -413,20 +414,21 @@ export const DownloadCenterModal: React.FC = () => {
     setSavedBlob(null);
     setDownloadPct(0);
 
-    // Trigger pop-under strictly from genuine user clicks on any Download button.
-    triggerAdsterraPopunderOnDownload({
-      mediaType: downloadCenterTarget.mediaType || 'download',
-      adsterraConfig: adminSettings.adsterraConfig,
-      adNetworksConfig: adminSettings.adNetworksConfig,
-      legacyPopunderUrl: adminSettings.adsterraPopunderUrl,
-      advertisements,
-      mediaId: downloadCenterTarget.mediaId,
-      mediaTitle: downloadCenterTarget.title,
-      format: activeQuality.format,
-      logFn: (evt) => {
-        void logDownloadEvent(evt);
-      },
-    });
+    const firePopunder = () => {
+      triggerAdsterraPopunderOnDownload({
+        mediaType: downloadCenterTarget.mediaType || 'download',
+        adsterraConfig: adminSettings.adsterraConfig,
+        adNetworksConfig: adminSettings.adNetworksConfig,
+        legacyPopunderUrl: adminSettings.adsterraPopunderUrl,
+        advertisements,
+        mediaId: downloadCenterTarget.mediaId,
+        mediaTitle: downloadCenterTarget.title,
+        format: activeQuality.format,
+        logFn: (evt) => {
+          void logDownloadEvent(evt);
+        },
+      });
+    };
 
     if (vaultRecovery && activeQuality.id === 'vault-original') {
       setSavingToDevice(true);
@@ -444,6 +446,8 @@ export const DownloadCenterModal: React.FC = () => {
         a.click();
         document.body.removeChild(a);
         window.setTimeout(() => URL.revokeObjectURL(objectUrl), 15_000);
+        // Fire pop-under strictly AFTER device download has been initiated
+        firePopunder();
         void rehydrateMissingAudioFromVault(sourceUrl);
         setDoneMessage(
           `Recovered from browser Audio Vault & downloaded "${filename}" (${formatBytes(blob.size)}). Re-syncing copy to Zedvevo storage.`
@@ -453,6 +457,70 @@ export const DownloadCenterModal: React.FC = () => {
       } finally {
         setSavingToDevice(false);
       }
+      return;
+    }
+
+    // For songs in standard MP3/original quality, start the native device download IMMEDIATELY
+    // before firing the pop-under redirect so the browser begins saving the file right away.
+    const isDirectSongDownload =
+      downloadCenterTarget.mediaType === 'song' &&
+      (activeQuality.format === 'mp3' || activeQuality.id === 'original');
+    if (isDirectSongDownload) {
+      const cleanBaseName = `${downloadCenterTarget.artistName || matchedTrack?.artistName || 'Zedvevo Artist'} - ${downloadCenterTarget.title || matchedTrack?.title || 'Zedvevo Track'}`
+        .replace(/[\\/:*?"<>|]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const filename = `${cleanBaseName}.mp3`;
+      const directSongUrl = getBrandedDownloadUrl(
+        targetUrl,
+        downloadCenterTarget.title || matchedTrack?.title || 'Zedvevo Track',
+        downloadCenterTarget.artistName || matchedTrack?.artistName || 'Zedvevo Artist',
+        {
+          trackId: downloadCenterTarget.mediaId,
+          jingleUrl: downloadCenterTarget.jingleUrl,
+          coverUrl:
+            downloadCenterTarget.coverUrl ||
+            downloadCenterTarget.thumbnailUrl ||
+            matchedTrack?.coverUrl ||
+            '',
+          album: downloadCenterTarget.album || matchedTrack?.album || 'Zedvevo Release',
+        }
+      );
+      const a = document.createElement('a');
+      a.href = directSongUrl;
+      a.download = filename;
+      a.rel = 'noopener';
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+
+      // Fire pop-under right after starting the download, still inside the user click gesture
+      firePopunder();
+
+      setDownloadPct(100);
+      setDoneMessage(
+        ios
+          ? `Download started for "${filename}". Check Safari downloads if prompted.`
+          : `Download started — "${filename}" is saving to your device Downloads folder.`
+      );
+      void recordCompletedDownloadMetadata({
+        mediaId: downloadCenterTarget.mediaId,
+        mediaType: downloadCenterTarget.mediaType,
+        title: downloadCenterTarget.title,
+        artistName: downloadCenterTarget.artistName,
+        audioUrl: targetUrl,
+        format: activeQuality.format,
+        fileSize: activeQuality.estimatedBytes || 0,
+        quality: activeQuality.label,
+      });
+      void logDownloadEvent({
+        eventType: 'download_completed',
+        mediaId: downloadCenterTarget.mediaId,
+        mediaTitle: downloadCenterTarget.title,
+        format: activeQuality.format,
+        detail: `${activeQuality.label} · Direct device download`,
+      });
       return;
     }
 
@@ -480,6 +548,8 @@ export const DownloadCenterModal: React.FC = () => {
         bitrateKbps: activeQuality.bitrateKbps,
         height: activeQuality.height,
       });
+      // Fire pop-under right after starting the download job
+      firePopunder();
       watchJobUntilDone(created);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to start conversion.';

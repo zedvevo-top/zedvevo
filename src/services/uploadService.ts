@@ -2321,11 +2321,13 @@ export async function initiateLipilaUploadPaymentApi(params: {
   const user = auth.currentUser;
   if (!user) throw new Error('Please sign in with a verified account before initiating payment.');
   const token = await user.getIdToken();
+  const sbToken = await getSupabaseAccessToken().catch(() => null);
   const res = await fetch('/api/payments/lipila/initiate', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
+      ...(sbToken ? { 'x-supabase-access-token': sbToken } : {}),
     },
     body: JSON.stringify(params),
   });
@@ -2371,8 +2373,12 @@ export async function pollLipilaPaymentStatusApi(
   if (meta?.method) qs.set('method', meta.method);
   if (meta?.phoneNumber) qs.set('phoneNumber', meta.phoneNumber);
   const querySuffix = qs.toString() ? `?${qs.toString()}` : '';
+  const sbToken = await getSupabaseAccessToken().catch(() => null);
   const res = await fetch(`/api/payments/lipila/status/${encodeURIComponent(referenceId)}${querySuffix}`, {
-    headers: { Authorization: `Bearer ${token}` },
+    headers: {
+      Authorization: `Bearer ${token}`,
+      ...(sbToken ? { 'x-supabase-access-token': sbToken } : {}),
+    },
     cache: 'no-store',
   });
   const data = (await res.json().catch(() => ({}))) as LipilaStatusResponse;
@@ -2413,11 +2419,13 @@ export async function updateLipilaUploadStageApi(params: {
   if (!user || !params.paymentReference || params.paymentReference.startsWith('ZED-ADMIN-FREE-')) return;
   const token = await user.getIdToken().catch(() => '');
   if (!token) return;
+  const sbToken = await getSupabaseAccessToken().catch(() => null);
   await fetch('/api/payments/lipila/upload-stage', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
+      ...(sbToken ? { 'x-supabase-access-token': sbToken } : {}),
     },
     body: JSON.stringify(params),
   }).catch(() => {});
@@ -2428,8 +2436,12 @@ export async function fetchMyLipilaTransactionsApi(): Promise<MyLipilaTransactio
   if (!user) return [];
   const token = await user.getIdToken().catch(() => '');
   if (!token) return [];
+  const sbToken = await getSupabaseAccessToken().catch(() => null);
   const res = await fetch('/api/payments/lipila/my-transactions', {
-    headers: { Authorization: `Bearer ${token}` },
+    headers: {
+      Authorization: `Bearer ${token}`,
+      ...(sbToken ? { 'x-supabase-access-token': sbToken } : {}),
+    },
     cache: 'no-store',
   });
   if (!res.ok) return [];
@@ -2438,8 +2450,12 @@ export async function fetchMyLipilaTransactionsApi(): Promise<MyLipilaTransactio
 }
 
 export async function fetchAdminLipilaLedger() {
+  const sbToken = await getSupabaseAccessToken().catch(() => null);
   const res = await fetchWithAdminTokenRetry('/api/payments/lipila/ledger', (token) => ({
-    headers: { Authorization: `Bearer ${token}` },
+    headers: {
+      Authorization: `Bearer ${token}`,
+      ...(sbToken ? { 'x-supabase-access-token': sbToken } : {}),
+    },
     cache: 'no-store',
   }));
   return parseAdminApiResponse<{
@@ -2910,6 +2926,10 @@ export async function registerAwardNomineeApi(payload: {
       // Public unauthenticated submission is supported
     }
   }
+  const sbToken = await getSupabaseAccessToken().catch(() => null);
+  if (sbToken) {
+    headers['x-supabase-access-token'] = sbToken;
+  }
   const res = await fetch('/api/awards/nominees/register', {
     method: 'POST',
     headers,
@@ -2977,6 +2997,10 @@ export async function initiatePublicAwardVoteApi(payload: {
     } catch {
       // No login required for public voting
     }
+  }
+  const sbToken = await getSupabaseAccessToken().catch(() => null);
+  if (sbToken) {
+    headers['x-supabase-access-token'] = sbToken;
   }
   const res = await fetch('/api/awards/vote/initiate', {
     method: 'POST',

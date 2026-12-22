@@ -5909,7 +5909,7 @@ export const AdminDashboard: React.FC = () => {
             <div className="ios-card p-5">
               <span className="text-xs text-[#5A6B82] font-semibold">Verified K12 Payments</span>
               <h4 className="text-2xl font-extrabold text-emerald-700 mt-1 tabular-nums">
-                {uploadPayments.filter((p) => p.status === 'paid').length}
+                {lipilaSummary ? lipilaSummary.successful : uploadPayments.filter((p) => p.status === 'paid').length}
               </h4>
             </div>
             <div className="ios-card p-5">
@@ -6162,57 +6162,116 @@ export const AdminDashboard: React.FC = () => {
 
               {/* Upload Payments + Webhooks */}
               <div className="space-y-4">
-                <div className="space-y-2.5">
-                  <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#5A6B82]">
-                    Upload Payment Receipts ({uploadPayments.length})
-                  </h4>
-                  <div className="divide-y divide-[#DCE6F2] max-h-56 overflow-y-auto border border-[#DCE6F2] rounded-2xl px-3">
-                    {uploadPayments
-                      .filter((p) => {
-                        if (paymentStatusFilter !== 'all') {
-                          if (paymentStatusFilter === 'declined') {
-                            if (!['declined', 'cancelled', 'timeout'].includes(p.status)) return false;
-                          } else if (p.status !== paymentStatusFilter) {
-                            return false;
-                          }
-                        }
-                        const q = paymentSearch.trim().toLowerCase();
-                        if (!q) return true;
-                        return (
-                          p.paymentReference.toLowerCase().includes(q) ||
-                          (p.phoneNumber || '').toLowerCase().includes(q) ||
-                          (p.userEmail || '').toLowerCase().includes(q) ||
-                          (p.title || '').toLowerCase().includes(q)
-                        );
-                      })
-                      .map((p) => (
-                        <div key={p.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
-                          <div className="min-w-0">
-                            <p className="font-bold text-[#071B3A] truncate">
-                              {p.title || p.uploadType} · K{p.amount} {p.currency}
-                            </p>
-                            <p className="text-[11px] text-[#5A6B82] truncate">
-                              {p.paymentMethod} ({p.phoneNumber}) · <span className="font-mono">{p.paymentReference}</span>
-                            </p>
+                {(() => {
+                  const receiptMap = new Map<
+                    string,
+                    {
+                      id: string;
+                      paymentReference: string;
+                      uploadType: string;
+                      title?: string;
+                      amount: number;
+                      currency: string;
+                      paymentMethod: string;
+                      phoneNumber?: string;
+                      userEmail?: string;
+                      status: string;
+                      workflowStatus?: string;
+                      failureReason?: string;
+                    }
+                  >();
+                  for (const p of uploadPayments) {
+                    receiptMap.set(p.paymentReference || p.id, p);
+                  }
+                  for (const tx of lipilaTransactions) {
+                    receiptMap.set(tx.paymentReference, {
+                      id: tx.id || tx.paymentReference,
+                      paymentReference: tx.paymentReference,
+                      uploadType: tx.uploadType,
+                      title: tx.title,
+                      amount: tx.amount,
+                      currency: tx.currency,
+                      paymentMethod: tx.paymentMethod,
+                      phoneNumber: tx.phoneNumber,
+                      userEmail: tx.userEmail,
+                      status: tx.status,
+                      workflowStatus: tx.workflowStatus,
+                      failureReason: tx.failureReason,
+                    });
+                  }
+                  const combinedReceipts = Array.from(receiptMap.values());
+                  const filteredReceipts = combinedReceipts.filter((p) => {
+                    if (paymentStatusFilter !== 'all') {
+                      const wf =
+                        p.workflowStatus ||
+                        (p.status === 'paid'
+                          ? 'PAYMENT_SUCCESSFUL'
+                          : p.status === 'pending'
+                            ? 'PENDING_PAYMENT'
+                            : 'PAYMENT_FAILED');
+                      if (paymentStatusFilter === 'failed_any') {
+                        if (!['failed', 'insufficient_funds', 'declined', 'timeout'].includes(p.status)) return false;
+                      } else if (paymentStatusFilter === 'cancelled') {
+                        if (p.status !== 'cancelled') return false;
+                      } else if (paymentStatusFilter === 'awaiting_processing') {
+                        if (!(p.status === 'paid' && wf !== 'UPLOAD_COMPLETED' && wf !== 'UPLOAD_FAILED')) return false;
+                      } else if (paymentStatusFilter === 'upload_completed') {
+                        if (wf !== 'UPLOAD_COMPLETED') return false;
+                      } else if (paymentStatusFilter === 'upload_failed') {
+                        if (wf !== 'UPLOAD_FAILED') return false;
+                      } else if (p.status !== paymentStatusFilter) {
+                        return false;
+                      }
+                    }
+                    const q = paymentSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      p.paymentReference.toLowerCase().includes(q) ||
+                      (p.phoneNumber || '').toLowerCase().includes(q) ||
+                      (p.userEmail || '').toLowerCase().includes(q) ||
+                      (p.title || '').toLowerCase().includes(q)
+                    );
+                  });
+
+                  return (
+                    <div className="space-y-2.5">
+                      <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#5A6B82]">
+                        Upload Payment Receipts ({combinedReceipts.length})
+                      </h4>
+                      <div className="divide-y divide-[#DCE6F2] max-h-56 overflow-y-auto border border-[#DCE6F2] rounded-2xl px-3">
+                        {filteredReceipts.map((p) => (
+                          <div key={p.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
+                            <div className="min-w-0">
+                              <p className="font-bold text-[#071B3A] truncate">
+                                {p.title || p.uploadType} · K{p.amount} {p.currency}
+                              </p>
+                              <p className="text-[11px] text-[#5A6B82] truncate">
+                                {p.paymentMethod} ({p.phoneNumber}) · <span className="font-mono">{p.paymentReference}</span>
+                              </p>
+                              {p.failureReason && (
+                                <p className="text-[10px] text-red-600 font-semibold truncate">{p.failureReason}</p>
+                              )}
+                            </div>
+                            <span
+                              className={`px-2 py-0.5 rounded-lg text-[11px] font-bold capitalize shrink-0 ${
+                                p.status === 'paid'
+                                  ? 'bg-emerald-50 text-emerald-700'
+                                  : p.status === 'pending'
+                                    ? 'bg-[#EDF3FC] text-[#236BCE]'
+                                    : 'bg-red-50 text-red-700'
+                              }`}
+                            >
+                              {p.status.replace('_', ' ')}
+                            </span>
                           </div>
-                          <span
-                            className={`px-2 py-0.5 rounded-lg text-[11px] font-bold capitalize shrink-0 ${
-                              p.status === 'paid'
-                                ? 'bg-emerald-50 text-emerald-700'
-                                : p.status === 'pending'
-                                  ? 'bg-[#EDF3FC] text-[#236BCE]'
-                                  : 'bg-red-50 text-red-700'
-                            }`}
-                          >
-                            {p.status.replace('_', ' ')}
-                          </span>
-                        </div>
-                      ))}
-                    {uploadPayments.length === 0 && (
-                      <p className="py-5 text-center text-xs text-[#5A6B82]">No upload payment receipts yet.</p>
-                    )}
-                  </div>
-                </div>
+                        ))}
+                        {filteredReceipts.length === 0 && (
+                          <p className="py-5 text-center text-xs text-[#5A6B82]">No upload payment receipts match this filter.</p>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 <div className="space-y-2">
                   <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#5A6B82]">
