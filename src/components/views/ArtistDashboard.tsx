@@ -149,6 +149,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
   const [songUploadId, setSongUploadId] = useState(() => newUploadSessionId('song'));
   const [verifiedSongProof, setVerifiedSongProof] = useState<VerifiedUploadPaymentProof | null>(null);
   const [songTitle, setSongTitle] = useState('');
+  const [songArtistName, setSongArtistName] = useState('');
   const [songGenre, setSongGenre] = useState('Afro-Pop');
   const [songFeaturing, setSongFeaturing] = useState('');
   const [songProducer, setSongProducer] = useState('');
@@ -213,6 +214,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
   const [verifiedVideoProof, setVerifiedVideoProof] = useState<VerifiedUploadPaymentProof | null>(null);
   const [videoSource, setVideoSource] = useState<'central_publish' | 'device'>('central_publish');
   const [videoTitle, setVideoTitle] = useState('');
+  const [videoArtistName, setVideoArtistName] = useState('');
   const [videoCategory, setVideoCategory] = useState<'music' | 'interview' | 'documentary' | 'short' | 'live'>('music');
   const [videoDescription, setVideoDescription] = useState('');
   const [videoFile, setVideoFile] = useState<File | null>(null);
@@ -281,6 +283,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
   const songDraftRef = useRef({
     songUploadId,
     songTitle,
+    songArtistName,
     songGenre,
     songFeaturing,
     songProducer,
@@ -297,6 +300,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
   songDraftRef.current = {
     songUploadId,
     songTitle,
+    songArtistName,
     songGenre,
     songFeaturing,
     songProducer,
@@ -315,6 +319,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
     videoUploadId,
     videoSource,
     videoTitle,
+    videoArtistName,
     videoCategory,
     videoDescription,
     videoFile,
@@ -326,6 +331,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
     videoUploadId,
     videoSource,
     videoTitle,
+    videoArtistName,
     videoCategory,
     videoDescription,
     videoFile,
@@ -518,11 +524,12 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
 
       setMusicProgress(24);
       setMusicStepLabel('Cover artwork stored! Generating sharing thumbnails while preserving original...');
+      const resolvedSongArtistName = draft.songArtistName.trim() || currentProfile.displayName;
       const processedArtwork = await processMediaThumbnailApi({
         mediaType: 'song',
         sourceImageUrl: rawCoverUrl,
         title: titleSnap,
-        artistName: currentProfile.displayName,
+        artistName: resolvedSongArtistName,
         genre: draft.songGenre,
       }).catch(() => null);
 
@@ -572,7 +579,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
           originalAudioUrl: durableAudioUrl,
           coverUrl: finalCoverUrl,
           title: titleSnap,
-          artistName: currentProfile.displayName,
+          artistName: resolvedSongArtistName,
           album: resolvedAlbumName || undefined,
           jingleUrl: jingleSettings.jingleUrl || '',
           enabled: jingleSettings.enabled,
@@ -612,6 +619,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
 
       const createdTrackId = await uploadTrackRecord({
         title: titleSnap,
+        artistName: resolvedSongArtistName,
         genre: draft.songGenre,
         featuring: draft.songFeaturing,
         producer: draft.songProducer,
@@ -678,6 +686,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       setVerifiedSongProof(null);
       setSongUploadId(newUploadSessionId('song'));
       setSongTitle('');
+      setSongArtistName('');
       setSongFeaturing('');
       setSongProducer('');
       setSongAlbumId('');
@@ -697,7 +706,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
         id: createdTrackId,
         slug: songSlug,
         title: titleSnap,
-        artistName: currentProfile.displayName,
+        artistName: resolvedSongArtistName,
         featuring: draft.songFeaturing.trim() || undefined,
         views: 0,
         imageUrl: finalOgImageUrl || finalCoverUrl,
@@ -854,6 +863,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
         thumbFileToUse = await extractVideoThumbnailFile(draft.videoFile, titleSnap);
       }
 
+      const resolvedVideoArtistName = draft.videoArtistName.trim() || currentProfile.displayName;
       if (draft.videoSource === 'central_publish') {
         let customThumbUrl: string | undefined;
         if (thumbFileToUse) {
@@ -865,6 +875,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
           file: draft.videoFile,
           thumbnailFile: thumbFileToUse,
           title: titleSnap,
+          artistName: resolvedVideoArtistName,
           description: draft.videoDescription,
           privacyStatus: draft.privacyStatus,
           category: draft.videoCategory,
@@ -939,12 +950,13 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
           sourceImageUrl: rawThumbUrl,
           sourceVideoUrl: uploadedVid.url,
           title: titleSnap,
-          artistName: currentProfile.displayName,
+          artistName: resolvedVideoArtistName,
           genre: draft.videoCategory,
         }).catch(() => null);
         const finalThumbUrl = processedThumb?.thumbnailUrl || rawThumbUrl || '/assets/zedvevo-og.png';
         const createdVidId = await uploadVideoRecord({
           title: titleSnap,
+          artistName: resolvedVideoArtistName,
           thumbnailUrl: finalThumbUrl,
           ogImageUrl: processedThumb?.ogImageUrl,
           mobileThumbnailUrl: processedThumb?.mobileThumbnailUrl,
@@ -994,6 +1006,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       setVerifiedVideoProof(null);
       setVideoUploadId(newUploadSessionId('video'));
       setVideoTitle('');
+      setVideoArtistName('');
       setVideoDescription('');
       setVideoFile(null);
       setThumbFile(null);
@@ -1008,7 +1021,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
         id: String(vidContentId),
         slug: vidSlug,
         title: titleSnap,
-        artistName: currentProfile.displayName,
+        artistName: resolvedVideoArtistName,
         views: 0,
         imageUrl: savedVideoThumbForShare,
         shareUrl: vidShareUrl,
@@ -1649,7 +1662,10 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
             <div className="ios-card p-5">
               <span className="text-xs text-[#5A6B82] font-semibold">Followers · Likes</span>
               <h3 className="text-2xl font-extrabold text-[#236BCE] mt-1 tabular-nums">
-                {formatCompactMetric(currentProfile.followersCount || 0)} · {formatCompactMetric(totalLikes)}
+                {formatCompactMetric(
+                  Array.isArray(currentProfile.followerIds) ? followersList.length : currentProfile.followersCount || followersList.length
+                )}{' '}
+                · {formatCompactMetric(totalLikes)}
               </h3>
             </div>
           </div>
@@ -1658,7 +1674,9 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
             <div className="space-y-1 min-w-0 flex-1">
               <p className="text-xs font-extrabold text-[#071B3A] flex items-center gap-1.5">
                 <Users className="w-4 h-4 text-[#236BCE]" />
-                {formatFollowersMetric(currentProfile.followersCount || followersList.length)}
+                {formatFollowersMetric(
+                  Array.isArray(currentProfile.followerIds) ? followersList.length : currentProfile.followersCount || followersList.length
+                )}
               </p>
               {followersList.length > 0 ? (
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -1918,16 +1936,29 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
               </label>
             </div>
 
-            <div>
-              <label className="block text-xs font-bold text-[#071B3A] mb-1">Song Title</label>
-              <input
-                type="text"
-                value={songTitle}
-                onChange={(e) => setSongTitle(e.target.value)}
-                placeholder="Enter song title"
-                className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
-                required
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-bold text-[#071B3A] mb-1">Song Title</label>
+                <input
+                  type="text"
+                  value={songTitle}
+                  onChange={(e) => setSongTitle(e.target.value)}
+                  placeholder="Enter song title"
+                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#071B3A] mb-1">Artist Name (Custom / Optional)</label>
+                <input
+                  type="text"
+                  maxLength={120}
+                  value={songArtistName}
+                  onChange={(e) => setSongArtistName(e.target.value)}
+                  placeholder={currentProfile.displayName || 'Enter artist name'}
+                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                />
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -2250,7 +2281,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                 </label>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
                   <label className="block text-xs font-bold text-[#071B3A] mb-1">Video Title</label>
                   <input
@@ -2260,6 +2291,17 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                     placeholder="Enter video title"
                     className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
                     required
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#071B3A] mb-1">Artist Name (Custom / Optional)</label>
+                  <input
+                    type="text"
+                    maxLength={120}
+                    value={videoArtistName}
+                    onChange={(e) => setVideoArtistName(e.target.value)}
+                    placeholder={currentProfile.displayName || 'Enter artist name'}
+                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
                   />
                 </div>
                 <div>
@@ -3006,7 +3048,13 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <div className="ios-card p-6 space-y-4">
             <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
-              <Users className="w-5 h-5 text-[#236BCE]" /> Followers ({formatCompactMetric(Math.max(currentProfile.followersCount || 0, followersList.length))})
+              <Users className="w-5 h-5 text-[#236BCE]" /> Followers (
+              {formatCompactMetric(
+                Array.isArray(currentProfile.followerIds)
+                  ? followersList.length
+                  : currentProfile.followersCount || followersList.length
+              )}
+              )
             </h3>
             {loadingFollowers ? (
               <p className="text-xs text-[#5A6B82]">Loading followers...</p>

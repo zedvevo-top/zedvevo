@@ -267,7 +267,7 @@ export const VideoDownloadView: React.FC<VideoDownloadViewProps> = ({
 
   // Arm download-action Adsterra pop-under scripts strictly while a video is open on the Video Download page
   useEffect(() => {
-    if (activeVideoMeta) {
+    if (activeVideoMeta && activeVideoMeta.downloadPermitted !== false) {
       preloadDownloadPopunderScripts({
         adsterraConfig: adminSettings.adsterraConfig,
         adNetworksConfig: adminSettings.adNetworksConfig,

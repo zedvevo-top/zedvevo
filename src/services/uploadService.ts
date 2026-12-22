@@ -75,7 +75,16 @@ function inferImageExtensionAndMime(file: File): { ext: string; mime: string } |
   if (mime === 'image/gif') return { ext: '.gif', mime: 'image/gif' };
   if (mime === 'image/avif') return { ext: '.avif', mime: 'image/avif' };
   if (mime === 'image/svg+xml') return { ext: '.svg', mime: 'image/svg+xml' };
-  if (mime === 'image/x-icon' || mime === 'image/vnd.microsoft.icon') return { ext: '.ico', mime: 'image/x-icon' };
+  if (
+    mime === 'image/x-icon' ||
+    mime === 'image/vnd.microsoft.icon' ||
+    mime === 'image/ico' ||
+    mime === 'image/icon' ||
+    mime === 'application/ico' ||
+    mime === 'application/x-icon'
+  ) {
+    return { ext: '.ico', mime: 'image/x-icon' };
+  }
   const lower = (file.name || '').toLowerCase();
   if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return { ext: '.jpg', mime: 'image/jpeg' };
   if (lower.endsWith('.png')) return { ext: '.png', mime: 'image/png' };
@@ -2827,6 +2836,7 @@ export interface AwardVoteInitiateResponse {
   paymentReference: string;
   providerTransactionId?: string;
   voteQuantity: number;
+  nextVoteCount?: number;
   unitPriceZmw: number;
   amount: number;
   currency: string;

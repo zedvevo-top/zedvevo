@@ -334,10 +334,14 @@ export function getEffectiveAdsterraPublisherId(): string {
   return cleaned || DEFAULT_ADSTERRA_PUBLISHER_ID;
 }
 
+function sanitizeAdsterraApiKey(raw: string): string {
+  let cleaned = (raw || '').trim().replace(/^["']|["']$/g, '').trim();
+  cleaned = cleaned.replace(/^(?:ADSTERRA_API_KEY\s*=|x-api-key\s*:|bearer\s+)/i, '').trim();
+  return cleaned.replace(/^["']|["']$/g, '').trim();
+}
+
 export function getEffectiveAdsterraApiKey(): string {
-  return (process.env.ADSTERRA_API_KEY || '')
-    .trim()
-    .replace(/^["']|["']$/g, '');
+  return sanitizeAdsterraApiKey(process.env.ADSTERRA_API_KEY || '');
 }
 
 export interface AdsterraServiceOptions {
@@ -402,7 +406,7 @@ export function createAdsterraService(serviceOptions?: AdsterraServiceOptions) {
   function resolveApiKey(): string {
     const custom = serviceOptions?.getApiKey?.();
     if (typeof custom === 'string' && custom.trim()) {
-      return custom.trim().replace(/^["']|["']$/g, '');
+      return sanitizeAdsterraApiKey(custom);
     }
     return getEffectiveAdsterraApiKey();
   }
@@ -422,7 +426,8 @@ export function createAdsterraService(serviceOptions?: AdsterraServiceOptions) {
   async function adsterraGet<T>(
     apiKey: string,
     endpoint: string,
-    params?: Record<string, string | number | undefined>
+    params?: Record<string, string | number | undefined>,
+    attempt = 0
   ): Promise<T> {
     const url = new URL(`${ADSTERRA_API_BASE}/${endpoint}`);
     if (params) {
@@ -442,19 +447,27 @@ export function createAdsterraService(serviceOptions?: AdsterraServiceOptions) {
     });
 
     if (!res.ok) {
+      if ((res.status === 429 || res.status === 502 || res.status === 503 || res.status === 504) && attempt < 1) {
+        await new Promise((resolve) => setTimeout(resolve, 450));
+        return adsterraGet<T>(apiKey, endpoint, params, attempt + 1);
+      }
       const errText = await res.text().catch(() => '');
       let msg = `Adsterra API returned HTTP ${res.status}`;
+      let detail = '';
+      try {
+        const parsed = JSON.parse(errText) as { message?: string; error?: string };
+        detail = (parsed?.message || parsed?.error || '').trim();
+      } catch {
+        // ignore parse error
+      }
       if (res.status === 401 || res.status === 403) {
-        msg = `Adsterra API rejected the API token (HTTP ${res.status}). Check your Publisher API token and save again.`;
+        msg = detail
+          ? `Adsterra API rejected the API token (HTTP ${res.status}): ${detail}`
+          : `Adsterra API rejected the API token (HTTP ${res.status}). Check your Publisher API token and save again.`;
       } else if (res.status === 429) {
         msg = 'Adsterra API rate limit reached (HTTP 429). Please wait a moment and click Refresh Live.';
-      } else {
-        try {
-          const parsed = JSON.parse(errText) as { message?: string };
-          if (parsed?.message) msg = `Adsterra API: ${parsed.message} (HTTP ${res.status})`;
-        } catch {
-          // ignore parse error
-        }
+      } else if (detail) {
+        msg = `Adsterra API: ${detail} (HTTP ${res.status})`;
       }
       throw new Error(msg);
     }
@@ -576,7 +589,9 @@ export function createAdsterraService(serviceOptions?: AdsterraServiceOptions) {
     try {
       const [domainsRes, placementsRes] = await Promise.all([
         adsterraGet<RawDomainsResponse>(apiKey, 'domains.json'),
-        adsterraGet<RawPlacementsResponse>(apiKey, 'placements.json'),
+        adsterraGet<RawPlacementsResponse>(apiKey, 'placements.json').catch(() => ({
+          items: [] as NonNullable<RawPlacementsResponse['items']>,
+        })),
       ]);
 
       const availableDomains: AdsterraDomainItem[] = (domainsRes.items || [])
@@ -719,14 +734,15 @@ export function createAdsterraService(serviceOptions?: AdsterraServiceOptions) {
       placementsRes,
       daily12mRes,
       prevYearRes,
-      priorYearsResList,
       byDomain12mRes,
       byPlacementRangeRes,
       byCountryRangeRes,
       dailyRangeRes,
     ] = await Promise.all([
       adsterraGet<RawDomainsResponse>(apiKey, 'domains.json'),
-      adsterraGet<RawPlacementsResponse>(apiKey, 'placements.json'),
+      adsterraGet<RawPlacementsResponse>(apiKey, 'placements.json').catch(() => ({
+        items: [] as NonNullable<RawPlacementsResponse['items']>,
+      })),
       adsterraGet<RawAdsterraStatsResponse>(apiKey, 'stats.json', {
         start_date: rollingStartIso,
         finish_date: todayIso,
@@ -741,28 +757,17 @@ export function createAdsterraService(serviceOptions?: AdsterraServiceOptions) {
         domain: domainFilterParam,
         placement: placementFilterParam,
       }).catch(() => ({ items: [] as RawAdsterraStatRow[] })),
-      Promise.all(
-        priorYears.map((yr) =>
-          adsterraGet<RawAdsterraStatsResponse>(apiKey, 'stats.json', {
-            start_date: `${yr}-01-01`,
-            finish_date: `${yr}-12-31`,
-            'group_by[]': 'date',
-            domain: domainFilterParam,
-            placement: placementFilterParam,
-          }).catch(() => ({ items: [] as RawAdsterraStatRow[] }))
-        )
-      ),
       adsterraGet<RawAdsterraStatsResponse>(apiKey, 'stats.json', {
         start_date: rollingStartIso,
         finish_date: todayIso,
         'group_by[]': 'domain',
-      }),
+      }).catch(() => ({ items: [] as RawAdsterraStatRow[] })),
       adsterraGet<RawAdsterraStatsResponse>(apiKey, 'stats.json', {
         start_date: rangeStart,
         finish_date: rangeFinish,
         'group_by[]': 'placement',
         domain: domainFilterParam,
-      }),
+      }).catch(() => ({ items: [] as RawAdsterraStatRow[] })),
       adsterraGet<RawAdsterraStatsResponse>(apiKey, 'stats.json', {
         start_date: rangeStart,
         finish_date: rangeFinish,
@@ -778,8 +783,21 @@ export function createAdsterraService(serviceOptions?: AdsterraServiceOptions) {
         'group_by[]': 'date',
         domain: domainFilterParam,
         placement: placementFilterParam,
-      }),
+      }).catch(() => ({ items: [] as RawAdsterraStatRow[] })),
     ]);
+
+    // Fetch older historical years sequentially (max 2 recent prior years) to avoid bursting Adsterra HTTP 429 rate limits
+    const priorYearsResList: RawAdsterraStatsResponse[] = [];
+    for (const yr of priorYears.slice(0, 2)) {
+      const yrRes = await adsterraGet<RawAdsterraStatsResponse>(apiKey, 'stats.json', {
+        start_date: `${yr}-01-01`,
+        finish_date: `${yr}-12-31`,
+        'group_by[]': 'date',
+        domain: domainFilterParam,
+        placement: placementFilterParam,
+      }).catch(() => ({ items: [] as RawAdsterraStatRow[] }));
+      priorYearsResList.push(yrRes);
+    }
 
     const availableDomains: AdsterraDomainItem[] = (domainsRes.items || [])
       .filter((d) => typeof d.id === 'number' && typeof d.title === 'string')

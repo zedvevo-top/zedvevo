@@ -423,9 +423,22 @@ export const LocalAwardsView: React.FC = () => {
       const baseDoc = fsDoc ? { ...pubDoc, ...fsDoc } : pubDoc || optDoc;
       if (!baseDoc) continue;
 
-      const backendVotes = fsDoc
+      const fsVotes = fsDoc
         ? Math.max(0, Number(fsDoc.voteCount || 0) + Number(pubDoc?.ledgerBonusVotes || 0))
-        : Math.max(0, Number(baseDoc.voteCount || 0));
+        : 0;
+      const pubVotes = pubDoc ? Math.max(0, Number(pubDoc.voteCount || 0)) : 0;
+      const fsTs = fsDoc ? Date.parse(String(fsDoc.updatedAt || '')) || 0 : 0;
+      const pubTs = pubDoc ? Date.parse(String(pubDoc.updatedAt || '')) || 0 : 0;
+      const backendVotes =
+        fsDoc && pubDoc
+          ? pubTs > fsTs
+            ? pubVotes
+            : fsTs > pubTs
+              ? fsVotes
+              : Math.max(fsVotes, pubVotes)
+          : fsDoc
+            ? fsVotes
+            : Math.max(0, Number(baseDoc.voteCount || 0));
 
       const credit = optimisticVoteCredits[id];
       const effectiveVotes = credit
@@ -452,9 +465,12 @@ export const LocalAwardsView: React.FC = () => {
       for (const [id, credit] of creditEntries) {
         const fsDoc = awardNominees.find((n) => n.id === id);
         const pubDoc = publicAwardsData.nominees.find((n) => n.id === id);
-        const backendVotes = fsDoc
-          ? Number(fsDoc.voteCount || 0) + Number(pubDoc?.ledgerBonusVotes || 0)
-          : Number(pubDoc?.voteCount || 0);
+        const fsVotes = fsDoc
+          ? Math.max(0, Number(fsDoc.voteCount || 0) + Number(pubDoc?.ledgerBonusVotes || 0))
+          : 0;
+        const pubVotes = pubDoc ? Math.max(0, Number(pubDoc.voteCount || 0)) : 0;
+        const backendVotes =
+          fsDoc && pubDoc ? Math.max(fsVotes, pubVotes) : fsDoc ? fsVotes : pubVotes;
         if (backendVotes >= credit.baseline + credit.added) {
           confirmedIds.push(id);
         }

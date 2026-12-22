@@ -548,6 +548,40 @@ export const HomeView: React.FC<HomeViewProps> = ({
                           <p className="text-[11px] text-[#5A6B82] mt-1 tabular-nums truncate">
                             {formatCompactMetric(entry.weeklyStreams)} wk · {formatViewsMetric(entry.totalStreams)}
                           </p>
+                          {(() => {
+                            const rawDate = fullTrack?.createdAt || fullTrack?.releaseDate || entry.updatedAt;
+                            let dt: Date | null = null;
+                            if (typeof rawDate === 'string' && rawDate.trim()) {
+                              const trimmed = rawDate.trim();
+                              if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+                                const [y, m, d] = trimmed.split('-').map(Number);
+                                dt = new Date(y, m - 1, d);
+                              } else {
+                                const parsed = new Date(trimmed);
+                                if (!Number.isNaN(parsed.getTime())) dt = parsed;
+                              }
+                            } else if (typeof rawDate === 'number' && Number.isFinite(rawDate)) {
+                              const parsed = new Date(rawDate);
+                              if (!Number.isNaN(parsed.getTime())) dt = parsed;
+                            } else if (rawDate && typeof rawDate === 'object') {
+                              const secs = Number(
+                                (rawDate as { seconds?: number; _seconds?: number }).seconds ??
+                                  (rawDate as { seconds?: number; _seconds?: number })._seconds
+                              );
+                              if (Number.isFinite(secs) && secs > 0) dt = new Date(secs * 1000);
+                            }
+                            if (!dt) return null;
+                            const label = dt.toLocaleDateString('en-US', {
+                              weekday: 'short',
+                              month: 'short',
+                              day: 'numeric',
+                            });
+                            return (
+                              <p className="text-[10px] font-semibold text-[#236BCE] mt-0.5 truncate tabular-nums">
+                                Uploaded {label}
+                              </p>
+                            );
+                          })()}
                         </div>
                       </div>
 

@@ -139,6 +139,7 @@ import {
   ShareContentType,
   JingleProcessingResult,
   fetchAdminAwardsLedger,
+  initiatePublicAwardVoteApi,
 } from '../services/uploadService';
 import { getAudioFromVault } from '../utils/audioVault';
 import {
@@ -1131,6 +1132,7 @@ interface ZedvevoContextType {
   assignJingleForUpload: () => JingleItem | null;
   uploadTrackRecord: (data: {
     title: string;
+    artistName?: string;
     genre: string;
     featuring?: string;
     producer?: string;
@@ -1221,6 +1223,7 @@ interface ZedvevoContextType {
 
   uploadVideoRecord: (data: {
     title: string;
+    artistName?: string;
     thumbnailUrl: string;
     ogImageUrl?: string;
     mobileThumbnailUrl?: string;
@@ -1454,6 +1457,7 @@ interface ZedvevoContextType {
     file: File;
     thumbnailFile?: File | null;
     title: string;
+    artistName?: string;
     description: string;
     privacyStatus: 'public' | 'unlisted' | 'private';
     category: 'music' | 'interview' | 'documentary' | 'short' | 'live';
@@ -1890,6 +1894,9 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const pendingSongCandidatesRef = useRef<string[]>([]);
   const jinglePlayedSessionKeyRef = useRef<string>('');
   const jingleSettingsRef = useRef<JingleSettings>(DEFAULT_JINGLE_SETTINGS);
+  const adminSettingsRef = useRef<AdminSettings>(adminSettings);
+  const adminSettingsUpdatedAtMsRef = useRef<number>(0);
+  const adminSettingsWriteQueueRef = useRef<Promise<void>>(Promise.resolve());
   const shuffleRef = useRef(false);
   const repeatRef = useRef(false);
   const playbackRateRef = useRef(1);
@@ -1925,6 +1932,9 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   useEffect(() => {
     jingleSettingsRef.current = jingleSettings;
   }, [jingleSettings]);
+  useEffect(() => {
+    adminSettingsRef.current = adminSettings;
+  }, [adminSettings]);
   useEffect(() => {
     shuffleRef.current = shuffle;
   }, [shuffle]);
@@ -2123,27 +2133,81 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       upsertMeta('name', 'keywords', adminSettings.seoKeywords.trim());
     }
     const resolvedFavicon = (adminSettings.faviconUrl || '').trim();
-    const iconHref = resolvedFavicon || '/assets/favicon-32x32.png';
-    document.querySelectorAll<HTMLLinkElement>("link[rel~='icon']").forEach((el) => {
-      if (el.getAttribute('type') === 'image/svg+xml') {
-        el.removeAttribute('type');
-      }
-      el.href = iconHref;
-    });
-    if (!document.querySelector("link[rel~='icon']")) {
-      const iconLink = document.createElement('link');
-      iconLink.rel = 'icon';
-      iconLink.href = iconHref;
-      document.head.appendChild(iconLink);
-    }
+    const inferIconType = (href: string): string => {
+      const clean = href.split('?')[0].toLowerCase();
+      if (clean.endsWith('.svg')) return 'image/svg+xml';
+      if (clean.endsWith('.ico')) return 'image/x-icon';
+      if (clean.endsWith('.jpg') || clean.endsWith('.jpeg')) return 'image/jpeg';
+      if (clean.endsWith('.webp')) return 'image/webp';
+      if (clean.endsWith('.png')) return 'image/png';
+      return '';
+    };
 
-    let appleLink = document.querySelector<HTMLLinkElement>("link[rel='apple-touch-icon']");
-    if (!appleLink) {
-      appleLink = document.createElement('link');
-      appleLink.rel = 'apple-touch-icon';
-      document.head.appendChild(appleLink);
+    const existingIcons = document.querySelectorAll<HTMLLinkElement>("link[rel~='icon']");
+    if (resolvedFavicon) {
+      const customType = inferIconType(resolvedFavicon);
+      existingIcons.forEach((el) => {
+        el.href = resolvedFavicon;
+        el.removeAttribute('sizes');
+        if (customType) {
+          el.type = customType;
+        } else {
+          el.removeAttribute('type');
+        }
+      });
+      if (existingIcons.length === 0) {
+        const iconLink = document.createElement('link');
+        iconLink.rel = 'icon';
+        if (customType) iconLink.type = customType;
+        iconLink.href = resolvedFavicon;
+        document.head.appendChild(iconLink);
+      }
+      let appleLink = document.querySelector<HTMLLinkElement>("link[rel='apple-touch-icon']");
+      if (!appleLink) {
+        appleLink = document.createElement('link');
+        appleLink.rel = 'apple-touch-icon';
+        document.head.appendChild(appleLink);
+      }
+      appleLink.href = resolvedFavicon;
+    } else {
+      // Restore accurate default favicon & touch icons without overwriting sizes/types
+      const ensureIcon = (selector: string, attrs: Record<string, string>) => {
+        let link = document.querySelector<HTMLLinkElement>(selector);
+        if (!link) {
+          link = document.createElement('link');
+          document.head.appendChild(link);
+        }
+        Object.entries(attrs).forEach(([k, v]) => link!.setAttribute(k, v));
+      };
+      ensureIcon("link[rel='icon'][sizes='any']", {
+        rel: 'icon',
+        type: 'image/x-icon',
+        sizes: 'any',
+        href: '/favicon.ico',
+      });
+      ensureIcon("link[rel='shortcut icon']", {
+        rel: 'shortcut icon',
+        type: 'image/x-icon',
+        href: '/favicon.ico',
+      });
+      ensureIcon("link[rel='icon'][sizes='32x32']", {
+        rel: 'icon',
+        type: 'image/png',
+        sizes: '32x32',
+        href: '/assets/favicon-32x32.png',
+      });
+      ensureIcon("link[rel='icon'][sizes='192x192']", {
+        rel: 'icon',
+        type: 'image/png',
+        sizes: '192x192',
+        href: '/assets/zedvevo-icon-192.png',
+      });
+      ensureIcon("link[rel='apple-touch-icon'][sizes='180x180']", {
+        rel: 'apple-touch-icon',
+        sizes: '180x180',
+        href: '/assets/apple-touch-icon.png',
+      });
     }
-    appleLink.href = resolvedFavicon || '/assets/apple-touch-icon.png';
   }, [adminSettings, currentTrack, selectedPlayVideo, rawPublicVideos]);
 
   const refreshOfficialYouTubeStatus = async (): Promise<OfficialYouTubeStatus> => {
@@ -5186,6 +5250,11 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     if (FIRESTORE_CATALOG_DISCONNECTED) {
       const nowIso = new Date().toISOString();
+      const existingArtistForPreserve = artistProfiles.find((ap) => ap.uid === uid);
+      const preservedAvatarUrl =
+        updates.avatarUrl !== undefined
+          ? updates.avatarUrl
+          : (currentProfile?.avatarUrl || existingArtistForPreserve?.avatarUrl || '').trim() || undefined;
       const nextProfile: PublicProfile = {
         ...(currentProfile || {
           uid,
@@ -5196,6 +5265,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           followingCount: 0,
         }),
         ...updates,
+        ...(preservedAvatarUrl !== undefined ? { avatarUrl: preservedAvatarUrl } : {}),
         uid,
       };
       const pubRes = await syncOwnItemToSupabase('public_profiles', {
@@ -5812,6 +5882,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // Media Uploads & Processing
   const uploadTrackRecord = async (data: {
     title: string;
+    artistName?: string;
     genre: string;
     featuring?: string;
     producer?: string;
@@ -5850,6 +5921,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const id = makeId('track');
     const slug = makeContentSlug(data.title, id);
     const releaseDate = new Date().toISOString().split('T')[0];
+    const resolvedArtistName = (data.artistName || '').trim().slice(0, 120) || currentProfile.displayName;
     const autoAssigned = !data.jingleUrl ? assignJingleForUpload() : null;
     const resolvedJingleId = data.jingleId || autoAssigned?.id;
     const resolvedJingleUrl = data.jingleUrl || autoAssigned?.url;
@@ -5859,7 +5931,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       id,
       slug,
       title: data.title,
-      artistName: currentProfile.displayName,
+      artistName: resolvedArtistName,
       genre: data.genre,
       description: data.description,
       coverUrl: data.coverUrl,
@@ -5872,7 +5944,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       slug,
       title: data.title.trim(),
       artistId: firebaseUser.uid,
-      artistName: currentProfile.displayName,
+      artistName: resolvedArtistName,
       featuring: data.featuring?.trim(),
       producer: data.producer?.trim(),
       album: data.album?.trim(),
@@ -6570,6 +6642,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const uploadVideoRecord = async (data: {
     title: string;
+    artistName?: string;
     thumbnailUrl: string;
     ogImageUrl?: string;
     mobileThumbnailUrl?: string;
@@ -6591,7 +6664,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const id = makeId('video');
     const slug = makeContentSlug(data.title, id);
     const releaseDate = new Date().toISOString().split('T')[0];
-    const artistLabel = data.channelName?.trim() || currentProfile.displayName;
+    const resolvedArtistName = (data.artistName || '').trim().slice(0, 120) || currentProfile.displayName;
+    const artistLabel = (data.artistName || '').trim() || data.channelName?.trim() || currentProfile.displayName;
     const metaFields = buildVideoMetadataFields({
       id,
       slug,
@@ -6609,7 +6683,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       slug,
       title: data.title.trim(),
       artistId: firebaseUser.uid,
-      artistName: currentProfile.displayName,
+      artistName: resolvedArtistName,
       channelName: data.channelName?.trim() || 'Zedvevo Videos',
       thumbnailUrl: data.thumbnailUrl,
       videoUrl: data.videoUrl,
@@ -9379,6 +9453,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     file: File;
     thumbnailFile?: File | null;
     title: string;
+    artistName?: string;
     description: string;
     privacyStatus: 'public' | 'unlisted' | 'private';
     category: 'music' | 'interview' | 'documentary' | 'short' | 'live';
@@ -9390,6 +9465,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (!firebaseUser || !currentProfile) {
       throw new Error('Sign in required before uploading videos.');
     }
+    const resolvedCentralArtistName = (params.artistName || '').trim().slice(0, 120) || currentProfile.displayName;
 
     const fileHash = await computeFileSha256(params.file);
     const existingHashes = Array.from(
@@ -9409,7 +9485,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       {
         id: jobId,
         artistId: firebaseUser.uid,
-        artistName: currentProfile.displayName,
+        artistName: resolvedCentralArtistName,
         title: params.title.trim(),
         description: params.description.trim(),
         privacyStatus: params.privacyStatus,
@@ -9531,6 +9607,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (params.privacyStatus !== 'private') {
         await uploadVideoRecord({
           title: result.title || params.title,
+          artistName: resolvedCentralArtistName,
           thumbnailUrl: finalThumbnail,
           ogImageUrl: processedYtThumb?.ogImageUrl,
           mobileThumbnailUrl: processedYtThumb?.mobileThumbnailUrl,
@@ -9618,12 +9695,13 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           sourceImageUrl: params.customThumbnailUrl,
           sourceVideoUrl: centralErr.retryFileUrl,
           title: params.title.trim(),
-          artistName: currentProfile.displayName,
+          artistName: resolvedCentralArtistName,
           genre: params.category,
         }).catch(() => null);
         const fallbackThumb = processedDirectThumb?.thumbnailUrl || params.customThumbnailUrl || '';
         const directVideoId = await uploadVideoRecord({
           title: params.title.trim(),
+          artistName: resolvedCentralArtistName,
           thumbnailUrl: fallbackThumb || '/assets/zedvevo-og.png',
           ogImageUrl: processedDirectThumb?.ogImageUrl,
           mobileThumbnailUrl: processedDirectThumb?.mobileThumbnailUrl,
@@ -10148,23 +10226,42 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const authoritativeSupabase = json.source === 'supabase' || FIRESTORE_CATALOG_DISCONNECTED;
       if (Array.isArray(json.users)) setAllUsers(json.users);
       if (Array.isArray(json.profiles)) {
-        if (authoritativeSupabase) {
-          setProfiles(json.profiles);
-        } else if (json.profiles.length > 0) {
+        if (json.profiles.length > 0 || authoritativeSupabase) {
           setProfiles((prev) => {
             const map = new Map(prev.map((p) => [p.uid, p]));
-            for (const p of json.profiles!) if (p?.uid) map.set(p.uid, { ...(map.get(p.uid) || {}), ...p });
+            for (const p of json.profiles!) {
+              if (!p?.uid) continue;
+              const existing = map.get(p.uid);
+              const exAvatar = typeof existing?.avatarUrl === 'string' ? existing.avatarUrl.trim() : '';
+              const incAvatar = typeof p.avatarUrl === 'string' ? p.avatarUrl.trim() : '';
+              const exCover = typeof existing?.coverUrl === 'string' ? existing.coverUrl.trim() : '';
+              const incCover = typeof p.coverUrl === 'string' ? p.coverUrl.trim() : '';
+              map.set(p.uid, {
+                ...(existing || {}),
+                ...p,
+                ...(exAvatar && !incAvatar ? { avatarUrl: exAvatar } : {}),
+                ...(exCover && !incCover ? { coverUrl: exCover } : {}),
+              });
+            }
             return Array.from(map.values());
           });
         }
       }
       if (Array.isArray(json.artistProfiles)) {
-        if (authoritativeSupabase) {
-          setArtistProfiles(json.artistProfiles);
-        } else if (json.artistProfiles.length > 0) {
+        if (json.artistProfiles.length > 0 || authoritativeSupabase) {
           setArtistProfiles((prev) => {
             const map = new Map(prev.map((a) => [a.uid, a]));
-            for (const a of json.artistProfiles!) if (a?.uid) map.set(a.uid, { ...(map.get(a.uid) || {}), ...a });
+            for (const a of json.artistProfiles!) {
+              if (!a?.uid) continue;
+              const existing = map.get(a.uid);
+              const exAvatar = typeof existing?.avatarUrl === 'string' ? existing.avatarUrl.trim() : '';
+              const incAvatar = typeof a.avatarUrl === 'string' ? a.avatarUrl.trim() : '';
+              map.set(a.uid, {
+                ...(existing || {}),
+                ...a,
+                ...(exAvatar && !incAvatar ? { avatarUrl: exAvatar } : {}),
+              });
+            }
             return Array.from(map.values());
           });
         }
@@ -10310,16 +10407,55 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
     if (json.profile) {
       setProfiles((prev) =>
-        prev.some((p) => p.uid === uid) ? prev.map((p) => (p.uid === uid ? json.profile! : p)) : [json.profile!, ...prev]
+        prev.some((p) => p.uid === uid)
+          ? prev.map((p) => {
+              if (p.uid !== uid) return p;
+              const keepAvatar =
+                typeof payload.avatarUrl !== 'string' && p.avatarUrl?.trim() && !json.profile!.avatarUrl?.trim()
+                  ? p.avatarUrl.trim()
+                  : json.profile!.avatarUrl;
+              const keepCover =
+                typeof payload.coverUrl !== 'string' && p.coverUrl?.trim() && !json.profile!.coverUrl?.trim()
+                  ? p.coverUrl.trim()
+                  : json.profile!.coverUrl;
+              return {
+                ...p,
+                ...json.profile!,
+                ...(keepAvatar ? { avatarUrl: keepAvatar } : {}),
+                ...(keepCover ? { coverUrl: keepCover } : {}),
+              };
+            })
+          : [json.profile!, ...prev]
       );
       if (firebaseUser.uid === uid) {
-        setCurrentProfile(json.profile);
+        setCurrentProfile((prev) => {
+          const keepAvatar =
+            typeof payload.avatarUrl !== 'string' && prev?.avatarUrl?.trim() && !json.profile!.avatarUrl?.trim()
+              ? prev.avatarUrl.trim()
+              : json.profile!.avatarUrl;
+          return {
+            ...(prev || {}),
+            ...json.profile!,
+            ...(keepAvatar ? { avatarUrl: keepAvatar } : {}),
+          };
+        });
       }
     }
     if (json.artistProfile) {
       setArtistProfiles((prev) =>
         prev.some((a) => a.uid === uid)
-          ? prev.map((a) => (a.uid === uid ? json.artistProfile! : a))
+          ? prev.map((a) => {
+              if (a.uid !== uid) return a;
+              const keepAvatar =
+                typeof payload.avatarUrl !== 'string' && a.avatarUrl?.trim() && !json.artistProfile!.avatarUrl?.trim()
+                  ? a.avatarUrl.trim()
+                  : json.artistProfile!.avatarUrl;
+              return {
+                ...a,
+                ...json.artistProfile!,
+                ...(keepAvatar ? { avatarUrl: keepAvatar } : {}),
+              };
+            })
           : [json.artistProfile!, ...prev]
       );
     }
@@ -10723,11 +10859,20 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const avatarPatch = typeof media.avatarUrl === 'string' ? media.avatarUrl.trim() : undefined;
       const coverPatch = typeof media.coverUrl === 'string' ? media.coverUrl.trim() : undefined;
 
+      const prevProfiles = profiles;
+      const prevArtistProfiles = artistProfiles;
+      const effectiveAvatar =
+        avatarPatch !== undefined
+          ? avatarPatch
+          : (pubRec?.avatarUrl || artRec?.avatarUrl || '').trim() || undefined;
+      const effectiveCover =
+        coverPatch !== undefined ? coverPatch : (pubRec?.coverUrl || '').trim() || undefined;
+
       const nextPub: PublicProfile = pubRec
         ? {
             ...pubRec,
-            ...(avatarPatch !== undefined ? { avatarUrl: avatarPatch } : {}),
-            ...(coverPatch !== undefined ? { coverUrl: coverPatch } : {}),
+            ...(effectiveAvatar !== undefined ? { avatarUrl: effectiveAvatar } : {}),
+            ...(effectiveCover !== undefined ? { coverUrl: effectiveCover } : {}),
           }
         : {
             uid,
@@ -10736,15 +10881,15 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             verified: artRec?.verified ?? false,
             followersCount: artRec?.followersCount ?? 0,
             followingCount: artRec?.followingCount ?? 0,
-            avatarUrl: avatarPatch ?? artRec?.avatarUrl,
-            coverUrl: coverPatch,
+            ...(effectiveAvatar !== undefined ? { avatarUrl: effectiveAvatar } : {}),
+            ...(effectiveCover !== undefined ? { coverUrl: effectiveCover } : {}),
           };
 
       const isCreatorRole = ['artist', 'creator', 'label', 'influencer'].includes(String(nextPub.role || ''));
       const nextArt =
-        avatarPatch !== undefined && (artRec || isCreatorRole)
+        effectiveAvatar !== undefined && (artRec || isCreatorRole)
           ? artRec
-            ? { ...artRec, avatarUrl: avatarPatch }
+            ? { ...artRec, avatarUrl: effectiveAvatar }
             : {
                 uid,
                 artistName: nextPub.displayName,
@@ -10752,21 +10897,12 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
                 country: nextPub.country || 'Zambia',
                 city: nextPub.city || 'Lusaka',
                 bio: nextPub.bio || '',
-                avatarUrl: avatarPatch,
+                avatarUrl: effectiveAvatar,
                 verified: nextPub.verified,
                 followersCount: nextPub.followersCount,
                 followingCount: nextPub.followingCount,
               }
           : artRec;
-
-      setProfiles((prev) =>
-        prev.some((p) => p.uid === uid) ? prev.map((p) => (p.uid === uid ? nextPub : p)) : [nextPub, ...prev]
-      );
-      if (nextArt) {
-        setArtistProfiles((prev) =>
-          prev.some((a) => a.uid === uid) ? prev.map((a) => (a.uid === uid ? nextArt : a)) : [nextArt, ...prev]
-        );
-      }
 
       if (FIRESTORE_CATALOG_DISCONNECTED) {
         const res = await pushCollectionsToSupabase({
@@ -10775,8 +10911,29 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             ? { artist_profiles: [{ ...(nextArt as unknown as Record<string, unknown>), id: uid, uid, updatedAt: nowIso }] }
             : {}),
         });
-        if (!res.ok) throw new Error(res.error || 'Could not save artist media to Supabase.');
+        if (!res.ok) {
+          setProfiles(prevProfiles);
+          setArtistProfiles(prevArtistProfiles);
+          throw new Error(res.error || 'Could not save artist media to Supabase.');
+        }
+        lastRemoteSupabaseTsRef.current = Date.now();
+        setProfiles((prev) =>
+          prev.some((p) => p.uid === uid) ? prev.map((p) => (p.uid === uid ? nextPub : p)) : [nextPub, ...prev]
+        );
+        if (nextArt) {
+          setArtistProfiles((prev) =>
+            prev.some((a) => a.uid === uid) ? prev.map((a) => (a.uid === uid ? nextArt : a)) : [nextArt, ...prev]
+          );
+        }
       } else {
+        setProfiles((prev) =>
+          prev.some((p) => p.uid === uid) ? prev.map((p) => (p.uid === uid ? nextPub : p)) : [nextPub, ...prev]
+        );
+        if (nextArt) {
+          setArtistProfiles((prev) =>
+            prev.some((a) => a.uid === uid) ? prev.map((a) => (a.uid === uid ? nextArt : a)) : [nextArt, ...prev]
+          );
+        }
         const updates: Record<string, unknown> = { updatedAt: serverTimestamp() };
         if (avatarPatch !== undefined) updates.avatarUrl = avatarPatch;
         if (coverPatch !== undefined) updates.coverUrl = coverPatch;
@@ -12018,37 +12175,48 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const adminSaveSettings = async (settings: Partial<AdminSettings>) => {
     if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
     if (FIRESTORE_CATALOG_DISCONNECTED) {
-      const base: AdminSettings = applyFallbackAdSettings(
-        { ...DEFAULT_SETTINGS, ...adminSettings },
-        fallbackAdsterraStateRef.current
-      );
-      const nextSettings: AdminSettings = {
-        ...base,
-        ...settings,
-        socialLinks: { ...(base.socialLinks || {}), ...(settings.socialLinks || {}) },
-        adsterraConfig: settings.adsterraConfig
-          ? mergeAdsterraConfigs(base.adsterraConfig, settings.adsterraConfig)
-          : base.adsterraConfig,
+      const runSave = async () => {
+        const base: AdminSettings = applyFallbackAdSettings(
+          { ...DEFAULT_SETTINGS, ...adminSettingsRef.current },
+          fallbackAdsterraStateRef.current
+        );
+        const nowIso = new Date().toISOString();
+        const nowMs = Date.parse(nowIso) || Date.now();
+        const nextSettings: AdminSettings = {
+          ...base,
+          ...settings,
+          socialLinks: { ...(base.socialLinks || {}), ...(settings.socialLinks || {}) },
+          adsterraConfig: settings.adsterraConfig
+            ? mergeAdsterraConfigs(base.adsterraConfig, settings.adsterraConfig)
+            : base.adsterraConfig,
+        };
+        const res = await pushCollectionsToSupabase({
+          app_settings: [
+            {
+              id: 'admin_settings',
+              ...(nextSettings as unknown as Record<string, unknown>),
+              updatedAt: nowIso,
+            },
+          ],
+        });
+        if (!res.ok) throw new Error(res.error || 'Could not save settings to Supabase.');
+        adminSettingsRef.current = nextSettings;
+        adminSettingsUpdatedAtMsRef.current = nowMs;
+        lastRemoteSupabaseTsRef.current = Date.now();
+        setAdminSettings(nextSettings);
+        logAdminAction('Saved Platform Branding & System Operations', 'app_settings', 'admin_settings');
+        await recordActivityLog({
+          actionType: 'admin_settings_updated',
+          affectedRecordId: 'admin_settings',
+          targetType: 'settings',
+          newValues: Object.keys(settings),
+          details: 'Updated platform settings & WhatsApp support configuration',
+        });
       };
-      const res = await pushCollectionsToSupabase({
-        app_settings: [
-          {
-            id: 'admin_settings',
-            ...(nextSettings as unknown as Record<string, unknown>),
-            updatedAt: new Date().toISOString(),
-          },
-        ],
-      });
-      if (!res.ok) throw new Error(res.error || 'Could not save settings to Supabase.');
-      setAdminSettings(nextSettings);
-      logAdminAction('Saved Platform Branding & System Operations', 'app_settings', 'admin_settings');
-      await recordActivityLog({
-        actionType: 'admin_settings_updated',
-        affectedRecordId: 'admin_settings',
-        targetType: 'settings',
-        newValues: Object.keys(settings),
-        details: 'Updated platform settings & WhatsApp support configuration',
-      });
+      // Serialize concurrent settings writes (e.g. uploading Header Logo and Favicon Icon back-to-back)
+      const queued = adminSettingsWriteQueueRef.current.then(runSave, runSave);
+      adminSettingsWriteQueueRef.current = queued.catch(() => {});
+      await queued;
       return;
     }
     try {
@@ -13325,9 +13493,39 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const paymentReference = `ZED-ADMIN-VOTE-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
 
     if (FIRESTORE_CATALOG_DISCONNECTED) {
-      await adminAdjustAwardNomineeVotes(params.nomineeId, nextVoteCount);
-      logAdminAction('Admin Free Vote', 'award_nominee', params.nomineeId, `+${qty} votes (${paymentReference})`);
-      return { paymentReference, nextVoteCount };
+      const apiRes = await initiatePublicAwardVoteApi({
+        campaignId: params.campaignId,
+        categoryId: params.categoryId,
+        nomineeId: params.nomineeId,
+        voteQuantity: qty,
+      });
+      if (apiRes.status !== 'paid') {
+        throw new Error(apiRes.error || apiRes.message || 'Unable to record admin vote.');
+      }
+      const confirmedVotes =
+        typeof apiRes.nextVoteCount === 'number' && Number.isFinite(apiRes.nextVoteCount)
+          ? Math.max(0, Math.round(apiRes.nextVoteCount))
+          : nextVoteCount;
+      const nowIso = new Date().toISOString();
+      setAwardNominees((prev) =>
+        prev.map((n) => (n.id === params.nomineeId ? { ...n, voteCount: confirmedVotes, updatedAt: nowIso } : n))
+      );
+      setAwardCategories((prev) =>
+        prev.map((c) =>
+          c.id === params.categoryId
+            ? { ...c, totalVotes: Math.max(0, Number(c.totalVotes || 0) + qty), updatedAt: nowIso }
+            : c
+        )
+      );
+      setAwardsCampaigns((prev) =>
+        prev.map((c) =>
+          c.id === params.campaignId
+            ? { ...c, totalVotes: Math.max(0, Number(c.totalVotes || 0) + qty), updatedAt: nowIso }
+            : c
+        )
+      );
+      logAdminAction('Admin Free Vote', 'award_nominee', params.nomineeId, `+${qty} votes (${apiRes.paymentReference})`);
+      return { paymentReference: apiRes.paymentReference, nextVoteCount: confirmedVotes };
     }
 
     try {
@@ -13516,6 +13714,26 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // Supabase Real-Time Sync & Automatic Catalog Fallback across all 17 live tables
   useEffect(() => {
     let active = true;
+    const preserveMediaFields = (
+      existing: Record<string, unknown>,
+      merged: Record<string, unknown>
+    ): Record<string, unknown> => {
+      const out = { ...merged };
+      for (const field of ['avatarUrl', 'coverUrl'] as const) {
+        const exVal = typeof existing[field] === 'string' ? existing[field].trim() : '';
+        const incVal = typeof out[field] === 'string' ? out[field].trim() : '';
+        if (!exVal) continue;
+        if (!incVal) {
+          out[field] = exVal;
+        } else {
+          const exIsCdn = /^https?:\/\/[^/]+\.supabase\.co\/storage\//i.test(exVal);
+          const incIsCdn = /^https?:\/\/[^/]+\.supabase\.co\/storage\//i.test(incVal);
+          if (exIsCdn && !incIsCdn) out[field] = exVal;
+        }
+      }
+      return out;
+    };
+
     const mergeById = <T extends { id?: string; uid?: string }>(
       prev: T[],
       incoming: T[],
@@ -13537,7 +13755,10 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           const next = item as Record<string, unknown>;
           const existingTs = Date.parse(String(existing.updatedAt || existing.createdAt || '')) || 0;
           const nextTs = Date.parse(String(next.updatedAt || next.createdAt || '')) || 0;
-          if (nextTs >= existingTs) map.set(k, item);
+          const baseMerged = nextTs >= existingTs ? { ...existing, ...next } : { ...next, ...existing };
+          const preserved =
+            keyField === 'uid' ? preserveMediaFields(existing, baseMerged) : baseMerged;
+          map.set(k, preserved as T);
         }
       }
       return Array.from(map.values());
@@ -13554,7 +13775,14 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const idx = prev.findIndex((item) => String(item[keyField] || '') === k);
         if (idx === -1) return [record, ...prev];
         const next = prev.slice();
-        next[idx] = { ...prev[idx], ...record };
+        const combined = { ...prev[idx], ...record };
+        next[idx] =
+          keyField === 'uid'
+            ? (preserveMediaFields(
+                prev[idx] as unknown as Record<string, unknown>,
+                combined as unknown as Record<string, unknown>
+              ) as T)
+            : combined;
         return next;
       });
     };
@@ -13569,7 +13797,18 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     const applySettingRow = (id: string, record: Record<string, unknown>) => {
       if (id === 'admin_settings') {
-        setAdminSettings((prev) => ({ ...prev, ...(record as Partial<AdminSettings>) }));
+        const incomingTs = Date.parse(String(record.updatedAt || '')) || 0;
+        if (incomingTs > 0 && adminSettingsUpdatedAtMsRef.current > incomingTs) {
+          return;
+        }
+        setAdminSettings((prev) => {
+          const next = { ...prev, ...(record as Partial<AdminSettings>) };
+          adminSettingsRef.current = next;
+          if (incomingTs > adminSettingsUpdatedAtMsRef.current) {
+            adminSettingsUpdatedAtMsRef.current = incomingTs;
+          }
+          return next;
+        });
       } else if (id === 'jingle_settings') {
         setJingleSettings((prev) => ({ ...prev, ...(record as Partial<JingleSettings>) }));
       } else if (id === 'award_settings') {
@@ -13581,11 +13820,61 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       .then((snap) => {
         if (!active) return;
         if (snap.public_profiles?.length) {
-          setProfiles((prev) => mergeById(prev, snap.public_profiles as unknown as PublicProfile[], 'uid'));
+          const incomingPubs = snap.public_profiles as unknown as PublicProfile[];
+          const incomingArtists = (snap.artist_profiles || []) as unknown as ArtistProfile[];
+          // Reconcile each profile's follower/following counts directly from real unique UIDs
+          const reverseFollowersByUid = new Map<string, Set<string>>();
+          for (const p of incomingPubs) {
+            if (Array.isArray(p.followingIds)) {
+              for (const tid of p.followingIds) {
+                if (typeof tid !== 'string' || !tid.trim()) continue;
+                const set = reverseFollowersByUid.get(tid) || new Set<string>();
+                set.add(p.uid);
+                reverseFollowersByUid.set(tid, set);
+              }
+            }
+          }
+          for (const a of incomingArtists) {
+            if (Array.isArray(a.followerIds)) {
+              const set = reverseFollowersByUid.get(a.uid) || new Set<string>();
+              for (const fid of a.followerIds) {
+                if (typeof fid === 'string' && fid.trim()) set.add(fid);
+              }
+              reverseFollowersByUid.set(a.uid, set);
+            }
+          }
+          const artistAvatarByUid = new Map<string, string>();
+          for (const a of incomingArtists) {
+            const av = typeof a.avatarUrl === 'string' ? a.avatarUrl.trim() : '';
+            if (a.uid && av) artistAvatarByUid.set(a.uid, av);
+          }
+          const pubAvatarByUid = new Map<string, string>();
+          for (const p of incomingPubs) {
+            const av = typeof p.avatarUrl === 'string' ? p.avatarUrl.trim() : '';
+            if (p.uid && av) pubAvatarByUid.set(p.uid, av);
+          }
+          const reconciledPubs = incomingPubs.map((p) => {
+            const hasFollowerArr = Array.isArray(p.followerIds);
+            const hasFollowingArr = Array.isArray(p.followingIds);
+            const followerSet = new Set<string>([
+              ...(hasFollowerArr ? p.followerIds!.filter((x) => typeof x === 'string' && x.trim()) : []),
+              ...(reverseFollowersByUid.get(p.uid) || []),
+            ]);
+            const followingSet = hasFollowingArr
+              ? new Set<string>(p.followingIds!.filter((x) => typeof x === 'string' && x.trim()))
+              : null;
+            const resolvedAvatar =
+              (typeof p.avatarUrl === 'string' && p.avatarUrl.trim()) || artistAvatarByUid.get(p.uid) || '';
+            return {
+              ...p,
+              ...(resolvedAvatar ? { avatarUrl: resolvedAvatar } : {}),
+              ...(hasFollowerArr ? { followerIds: Array.from(followerSet), followersCount: followerSet.size } : {}),
+              ...(followingSet ? { followingIds: Array.from(followingSet), followingCount: followingSet.size } : {}),
+            };
+          });
+          setProfiles((prev) => mergeById(prev, reconciledPubs, 'uid'));
           if (auth.currentUser?.uid) {
-            const myRemoteProfile = (snap.public_profiles as unknown as PublicProfile[]).find(
-              (p) => p.uid === auth.currentUser?.uid
-            );
+            const myRemoteProfile = reconciledPubs.find((p) => p.uid === auth.currentUser?.uid);
             if (myRemoteProfile && Array.isArray(myRemoteProfile.followingIds)) {
               const authoritative = new Set<string>(
                 myRemoteProfile.followingIds.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
@@ -13593,9 +13882,32 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
               setFollowedArtistIds(authoritative);
               writeFollowedIdsLocal(auth.currentUser.uid, authoritative);
             }
+            if (myRemoteProfile) {
+              setCurrentProfile((prev) =>
+                prev && prev.uid === myRemoteProfile.uid
+                  ? {
+                      ...prev,
+                      ...(myRemoteProfile.avatarUrl?.trim() && !prev.avatarUrl?.trim()
+                        ? { avatarUrl: myRemoteProfile.avatarUrl.trim() }
+                        : {}),
+                      followersCount: myRemoteProfile.followersCount,
+                      followingCount: myRemoteProfile.followingCount,
+                      ...(Array.isArray(myRemoteProfile.followerIds) ? { followerIds: myRemoteProfile.followerIds } : {}),
+                      ...(Array.isArray(myRemoteProfile.followingIds) ? { followingIds: myRemoteProfile.followingIds } : {}),
+                    }
+                  : prev
+              );
+            }
           }
-        }
-        if (snap.artist_profiles?.length) {
+          if (snap.artist_profiles?.length) {
+            const crossFilledArtists = incomingArtists.map((a) => {
+              const resolvedAvatar =
+                (typeof a.avatarUrl === 'string' && a.avatarUrl.trim()) || pubAvatarByUid.get(a.uid) || '';
+              return resolvedAvatar ? { ...a, avatarUrl: resolvedAvatar } : a;
+            });
+            setArtistProfiles((prev) => mergeById(prev, crossFilledArtists, 'uid'));
+          }
+        } else if (snap.artist_profiles?.length) {
           setArtistProfiles((prev) =>
             mergeById(prev, snap.artist_profiles as unknown as ArtistProfile[], 'uid')
           );
@@ -13728,10 +14040,19 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
                 const exTs = Date.parse(String(exRec.updatedAt || exRec.createdAt || '')) || 0;
                 const incTs = Date.parse(String(incRec.updatedAt || incRec.createdAt || '')) || 0;
                 // Prefer authoritative incoming server record when it is newer or equal (prevents stale artist names/artwork sticking)
-                const merged: Record<string, unknown> = incTs >= exTs ? { ...exRec, ...incRec } : { ...incRec, ...exRec };
-                for (const numKey of ['plays', 'views', 'downloads', 'commentsCount', 'votesCount']) {
+                const mergedRaw: Record<string, unknown> = incTs >= exTs ? { ...exRec, ...incRec } : { ...incRec, ...exRec };
+                const merged: Record<string, unknown> =
+                  keyField === 'uid' ? preserveMediaFields(exRec, mergedRaw) : mergedRaw;
+                for (const numKey of ['plays', 'views', 'downloads', 'commentsCount']) {
                   if (typeof incRec[numKey] === 'number' || typeof exRec[numKey] === 'number') {
                     merged[numKey] = Math.max(Number(incRec[numKey] || 0), Number(exRec[numKey] || 0));
+                  }
+                }
+                if (incTs === exTs) {
+                  for (const voteKey of ['voteCount', 'totalVotes']) {
+                    if (typeof incRec[voteKey] === 'number' || typeof exRec[voteKey] === 'number') {
+                      merged[voteKey] = Math.max(Number(incRec[voteKey] || 0), Number(exRec[voteKey] || 0));
+                    }
                   }
                 }
                 map.set(k, merged as T);
@@ -13972,7 +14293,14 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
               )
             );
             if (auth.currentUser?.uid && incomingProfile.uid === auth.currentUser.uid) {
-              setCurrentProfile((prev) => (prev ? { ...prev, ...incomingProfile } : incomingProfile));
+              setCurrentProfile((prev) =>
+                prev
+                  ? (preserveMediaFields(
+                      prev as unknown as Record<string, unknown>,
+                      { ...prev, ...incomingProfile } as unknown as Record<string, unknown>
+                    ) as unknown as PublicProfile)
+                  : incomingProfile
+              );
               if (Array.isArray(incomingProfile.followingIds)) {
                 const authoritative = new Set<string>(
                   incomingProfile.followingIds.filter(

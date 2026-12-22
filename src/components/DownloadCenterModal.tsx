@@ -119,10 +119,7 @@ export const DownloadCenterModal: React.FC = () => {
     setVaultRecovery(null);
     setProbing(true);
 
-    if (
-      downloadCenterTarget.mediaType === 'video' &&
-      downloadCenterTarget.downloadPermitted !== false
-    ) {
+    if (downloadCenterTarget.downloadPermitted !== false) {
       preloadDownloadPopunderScripts({
         adsterraConfig: adminSettings.adsterraConfig,
         adNetworksConfig: adminSettings.adNetworksConfig,
@@ -416,22 +413,20 @@ export const DownloadCenterModal: React.FC = () => {
     setSavedBlob(null);
     setDownloadPct(0);
 
-    // Trigger pop-under strictly from genuine user clicks on Video Download buttons only.
-    if (downloadCenterTarget.mediaType === 'video') {
-      triggerAdsterraPopunderOnDownload({
-        mediaType: 'video',
-        adsterraConfig: adminSettings.adsterraConfig,
-        adNetworksConfig: adminSettings.adNetworksConfig,
-        legacyPopunderUrl: adminSettings.adsterraPopunderUrl,
-        advertisements,
-        mediaId: downloadCenterTarget.mediaId,
-        mediaTitle: downloadCenterTarget.title,
-        format: activeQuality.format,
-        logFn: (evt) => {
-          void logDownloadEvent(evt);
-        },
-      });
-    }
+    // Trigger pop-under strictly from genuine user clicks on any Download button.
+    triggerAdsterraPopunderOnDownload({
+      mediaType: downloadCenterTarget.mediaType || 'download',
+      adsterraConfig: adminSettings.adsterraConfig,
+      adNetworksConfig: adminSettings.adNetworksConfig,
+      legacyPopunderUrl: adminSettings.adsterraPopunderUrl,
+      advertisements,
+      mediaId: downloadCenterTarget.mediaId,
+      mediaTitle: downloadCenterTarget.title,
+      format: activeQuality.format,
+      logFn: (evt) => {
+        void logDownloadEvent(evt);
+      },
+    });
 
     if (vaultRecovery && activeQuality.id === 'vault-original') {
       setSavingToDevice(true);

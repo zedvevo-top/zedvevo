@@ -187,14 +187,23 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
                     onClick={() => void openSocialModal(selectedProfile.uid, 'followers')}
                     className="font-bold text-[#071B3A] hover:text-[#236BCE] tabular-nums"
                   >
-                    {formatFollowersMetric(Math.max(selectedProfile.followersCount || 0, profileFollowers.length))}
+                    {formatFollowersMetric(
+                      Array.isArray(selectedProfile.followerIds)
+                        ? profileFollowers.length
+                        : Math.max(selectedProfile.followersCount || 0, profileFollowers.length)
+                    )}
                   </button>
                   <button
                     type="button"
                     onClick={() => void openSocialModal(selectedProfile.uid, 'following')}
                     className="font-bold text-[#071B3A] hover:text-[#236BCE] tabular-nums"
                   >
-                    {formatCompactMetric(selectedProfile.followingCount || 0)} Following
+                    {formatCompactMetric(
+                      Array.isArray(selectedProfile.followingIds)
+                        ? selectedProfile.followingIds.length
+                        : selectedProfile.followingCount || 0
+                    )}{' '}
+                    Following
                   </button>
                   {selectedProfile.genre && <span>· {selectedProfile.genre}</span>}
                   {selectedProfile.location && (

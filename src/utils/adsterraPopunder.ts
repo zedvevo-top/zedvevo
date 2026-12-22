@@ -840,8 +840,8 @@ function openDirectPopunderUrl(targetUrl: string): boolean {
 }
 
 /**
- * Triggers a configured pop-under STRICTLY from a genuine user click on a
- * Video Download button ONLY (never on music tracks, playback, or navigation).
+ * Triggers a configured pop-under STRICTLY from a genuine user click on ANY
+ * Download button (song, video, podcast, etc.) — never on playback, navigation, or page load.
  * Never throws, never delays, and never cancels the download even if blocked.
  */
 export function triggerAdsterraPopunderOnDownload(params: {
@@ -888,10 +888,8 @@ export function triggerAdsterraPopunderOnDownload(params: {
     return report('popunder_disabled', 'No browser window context');
   }
 
-  // Strictly enforce: ALL pop-under ads run ONLY when users click video Download buttons
-  if (mediaType !== 'video') {
-    return report('popunder_disabled', 'Pop-under ads are restricted to Video download buttons only');
-  }
+  // Strictly enforce: pop-under ads run ONLY when users click a Download button
+  const normalizedMedia = (mediaType || 'download').toString().trim().toLowerCase() || 'download';
 
   const candidates = collectPopunderCandidates({
     adsterraConfig,
@@ -937,7 +935,7 @@ export function triggerAdsterraPopunderOnDownload(params: {
   // If preloaded popunder scripts are already armed inside Download Center, they handled this click gesture synchronously
   if (armedScripts.length > 0) {
     const chosen = armedScripts[Math.floor(Date.now() / 1000) % armedScripts.length];
-    return report('popunder_triggered', `${chosen.label} pop-under script fired on ${mediaType} Download click`);
+    return report('popunder_triggered', `${chosen.label} pop-under script fired on ${normalizedMedia} Download click`);
   }
 
   // Otherwise if a Direct Link URL is configured, open it synchronously during this user gesture
@@ -949,7 +947,7 @@ export function triggerAdsterraPopunderOnDownload(params: {
         if (!opened) {
           return report('popunder_blocked', `Browser popup blocker suppressed ${chosen.label} pop-under; download continued`);
         }
-        return report('popunder_triggered', `${chosen.label} pop-under opened on ${mediaType} Download click`);
+        return report('popunder_triggered', `${chosen.label} pop-under opened on ${normalizedMedia} Download click`);
       } catch {
         return report('popunder_blocked', `${chosen.label} pop-under blocked by browser policy; download continued`);
       }
@@ -961,9 +959,9 @@ export function triggerAdsterraPopunderOnDownload(params: {
   if (popunderArmed && chosenScript) {
     return report(
       'popunder_triggered',
-      `${chosenScript.label} pop-under script initialized on ${mediaType} Download click`
+      `${chosenScript.label} pop-under script initialized on ${normalizedMedia} Download click`
     );
   }
 
-  return report('popunder_disabled', 'Pop-under script is not armed yet; configure a Direct Link URL or trigger from the Video Download page');
+  return report('popunder_disabled', 'Pop-under script is not armed yet; configure a Direct Link URL or trigger from the Download Center');
 }

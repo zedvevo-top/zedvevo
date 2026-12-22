@@ -459,14 +459,23 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
                 className="font-bold text-[#071B3A] hover:text-[#236BCE] tabular-nums inline-flex items-center gap-1"
               >
                 <Users className="w-3.5 h-3.5 text-[#236BCE]" />
-                {formatFollowersMetric(Math.max(currentProfile.followersCount || 0, followersList.length))}
+                {formatFollowersMetric(
+                  Array.isArray(currentProfile.followerIds)
+                    ? followersList.length
+                    : Math.max(currentProfile.followersCount || 0, followersList.length)
+                )}
               </button>
               <button
                 type="button"
                 onClick={() => void openFollowList('following')}
                 className="font-bold text-[#071B3A] hover:text-[#236BCE] tabular-nums"
               >
-                {formatCompactMetric(currentProfile.followingCount || 0)} Following
+                {formatCompactMetric(
+                  Array.isArray(currentProfile.followingIds)
+                    ? currentProfile.followingIds.length
+                    : currentProfile.followingCount || 0
+                )}{' '}
+                Following
               </button>
             </div>
             {followersList.length > 0 && (

@@ -2418,6 +2418,10 @@ const ALLOWED_UPLOAD_TYPES: Record<string, { ext: string; mime: string; category
   'image/svg+xml': { ext: '.svg', mime: 'image/svg+xml', category: 'image' },
   'image/x-icon': { ext: '.ico', mime: 'image/x-icon', category: 'image' },
   'image/vnd.microsoft.icon': { ext: '.ico', mime: 'image/x-icon', category: 'image' },
+  'image/ico': { ext: '.ico', mime: 'image/x-icon', category: 'image' },
+  'image/icon': { ext: '.ico', mime: 'image/x-icon', category: 'image' },
+  'application/ico': { ext: '.ico', mime: 'image/x-icon', category: 'image' },
+  'application/x-icon': { ext: '.ico', mime: 'image/x-icon', category: 'image' },
 };
 
 const ALLOWED_UPLOAD_EXT_INFO: Record<string, { ext: string; mime: string; category: 'audio' | 'video' | 'image' }> = {
@@ -3266,7 +3270,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const rawRequested = typeof body.requestedFilename === 'string' ? path.basename(body.requestedFilename.trim()) : '';
     if (
       rawRequested &&
-      /^[a-f0-9-]{8,64}\.(mp3|mpga|mp2|m4a|wav|wave|bwf|aac|ogg|opus|flac|amr|webm|mp4|mov|jpg|jpeg|png|webp)$/i.test(rawRequested)
+      /^[a-f0-9-]{8,64}\.(mp3|mpga|mp2|m4a|wav|wave|bwf|aac|ogg|opus|flac|amr|webm|mp4|mov|jpg|jpeg|png|webp|gif|svg|ico)$/i.test(rawRequested)
     ) {
       const existingUrl = getSupabasePublicMediaUrl(rawRequested);
       const alreadyExists = existingUrl
@@ -5552,6 +5556,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.status(403).json({ error: 'Only verified administrators can view Adsterra API settings.' });
       return;
     }
+    await hydrateSupabaseSecretConfig(req.authToken);
     await hydrateAdsterraConfigFromFirestore(req.authToken);
     res.json(buildAdsterraConfigSummary());
   }));
@@ -5561,6 +5566,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.status(403).json({ error: 'Only verified administrators can update the Adsterra API token.' });
       return;
     }
+    await hydrateSupabaseSecretConfig(req.authToken);
     await hydrateAdsterraConfigFromFirestore(req.authToken);
     const existing = readStoredAdsterraConfig();
     const body = (req.body || {}) as {
@@ -5577,9 +5583,11 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
     const clearToken = body.clearApiToken === true;
     let submittedToken = typeof body.apiToken === 'string' ? sanitizeCredentialInput(body.apiToken) : '';
-    if (/^x-api-key\s*:/i.test(submittedToken)) {
-      submittedToken = submittedToken.replace(/^x-api-key\s*:/i, '').trim();
-    }
+    submittedToken = submittedToken
+      .replace(/^(?:ADSTERRA_API_KEY\s*=|x-api-key\s*:|bearer\s+)/i, '')
+      .trim()
+      .replace(/^["']|["']$/g, '')
+      .trim();
     if (submittedToken && (submittedToken.length < 8 || submittedToken.length > 256 || /\s/.test(submittedToken))) {
       res.status(400).json({ error: 'Enter a valid Adsterra Publisher API token (8–256 characters, no spaces).' });
       return;
@@ -5725,6 +5733,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.status(403).json({ error: 'Only verified administrators can test the Adsterra connection.' });
       return;
     }
+    await hydrateSupabaseSecretConfig(req.authToken);
     await hydrateAdsterraConfigFromFirestore(req.authToken);
     const result = await adsterraService.testConnection();
     if (result.connected && result.lastSyncedAt) {
@@ -5741,6 +5750,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.status(403).json({ error: 'Only verified administrators can view Adsterra earnings.' });
       return;
     }
+    await hydrateSupabaseSecretConfig(req.authToken);
     await hydrateAdsterraConfigFromFirestore(req.authToken);
     const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
     const rawDomainId = typeof req.query.domainId === 'string' ? Number(req.query.domainId) : NaN;
@@ -10887,7 +10897,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         ads: ads || [],
         feedPosts: feedPosts || [],
         weeklyTopSongs: weeklyTopSongs || [],
-        appSettings: appSettings || [],
+        appSettings: (appSettings || []).filter(
+          (r) => String(r.id || '') !== 'award_vote_txs' && !String(r.id || '').startsWith('award_tx_')
+        ),
       };
       publicCatalogCache = { ts: Date.now(), data: basePayload };
     }
@@ -12559,8 +12571,193 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     return out;
   }
 
+  const AWARD_SUPABASE_TABLES = new Set<string>([
+    'awards_campaigns',
+    'award_categories',
+    'award_nominees',
+  ]);
+  const AWARD_TX_SETTINGS_ID = 'award_vote_txs';
+  const awardVoteWriteQueue: Promise<unknown>[] = [];
+
+  async function readAwardTxStoreFromSupabase(): Promise<Record<string, Record<string, unknown>>> {
+    try {
+      const payload = await fetchExistingSupabasePayload('app_settings', AWARD_TX_SETTINGS_ID);
+      const txs = payload?.txs;
+      if (txs && typeof txs === 'object' && !Array.isArray(txs)) {
+        return { ...(txs as Record<string, Record<string, unknown>>) };
+      }
+      return {};
+    } catch {
+      return {};
+    }
+  }
+
+  async function readAwardTxFromSupabase(referenceId: string): Promise<Record<string, unknown> | null> {
+    if (!referenceId) return null;
+    const txs = await readAwardTxStoreFromSupabase();
+    return txs[referenceId] || null;
+  }
+
+  async function saveAwardTxInSupabase(referenceId: string, tx: Record<string, unknown>): Promise<boolean> {
+    if (!referenceId) return false;
+    try {
+      await hydrateSupabaseSecretConfig();
+      const txs = await readAwardTxStoreFromSupabase();
+      txs[referenceId] = tx;
+      const entries = Object.entries(txs).sort((a, b) => {
+        const ta = Date.parse(String(a[1]?.updatedAt || a[1]?.createdAt || '')) || 0;
+        const tb = Date.parse(String(b[1]?.updatedAt || b[1]?.createdAt || '')) || 0;
+        return tb - ta;
+      });
+      const capped: Record<string, Record<string, unknown>> = {};
+      for (const [k, v] of entries.slice(0, 500)) capped[k] = v;
+      const res = await pushBatchToSupabase({
+        app_settings: [{ id: AWARD_TX_SETTINGS_ID, txs: capped, updatedAt: new Date().toISOString() }],
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  async function runSerializedAwardVoteOp<T>(fn: () => Promise<T>): Promise<T> {
+    const prev = awardVoteWriteQueue[awardVoteWriteQueue.length - 1] || Promise.resolve();
+    const next = prev.catch(() => undefined).then(fn);
+    awardVoteWriteQueue.push(next);
+    try {
+      return await next;
+    } finally {
+      const idx = awardVoteWriteQueue.indexOf(next);
+      if (idx !== -1) awardVoteWriteQueue.splice(idx, 1);
+    }
+  }
+
+  async function incrementAwardVotesInSupabase(params: {
+    campaignId: string;
+    categoryId: string;
+    nomineeId: string;
+    voteQuantity: number;
+    amountZmw: number;
+    paymentReference: string;
+    nowIso: string;
+    authToken?: string;
+    txRecord?: Record<string, unknown>;
+  }): Promise<{ ok: boolean; alreadyFulfilled?: boolean; nextVoteCount?: number; error?: string }> {
+    return runSerializedAwardVoteOp(async () => {
+      await hydrateSupabaseSecretConfig(params.authToken);
+      const txs = await readAwardTxStoreFromSupabase();
+      const existingTx = txs[params.paymentReference];
+      if (existingTx && existingTx.status === 'paid' && existingTx.fulfilled === true) {
+        const freshNom = await fetchExistingSupabasePayload('award_nominees', params.nomineeId).catch(() => null);
+        return {
+          ok: true,
+          alreadyFulfilled: true,
+          nextVoteCount: freshNom ? Math.max(0, Number(freshNom.voteCount || 0)) : undefined,
+        };
+      }
+
+      const [nomPayload, catPayload, campPayload] = await Promise.all([
+        fetchExistingSupabasePayload('award_nominees', params.nomineeId).catch(() => null),
+        fetchExistingSupabasePayload('award_categories', params.categoryId).catch(() => null),
+        fetchExistingSupabasePayload('awards_campaigns', params.campaignId).catch(() => null),
+      ]);
+
+      if (!nomPayload) {
+        return { ok: false, error: 'Nominee record not found in Supabase.' };
+      }
+
+      const qty = Math.max(1, Math.round(Number(params.voteQuantity || 1)));
+      const amountZmw = Math.max(0, Number(params.amountZmw || 0));
+      const nextVoteCount = Math.max(0, Number(nomPayload.voteCount || 0) + qty);
+
+      const updatedNominee: Record<string, unknown> = {
+        ...nomPayload,
+        id: params.nomineeId,
+        voteCount: nextVoteCount,
+        updatedAt: params.nowIso,
+      };
+      const batch: Partial<Record<SupabaseTableName, Record<string, unknown>[]>> = {
+        award_nominees: [updatedNominee],
+      };
+
+      if (catPayload) {
+        batch.award_categories = [
+          {
+            ...catPayload,
+            id: params.categoryId,
+            totalVotes: Math.max(0, Number(catPayload.totalVotes || 0) + qty),
+            updatedAt: params.nowIso,
+          },
+        ];
+      }
+
+      if (campPayload) {
+        batch.awards_campaigns = [
+          {
+            ...campPayload,
+            id: params.campaignId,
+            totalVotes: Math.max(0, Number(campPayload.totalVotes || 0) + qty),
+            ...(amountZmw > 0
+              ? {
+                  votingRevenueZmw: Math.round((Number(campPayload.votingRevenueZmw || 0) + amountZmw) * 100) / 100,
+                  totalRevenueZmw: Math.round((Number(campPayload.totalRevenueZmw || 0) + amountZmw) * 100) / 100,
+                }
+              : {}),
+            updatedAt: params.nowIso,
+          },
+        ];
+      }
+
+      const mergedTx: Record<string, unknown> = {
+        ...(existingTx || {}),
+        ...(params.txRecord || {}),
+        id: params.paymentReference,
+        paymentReference: params.paymentReference,
+        campaignId: params.campaignId,
+        categoryId: params.categoryId,
+        nomineeId: params.nomineeId,
+        voteQuantity: qty,
+        amount: amountZmw,
+        status: 'paid',
+        fulfilled: true,
+        verifiedAt: params.nowIso,
+        updatedAt: params.nowIso,
+      };
+      txs[params.paymentReference] = mergedTx;
+      const entries = Object.entries(txs).sort((a, b) => {
+        const ta = Date.parse(String(a[1]?.updatedAt || a[1]?.createdAt || '')) || 0;
+        const tb = Date.parse(String(b[1]?.updatedAt || b[1]?.createdAt || '')) || 0;
+        return tb - ta;
+      });
+      const capped: Record<string, Record<string, unknown>> = {};
+      for (const [k, v] of entries.slice(0, 500)) capped[k] = v;
+      batch.app_settings = [{ id: AWARD_TX_SETTINGS_ID, txs: capped, updatedAt: params.nowIso }];
+
+      const writeRes = await pushBatchToSupabase(batch);
+      if (!writeRes.ok) {
+        return { ok: false, error: writeRes.error || 'Failed to save vote in Supabase.' };
+      }
+
+      publicCatalogCache = null;
+      const publicBatch = { ...batch };
+      delete publicBatch.app_settings;
+      broadcastBatchMutation(publicBatch, 'UPDATE');
+      return { ok: true, alreadyFulfilled: false, nextVoteCount };
+    });
+  }
+
   async function readAwardDoc(collectionName: string, docId: string): Promise<Record<string, unknown> | null> {
     if (!docId) return null;
+    if (AWARD_SUPABASE_TABLES.has(collectionName)) {
+      const sbRow = await fetchExistingSupabasePayload(collectionName as SupabaseTableName, docId).catch(() => null);
+      if (sbRow) return { ...sbRow, id: sbRow.id || docId };
+    } else if (collectionName === 'award_settings') {
+      const sbSettings = await fetchExistingSupabasePayload('app_settings', 'award_settings').catch(() => null);
+      if (sbSettings) return sbSettings;
+    } else if (collectionName === 'award_transactions') {
+      const sbTx = await readAwardTxFromSupabase(docId).catch(() => null);
+      if (sbTx) return sbTx;
+    }
     const adminDb = getAdminFirestore();
     if (adminDb) {
       try {
@@ -12573,7 +12770,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         recordAdminSdkFailure(err);
       }
     }
-    if (!firebaseProjectId || !firestoreDatabaseId) return null;
+    if (!firebaseProjectId || !firestoreDatabaseId) {
+      return collectionName === 'award_nominees' ? getLedgerNomineeById(docId) : null;
+    }
     try {
       const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/${encodeURIComponent(collectionName)}/${encodeURIComponent(docId)}`;
       const res = await fetch(url, { signal: AbortSignal.timeout(4_000) });
@@ -12593,6 +12792,16 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     maxRows = 300,
     authToken?: string
   ): Promise<Record<string, unknown>[]> {
+    if (AWARD_SUPABASE_TABLES.has(collectionName)) {
+      const sbRows = await listSupabaseRows(collectionName as SupabaseTableName, maxRows).catch(() => []);
+      if (sbRows.length > 0) return sbRows;
+    } else if (collectionName === 'award_transactions' || collectionName === 'award_votes') {
+      const sbTxs = await readAwardTxStoreFromSupabase().catch(() => ({}));
+      const list = Object.values(sbTxs).filter((row) =>
+        collectionName === 'award_votes' ? row.status === 'paid' && row.fulfilled === true : true
+      );
+      if (list.length > 0) return list.slice(0, maxRows);
+    }
     const adminDb = getAdminFirestore();
     if (adminDb) {
       try {
@@ -12991,11 +13200,18 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     receipt?: Record<string, unknown>;
     message: string;
   }> {
+    await hydrateSupabaseSecretConfig();
     const adminDb = getAdminFirestore();
     let txData: Record<string, unknown> | null = null;
     let useLedgerFallback = false;
 
-    if (adminDb) {
+    const sbTx = await readAwardTxFromSupabase(referenceId).catch(() => null);
+    if (sbTx) {
+      txData = sbTx;
+      useLedgerFallback = true;
+    }
+
+    if (!txData && adminDb) {
       try {
         const txRef = adminDb.collection('award_transactions').doc(referenceId);
         const txSnap = await txRef.get();
@@ -13009,7 +13225,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         }
         useLedgerFallback = true;
       }
-    } else {
+    } else if (!txData) {
       useLedgerFallback = true;
     }
 
@@ -13129,9 +13345,26 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return { ok: false, status: 'failed', verified: false, message: mismatchMsg };
     }
 
-    // Atomic idempotent vote credit
-    if (useLedgerFallback || !txRef || !adminDb) {
+    // Atomic idempotent vote credit — always persist durably to Supabase first
+    const sbVoteRes = await incrementAwardVotesInSupabase({
+      campaignId: String(txData.campaignId || ''),
+      categoryId: String(txData.categoryId || ''),
+      nomineeId: String(txData.nomineeId || ''),
+      voteQuantity,
+      amountZmw,
+      paymentReference: referenceId,
+      nowIso,
+      txRecord: {
+        ...txData,
+        kind: 'vote',
+        providerTransactionId: gw.providerTransactionId,
+        maskedPhone: formatMaskedPhone(String(txData.phoneNumber || '')),
+        statusMessage: `${voteQuantity} votes confirmed and recorded.`,
+      },
+    });
+    if (sbVoteRes.ok) {
       fulfillVoteInLedger(referenceId, gw.providerTransactionId, formatMaskedPhone(String(txData.phoneNumber || '')), nowIso);
+      markLedgerVoteSynced(referenceId);
       return {
         ok: true,
         status: 'paid',
@@ -13142,7 +13375,16 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           status: 'paid',
           verifiedAt: nowIso,
         },
-        message: `Thank you! ${voteQuantity} vote${voteQuantity > 1 ? 's' : ''} counted immediately for ${String(txData.nomineeName || 'nominee')}.`,
+        message: `Thank you! ${voteQuantity} vote${voteQuantity > 1 ? 's' : ''} counted for ${String(txData.nomineeName || 'nominee')}.`,
+      };
+    }
+
+    if (useLedgerFallback || !txRef || !adminDb) {
+      return {
+        ok: false,
+        status: 'pending',
+        verified: false,
+        message: sbVoteRes.error || 'Payment verified, retrying vote save. Please tap "Check Status Now".',
       };
     }
     await adminDb.runTransaction(async (txn) => {
@@ -13314,6 +13556,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   });
 
   app.get('/api/awards/public', safeAsync(async (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+    res.setHeader('Pragma', 'no-cache');
+    await hydrateSupabaseSecretConfig();
     const [campaigns, categories, nominees, settings] = await Promise.all([
       listAwardCollection('awards_campaigns', 50),
       listAwardCollection('award_categories', 200),
@@ -13998,6 +14243,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
   app.post('/api/awards/vote/initiate', awardsVoteRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
     await extractOptionalAuth(req);
+    await hydrateSupabaseSecretConfig(req.authToken);
     const body = (req.body || {}) as Record<string, unknown>;
     const campaignId = String(body.campaignId || '').trim();
     const categoryId = String(body.categoryId || '').trim();
@@ -14062,7 +14308,40 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       const cleanPhone = normalizeZambianMobile(phoneRaw) || phoneRaw.slice(0, 30) || (isAdminReq ? 'Admin' : 'Free Vote');
       const freeVoteMethod = isAdminReq ? 'Admin Free Access' : 'Free Vote';
       let voteWroteDurably = false;
-      if (adminDb) {
+      let nextVoteCountFromSb: number | undefined;
+      let lastPersistError = '';
+
+      const sbVoteRes = await incrementAwardVotesInSupabase({
+        campaignId,
+        categoryId,
+        nomineeId,
+        voteQuantity,
+        amountZmw: 0,
+        paymentReference,
+        nowIso,
+        authToken: req.authToken,
+        txRecord: {
+          kind: 'vote',
+          campaignTitle: String(campaign.title || 'Zedvevo Local Awards'),
+          categoryName: String(category.name || 'Category'),
+          nomineeName: String(nominee.name || 'Nominee'),
+          unitPriceZmw: 0,
+          currency: 'ZMW',
+          paymentMethod: freeVoteMethod,
+          maskedPhone: formatMaskedPhone(cleanPhone),
+          voterName,
+          statusMessage: isAdminReq ? 'Admin vote counted immediately at no cost.' : 'Free vote recorded.',
+          createdAt: nowIso,
+        },
+      });
+      if (sbVoteRes.ok) {
+        voteWroteDurably = true;
+        nextVoteCountFromSb = sbVoteRes.nextVoteCount;
+      } else {
+        lastPersistError = sbVoteRes.error || 'Could not persist vote in Supabase.';
+      }
+
+      if (!voteWroteDurably && adminDb) {
         try {
           await adminDb.runTransaction(async (txn) => {
             txn.set(adminDb.collection('award_votes').doc(paymentReference), {
@@ -14129,6 +14408,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           voteWroteDurably = true;
         } catch (err) {
           recordAdminSdkFailure(err);
+          lastPersistError = err instanceof Error ? err.message : lastPersistError;
           if (!isPermissionDeniedError(err) && !isAdminVoteFallback) {
             throw err;
           }
@@ -14139,6 +14419,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         const isLedgerOnlyNom = Boolean(getLedgerNomineeById(nomineeId));
         if (isLedgerOnlyNom) {
           incrementLedgerNomineeVoteIfPresent(nomineeId, voteQuantity, nowIso);
+          voteWroteDurably = true;
         } else {
           const dbPath = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents`;
           const commitUrl = `https://firestore.googleapis.com/v1/${dbPath}:commit`;
@@ -14184,7 +14465,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           if (!restRes.ok) {
             const txt = await restRes.text().catch(() => '');
             res.status(restRes.status).json({
-              error: `Could not record admin vote in Firestore (HTTP ${restRes.status}): ${txt.slice(0, 180)}`,
+              error: `Could not record admin vote (HTTP ${restRes.status}): ${txt.slice(0, 180)}`,
             });
             return;
           }
@@ -14193,55 +14474,64 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
 
       if (!voteWroteDurably) {
-        recordInstantFreeVoteInLedger(
-          {
-            id: paymentReference,
-            paymentReference,
-            providerTransactionId: '',
-            campaignId,
-            campaignTitle: String(campaign.title || 'Zedvevo Local Awards'),
-            categoryId,
-            categoryName: String(category.name || 'Category'),
-            nomineeId,
-            nomineeName: String(nominee.name || 'Nominee'),
-            voteQuantity,
-            unitPriceZmw: 0,
-            amountPaidZmw: 0,
-            currency: 'ZMW',
-            paymentMethod: freeVoteMethod,
-            maskedPhone: formatMaskedPhone(cleanPhone),
-            voterName,
-            status: 'confirmed',
-            verifiedAt: nowIso,
-            createdAt: nowIso,
-          },
-          {
-            id: paymentReference,
-            paymentReference,
-            providerTransactionId: '',
-            kind: 'vote',
-            campaignId,
-            campaignTitle: String(campaign.title || 'Zedvevo Local Awards'),
-            categoryId,
-            categoryName: String(category.name || 'Category'),
-            nomineeId,
-            nomineeName: String(nominee.name || 'Nominee'),
-            voteQuantity,
-            unitPriceZmw: 0,
-            amount: 0,
-            currency: 'ZMW',
-            paymentMethod: freeVoteMethod,
-            phoneNumber: cleanPhone,
-            voterName,
-            status: 'paid',
-            fulfilled: true,
-            statusMessage: isAdminReq ? 'Admin vote counted immediately at no cost.' : 'Free vote recorded.',
-            verifiedAt: nowIso,
-            createdAt: nowIso,
-            updatedAt: nowIso,
-          }
-        );
-        voteWroteDurably = true;
+        res.status(503).json({
+          ok: false,
+          error: lastPersistError || 'Unable to save vote right now. Please try again.',
+        });
+        return;
+      }
+
+      // Mirror to local ledger marked synced when already stored in Supabase so admin views see it without double-counting
+      recordInstantFreeVoteInLedger(
+        {
+          id: paymentReference,
+          paymentReference,
+          providerTransactionId: '',
+          campaignId,
+          campaignTitle: String(campaign.title || 'Zedvevo Local Awards'),
+          categoryId,
+          categoryName: String(category.name || 'Category'),
+          nomineeId,
+          nomineeName: String(nominee.name || 'Nominee'),
+          voteQuantity,
+          unitPriceZmw: 0,
+          amountPaidZmw: 0,
+          currency: 'ZMW',
+          paymentMethod: freeVoteMethod,
+          maskedPhone: formatMaskedPhone(cleanPhone),
+          voterName,
+          status: 'confirmed',
+          verifiedAt: nowIso,
+          createdAt: nowIso,
+        },
+        {
+          id: paymentReference,
+          paymentReference,
+          providerTransactionId: '',
+          kind: 'vote',
+          campaignId,
+          campaignTitle: String(campaign.title || 'Zedvevo Local Awards'),
+          categoryId,
+          categoryName: String(category.name || 'Category'),
+          nomineeId,
+          nomineeName: String(nominee.name || 'Nominee'),
+          voteQuantity,
+          unitPriceZmw: 0,
+          amount: 0,
+          currency: 'ZMW',
+          paymentMethod: freeVoteMethod,
+          phoneNumber: cleanPhone,
+          voterName,
+          status: 'paid',
+          fulfilled: true,
+          statusMessage: isAdminReq ? 'Admin vote counted immediately at no cost.' : 'Free vote recorded.',
+          verifiedAt: nowIso,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        }
+      );
+      if (sbVoteRes.ok) {
+        markLedgerVoteSynced(paymentReference);
       }
 
       res.json({
@@ -14252,6 +14542,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         status: 'paid',
         paymentReference,
         voteQuantity,
+        nextVoteCount: nextVoteCountFromSb,
         unitPriceZmw: 0,
         amount: 0,
         currency: 'ZMW',
@@ -14411,6 +14702,31 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         if (!isPermissionDeniedError(err)) throw err;
       }
     }
+    await saveAwardTxInSupabase(paymentReference, {
+      id: paymentReference,
+      paymentReference,
+      providerTransactionId: providerTxId || '',
+      kind: 'vote',
+      campaignId,
+      campaignTitle: String(campaign.title || 'Zedvevo Local Awards'),
+      categoryId,
+      categoryName: String(category.name || 'Category'),
+      nomineeId,
+      nomineeName: String(nominee.name || 'Nominee'),
+      voteQuantity,
+      unitPriceZmw,
+      amount: totalAmountZmw,
+      currency: 'ZMW',
+      paymentMethod,
+      maskedPhone: formatMaskedPhone(normalizedPhone),
+      voterName,
+      status: initialStatus,
+      fulfilled: false,
+      statusMessage: response.ok ? merchantInstructions : gatewayMsg,
+      verifiedAt: '',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
     if (!savedPendingVoteInDb) {
       recordPendingVoteInLedger({
         id: paymentReference,
@@ -14490,7 +14806,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.status(400).json({ error: 'Receipt reference is required.' });
       return;
     }
+    await hydrateSupabaseSecretConfig();
     const tx =
+      (await readAwardTxFromSupabase(referenceId).catch(() => null)) ||
       (await readAwardDoc('award_transactions', referenceId)) ||
       (getLedgerTransaction(referenceId) as unknown as Record<string, unknown> | null);
     if (!tx) {
@@ -15592,6 +15910,16 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
                 followingCount: Number(existing?.followingCount ?? 0),
                 followerIds: Array.isArray(existing?.followerIds) ? existing.followerIds : [],
                 followingIds: Array.isArray(existing?.followingIds) ? existing.followingIds : [],
+                ...(typeof existing?.avatarUrl === 'string' &&
+                existing.avatarUrl.trim() &&
+                !(typeof record.avatarUrl === 'string' && record.avatarUrl.trim())
+                  ? { avatarUrl: existing.avatarUrl.trim() }
+                  : {}),
+                ...(typeof existing?.coverUrl === 'string' &&
+                existing.coverUrl.trim() &&
+                !(typeof record.coverUrl === 'string' && record.coverUrl.trim())
+                  ? { coverUrl: existing.coverUrl.trim() }
+                  : {}),
               }
             : table === 'artist_profiles'
               ? {
@@ -15600,16 +15928,32 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
                   followersCount: Number(existing?.followersCount ?? 0),
                   followingCount: Number(existing?.followingCount ?? 0),
                   followerIds: Array.isArray(existing?.followerIds) ? existing.followerIds : [],
+                  ...(typeof existing?.avatarUrl === 'string' &&
+                  existing.avatarUrl.trim() &&
+                  !(typeof record.avatarUrl === 'string' && record.avatarUrl.trim())
+                    ? { avatarUrl: existing.avatarUrl.trim() }
+                    : {}),
                 }
               : table === 'music_tracks'
                 ? {
                     artistId: existing?.artistId || req.uid,
-                    artistName: existing?.artistName || record.artistName,
+                    artistName:
+                      typeof existing?.artistName === 'string' && existing.artistName.trim()
+                        ? existing.artistName
+                        : typeof record.artistName === 'string' && record.artistName.trim()
+                          ? record.artistName.trim().slice(0, 120)
+                          : undefined,
                     featured: Boolean(existing?.featured ?? false),
                   }
               : table === 'albums' || table === 'videos'
                 ? {
-                    artistId: req.uid,
+                    artistId: existing?.artistId || req.uid,
+                    artistName:
+                      typeof existing?.artistName === 'string' && existing.artistName.trim()
+                        ? existing.artistName
+                        : typeof record.artistName === 'string' && record.artistName.trim()
+                          ? record.artistName.trim().slice(0, 120)
+                          : undefined,
                     featured: Boolean(existing?.featured ?? false),
                   }
                 : table === 'playlists'
@@ -15831,15 +16175,15 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       );
 
       const nextFollowingCount = hasFollowingList
-        ? Math.max(nextFollowingIds.length, prevFollowingCount + delta)
+        ? nextFollowingIds.length
         : Math.max(0, prevFollowingCount + delta);
 
       const nextFollowersCount = hasFollowerList
-        ? Math.max(nextFollowerIds.length, prevFollowersCount + delta)
+        ? nextFollowerIds.length
         : Math.max(0, prevFollowersCount + delta);
 
       const nextArtistFollowersCount = hasArtistFollowerList
-        ? Math.max(nextArtistFollowerIds.length, prevArtistFollowersCount + delta)
+        ? nextArtistFollowerIds.length
         : Math.max(0, prevArtistFollowersCount + delta);
 
       const nowIso = new Date().toISOString();
@@ -15996,6 +16340,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         String(existingSelf.role || '').toLowerCase() === 'admin' ||
         ADMIN_EMAILS.has(String(req.userEmail || '').trim().toLowerCase());
 
+      const existingSelfArtist = await fetchExistingSupabasePayload('artist_profiles', req.uid).catch(() => null);
+      const preservedSelfAvatar = String(
+        (typeof existingSelf.avatarUrl === 'string' && existingSelf.avatarUrl.trim()) ||
+          (typeof existingSelfArtist?.avatarUrl === 'string' && existingSelfArtist.avatarUrl.trim()) ||
+          (typeof incomingProfile?.avatarUrl === 'string' && incomingProfile.avatarUrl.trim()) ||
+          ''
+      ).trim();
+
       const selfPayload: Record<string, unknown> = {
         ...existingSelf,
         uid: req.uid,
@@ -16009,7 +16361,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
               : 'listener'),
         verified: Boolean(existingSelf.verified ?? selfIsAdmin),
         featured: Boolean(existingSelf.featured ?? false),
-        avatarUrl: existingSelf.avatarUrl || (typeof incomingProfile?.avatarUrl === 'string' ? incomingProfile.avatarUrl : ''),
+        ...(preservedSelfAvatar ? { avatarUrl: preservedSelfAvatar } : {}),
         bio: existingSelf.bio || (typeof incomingProfile?.bio === 'string' ? incomingProfile.bio.slice(0, 1000) : ''),
         genre: existingSelf.genre || (typeof incomingProfile?.genre === 'string' ? incomingProfile.genre.slice(0, 80) : ''),
         country: existingSelf.country || (typeof incomingProfile?.country === 'string' ? incomingProfile.country.slice(0, 80) : ''),
@@ -16018,7 +16370,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         followersCount: Math.max(0, Number(existingSelf.followersCount ?? 0) || 0),
         followerIds: toUnique(existingSelf.followerIds),
         followingIds: nextSelfFollowing,
-        followingCount: Math.max(nextSelfFollowing.length, prevSelfFollowingCount + addedCount),
+        followingCount: nextSelfFollowing.length,
         createdAt: existingSelf.createdAt || nowIso,
         updatedAt: nowIso,
       };
@@ -16077,7 +16429,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
               id: uid,
               uid,
               followingIds: nextF,
-              followingCount: Math.max(nextF.length, prevCount + diff),
+              followingCount: nextF.length,
               updatedAt: nowIso,
             });
           }
@@ -17345,7 +17697,17 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       ...(typeof body.city === 'string' ? { city: body.city.trim().slice(0, 80) } : basePublic.city ? { city: basePublic.city } : {}),
       ...(typeof body.location === 'string' ? { location: body.location.trim().slice(0, 120) } : basePublic.location ? { location: basePublic.location } : {}),
       ...(typeof body.bio === 'string' ? { bio: body.bio.trim().slice(0, 1000) } : basePublic.bio ? { bio: basePublic.bio } : {}),
-      ...(typeof body.avatarUrl === 'string' ? { avatarUrl: body.avatarUrl.trim().slice(0, 2048) } : basePublic.avatarUrl ? { avatarUrl: basePublic.avatarUrl } : {}),
+      ...(typeof body.avatarUrl === 'string'
+        ? { avatarUrl: body.avatarUrl.trim().slice(0, 2048) }
+        : (typeof basePublic.avatarUrl === 'string' && basePublic.avatarUrl.trim()) ||
+            (typeof baseArtist.avatarUrl === 'string' && baseArtist.avatarUrl.trim())
+          ? {
+              avatarUrl: String(
+                (typeof basePublic.avatarUrl === 'string' && basePublic.avatarUrl.trim()) ||
+                  (typeof baseArtist.avatarUrl === 'string' && baseArtist.avatarUrl.trim())
+              ).slice(0, 2048),
+            }
+          : {}),
       ...(typeof body.coverUrl === 'string' ? { coverUrl: body.coverUrl.trim().slice(0, 2048) } : basePublic.coverUrl ? { coverUrl: basePublic.coverUrl } : {}),
       ...(typeof body.contactEmail === 'string' ? { contactEmail: body.contactEmail.trim().slice(0, 254) } : nextEmail ? { contactEmail: nextEmail } : {}),
       ...(typeof body.contactPhone === 'string' ? { contactPhone: body.contactPhone.trim().slice(0, 40) } : basePublic.contactPhone ? { contactPhone: basePublic.contactPhone } : {}),
@@ -17364,6 +17726,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
     let updatedArtistDoc: Record<string, unknown> | null = null;
     if (finalRole !== 'listener' || sbArtist) {
+      const preservedArtistAvatar =
+        typeof body.avatarUrl === 'string'
+          ? body.avatarUrl.trim().slice(0, 2048)
+          : String(
+              (typeof baseArtist.avatarUrl === 'string' && baseArtist.avatarUrl.trim()) ||
+                (typeof publicUpdates.avatarUrl === 'string' && publicUpdates.avatarUrl.trim()) ||
+                ''
+            ).slice(0, 2048);
       updatedArtistDoc = {
         uid: targetUid,
         artistName: displayName,
@@ -17371,7 +17741,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         country: String(publicUpdates.country || baseArtist.country || 'Zambia').slice(0, 80),
         city: String(publicUpdates.city || baseArtist.city || 'Lusaka').slice(0, 80),
         bio: String(publicUpdates.bio || baseArtist.bio || '').slice(0, 1000),
-        avatarUrl: String(publicUpdates.avatarUrl || baseArtist.avatarUrl || ''),
+        ...(preservedArtistAvatar ? { avatarUrl: preservedArtistAvatar } : {}),
         verified: Boolean(publicUpdates.verified),
         followersCount: Number(publicUpdates.followersCount ?? 0),
         followingCount: Number(publicUpdates.followingCount ?? 0),

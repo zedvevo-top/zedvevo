@@ -43,7 +43,6 @@ import { ZedvevoVideoPlayer } from '../video/ZedvevoVideoPlayer';
 import { registerShareMetadata } from '../../services/uploadService';
 import {
   disarmDownloadPopunderScripts,
-  preloadDownloadPopunderScripts,
   triggerAdsterraPopunderOnDownload,
 } from '../../utils/adsterraPopunder';
 import { logDownloadEvent } from '../../services/downloadMetaService';
@@ -507,21 +506,11 @@ export const VideosView: React.FC<VideosViewProps> = ({
   );
 
   useEffect(() => {
-    preloadDownloadPopunderScripts({
-      adsterraConfig: adminSettings.adsterraConfig,
-      adNetworksConfig: adminSettings.adNetworksConfig,
-      legacyPopunderUrl: adminSettings.adsterraPopunderUrl,
-      advertisements,
-    });
+    disarmDownloadPopunderScripts();
     return () => {
       disarmDownloadPopunderScripts();
     };
-  }, [
-    adminSettings.adsterraConfig,
-    adminSettings.adNetworksConfig,
-    adminSettings.adsterraPopunderUrl,
-    advertisements,
-  ]);
+  }, []);
 
   const fireVideoDownloadPopunder = (target: { id?: string; title?: string }) => {
     triggerAdsterraPopunderOnDownload({

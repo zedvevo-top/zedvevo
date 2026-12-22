@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { MetaVerifiedBadge } from '../MetaVerifiedBadge';
 import {
   Shield,
@@ -531,6 +531,12 @@ export const AdminDashboard: React.FC = () => {
     }
   );
   const [brandingSaving, setBrandingSaving] = useState(false);
+  const [uploadingBrandingAsset, setUploadingBrandingAsset] = useState<
+    null | 'logoUrl' | 'faviconUrl' | 'heroBannerUrl' | 'backgroundImageUrl'
+  >(null);
+  const brandingDirtyAssetsRef = useRef<
+    Set<'logoUrl' | 'faviconUrl' | 'heroBannerUrl' | 'backgroundImageUrl'>
+  >(new Set());
   const [seoMetaTitle, setSeoMetaTitle] = useState(adminSettings.seoMetaTitle || '');
   const [seoMetaDescription, setSeoMetaDescription] = useState(adminSettings.seoMetaDescription || '');
   const [seoKeywords, setSeoKeywords] = useState(adminSettings.seoKeywords || '');
@@ -605,10 +611,18 @@ export const AdminDashboard: React.FC = () => {
     setPrimaryColor(adminSettings.primaryColor || '#071B3A');
     setSecondaryColor(adminSettings.secondaryColor || '#102D52');
     setAccentColor(adminSettings.accentColor || '#236BCE');
-    setLogoUrl(adminSettings.logoUrl || '');
-    setFaviconUrl(adminSettings.faviconUrl || '');
-    setHeroBannerUrl(adminSettings.heroBannerUrl || '');
-    setBackgroundImageUrl(adminSettings.backgroundImageUrl || '');
+    if (!brandingDirtyAssetsRef.current.has('logoUrl')) {
+      setLogoUrl(adminSettings.logoUrl || '');
+    }
+    if (!brandingDirtyAssetsRef.current.has('faviconUrl')) {
+      setFaviconUrl(adminSettings.faviconUrl || '');
+    }
+    if (!brandingDirtyAssetsRef.current.has('heroBannerUrl')) {
+      setHeroBannerUrl(adminSettings.heroBannerUrl || '');
+    }
+    if (!brandingDirtyAssetsRef.current.has('backgroundImageUrl')) {
+      setBackgroundImageUrl(adminSettings.backgroundImageUrl || '');
+    }
     setSeoMetaTitle(adminSettings.seoMetaTitle || '');
     setSeoMetaDescription(adminSettings.seoMetaDescription || '');
     setSeoKeywords(adminSettings.seoKeywords || '');
@@ -1533,13 +1547,44 @@ export const AdminDashboard: React.FC = () => {
     }
   };
 
-  const handleAssetUpload = async (file: File, setter: (url: string) => void, label: string) => {
+  const handleAssetUpload = async (
+    file: File,
+    field: 'logoUrl' | 'faviconUrl' | 'heroBannerUrl' | 'backgroundImageUrl',
+    setter: (url: string) => void,
+    label: string
+  ) => {
+    brandingDirtyAssetsRef.current.add(field);
+    setUploadingBrandingAsset(field);
     try {
       const uploaded = await uploadDeviceFile(file);
       setter(uploaded.url);
-      showSuccess(`${label} uploaded. Click "Save Branding, SEO & Appearance" to apply.`);
+      // Save this single asset immediately so uploading both Header Logo and Favicon never loses either one
+      await adminSaveSettings({ [field]: uploaded.url });
+      brandingDirtyAssetsRef.current.delete(field);
+      showSuccess(`${label} uploaded and saved live.`);
     } catch (err) {
       showError(err, `Failed to upload ${label}.`);
+    } finally {
+      setUploadingBrandingAsset((prev) => (prev === field ? null : prev));
+    }
+  };
+
+  const handleAssetClear = async (
+    field: 'logoUrl' | 'faviconUrl' | 'heroBannerUrl' | 'backgroundImageUrl',
+    setter: (url: string) => void,
+    label: string
+  ) => {
+    brandingDirtyAssetsRef.current.add(field);
+    setUploadingBrandingAsset(field);
+    try {
+      setter('');
+      await adminSaveSettings({ [field]: '' });
+      brandingDirtyAssetsRef.current.delete(field);
+      showSuccess(`${label} cleared.`);
+    } catch (err) {
+      showError(err, `Failed to clear ${label}.`);
+    } finally {
+      setUploadingBrandingAsset((prev) => (prev === field ? null : prev));
     }
   };
 
@@ -1576,6 +1621,7 @@ export const AdminDashboard: React.FC = () => {
             'Hello Zedvevo Support, I need assistance with the Zedvevo platform.',
         },
       });
+      brandingDirtyAssetsRef.current.clear();
       showSuccess('Branding, theme colors, SEO metadata, WhatsApp support, and navigation labels saved.');
     } catch (err) {
       showError(err, 'Failed to save branding, SEO, and theme settings.');
@@ -3281,6 +3327,29 @@ export const AdminDashboard: React.FC = () => {
                     </div>
                     <p className="text-[11px] text-[#5A6B82] tabular-nums">
                       Weekly streams: {entry.weeklyStreams} · Unique listeners: {entry.uniqueListeners} · Likes: {entry.weeklyLikes} · Score: {Math.round(entry.score)}
+                      {(() => {
+                        const t = masterTracks.find((m) => m.id === entry.trackId);
+                        const raw = t?.createdAt || t?.releaseDate;
+                        let dt: Date | null = null;
+                        if (typeof raw === 'string' && raw.trim()) {
+                          const s = raw.trim();
+                          if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+                            const [y, m, d] = s.split('-').map(Number);
+                            dt = new Date(y, m - 1, d);
+                          } else {
+                            const p = new Date(s);
+                            if (!Number.isNaN(p.getTime())) dt = p;
+                          }
+                        } else if (raw && typeof raw === 'object') {
+                          const secs = Number(
+                            (raw as { seconds?: number; _seconds?: number }).seconds ??
+                              (raw as { seconds?: number; _seconds?: number })._seconds
+                          );
+                          if (Number.isFinite(secs) && secs > 0) dt = new Date(secs * 1000);
+                        }
+                        if (!dt) return null;
+                        return ` · Uploaded ${dt.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}`;
+                      })()}
                     </p>
                   </div>
                 ))}
@@ -3302,14 +3371,40 @@ export const AdminDashboard: React.FC = () => {
               Live Automated Weekly Contenders
             </h4>
             <div className="divide-y divide-[#DCE6F2]">
-              {computedWeeklyRankings.slice(0, 10).map((item, i) => (
+              {computedWeeklyRankings.slice(0, 10).map((item, i) => {
+                const t = masterTracks.find((m) => m.id === item.trackId);
+                const raw = t?.createdAt || t?.releaseDate;
+                let dt: Date | null = null;
+                if (typeof raw === 'string' && raw.trim()) {
+                  const s = raw.trim();
+                  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+                    const [y, m, d] = s.split('-').map(Number);
+                    dt = new Date(y, m - 1, d);
+                  } else {
+                    const p = new Date(s);
+                    if (!Number.isNaN(p.getTime())) dt = p;
+                  }
+                } else if (raw && typeof raw === 'object') {
+                  const secs = Number(
+                    (raw as { seconds?: number; _seconds?: number }).seconds ??
+                      (raw as { seconds?: number; _seconds?: number })._seconds
+                  );
+                  if (Number.isFinite(secs) && secs > 0) dt = new Date(secs * 1000);
+                }
+                const uploadedLabel = dt
+                  ? dt.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
+                  : '';
+                return (
                 <div key={item.trackId} className="py-2.5 flex items-center justify-between gap-3 text-xs">
                   <div className="flex items-center gap-3 min-w-0">
                     <span className="w-6 text-center font-extrabold text-[#236BCE] tabular-nums">#{i + 1}</span>
                     <SmartImage src={item.coverUrl} alt={item.title} fallbackType="music" fallbackLabel={item.title} className="w-9 h-9 rounded-lg object-cover shrink-0" />
                     <div className="min-w-0">
                       <p className="font-bold text-[#071B3A] truncate">{item.title}</p>
-                      <p className="text-[11px] text-[#5A6B82] truncate">{item.artistName}</p>
+                      <p className="text-[11px] text-[#5A6B82] truncate">
+                        {item.artistName}
+                        {uploadedLabel ? ` · Uploaded ${uploadedLabel}` : ''}
+                      </p>
                     </div>
                   </div>
                   <div className="text-right tabular-nums shrink-0 text-[11px] text-[#5A6B82]">
@@ -3317,7 +3412,8 @@ export const AdminDashboard: React.FC = () => {
                     <p>{item.uniqueListeners} listeners · {item.weeklyLikes} likes</p>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </div>
@@ -3854,42 +3950,69 @@ export const AdminDashboard: React.FC = () => {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {[
-              { label: 'Header Logo', val: logoUrl, setter: setLogoUrl },
-              { label: 'Favicon Icon', val: faviconUrl, setter: setFaviconUrl },
-              { label: 'Default Hero Image', val: heroBannerUrl, setter: setHeroBannerUrl },
-              { label: 'Background Overlay', val: backgroundImageUrl, setter: setBackgroundImageUrl },
-            ].map((asset) => (
-              <div key={asset.label} className="bg-[#F5F7FA] rounded-2xl p-4 border border-[#DCE6F2] space-y-2 text-center">
-                <p className="text-xs font-bold text-[#071B3A]">{asset.label}</p>
-                {asset.val && (
-                  <SmartImage src={asset.val} alt={asset.label} fallbackType="banner" className="w-14 h-14 mx-auto rounded-xl object-cover border border-[#DCE6F2]" />
-                )}
-                <label className="block bg-white border border-[#DCE6F2] hover:border-[#236BCE] rounded-xl py-2 px-3 text-[11px] font-bold text-[#071B3A] cursor-pointer">
-                  Upload From Device
-                  <input
-                    type="file"
-                    accept={
-                      asset.label === 'Favicon Icon'
-                        ? 'image/jpeg,image/png,image/webp,image/svg+xml,image/x-icon,image/vnd.microsoft.icon,.ico'
-                        : 'image/jpeg,image/png,image/webp,image/svg+xml'
-                    }
-                    onChange={(e) => {
-                      const inputEl = e.currentTarget;
-                      const f = e.target.files?.[0];
-                      window.setTimeout(() => { try { inputEl.value = ''; } catch {} }, 0);
-                      if (f) void handleAssetUpload(f, asset.setter, asset.label);
-                    }}
-                    className="hidden"
-                  />
-                </label>
-                {asset.val && (
-                  <button type="button" onClick={() => asset.setter('')} className="text-[11px] font-semibold text-[#5A6B82] hover:text-[#071B3A]">
-                    Clear
-                  </button>
-                )}
-              </div>
-            ))}
+            {(
+              [
+                { field: 'logoUrl', label: 'Header Logo', val: logoUrl, setter: setLogoUrl, isIcon: true },
+                { field: 'faviconUrl', label: 'Favicon Icon', val: faviconUrl, setter: setFaviconUrl, isIcon: true },
+                { field: 'heroBannerUrl', label: 'Default Hero Image', val: heroBannerUrl, setter: setHeroBannerUrl, isIcon: false },
+                { field: 'backgroundImageUrl', label: 'Background Overlay', val: backgroundImageUrl, setter: setBackgroundImageUrl, isIcon: false },
+              ] as const
+            ).map((asset) => {
+              const isBusy = uploadingBrandingAsset === asset.field;
+              return (
+                <div key={asset.field} className="bg-[#F5F7FA] rounded-2xl p-4 border border-[#DCE6F2] space-y-2 text-center">
+                  <p className="text-xs font-bold text-[#071B3A]">{asset.label}</p>
+                  {asset.val &&
+                    (asset.isIcon ? (
+                      <img
+                        src={asset.val}
+                        alt={asset.label}
+                        className="w-14 h-14 mx-auto rounded-xl object-contain bg-[#071B3A] p-1 border border-[#DCE6F2]"
+                      />
+                    ) : (
+                      <SmartImage
+                        src={asset.val}
+                        alt={asset.label}
+                        fallbackType="banner"
+                        className="w-14 h-14 mx-auto rounded-xl object-cover border border-[#DCE6F2]"
+                      />
+                    ))}
+                  <label
+                    className={`block bg-white border border-[#DCE6F2] hover:border-[#236BCE] rounded-xl py-2 px-3 text-[11px] font-bold text-[#071B3A] ${
+                      isBusy ? 'opacity-60 cursor-wait' : 'cursor-pointer'
+                    }`}
+                  >
+                    {isBusy ? 'Uploading...' : 'Upload From Device'}
+                    <input
+                      type="file"
+                      disabled={isBusy}
+                      accept={
+                        asset.field === 'faviconUrl'
+                          ? 'image/jpeg,image/png,image/webp,image/svg+xml,image/x-icon,image/vnd.microsoft.icon,image/ico,.ico'
+                          : 'image/jpeg,image/png,image/webp,image/svg+xml'
+                      }
+                      onChange={(e) => {
+                        const inputEl = e.currentTarget;
+                        const f = e.target.files?.[0];
+                        window.setTimeout(() => { try { inputEl.value = ''; } catch {} }, 0);
+                        if (f) void handleAssetUpload(f, asset.field, asset.setter, asset.label);
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+                  {asset.val && (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void handleAssetClear(asset.field, asset.setter, asset.label)}
+                      className="text-[11px] font-semibold text-[#5A6B82] hover:text-[#071B3A] disabled:opacity-50"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              );
+            })}
           </div>
 
           <div className="space-y-3 pt-2 border-t border-[#E8EEF6]">
