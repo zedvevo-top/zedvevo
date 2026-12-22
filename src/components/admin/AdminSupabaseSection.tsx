@@ -109,7 +109,40 @@ create table if not exists public.server_config (
   updated_by text,
   updated_at timestamptz not null default now()
 );
-alter table public.server_config enable row level security;`;
+alter table public.server_config enable row level security;
+
+-- Dedicated Lipila Mobile Money transactions table (tracks successful, failed, cancelled, timeout & pending payments)
+create table if not exists public.lipila_transactions (
+  id text primary key,
+  payment_reference text unique not null,
+  provider_transaction_id text,
+  user_id text,
+  user_email text,
+  upload_id text,
+  upload_type text,
+  title text,
+  amount numeric default 0,
+  currency text default 'ZMW',
+  payment_method text,
+  phone_number text,
+  status text not null default 'pending',
+  workflow_status text not null default 'PENDING_PAYMENT',
+  failure_reason text,
+  payload jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+alter table public.lipila_transactions enable row level security;
+drop policy if exists "zedvevo_lipila_admin_all" on public.lipila_transactions;
+create policy "zedvevo_lipila_admin_all" on public.lipila_transactions
+  for all to authenticated
+  using (lower(auth.jwt() ->> 'email') in ('songiezkuchalo@gmail.com','topkuchalo@gmail.com','aluyetaxizambia@gmail.com','bantuplayservice@gmail.com','zedvevopro@gmail.com'))
+  with check (lower(auth.jwt() ->> 'email') in ('songiezkuchalo@gmail.com','topkuchalo@gmail.com','aluyetaxizambia@gmail.com','bantuplayservice@gmail.com','zedvevopro@gmail.com'));
+begin
+  alter publication supabase_realtime add table public.lipila_transactions;
+exception when duplicate_object then
+  null;
+end $$;`;
 
 interface AdminSupabaseSectionProps {
   onSuccess: (msg: string) => void;

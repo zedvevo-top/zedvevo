@@ -794,15 +794,24 @@ export const AdminDashboard: React.FC = () => {
     }
   }, [tab, isAdmin]);
 
-  // Real-time SSE sync so admins see payment & upload status updates immediately
+  // Real-time SSE sync + automatic background check while pending Lipila payments exist
   useEffect(() => {
     if (!isAdmin || tab !== 'finance') return;
     const onPaymentSync = () => {
       void loadLipilaLedger();
     };
     window.addEventListener('zedvevo:payment-sync', onPaymentSync);
-    return () => window.removeEventListener('zedvevo:payment-sync', onPaymentSync);
-  }, [isAdmin, tab]);
+    const hasPending = (lipilaSummary?.pending ?? 0) > 0 || lipilaTransactions.some((t) => t.status === 'pending');
+    const pollTimer = hasPending
+      ? window.setInterval(() => {
+          void loadLipilaLedger();
+        }, 8000)
+      : null;
+    return () => {
+      window.removeEventListener('zedvevo:payment-sync', onPaymentSync);
+      if (pollTimer) window.clearInterval(pollTimer);
+    };
+  }, [isAdmin, tab, lipilaSummary?.pending, lipilaTransactions.length]);
 
   const loadMediaMigrationAudit = async () => {
     if (!isAdmin) return;

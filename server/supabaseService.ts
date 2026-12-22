@@ -1549,3 +1549,107 @@ export async function writeEncryptedServerConfigToSupabase(
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
 }
+
+export async function upsertLipilaTransactionRowInSupabase(
+  tx: Record<string, unknown>,
+  options?: { userAccessToken?: string }
+): Promise<{ ok: boolean; missingTable?: boolean; error?: string }> {
+  const ref = asString(tx.paymentReference || tx.id, '').trim();
+  if (!ref) return { ok: false, error: 'Missing paymentReference.' };
+  const writeCtx = resolveWriteClient(options?.userAccessToken);
+  if (!writeCtx) {
+    return { ok: false, error: 'Supabase write access not configured.' };
+  }
+  try {
+    const cleanPayload = sanitizeJsonPayload(tx, ref);
+    const { error } = await writeCtx.client.from('lipila_transactions').upsert(
+      [
+        {
+          id: ref,
+          payment_reference: ref,
+          provider_transaction_id: asString(tx.providerTransactionId, '').slice(0, 160) || null,
+          user_id: asString(tx.userId, '').slice(0, 160) || null,
+          user_email: asString(tx.userEmail, '').slice(0, 240) || null,
+          upload_id: asString(tx.uploadId, '').slice(0, 160) || null,
+          upload_type: asString(tx.uploadType || tx.kind, 'song').slice(0, 40),
+          title: asString(tx.title, '').slice(0, 240) || null,
+          amount: asNumber(tx.amount, 0),
+          currency: asString(tx.currency, 'ZMW').slice(0, 12),
+          payment_method: asString(tx.paymentMethod, '').slice(0, 80) || null,
+          phone_number: asString(tx.phoneNumber || tx.maskedPhone, '').slice(0, 60) || null,
+          status: asString(tx.status, 'pending').slice(0, 40),
+          workflow_status: asString(tx.workflowStatus, 'PENDING_PAYMENT').slice(0, 40),
+          failure_reason: asString(tx.failureReason || tx.mediaError, '').slice(0, 480) || null,
+          payload: cleanPayload,
+          created_at: asIsoTimestamp(tx.createdAt),
+          updated_at: asIsoTimestamp(tx.updatedAt || tx.createdAt),
+        },
+      ],
+      { onConflict: 'id' }
+    );
+    if (error) {
+      if (error.code === 'PGRST205' || error.code === '42P01') {
+        return { ok: false, missingTable: true, error: error.message };
+      }
+      return { ok: false, error: formatSupabaseError(error) };
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+export async function listLipilaTransactionRowsFromSupabase(
+  limitCount = 500,
+  options?: { userAccessToken?: string }
+): Promise<{ ok: boolean; rows: Record<string, unknown>[]; missingTable?: boolean }> {
+  const reader = resolveReadClient(options?.userAccessToken);
+  if (!reader) return { ok: false, rows: [] };
+  try {
+    const { data, error } = await reader
+      .from('lipila_transactions')
+      .select('id,payload,status,workflow_status,failure_reason,provider_transaction_id,updated_at')
+      .order('updated_at', { ascending: false })
+      .limit(Math.min(Math.max(1, limitCount), 1000));
+    if (error) {
+      if (error.code === 'PGRST205' || error.code === '42P01') {
+        return { ok: false, rows: [], missingTable: true };
+      }
+      return { ok: false, rows: [] };
+    }
+    const rows: Record<string, unknown>[] = [];
+    for (const row of data || []) {
+      const r = row as {
+        id?: string;
+        payload?: unknown;
+        status?: string;
+        workflow_status?: string;
+        failure_reason?: string;
+        provider_transaction_id?: string;
+        updated_at?: string;
+      };
+      const base =
+        r.payload && typeof r.payload === 'object' && !Array.isArray(r.payload)
+          ? { ...(r.payload as Record<string, unknown>) }
+          : {};
+      const resolvedId = asString(base.paymentReference || base.id || r.id, '').trim();
+      if (!resolvedId) continue;
+      rows.push({
+        ...base,
+        id: resolvedId,
+        paymentReference: resolvedId,
+        ...(r.status && !base.status ? { status: r.status } : {}),
+        ...(r.workflow_status && !base.workflowStatus ? { workflowStatus: r.workflow_status } : {}),
+        ...(r.failure_reason && !base.failureReason ? { failureReason: r.failure_reason } : {}),
+        ...(r.provider_transaction_id && !base.providerTransactionId
+          ? { providerTransactionId: r.provider_transaction_id }
+          : {}),
+        ...(r.updated_at && !base.updatedAt ? { updatedAt: r.updated_at } : {}),
+      });
+    }
+    return { ok: true, rows };
+  } catch {
+    return { ok: false, rows: [] };
+  }
+}
+
