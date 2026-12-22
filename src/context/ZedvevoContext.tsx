@@ -13326,7 +13326,10 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       paymentStatus: data.paymentStatus || (isEdit ? undefined : 'admin_added'),
       registrationReference: data.registrationReference,
       amountPaidZmw: data.amountPaidZmw !== undefined ? Math.max(0, Number(data.amountPaidZmw)) : undefined,
-      voteCount: Math.max(0, Math.round(Number(data.voteCount ?? 0))),
+      voteCount:
+        data.voteCount !== undefined
+          ? Math.max(0, Math.round(Number(data.voteCount) || 0))
+          : Math.max(0, Math.round(Number(awardNominees.find((n) => n.id === id)?.voteCount ?? 0))),
       isWinner: Boolean(data.isWinner),
       submittedByUid: data.submittedByUid || firebaseUser.uid,
       updatedAt: serverTimestamp(),
@@ -13734,6 +13737,31 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return out;
     };
 
+    const parseAnyTsMs = (val: unknown): number => {
+      if (typeof val === 'string') {
+        const ms = Date.parse(val);
+        return Number.isNaN(ms) ? 0 : ms;
+      }
+      if (val && typeof val === 'object') {
+        const obj = val as { toDate?: () => Date; seconds?: number; _seconds?: number };
+        if (typeof obj.toDate === 'function') {
+          try {
+            return obj.toDate().getTime();
+          } catch {
+            return 0;
+          }
+        }
+        const sec =
+          typeof obj.seconds === 'number'
+            ? obj.seconds
+            : typeof obj._seconds === 'number'
+              ? obj._seconds
+              : null;
+        if (sec !== null && Number.isFinite(sec)) return sec * 1000;
+      }
+      return 0;
+    };
+
     const mergeById = <T extends { id?: string; uid?: string }>(
       prev: T[],
       incoming: T[],
@@ -13753,8 +13781,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         } else {
           const existing = map.get(k) as Record<string, unknown>;
           const next = item as Record<string, unknown>;
-          const existingTs = Date.parse(String(existing.updatedAt || existing.createdAt || '')) || 0;
-          const nextTs = Date.parse(String(next.updatedAt || next.createdAt || '')) || 0;
+          const existingTs = parseAnyTsMs(existing.updatedAt || existing.createdAt);
+          const nextTs = parseAnyTsMs(next.updatedAt || next.createdAt);
           const baseMerged = nextTs >= existingTs ? { ...existing, ...next } : { ...next, ...existing };
           const preserved =
             keyField === 'uid' ? preserveMediaFields(existing, baseMerged) : baseMerged;
@@ -14037,8 +14065,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
                 map.set(k, item);
               } else {
                 const exRec = existing as Record<string, unknown>;
-                const exTs = Date.parse(String(exRec.updatedAt || exRec.createdAt || '')) || 0;
-                const incTs = Date.parse(String(incRec.updatedAt || incRec.createdAt || '')) || 0;
+                const exTs = parseAnyTsMs(exRec.updatedAt || exRec.createdAt);
+                const incTs = parseAnyTsMs(incRec.updatedAt || incRec.createdAt);
                 // Prefer authoritative incoming server record when it is newer or equal (prevents stale artist names/artwork sticking)
                 const mergedRaw: Record<string, unknown> = incTs >= exTs ? { ...exRec, ...incRec } : { ...incRec, ...exRec };
                 const merged: Record<string, unknown> =
@@ -14509,10 +14537,18 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const snapshot = buildSupabaseSnapshot();
       const nextHashes = new Map<SupabaseTableName, string>();
       const changed: Partial<Record<SupabaseTableName, Record<string, unknown>[]>> = {};
+      // Award campaigns/categories/nominees are updated explicitly on admin edit and atomically on server vote;
+      // never blindly overwrite them from stale browser memory during background auto-sync.
+      const SKIP_AUTO_PUSH_TABLES = new Set<SupabaseTableName>([
+        'awards_campaigns',
+        'award_categories',
+        'award_nominees',
+      ]);
       for (const [tbl, rows] of Object.entries(snapshot) as Array<[SupabaseTableName, Record<string, unknown>[] | undefined]>) {
         if (!Array.isArray(rows)) continue;
         const hash = hashSupabaseRows(rows);
         nextHashes.set(tbl, hash);
+        if (SKIP_AUTO_PUSH_TABLES.has(tbl)) continue;
         const prevHash = supabaseTableHashesRef.current.get(tbl);
         if (rows.length > 0 && prevHash !== hash) {
           changed[tbl] = rows;

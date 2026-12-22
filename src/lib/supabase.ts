@@ -372,6 +372,25 @@ function asIso(v: unknown): string {
     const ms = Date.parse(v);
     if (!Number.isNaN(ms)) return new Date(ms).toISOString();
   }
+  if (v && typeof v === 'object') {
+    const obj = v as { toDate?: () => Date; seconds?: number; _seconds?: number };
+    if (typeof obj.toDate === 'function') {
+      try {
+        return obj.toDate().toISOString();
+      } catch {
+        // Fallback below
+      }
+    }
+    const sec =
+      typeof obj.seconds === 'number'
+        ? obj.seconds
+        : typeof obj._seconds === 'number'
+          ? obj._seconds
+          : null;
+    if (sec !== null && Number.isFinite(sec)) {
+      return new Date(sec * 1000).toISOString();
+    }
+  }
   return new Date().toISOString();
 }
 
@@ -545,6 +564,26 @@ export async function supabaseDirectUpsert(
   const id = String(record.id || record.uid || '').trim();
   if (!id) return { ok: false, error: 'Record id missing.' };
   const row = mapClientRecordToRow(table, record, id);
+  // Protect server-authoritative award vote totals from stale browser overwrites
+  if (table === 'award_nominees' || table === 'award_categories' || table === 'awards_campaigns') {
+    const { data: existing } = await client
+      .from(table)
+      .select('id,updated_at,payload')
+      .eq('id', id)
+      .maybeSingle();
+    if (existing) {
+      const exRow = existing as { updated_at?: string | null; payload?: Record<string, unknown> | null };
+      const exPayload = exRow.payload && typeof exRow.payload === 'object' ? exRow.payload : {};
+      const exTs = Math.max(
+        exPayload.updatedAt ? Date.parse(asIso(exPayload.updatedAt)) || 0 : 0,
+        exRow.updated_at ? Date.parse(String(exRow.updated_at)) || 0 : 0
+      );
+      const inTs = record.updatedAt || record.updated_at ? Date.parse(asIso(record.updatedAt || record.updated_at)) || 0 : 0;
+      if (exTs > inTs) {
+        return { ok: true };
+      }
+    }
+  }
   const { error } = await client.from(table).upsert([row], { onConflict: 'id' });
   if (error) {
     if (error.code === 'PGRST204' || error.code === '42703') {

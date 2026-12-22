@@ -15775,6 +15775,41 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object' && !Array.isArray(item)))
           .slice(0, 1000);
       }
+      // Protect server-authoritative award vote counts from stale browser push overwrites
+      const parseAwardTs = (val: unknown): number => {
+        if (typeof val === 'string') {
+          const ms = Date.parse(val);
+          return Number.isNaN(ms) ? 0 : ms;
+        }
+        if (val && typeof val === 'object') {
+          const o = val as { seconds?: number; _seconds?: number };
+          const sec = typeof o.seconds === 'number' ? o.seconds : typeof o._seconds === 'number' ? o._seconds : null;
+          if (sec !== null && Number.isFinite(sec)) return sec * 1000;
+        }
+        return 0;
+      };
+      for (const protectedTbl of ['awards_campaigns', 'award_categories', 'award_nominees'] as const) {
+        const incomingRows = sanitized[protectedTbl];
+        if (!incomingRows || incomingRows.length === 0) continue;
+        const existingRows = await listSupabaseRows(protectedTbl, 1000, { userAccessToken: sbToken }).catch(() => []);
+        if (existingRows.length === 0) continue;
+        const existingById = new Map<string, Record<string, unknown>>();
+        for (const row of existingRows) {
+          const rid = String(row.id || '').trim();
+          if (rid) existingById.set(rid, row);
+        }
+        const filtered = incomingRows.filter((item) => {
+          const rid = String(item.id || '').trim();
+          if (!rid) return true;
+          const existing = existingById.get(rid);
+          if (!existing) return true;
+          const exTs = parseAwardTs(existing.updatedAt || existing.updated_at);
+          const inTs = parseAwardTs(item.updatedAt || item.updated_at);
+          return !(exTs > inTs);
+        });
+        if (filtered.length > 0) sanitized[protectedTbl] = filtered;
+        else delete sanitized[protectedTbl];
+      }
       const result = await pushBatchToSupabase(sanitized, { userAccessToken: sbToken });
       if (!result.ok && result.totalPushed === 0 && result.error) {
         res.status(503).json(result);
