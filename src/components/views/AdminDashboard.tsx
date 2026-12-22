@@ -1913,37 +1913,57 @@ export const AdminDashboard: React.FC = () => {
 
         return (
         <div className="space-y-6">
-          {/* Real-Time Site Views & Live Platform Telemetry */}
-          <div className="bg-gradient-to-r from-[#071B3A] to-[#1D5BB3] rounded-3xl p-5 md:p-6 text-white shadow-lg flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-            <div className="space-y-1">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-[#93C5FD] flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" /> Real-Time Site Views
-              </p>
-              <h3 className="font-display text-2xl md:text-3xl font-extrabold tabular-nums">
-                {siteMetrics.totalViews.toLocaleString()} Total Site Views
-              </h3>
-              <p className="text-xs text-blue-100/90">
-                Live platform traffic, active audience sessions, and catalog streams across Zedvevo.
-              </p>
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 shrink-0">
-              <div className="bg-white/10 border border-white/15 rounded-2xl px-4 py-3">
-                <p className="text-[10px] font-bold uppercase text-blue-200">Today&apos;s Views</p>
-                <p className="text-xl font-extrabold tabular-nums mt-0.5">{siteMetrics.dailyViews.toLocaleString()}</p>
+          {/* Real-Time Site Views & Permanent Cumulative Analytics */}
+          <div className="bg-gradient-to-r from-[#071B3A] to-[#1D5BB3] rounded-3xl p-5 md:p-6 text-white shadow-lg space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#93C5FD] flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" /> Permanent Site Views
+                </p>
+                <h3 className="font-display text-2xl md:text-3xl font-extrabold tabular-nums">
+                  {siteMetrics.totalViews.toLocaleString()} Total Lifetime Views
+                </h3>
+                <p className="text-xs text-blue-100/90">
+                  Cumulative database-backed traffic across all browsers and devices (never resets).
+                </p>
               </div>
-              <div className="bg-white/10 border border-white/15 rounded-2xl px-4 py-3">
-                <p className="text-[10px] font-bold uppercase text-blue-200">Active Now</p>
-                <p className="text-xl font-extrabold text-emerald-300 tabular-nums mt-0.5">
+              <div className="bg-white/10 border border-white/15 rounded-2xl px-4 py-3 shrink-0 min-w-[140px]">
+                <p className="text-[10px] font-bold uppercase text-blue-200">Live Active Now</p>
+                <p className="text-2xl font-extrabold text-emerald-300 tabular-nums mt-0.5">
                   {(siteMetrics.activeVisitors || 1).toLocaleString()}
                 </p>
               </div>
-              <div className="bg-white/10 border border-white/15 rounded-2xl px-4 py-3">
-                <p className="text-[10px] font-bold uppercase text-blue-200">Total Plays</p>
-                <p className="text-xl font-extrabold tabular-nums mt-0.5">{totalSongPlays.toLocaleString()}</p>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2.5">
+              <div className="bg-white/10 border border-white/15 rounded-2xl px-3.5 py-2.5">
+                <p className="text-[10px] font-bold uppercase text-blue-200">Today</p>
+                <p className="text-lg font-extrabold tabular-nums mt-0.5">{siteMetrics.dailyViews.toLocaleString()}</p>
               </div>
-              <div className="bg-white/10 border border-white/15 rounded-2xl px-4 py-3">
+              <div className="bg-white/10 border border-white/15 rounded-2xl px-3.5 py-2.5">
+                <p className="text-[10px] font-bold uppercase text-blue-200">Yesterday</p>
+                <p className="text-lg font-extrabold tabular-nums mt-0.5">{(siteMetrics.yesterdayViews || 0).toLocaleString()}</p>
+              </div>
+              <div className="bg-white/10 border border-white/15 rounded-2xl px-3.5 py-2.5">
+                <p className="text-[10px] font-bold uppercase text-blue-200">This Week</p>
+                <p className="text-lg font-extrabold tabular-nums mt-0.5">{(siteMetrics.weeklyViews || siteMetrics.dailyViews).toLocaleString()}</p>
+              </div>
+              <div className="bg-white/10 border border-white/15 rounded-2xl px-3.5 py-2.5">
+                <p className="text-[10px] font-bold uppercase text-blue-200">This Month</p>
+                <p className="text-lg font-extrabold tabular-nums mt-0.5">{(siteMetrics.monthlyViews || siteMetrics.dailyViews).toLocaleString()}</p>
+              </div>
+              <div className="bg-white/10 border border-white/15 rounded-2xl px-3.5 py-2.5">
+                <p className="text-[10px] font-bold uppercase text-blue-200">Visitors</p>
+                <p className="text-lg font-extrabold tabular-nums mt-0.5">
+                  {Math.max(profiles.length, siteMetrics.registeredVisitors || 0).toLocaleString()}
+                </p>
+              </div>
+              <div className="bg-white/10 border border-white/15 rounded-2xl px-3.5 py-2.5">
+                <p className="text-[10px] font-bold uppercase text-blue-200">Total Plays</p>
+                <p className="text-lg font-extrabold tabular-nums mt-0.5">{totalSongPlays.toLocaleString()}</p>
+              </div>
+              <div className="bg-white/10 border border-white/15 rounded-2xl px-3.5 py-2.5">
                 <p className="text-[10px] font-bold uppercase text-blue-200">Video Views</p>
-                <p className="text-xl font-extrabold tabular-nums mt-0.5">{totalCatalogVideoViews.toLocaleString()}</p>
+                <p className="text-lg font-extrabold tabular-nums mt-0.5">{totalCatalogVideoViews.toLocaleString()}</p>
               </div>
             </div>
           </div>

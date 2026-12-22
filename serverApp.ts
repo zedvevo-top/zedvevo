@@ -8148,17 +8148,29 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
     if (!gw.ok) {
       const wf = derivePaymentWorkflowStatus(tx);
+      const isTxFailed =
+        tx.status === 'insufficient_funds' ||
+        tx.status === 'declined' ||
+        tx.status === 'cancelled' ||
+        tx.status === 'timeout' ||
+        tx.status === 'failed';
+      const fallbackMsg = isTxFailed
+        ? tx.failureReason || tx.statusMessage || 'Payment failed.'
+        : expiredPrompt
+          ? 'Payment prompt timed out before PIN approval. Upload cancelled — please try again.'
+          : gw.message || 'Waiting for Mobile Money confirmation from Lipila.';
       res.json({
         status: tx.status,
         workflowStatus: wf,
-        failureReason: tx.failureReason,
+        failureReason: isTxFailed ? fallbackMsg : tx.failureReason,
         verified: false,
-        expiredPrompt,
+        expiredPrompt: !isTxFailed && expiredPrompt,
         paymentReference: tx.paymentReference,
         amount: tx.amount,
         currency: tx.currency,
         method: tx.paymentMethod,
-        message: gw.message || 'Waiting for Mobile Money confirmation from Lipila.',
+        message: fallbackMsg,
+        error: isTxFailed ? fallbackMsg : undefined,
       });
       return;
     }
@@ -8230,32 +8242,45 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
 
     const prevStatus = tx.status;
+    const prevWasTerminalFail =
+      prevStatus === 'insufficient_funds' ||
+      prevStatus === 'declined' ||
+      prevStatus === 'cancelled' ||
+      prevStatus === 'timeout' ||
+      prevStatus === 'failed';
     const isTerminalFail =
       gw.status === 'insufficient_funds' ||
       gw.status === 'declined' ||
       gw.status === 'cancelled' ||
       gw.status === 'timeout' ||
       gw.status === 'failed';
-    const failMsg = isTerminalFail
-      ? gw.message ||
-        (gw.status === 'insufficient_funds'
-          ? 'Your mobile-money account has insufficient funds to complete this payment.'
-          : gw.status === 'cancelled'
-            ? 'Payment was cancelled on the handset.'
-            : gw.status === 'timeout'
-              ? 'Payment prompt expired or timed out before confirmation.'
-              : 'Payment was declined by the mobile-money provider.')
-      : gw.message;
+    const keepPrevFailure = prevWasTerminalFail && !isTerminalFail && gw.status === 'pending';
+    const effectiveStatus: LipilaPaymentStatus = keepPrevFailure ? prevStatus : gw.status;
+    const effectiveTerminalFail = isTerminalFail || keepPrevFailure;
+    const failMsg = keepPrevFailure
+      ? tx.failureReason || tx.statusMessage || 'Payment failed.'
+      : isTerminalFail
+        ? gw.message ||
+          (gw.status === 'insufficient_funds'
+            ? 'Your mobile-money account has insufficient funds to complete this payment.'
+            : gw.status === 'cancelled'
+              ? 'Payment was cancelled on the handset.'
+              : gw.status === 'timeout'
+                ? 'Payment prompt expired or timed out before confirmation.'
+                : 'Payment was declined by the mobile-money provider.')
+        : expiredPrompt
+          ? 'Payment prompt timed out before PIN approval. Upload cancelled — please try again.'
+          : gw.message;
 
-    tx.status = gw.status;
-    tx.workflowStatus = isTerminalFail ? 'PAYMENT_FAILED' : 'PENDING_PAYMENT';
-    tx.failureReason = isTerminalFail ? failMsg : undefined;
+    tx.status = effectiveStatus;
+    tx.workflowStatus = effectiveTerminalFail ? 'PAYMENT_FAILED' : 'PENDING_PAYMENT';
+    tx.failureReason = effectiveTerminalFail ? failMsg : undefined;
     tx.providerTransactionId = gw.providerTransactionId || tx.providerTransactionId;
     tx.statusMessage = failMsg;
     tx.gatewayResponse = gw.raw;
     tx.updatedAt = nowIso;
     writeLedger(ledger);
-    if (isTerminalFail || prevStatus !== gw.status) {
+    if ((isTerminalFail && prevStatus !== effectiveStatus) || (!keepPrevFailure && prevStatus !== effectiveStatus)) {
       await saveLipilaTxToSupabase(tx, undefined, req.authToken);
       await persistLipilaTxToFirestore(tx, req.authToken);
       broadcastPaymentSync(tx);
@@ -8266,14 +8291,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       workflowStatus: tx.workflowStatus,
       failureReason: tx.failureReason,
       verified: false,
-      expiredPrompt: !isTerminalFail && expiredPrompt,
+      expiredPrompt: !effectiveTerminalFail && expiredPrompt,
       paymentReference: tx.paymentReference,
       providerTransactionId: tx.providerTransactionId,
       amount: tx.amount,
       currency: tx.currency,
       method: tx.paymentMethod,
       message: failMsg,
-      error: isTerminalFail ? failMsg : undefined,
+      error: effectiveTerminalFail ? failMsg : undefined,
     });
   }));
 
@@ -8632,20 +8657,28 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           tx.gatewayResponse = gw.raw;
           updatedUploadTx = tx;
         } else if (gw.ok) {
+          const prevWasFail =
+            tx.status === 'insufficient_funds' ||
+            tx.status === 'declined' ||
+            tx.status === 'cancelled' ||
+            tx.status === 'timeout' ||
+            tx.status === 'failed';
           const isTerminalFail =
             gw.status === 'insufficient_funds' ||
             gw.status === 'declined' ||
             gw.status === 'cancelled' ||
             gw.status === 'timeout' ||
             gw.status === 'failed';
-          tx.status = gw.status;
-          tx.workflowStatus = isTerminalFail ? 'PAYMENT_FAILED' : 'PENDING_PAYMENT';
-          tx.failureReason = isTerminalFail ? gw.message : undefined;
-          tx.providerTransactionId = gw.providerTransactionId || tx.providerTransactionId;
-          tx.statusMessage = gw.message;
-          tx.updatedAt = nowIso;
-          tx.gatewayResponse = gw.raw;
-          updatedUploadTx = tx;
+          if (!(prevWasFail && gw.status === 'pending')) {
+            tx.status = gw.status;
+            tx.workflowStatus = isTerminalFail ? 'PAYMENT_FAILED' : 'PENDING_PAYMENT';
+            tx.failureReason = isTerminalFail ? gw.message : undefined;
+            tx.providerTransactionId = gw.providerTransactionId || tx.providerTransactionId;
+            tx.statusMessage = gw.message;
+            tx.updatedAt = nowIso;
+            tx.gatewayResponse = gw.raw;
+            updatedUploadTx = tx;
+          }
         }
       }
     }
@@ -12085,8 +12118,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         ).slice(0, 280);
         badge = `${trackIds.length} songs`;
       } else if (type === 'video') {
+        const fsYtId =
+          typeof fsDoc.youtubeId === 'string' && /^[a-zA-Z0-9_-]{11}$/.test(fsDoc.youtubeId.trim())
+            ? fsDoc.youtubeId.trim()
+            : extractYouTubeId(String(fsDoc.videoUrl || fsDoc.youtubeUrl || fsDoc.sourceUrl || ''));
         title = String(fsDoc.title || 'Zedvevo Video').trim();
-        creatorName = String(fsDoc.artistName || fsDoc.channelName || 'Zedvevo Videos').trim();
+        creatorName = String(fsDoc.artistName || fsDoc.channelName || fsDoc.channelTitle || 'Zedvevo Videos').trim();
         const featSuffix = featuring ? ` ft. ${featuring}` : '';
         const viewCount = Number(fsDoc.views ?? fsDoc.plays ?? 0);
         const viewsText = `${(Number.isFinite(viewCount) ? viewCount : 0).toLocaleString()} views`;
@@ -12094,9 +12131,34 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           fsDoc.thumbnailUrl ||
             fsDoc.coverUrl ||
             fsDoc.ogImageUrl ||
-            (fsDoc.youtubeId ? `https://i.ytimg.com/vi/${fsDoc.youtubeId}/hqdefault.jpg` : '')
+            (fsYtId ? `https://i.ytimg.com/vi/${fsYtId}/hqdefault.jpg` : '')
         );
-        description = `${creatorName}${featSuffix} • ${title} • ${viewsText}${fsDoc.description ? ` — ${String(fsDoc.description)}` : ''}`.slice(0, 280);
+        if (fsYtId) {
+          fsDoc.youtubeId = fsYtId;
+          const isGenericImage = !rawImage || /zedvevo-(og\.png|logo\.svg|icon)/i.test(rawImage);
+          const needsDesc = !fsDoc.description || !String(fsDoc.description).trim();
+          const needsMeta = !title || title === 'Zedvevo Video' || !creatorName || creatorName === 'Zedvevo Videos';
+          if (isGenericImage || needsDesc || needsMeta) {
+            const ytMeta = await fetchRealYouTubeShareMetadata(fsYtId).catch(() => null);
+            if (ytMeta) {
+              if (needsMeta && ytMeta.title) title = ytMeta.title;
+              if ((!creatorName || creatorName === 'Zedvevo Videos') && ytMeta.channelTitle) {
+                creatorName = ytMeta.channelTitle;
+              }
+              if (isGenericImage && ytMeta.thumbnailUrl) rawImage = ytMeta.thumbnailUrl;
+              if (needsDesc && ytMeta.description) fsDoc.description = ytMeta.description;
+            }
+          }
+          if (!rawImage || /zedvevo-(og\.png|logo\.svg|icon)/i.test(rawImage)) {
+            rawImage = `https://i.ytimg.com/vi/${fsYtId}/hqdefault.jpg`;
+          }
+        }
+        const rawDesc = typeof fsDoc.description === 'string' ? fsDoc.description.trim() : '';
+        description = (
+          fsYtId && rawDesc
+            ? `${creatorName}${featSuffix} • ${rawDesc}`
+            : `${creatorName}${featSuffix} • ${title} • ${viewsText}${rawDesc ? ` — ${rawDesc}` : ''}`
+        ).slice(0, 280);
         badge = fsDoc.duration ? String(fsDoc.duration).trim() : '';
       } else if (type === 'post') {
         creatorName = String(fsDoc.userName || fsDoc.authorName || 'Zedvevo Creator').trim();
@@ -12226,54 +12288,247 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     if (cached) return cached;
 
     if (type === 'video') {
-      const ytMatch = clean.match(/([a-zA-Z0-9_-]{11})$/);
-      const ytId = /^[a-zA-Z0-9_-]{11}$/.test(clean) ? clean : ytMatch?.[1];
+      const ytFromUrl = extractYouTubeId(clean);
+      const ytMatch = clean.match(/(?:^|[-_])([a-zA-Z0-9_-]{11})$/);
+      const ytId =
+        ytFromUrl ||
+        (/^[a-zA-Z0-9_-]{11}$/.test(clean) ? clean : ytMatch?.[1] || null);
       if (ytId) {
-        const cachedOfficial = officialVideosCache.videos.find((v) => v.youtubeId === ytId);
-        if (cachedOfficial) {
+        const ytMeta = await fetchRealYouTubeShareMetadata(ytId);
+        if (ytMeta) {
           return {
             type: 'video',
             id: ytId,
             slug: clean,
-            title: cachedOfficial.title,
-            description: cachedOfficial.description || `Watch ${cachedOfficial.title} on Zedvevo Videos.`,
-            creatorName: cachedOfficial.channelTitle || 'Zedvevo Videos',
-            thumbnailUrl: cachedOfficial.thumbnailUrl,
-            ogImageUrl: cachedOfficial.thumbnailUrl,
-            category: 'OFFICIAL VIDEO',
-            views: cachedOfficial.viewCount,
-            likes: cachedOfficial.likeCount,
+            title: ytMeta.title,
+            description: (
+              ytMeta.description ||
+              `Watch "${ytMeta.title}" by ${ytMeta.channelTitle} on ${sharingCfg.siteName}.`
+            ).slice(0, 280),
+            creatorName: ytMeta.channelTitle,
+            thumbnailUrl: ytMeta.thumbnailUrl,
+            ogImageUrl: ytMeta.thumbnailUrl,
+            imageAlt: `${ytMeta.title} — ${ytMeta.channelTitle}`,
+            category: 'YOUTUBE VIDEO',
+            views: ytMeta.viewCount,
+            likes: ytMeta.likeCount,
             youtubeId: ytId,
             updatedAt: new Date().toISOString(),
           };
         }
-        try {
-          const oembedRes = await fetch(
-            `https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${ytId}`)}&format=json`,
-            { signal: AbortSignal.timeout(3500) }
-          );
-          if (oembedRes.ok) {
-            const oembed = (await oembedRes.json()) as { title?: string; author_name?: string; thumbnail_url?: string };
-            return {
-              type: 'video',
-              id: ytId,
-              slug: clean,
-              title: oembed.title || 'Zedvevo Video',
-              description: `Watch ${oembed.title || 'this release'} by ${oembed.author_name || 'Zedvevo'} on Zedvevo.`,
-              creatorName: oembed.author_name || 'Zedvevo Videos',
-              thumbnailUrl: oembed.thumbnail_url || `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`,
-              ogImageUrl: oembed.thumbnail_url || `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`,
-              category: 'OFFICIAL VIDEO',
-              youtubeId: ytId,
-              updatedAt: new Date().toISOString(),
-            };
-          }
-        } catch {
-          // Ignore timeout
-        }
       }
     }
     return null;
+  }
+
+  const youtubeShareMetaCache = new Map<
+    string,
+    {
+      data: {
+        youtubeId: string;
+        title: string;
+        channelTitle: string;
+        description: string;
+        thumbnailUrl: string;
+        viewCount?: number;
+        likeCount?: number;
+      };
+      expiresAt: number;
+    }
+  >();
+
+  function decodeBasicHtmlEntities(raw: string): string {
+    return raw
+      .replace(/&amp;/g, '&')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/&apos;/g, "'")
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&#(\d+);/g, (_m, code) => String.fromCharCode(Number(code) || 32))
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  async function resolveBestYouTubeThumbnail(ytId: string, preferred?: string): Promise<string> {
+    const cleanPref = (preferred || '').trim();
+    if (/^https:\/\/(i|img)\.ytimg\.com\/vi\/[a-zA-Z0-9_-]{11}\/maxresdefault\.jpg/i.test(cleanPref)) {
+      return cleanPref;
+    }
+    const maxRes = `https://i.ytimg.com/vi/${ytId}/maxresdefault.jpg`;
+    try {
+      const head = await fetch(maxRes, { method: 'HEAD', signal: AbortSignal.timeout(2200) });
+      if (head.ok) return maxRes;
+    } catch {
+      // Fallback below
+    }
+    if (cleanPref && /^https?:\/\//i.test(cleanPref)) return cleanPref;
+    return `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`;
+  }
+
+  async function fetchRealYouTubeShareMetadata(ytId: string): Promise<{
+    youtubeId: string;
+    title: string;
+    channelTitle: string;
+    description: string;
+    thumbnailUrl: string;
+    viewCount?: number;
+    likeCount?: number;
+  } | null> {
+    if (!/^[a-zA-Z0-9_-]{11}$/.test(ytId)) return null;
+    const hit = youtubeShareMetaCache.get(ytId);
+    if (hit && hit.expiresAt > Date.now()) {
+      return hit.data;
+    }
+    const cacheAndReturn = (data: {
+      youtubeId: string;
+      title: string;
+      channelTitle: string;
+      description: string;
+      thumbnailUrl: string;
+      viewCount?: number;
+      likeCount?: number;
+    }) => {
+      if (youtubeShareMetaCache.size > 400) {
+        const oldestKey = youtubeShareMetaCache.keys().next().value;
+        if (oldestKey) youtubeShareMetaCache.delete(oldestKey);
+      }
+      youtubeShareMetaCache.set(ytId, { data, expiresAt: Date.now() + 30 * 60 * 1000 });
+      return data;
+    };
+
+    const cachedOfficial = officialVideosCache.videos.find((v) => v.youtubeId === ytId);
+    if (cachedOfficial && cachedOfficial.title) {
+      const thumb = await resolveBestYouTubeThumbnail(ytId, cachedOfficial.thumbnailUrl);
+      return cacheAndReturn({
+        youtubeId: ytId,
+        title: cachedOfficial.title,
+        channelTitle: cachedOfficial.channelTitle || 'YouTube',
+        description: (cachedOfficial.description || '').trim(),
+        thumbnailUrl: thumb,
+        viewCount: cachedOfficial.viewCount,
+        likeCount: cachedOfficial.likeCount,
+      });
+    }
+
+    // 1. Try YouTube Data API v3 when OAuth token or API key is configured
+    try {
+      const officialToken = await refreshOfficialTokenIfNeeded().catch(() => null);
+      const apiKey = getEffectiveYouTubeConfig().apiKey || '';
+      if (officialToken || apiKey) {
+        const lookupUrl = new URL('https://www.googleapis.com/youtube/v3/videos');
+        lookupUrl.searchParams.set('part', 'snippet,statistics');
+        lookupUrl.searchParams.set('id', ytId);
+        if (!officialToken && apiKey) lookupUrl.searchParams.set('key', apiKey);
+        const apiRes = await fetch(lookupUrl.toString(), {
+          headers: officialToken ? { Authorization: `Bearer ${officialToken}` } : {},
+          signal: AbortSignal.timeout(4000),
+        });
+        if (apiRes.ok) {
+          const apiData = (await apiRes.json()) as {
+            items?: Array<{
+              snippet?: {
+                title?: string;
+                description?: string;
+                channelTitle?: string;
+                thumbnails?: {
+                  maxres?: { url?: string };
+                  standard?: { url?: string };
+                  high?: { url?: string };
+                  medium?: { url?: string };
+                };
+              };
+              statistics?: { viewCount?: string; likeCount?: string };
+            }>;
+          };
+          const item = Array.isArray(apiData.items) ? apiData.items[0] : null;
+          if (item?.snippet?.title) {
+            const thumb =
+              item.snippet.thumbnails?.maxres?.url ||
+              item.snippet.thumbnails?.standard?.url ||
+              item.snippet.thumbnails?.high?.url ||
+              item.snippet.thumbnails?.medium?.url ||
+              `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`;
+            return cacheAndReturn({
+              youtubeId: ytId,
+              title: item.snippet.title.trim(),
+              channelTitle: (item.snippet.channelTitle || 'YouTube').trim(),
+              description: (item.snippet.description || '').trim(),
+              thumbnailUrl: thumb,
+              viewCount: Number(item.statistics?.viewCount || 0) || undefined,
+              likeCount: Number(item.statistics?.likeCount || 0) || undefined,
+            });
+          }
+        }
+      }
+    } catch {
+      // Fall through to public oEmbed + watch-page metadata fallback
+    }
+
+    // 2. Public YouTube oEmbed (title, real channel/artist name, thumbnail)
+    let title = '';
+    let channelTitle = '';
+    let preferredThumb = `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`;
+    let description = '';
+    try {
+      const oembedRes = await fetch(
+        `https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${ytId}`)}&format=json`,
+        { signal: AbortSignal.timeout(3500) }
+      );
+      if (oembedRes.ok) {
+        const oembed = (await oembedRes.json()) as {
+          title?: string;
+          author_name?: string;
+          thumbnail_url?: string;
+        };
+        if (oembed.title) title = oembed.title.trim();
+        if (oembed.author_name) channelTitle = oembed.author_name.trim();
+        if (oembed.thumbnail_url) preferredThumb = oembed.thumbnail_url.trim();
+      }
+    } catch {
+      // Fall through to watch-page fallback
+    }
+
+    // 3. Public watch page meta tags for actual video description (and fallback title/author if oEmbed failed)
+    if (!title || !description) {
+      try {
+        const watchRes = await fetch(`https://www.youtube.com/watch?v=${ytId}`, {
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (compatible; ZedvevoShareBot/1.0; +https://zedvevo.xyz)',
+            'Accept-Language': 'en-US,en;q=0.9',
+          },
+          signal: AbortSignal.timeout(3200),
+        });
+        if (watchRes.ok) {
+          const html = await watchRes.text();
+          if (!title) {
+            const titleMatch = html.match(/<meta\s+(?:property="og:title"|name="title")\s+content="([^"]+)"/i);
+            if (titleMatch?.[1]) title = decodeBasicHtmlEntities(titleMatch[1]);
+          }
+          if (!description) {
+            const descMatch = html.match(/<meta\s+(?:property="og:description"|name="description")\s+content="([^"]+)"/i);
+            if (descMatch?.[1]) description = decodeBasicHtmlEntities(descMatch[1]);
+          }
+          if (!channelTitle) {
+            const authorMatch = html.match(/"author"\s*:\s*"([^"]+)"/);
+            if (authorMatch?.[1]) channelTitle = decodeBasicHtmlEntities(authorMatch[1]);
+          }
+        }
+      } catch {
+        // Non-fatal fallback
+      }
+    }
+
+    if (!title) return null;
+    const thumbnailUrl = await resolveBestYouTubeThumbnail(ytId, preferredThumb);
+    return cacheAndReturn({
+      youtubeId: ytId,
+      title,
+      channelTitle: channelTitle || 'YouTube',
+      description,
+      thumbnailUrl,
+    });
   }
 
   async function loadImageBufferForOg(rawUrl?: string): Promise<Buffer | null> {
@@ -12643,53 +12898,172 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     totalViews: number;
     dailyViews: number;
     dayKey: string;
+    dailyCounts: Record<string, number>;
+    recordedVisits: Record<string, number>;
+    knownVisitors: Record<string, number>;
     recentSessions: Record<string, number>;
     updatedAt: string;
   }
 
+  const SITE_VIEWS_DB_ID = 'site_views_ledger';
+  const SITE_VIEWS_SYNC_TTL_MS = 20_000;
   let inMemorySiteMetrics: SiteMetricsStore | null = null;
+  let lastSiteViewsDbPullAt = 0;
+  let siteViewsWriteQueue: Promise<void> = Promise.resolve();
 
-  function readSiteMetricsStore(): SiteMetricsStore {
-    const today = new Date().toISOString().split('T')[0];
-    try {
-      if (fs.existsSync(SITE_METRICS_FILE)) {
-        const parsed = JSON.parse(fs.readFileSync(SITE_METRICS_FILE, 'utf8')) as Partial<SiteMetricsStore>;
-        const dayMatch = parsed.dayKey === today;
-        const store: SiteMetricsStore = {
-          totalViews: typeof parsed.totalViews === 'number' && Number.isFinite(parsed.totalViews) ? parsed.totalViews : 0,
-          dailyViews: dayMatch && typeof parsed.dailyViews === 'number' && Number.isFinite(parsed.dailyViews) ? parsed.dailyViews : 0,
-          dayKey: today,
-          recentSessions: parsed.recentSessions && typeof parsed.recentSessions === 'object' ? parsed.recentSessions : {},
-          updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
-        };
-        inMemorySiteMetrics = store;
-        return store;
+  function getDayKeyUtc(date = new Date()): string {
+    return date.toISOString().split('T')[0];
+  }
+
+  function getOffsetDayKeyUtc(offsetDays: number, from = new Date()): string {
+    const d = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate() + offsetDays));
+    return getDayKeyUtc(d);
+  }
+
+  function normalizeSiteMetricsRaw(parsed: Partial<SiteMetricsStore> | null | undefined): SiteMetricsStore {
+    const today = getDayKeyUtc();
+    const rawDayKey = typeof parsed?.dayKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.dayKey) ? parsed.dayKey : today;
+    const rawDailyViews = typeof parsed?.dailyViews === 'number' && Number.isFinite(parsed.dailyViews) && parsed.dailyViews >= 0 ? Math.floor(parsed.dailyViews) : 0;
+    const rawTotalViews = typeof parsed?.totalViews === 'number' && Number.isFinite(parsed.totalViews) && parsed.totalViews >= 0 ? Math.floor(parsed.totalViews) : 0;
+
+    const dailyCounts: Record<string, number> = {};
+    if (parsed?.dailyCounts && typeof parsed.dailyCounts === 'object') {
+      for (const [k, v] of Object.entries(parsed.dailyCounts)) {
+        if (/^\d{4}-\d{2}-\d{2}$/.test(k) && typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+          dailyCounts[k] = Math.floor(v);
+        }
       }
-    } catch {
-      // Fallback
     }
-    if (inMemorySiteMetrics) {
-      const dayMatch = inMemorySiteMetrics.dayKey === today;
-      return {
-        totalViews: inMemorySiteMetrics.totalViews,
-        dailyViews: dayMatch ? inMemorySiteMetrics.dailyViews : 0,
-        dayKey: today,
-        recentSessions: { ...inMemorySiteMetrics.recentSessions },
-        updatedAt: inMemorySiteMetrics.updatedAt,
-      };
+    if (rawDailyViews > 0) {
+      dailyCounts[rawDayKey] = Math.max(dailyCounts[rawDayKey] || 0, rawDailyViews);
     }
+
+    const recordedVisits: Record<string, number> = {};
+    if (parsed?.recordedVisits && typeof parsed.recordedVisits === 'object') {
+      for (const [k, v] of Object.entries(parsed.recordedVisits)) {
+        if (typeof v === 'number' && Number.isFinite(v)) recordedVisits[k] = v;
+      }
+    }
+    const knownVisitors: Record<string, number> = {};
+    if (parsed?.knownVisitors && typeof parsed.knownVisitors === 'object') {
+      for (const [k, v] of Object.entries(parsed.knownVisitors)) {
+        if (typeof v === 'number' && Number.isFinite(v)) knownVisitors[k] = v;
+      }
+    }
+    const recentSessions: Record<string, number> = {};
+    if (parsed?.recentSessions && typeof parsed.recentSessions === 'object') {
+      for (const [k, v] of Object.entries(parsed.recentSessions)) {
+        if (typeof v === 'number' && Number.isFinite(v)) recentSessions[k] = v;
+      }
+    }
+
+    const sumDaily = Object.values(dailyCounts).reduce((acc, n) => acc + n, 0);
+    const totalViews = Math.max(rawTotalViews, sumDaily);
+    const todayViews = dailyCounts[today] || 0;
     return {
-      totalViews: 0,
-      dailyViews: 0,
+      totalViews,
+      dailyViews: todayViews,
       dayKey: today,
-      recentSessions: {},
-      updatedAt: new Date().toISOString(),
+      dailyCounts,
+      recordedVisits,
+      knownVisitors,
+      recentSessions,
+      updatedAt: typeof parsed?.updatedAt === 'string' && parsed.updatedAt ? parsed.updatedAt : new Date().toISOString(),
     };
   }
 
-  function writeSiteMetricsStore(store: SiteMetricsStore) {
+  // Monotonic merge: NEVER lets an older/lower snapshot reduce lifetime or historical daily counts
+  function mergeSiteMetricsStores(base: SiteMetricsStore, incoming: SiteMetricsStore): SiteMetricsStore {
+    const today = getDayKeyUtc();
+    const dailyCounts: Record<string, number> = { ...base.dailyCounts };
+    for (const [k, v] of Object.entries(incoming.dailyCounts)) {
+      dailyCounts[k] = Math.max(dailyCounts[k] || 0, Math.floor(v));
+    }
+    const recordedVisits: Record<string, number> = { ...base.recordedVisits };
+    for (const [k, v] of Object.entries(incoming.recordedVisits)) {
+      recordedVisits[k] = Math.max(recordedVisits[k] || 0, v);
+    }
+    const knownVisitors: Record<string, number> = { ...base.knownVisitors };
+    for (const [k, v] of Object.entries(incoming.knownVisitors)) {
+      knownVisitors[k] = Math.max(knownVisitors[k] || 0, v);
+    }
+    const recentSessions: Record<string, number> = { ...base.recentSessions };
+    for (const [k, v] of Object.entries(incoming.recentSessions)) {
+      recentSessions[k] = Math.max(recentSessions[k] || 0, v);
+    }
+    const sumDaily = Object.values(dailyCounts).reduce((acc, n) => acc + n, 0);
+    const totalViews = Math.max(base.totalViews, incoming.totalViews, sumDaily);
+    const updatedAt =
+      Date.parse(incoming.updatedAt) >= Date.parse(base.updatedAt)
+        ? incoming.updatedAt
+        : base.updatedAt;
+    return {
+      totalViews,
+      dailyViews: dailyCounts[today] || 0,
+      dayKey: today,
+      dailyCounts,
+      recordedVisits,
+      knownVisitors,
+      recentSessions,
+      updatedAt,
+    };
+  }
+
+  function readSiteMetricsStore(): SiteMetricsStore {
+    let store = normalizeSiteMetricsRaw(inMemorySiteMetrics);
+    try {
+      if (fs.existsSync(SITE_METRICS_FILE)) {
+        const parsed = JSON.parse(fs.readFileSync(SITE_METRICS_FILE, 'utf8')) as Partial<SiteMetricsStore>;
+        const diskStore = normalizeSiteMetricsRaw(parsed);
+        store = mergeSiteMetricsStores(store, diskStore);
+      }
+    } catch {
+      // Keep in-memory copy
+    }
+    inMemorySiteMetrics = store;
+    return store;
+  }
+
+  function pruneSiteMetricsMaps(store: SiteMetricsStore): void {
+    const now = Date.now();
+    const activeCutoff = now - 15 * 60 * 1000;
+    const prunedActive: Record<string, number> = {};
+    for (const [k, ts] of Object.entries(store.recentSessions)) {
+      if (typeof ts === 'number' && ts >= activeCutoff) prunedActive[k] = ts;
+    }
+    store.recentSessions = prunedActive;
+
+    const dedupeCutoff = now - 3 * 24 * 60 * 60 * 1000;
+    const prunedVisits: Record<string, number> = {};
+    for (const [k, ts] of Object.entries(store.recordedVisits)) {
+      if (typeof ts === 'number' && ts >= dedupeCutoff) prunedVisits[k] = ts;
+    }
+    store.recordedVisits = prunedVisits;
+
+    // Keep up to 420 days of daily history for accurate weekly/monthly analytics
+    const historyCutoffKey = getOffsetDayKeyUtc(-420);
+    const prunedDaily: Record<string, number> = {};
+    for (const [k, v] of Object.entries(store.dailyCounts)) {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(k) && k >= historyCutoffKey && v > 0) {
+        prunedDaily[k] = Math.floor(v);
+      }
+    }
+    store.dailyCounts = prunedDaily;
+
+    // Cap stored visitor map to newest 50,000 entries to prevent unbounded JSON growth
+    const visitorEntries = Object.entries(store.knownVisitors);
+    if (visitorEntries.length > 50_000) {
+      visitorEntries.sort((a, b) => b[1] - a[1]);
+      store.knownVisitors = Object.fromEntries(visitorEntries.slice(0, 50_000));
+    }
+  }
+
+  function writeSiteMetricsFileSync(store: SiteMetricsStore): void {
     inMemorySiteMetrics = {
       ...store,
+      dailyCounts: { ...store.dailyCounts },
+      recordedVisits: { ...store.recordedVisits },
+      knownVisitors: { ...store.knownVisitors },
       recentSessions: { ...store.recentSessions },
     };
     try {
@@ -12698,52 +13072,166 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       fs.writeFileSync(tmp, JSON.stringify(store, null, 2));
       fs.renameSync(tmp, SITE_METRICS_FILE);
     } catch {
-      // Non-fatal
+      // Non-fatal on read-only hosts
     }
   }
 
-  function pruneAndFormatSiteMetrics(store: SiteMetricsStore) {
-    const now = Date.now();
-    const cutoff = now - 15 * 60 * 1000;
-    const pruned: Record<string, number> = {};
-    for (const [k, ts] of Object.entries(store.recentSessions)) {
-      if (typeof ts === 'number' && ts >= cutoff) {
-        pruned[k] = ts;
+  async function pullSiteMetricsFromDatabase(force = false, sbToken?: string): Promise<SiteMetricsStore> {
+    const local = readSiteMetricsStore();
+    if (!force && Date.now() - lastSiteViewsDbPullAt < SITE_VIEWS_SYNC_TTL_MS) {
+      return local;
+    }
+    lastSiteViewsDbPullAt = Date.now();
+    try {
+      const remotePayload = await fetchExistingSupabasePayload(
+        'app_settings',
+        SITE_VIEWS_DB_ID,
+        sbToken ? { userAccessToken: sbToken } : undefined
+      );
+      if (remotePayload) {
+        const remoteStore = normalizeSiteMetricsRaw(remotePayload as Partial<SiteMetricsStore>);
+        const merged = mergeSiteMetricsStores(local, remoteStore);
+        pruneSiteMetricsMaps(merged);
+        writeSiteMetricsFileSync(merged);
+        return merged;
+      }
+    } catch {
+      // Non-fatal; keep local store
+    }
+    return local;
+  }
+
+  function persistSiteMetricsToDatabaseAsync(store: SiteMetricsStore, sbToken?: string): void {
+    const snapshot = normalizeSiteMetricsRaw(store);
+    const hasWriter = Boolean(resolveWriteClient(sbToken));
+    if (!hasWriter) return;
+    siteViewsWriteQueue = siteViewsWriteQueue
+      .then(async () => {
+        // Re-read remote first and monotonically merge to prevent lost updates across server instances
+        let toSave = snapshot;
+        try {
+          const remote = await fetchExistingSupabasePayload(
+            'app_settings',
+            SITE_VIEWS_DB_ID,
+            sbToken ? { userAccessToken: sbToken } : undefined
+          );
+          if (remote) {
+            toSave = mergeSiteMetricsStores(normalizeSiteMetricsRaw(remote as Partial<SiteMetricsStore>), snapshot);
+          }
+        } catch {
+          // Proceed with snapshot
+        }
+        pruneSiteMetricsMaps(toSave);
+        const nowIso = new Date().toISOString();
+        toSave.updatedAt = nowIso;
+        const dbPayload: Record<string, unknown> = {
+          id: SITE_VIEWS_DB_ID,
+          totalViews: toSave.totalViews,
+          dailyViews: toSave.dailyViews,
+          dayKey: toSave.dayKey,
+          dailyCounts: toSave.dailyCounts,
+          recordedVisits: toSave.recordedVisits,
+          knownVisitors: toSave.knownVisitors,
+          recentSessions: toSave.recentSessions,
+          updatedAt: nowIso,
+        };
+        const res = await pushBatchToSupabase(
+          { app_settings: [dbPayload] },
+          sbToken ? { userAccessToken: sbToken } : undefined
+        );
+        if (res.ok) {
+          writeSiteMetricsFileSync(toSave);
+        }
+      })
+      .catch(() => {
+        // Retry automatically on the next view/heartbeat event
+      });
+  }
+
+  function formatSiteMetricsResponse(store: SiteMetricsStore) {
+    pruneSiteMetricsMaps(store);
+    const now = new Date();
+    const todayKey = getDayKeyUtc(now);
+    const yesterdayKey = getOffsetDayKeyUtc(-1, now);
+    const todayViews = store.dailyCounts[todayKey] || 0;
+    const yesterdayViews = store.dailyCounts[yesterdayKey] || 0;
+
+    let weeklyViews = 0;
+    for (let i = 0; i < 7; i++) {
+      weeklyViews += store.dailyCounts[getOffsetDayKeyUtc(-i, now)] || 0;
+    }
+
+    const monthPrefix = todayKey.slice(0, 7);
+    let monthlyViews = 0;
+    for (const [k, v] of Object.entries(store.dailyCounts)) {
+      if (k.startsWith(monthPrefix)) {
+        monthlyViews += v;
       }
     }
-    store.recentSessions = pruned;
+
     return {
       totalViews: store.totalViews,
-      dailyViews: store.dailyViews,
-      dayKey: store.dayKey,
-      activeVisitors: Object.keys(pruned).length,
+      dailyViews: todayViews,
+      yesterdayViews,
+      weeklyViews,
+      monthlyViews,
+      registeredVisitors: Object.keys(store.knownVisitors).length,
+      dayKey: todayKey,
+      activeVisitors: Object.keys(store.recentSessions).length,
+      persistence: getServerSupabaseConfig().writeConfigured ? 'supabase' : 'server_disk',
       updatedAt: store.updatedAt,
     };
   }
 
-  app.get('/api/analytics/site-views', (_req: Request, res: Response) => {
-    const store = readSiteMetricsStore();
-    const formatted = pruneAndFormatSiteMetrics(store);
-    res.json(formatted);
-  });
+  // Hydrate lifetime site views from permanent database immediately at server startup
+  void pullSiteMetricsFromDatabase(true);
 
-  app.post('/api/analytics/site-views', (req: Request, res: Response) => {
-    const store = readSiteMetricsStore();
+  app.get('/api/analytics/site-views', safeAsync(async (req: Request, res: Response) => {
+    const sbToken = extractSupabaseToken(req);
+    const store = await pullSiteMetricsFromDatabase(false, sbToken);
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    res.json(formatSiteMetricsResponse(store));
+  }));
+
+  app.post('/api/analytics/site-views', safeAsync(async (req: Request, res: Response) => {
+    const sbToken = extractSupabaseToken(req);
+    const store = await pullSiteMetricsFromDatabase(false, sbToken);
+    const now = Date.now();
+    const todayKey = getDayKeyUtc();
     const rawSessionId = typeof req.body?.sessionId === 'string' ? req.body.sessionId.trim().slice(0, 64) : '';
     const ipHint = (req.headers['x-forwarded-for'] || req.ip || 'anon').toString().split(',')[0].trim();
-    const sessionKey = rawSessionId || crypto.createHash('sha256').update(ipHint).digest('hex').slice(0, 16);
-    const incrementView = req.body?.increment !== false;
+    const safeSessionId = rawSessionId.replace(/[^a-zA-Z0-9_\-]/g, '');
+    const sessionKey = safeSessionId || crypto.createHash('sha256').update(ipHint).digest('hex').slice(0, 20);
+    const requestedIncrement = req.body?.increment !== false;
+    const visitDedupeKey = `${todayKey}:${sessionKey}`;
 
-    if (incrementView) {
+    let changed = false;
+    const isDuplicateToday = Boolean(store.recordedVisits[visitDedupeKey]);
+    if (requestedIncrement && !isDuplicateToday) {
       store.totalViews += 1;
-      store.dailyViews += 1;
+      store.dailyCounts[todayKey] = (store.dailyCounts[todayKey] || 0) + 1;
+      store.dailyViews = store.dailyCounts[todayKey];
+      store.recordedVisits[visitDedupeKey] = now;
+      changed = true;
     }
-    store.recentSessions[sessionKey] = Date.now();
-    store.updatedAt = new Date().toISOString();
-    const formatted = pruneAndFormatSiteMetrics(store);
-    writeSiteMetricsStore(store);
+    if (!store.knownVisitors[sessionKey]) {
+      store.knownVisitors[sessionKey] = now;
+      changed = true;
+    }
+    store.recentSessions[sessionKey] = now;
+    store.dayKey = todayKey;
+    if (changed) {
+      store.updatedAt = new Date(now).toISOString();
+    }
+
+    const formatted = formatSiteMetricsResponse(store);
+    writeSiteMetricsFileSync(store);
+    if (changed) {
+      persistSiteMetricsToDatabaseAsync(store, sbToken);
+    }
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
     res.json(formatted);
-  });
+  }));
 
   type EngagementBucket = 'song' | 'video' | 'album' | 'podcast' | 'podcast_episode' | 'feed' | 'fb_post';
   interface EngagementEntry {
@@ -15762,10 +16250,16 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const hasSiteInTitle = meta.title.toLowerCase().includes(siteName.toLowerCase());
     const creatorDiffersFromSite =
       Boolean(meta.creatorName) && meta.creatorName.trim().toLowerCase() !== siteName.trim().toLowerCase();
+    const isYouTubeMeta =
+      !options?.noindex &&
+      meta.type === 'video' &&
+      Boolean(meta.youtubeId && /^[a-zA-Z0-9_-]{11}$/.test(meta.youtubeId.trim()));
     const fullTitle = options?.noindex
       ? `Content Unavailable | ${siteName}`
       : meta.type === 'home'
       ? siteName
+      : isYouTubeMeta
+      ? `${meta.title} — ${artistWithFeat} | ${siteName}`
       : meta.type === 'song' || meta.type === 'video'
       ? `${meta.title} — ${artistWithFeat} (${viewsLabel}) | ${siteName}`
       : meta.type === 'nominee'
@@ -15781,6 +16275,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         ? `This item on ${siteName} is unavailable or private.`
         : meta.type === 'home'
         ? sharingCfg.defaultDescription || `${siteName} — Music, Videos, Podcasts & Local Awards.`
+        : isYouTubeMeta && meta.description && meta.description.trim()
+        ? meta.description.trim()
         : meta.type === 'song' || meta.type === 'video'
         ? `${artistWithFeat} • ${meta.title} • ${viewsLabel}${meta.type === 'song' ? ' • Stream & Download on ' : ' • Watch on '}${siteName}.`
         : meta.type === 'nominee'
@@ -15817,9 +16313,24 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const publicBase = process.env.PUBLIC_SHARE_BASE_URL ? PUBLIC_SHARE_BASE_URL : origin;
     const isLocalHost = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(publicBase);
     const imageOrigin = isLocalHost ? publicBase : publicBase.replace(/^http:\/\//i, 'https://');
+    const isYouTubeVideo =
+      !options?.noindex &&
+      meta.type === 'video' &&
+      Boolean(meta.youtubeId && /^[a-zA-Z0-9_-]{11}$/.test(meta.youtubeId.trim()));
+    const ytIdForOg = isYouTubeVideo ? meta.youtubeId!.trim() : '';
+    const ytThumbCandidate = [meta.thumbnailUrl, meta.ogImageUrl].find(
+      (u) => typeof u === 'string' && /^https:\/\/(i|img)\.ytimg\.com\//i.test(u.trim())
+    );
+    const ytOgImage = isYouTubeVideo
+      ? (ytThumbCandidate || `https://i.ytimg.com/vi/${ytIdForOg}/hqdefault.jpg`).trim()
+      : '';
     const absImage = options?.noindex
       ? `${imageOrigin}/api/og/home/home.jpg?v=${versionTag}`
-      : `${imageOrigin}/api/og/${encodeURIComponent(meta.type)}/${ogKey}.jpg?v=${versionTag}`;
+      : isYouTubeVideo
+        ? ytOgImage
+        : `${imageOrigin}/api/og/${encodeURIComponent(meta.type)}/${ogKey}.jpg?v=${versionTag}`;
+    const ogImgWidth = isYouTubeVideo ? (ytOgImage.includes('maxresdefault') ? '1280' : '480') : '1200';
+    const ogImgHeight = isYouTubeVideo ? (ytOgImage.includes('maxresdefault') ? '720' : '360') : '630';
 
     const canonicalBase = process.env.PUBLIC_SHARE_BASE_URL ? PUBLIC_SHARE_BASE_URL : origin;
     const canonicalUrl = `${canonicalBase}${canonicalPath}`;
@@ -15939,8 +16450,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       `<meta property="og:image" content="${escapeHtmlAttr(absImage)}" />`,
       `<meta property="og:image:secure_url" content="${escapeHtmlAttr(absImage)}" />`,
       `<meta property="og:image:type" content="image/jpeg" />`,
-      `<meta property="og:image:width" content="1200" />`,
-      `<meta property="og:image:height" content="630" />`,
+      `<meta property="og:image:width" content="${ogImgWidth}" />`,
+      `<meta property="og:image:height" content="${ogImgHeight}" />`,
       `<meta property="og:image:alt" content="${escapeHtmlAttr(imgAlt)}" />`,
       `<meta name="twitter:card" content="summary_large_image" />`,
       `<meta name="twitter:title" content="${escapeHtmlAttr(fullTitle)}" />`,
@@ -16039,6 +16550,16 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           shareType = 'video';
           shareKey = req.query.shareVideo.trim();
           canonicalPath = `/video/${encodeURIComponent(shareKey)}`;
+        } else if (
+          (typeof req.query.v === 'string' && extractYouTubeId(req.query.v)) ||
+          (typeof req.query.watch === 'string' && extractYouTubeId(req.query.watch)) ||
+          (typeof req.query.youtube === 'string' && extractYouTubeId(req.query.youtube))
+        ) {
+          const rawYt = String(req.query.v || req.query.watch || req.query.youtube || '').trim();
+          const ytId = extractYouTubeId(rawYt)!;
+          shareType = 'video';
+          shareKey = ytId;
+          canonicalPath = `/video/${encodeURIComponent(ytId)}`;
         } else if (typeof req.query.sharePost === 'string' && req.query.sharePost.trim()) {
           shareType = 'post';
           shareKey = req.query.sharePost.trim();

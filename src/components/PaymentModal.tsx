@@ -27,13 +27,63 @@ export interface VerifiedUploadPaymentProof {
   amount: number;
 }
 
+export type FailedUploadPaymentStatus =
+  | 'insufficient_funds'
+  | 'declined'
+  | 'cancelled'
+  | 'timeout'
+  | 'failed';
+
+export interface FailedUploadPaymentInfo {
+  uploadId: string;
+  uploadType: 'song' | 'video';
+  paymentReference?: string;
+  status: FailedUploadPaymentStatus;
+  reason: string;
+}
+
+export interface PaymentCardUploadProgress {
+  submitting: boolean;
+  progress: number;
+  stepLabel: string;
+  statusMsg?: { type: 'success' | 'warning'; text: string; canRetry?: boolean } | null;
+  onCancelUpload?: () => void;
+  onRetryUpload?: () => void;
+  onClose?: () => void;
+}
+
 interface PaymentModalProps {
   uploadType: 'song' | 'video';
   uploadId: string;
   title: string;
   preVerifiedProof?: VerifiedUploadPaymentProof | null;
+  uploadProgress?: PaymentCardUploadProgress;
   onVerified: (proof: VerifiedUploadPaymentProof) => void;
+  onFailed?: (info: FailedUploadPaymentInfo) => void;
   onCancel: () => void;
+}
+
+const TERMINAL_FAIL_STATUSES = new Set<string>([
+  'insufficient_funds',
+  'declined',
+  'cancelled',
+  'timeout',
+  'failed',
+]);
+
+function getDefaultFailureReason(status: FailedUploadPaymentStatus): string {
+  switch (status) {
+    case 'insufficient_funds':
+      return 'Your mobile-money account has insufficient funds to complete the K12 upload fee.';
+    case 'cancelled':
+      return 'Payment was cancelled before completion.';
+    case 'timeout':
+      return 'Payment prompt timed out before PIN approval.';
+    case 'declined':
+      return 'Payment was declined by your mobile-money provider or wrong PIN was entered.';
+    default:
+      return 'Payment could not be completed.';
+  }
 }
 
 const MOBILE_NETWORKS: Array<{ name: MobileMoneyNetwork; hint: string }> = [
@@ -47,7 +97,9 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   uploadId,
   title,
   preVerifiedProof,
+  uploadProgress,
   onVerified,
+  onFailed,
   onCancel,
 }) => {
   const {
@@ -77,25 +129,77 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   const [merchantInstructions, setMerchantInstructions] = useState('');
   const [providerTxId, setProviderTxId] = useState(preVerifiedProof?.providerTransactionId || '');
   const [errorDetail, setErrorDetail] = useState('');
-  const [failedStatusKind, setFailedStatusKind] = useState<'insufficient_funds' | 'declined' | 'cancelled' | 'timeout' | 'failed'>('failed');
   const [checkingStatus, setCheckingStatus] = useState(false);
-  const [pollElapsedSec, setPollElapsedSec] = useState(0);
-  const [pollTimedOut, setPollTimedOut] = useState(false);
   const verifiedNotifiedRef = useRef(false);
-  const pollStartRef = useRef<number>(0);
+  const failedNotifiedRef = useRef<string | null>(null);
 
   useEffect(() => {
     verifiedNotifiedRef.current = false;
+    failedNotifiedRef.current = null;
   }, [uploadId]);
 
   const notifyVerifiedOnce = useCallback(
     (proof: VerifiedUploadPaymentProof) => {
       if (verifiedNotifiedRef.current) return;
       verifiedNotifiedRef.current = true;
+      failedNotifiedRef.current = null;
       setPhase('verified');
       onVerified(proof);
     },
     [onVerified]
+  );
+
+  const handlePaymentFailure = useCallback(
+    (
+      status: FailedUploadPaymentStatus,
+      rawReason: string | undefined,
+      refToRecord?: string,
+      txId?: string
+    ) => {
+      if (verifiedNotifiedRef.current) return;
+      const reason = (rawReason && rawReason.trim()) || getDefaultFailureReason(status);
+      const cancelNote = `Upload cancelled: ${reason}`;
+      const cleanRef = refToRecord || undefined;
+
+      setErrorDetail(reason);
+      setPhase(status === 'insufficient_funds' ? 'insufficient_funds' : 'failed');
+
+      const notifyKey = `${uploadId}:${cleanRef || 'no-ref'}:${status}`;
+      if (failedNotifiedRef.current === notifyKey) return;
+      failedNotifiedRef.current = notifyKey;
+
+      void createUploadRecord({
+        id: uploadId,
+        uploadType,
+        title: title || (uploadType === 'song' ? 'Untitled Song' : 'Untitled Video'),
+        status: 'failed',
+        paymentReference: cleanRef,
+        errorMessage: cancelNote,
+      }).catch(() => {});
+
+      if (cleanRef) {
+        void createOrUpdateUploadPayment({
+          uploadId,
+          uploadType,
+          title,
+          paymentMethod: network,
+          phoneNumber: phoneNumber.trim(),
+          paymentReference: cleanRef,
+          providerTransactionId: txId,
+          status,
+          statusMessage: cancelNote,
+        }).catch(() => {});
+      }
+
+      onFailed?.({
+        uploadId,
+        uploadType,
+        paymentReference: cleanRef,
+        status,
+        reason,
+      });
+    },
+    [uploadId, uploadType, title, network, phoneNumber, createUploadRecord, createOrUpdateUploadPayment, onFailed]
   );
 
   const checkStatusOnce = useCallback(
@@ -122,7 +226,6 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             paymentReference: refToCheck,
             providerTransactionId: txId,
             status: 'paid',
-            workflowStatus: 'PAYMENT_SUCCESSFUL',
             statusMessage: 'Verified via Lipila gateway.',
             uploadAuthProof: statusRes.uploadAuthToken,
             verifiedAt: verifiedIso,
@@ -140,67 +243,24 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           return;
         }
 
-        if (statusRes.status === 'insufficient_funds') {
-          const reason =
-            statusRes.failureReason ||
-            statusRes.message ||
-            statusRes.error ||
-            'Your mobile-money account has insufficient funds to complete this payment.';
-          void createOrUpdateUploadPayment({
-            uploadId,
-            uploadType,
-            title,
-            paymentMethod: network,
-            phoneNumber: phoneNumber.trim(),
-            paymentReference: refToCheck,
-            providerTransactionId: statusRes.providerTransactionId,
-            status: 'insufficient_funds',
-            workflowStatus: 'PAYMENT_FAILED',
-            failureReason: reason,
-            statusMessage: reason,
-          }).catch(() => {});
-          setFailedStatusKind('insufficient_funds');
-          setPhase('insufficient_funds');
-          setErrorDetail(reason);
-          return;
-        }
-
-        if (
-          statusRes.status === 'failed' ||
-          statusRes.status === 'declined' ||
-          statusRes.status === 'cancelled' ||
-          statusRes.status === 'timeout'
-        ) {
-          const reason =
-            statusRes.failureReason ||
-            statusRes.message ||
-            statusRes.error ||
-            (statusRes.status === 'cancelled'
-              ? 'Payment was cancelled by the user.'
-              : statusRes.status === 'timeout'
-                ? 'Payment prompt expired or timed out.'
-                : 'Payment was declined or rejected by the payment provider.');
-          void createOrUpdateUploadPayment({
-            uploadId,
-            uploadType,
-            title,
-            paymentMethod: network,
-            phoneNumber: phoneNumber.trim(),
-            paymentReference: refToCheck,
-            providerTransactionId: statusRes.providerTransactionId,
-            status: statusRes.status,
-            workflowStatus: 'PAYMENT_FAILED',
-            failureReason: reason,
-            statusMessage: reason,
-          }).catch(() => {});
-          setFailedStatusKind(statusRes.status);
-          setPhase('failed');
-          setErrorDetail(reason);
+        if (TERMINAL_FAIL_STATUSES.has(statusRes.status)) {
+          handlePaymentFailure(
+            statusRes.status as FailedUploadPaymentStatus,
+            statusRes.failureReason || statusRes.error || statusRes.message,
+            refToCheck,
+            statusRes.providerTransactionId
+          );
           return;
         }
 
         if (statusRes.expiredPrompt) {
-          setPollTimedOut(true);
+          handlePaymentFailure(
+            'timeout',
+            statusRes.message || 'Payment prompt timed out before PIN approval. Please try again.',
+            refToCheck,
+            statusRes.providerTransactionId
+          );
+          return;
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Unable to reach payment verification server.';
@@ -212,59 +272,52 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         setCheckingStatus(false);
       }
     },
-    [uploadId, uploadType, title, network, phoneNumber, createOrUpdateUploadPayment, notifyVerifiedOnce]
+    [uploadId, uploadType, title, network, phoneNumber, createOrUpdateUploadPayment, notifyVerifiedOnce, handlePaymentFailure]
   );
 
-  // Real-time SSE sync listener so webhook updates appear instantly across tabs/devices
-  useEffect(() => {
-    if (!paymentReference) return;
-    const onPaymentSync = (ev: Event) => {
-      const rec = (ev as CustomEvent<Record<string, unknown>>).detail;
-      if (!rec || rec.paymentReference !== paymentReference) return;
-      const incomingStatus = String(rec.status || '');
-      if (incomingStatus === 'paid') {
-        void checkStatusOnce(paymentReference);
-      } else if (
-        ['insufficient_funds', 'failed', 'declined', 'cancelled', 'timeout'].includes(incomingStatus)
-      ) {
-        const reason = String(
-          rec.failureReason || rec.statusMessage || 'Payment could not be completed.'
-        );
-        setFailedStatusKind(
-          incomingStatus as 'insufficient_funds' | 'declined' | 'cancelled' | 'timeout' | 'failed'
-        );
-        setErrorDetail(reason);
-        setPhase(incomingStatus === 'insufficient_funds' ? 'insufficient_funds' : 'failed');
-      }
-    };
-    window.addEventListener('zedvevo:payment-sync', onPaymentSync);
-    return () => window.removeEventListener('zedvevo:payment-sync', onPaymentSync);
-  }, [paymentReference, checkStatusOnce]);
-
-  // Automatic fast polling while awaiting Mobile Money PIN approval (with 3-min timeout guard)
+  // Automatic fast polling + real-time SSE sync while awaiting Mobile Money PIN approval
   useEffect(() => {
     if (phase !== 'awaiting_approval' || !paymentReference) return;
-    pollStartRef.current = Date.now();
-    setPollElapsedSec(0);
-    setPollTimedOut(false);
     const immediateTimer = window.setTimeout(() => {
       void checkStatusOnce(paymentReference);
-    }, 900);
+    }, 500);
     const interval = window.setInterval(() => {
-      const elapsed = Math.floor((Date.now() - pollStartRef.current) / 1000);
-      setPollElapsedSec(elapsed);
-      if (elapsed >= 180) {
-        setPollTimedOut(true);
-        window.clearInterval(interval);
-        return;
-      }
       void checkStatusOnce(paymentReference);
-    }, 2000);
+    }, 1200);
+    const handleFocusOrOnline = () => {
+      if (document.visibilityState === 'visible') {
+        void checkStatusOnce(paymentReference);
+      }
+    };
+    const handlePaymentSync = (evt: Event) => {
+      const detail = (evt as CustomEvent<Record<string, unknown>>).detail;
+      if (!detail || detail.paymentReference !== paymentReference) return;
+      const syncStatus = String(detail.status || '');
+      if (syncStatus === 'paid') {
+        void checkStatusOnce(paymentReference);
+      } else if (TERMINAL_FAIL_STATUSES.has(syncStatus)) {
+        const reason =
+          (typeof detail.failureReason === 'string' && detail.failureReason) ||
+          (typeof detail.statusMessage === 'string' && detail.statusMessage) ||
+          undefined;
+        const txId =
+          typeof detail.providerTransactionId === 'string' ? detail.providerTransactionId : undefined;
+        handlePaymentFailure(syncStatus as FailedUploadPaymentStatus, reason, paymentReference, txId);
+      }
+    };
+    window.addEventListener('online', handleFocusOrOnline);
+    window.addEventListener('focus', handleFocusOrOnline);
+    document.addEventListener('visibilitychange', handleFocusOrOnline);
+    window.addEventListener('zedvevo:payment-sync', handlePaymentSync);
     return () => {
       window.clearTimeout(immediateTimer);
       window.clearInterval(interval);
+      window.removeEventListener('online', handleFocusOrOnline);
+      window.removeEventListener('focus', handleFocusOrOnline);
+      document.removeEventListener('visibilitychange', handleFocusOrOnline);
+      window.removeEventListener('zedvevo:payment-sync', handlePaymentSync);
     };
-  }, [phase, paymentReference, checkStatusOnce]);
+  }, [phase, paymentReference, checkStatusOnce, handlePaymentFailure]);
 
   const handleInitiatePayment = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -303,58 +356,13 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
       setMerchantAccount(res.merchantAccount || '');
       setMerchantInstructions(res.merchantInstructions || '');
 
-      if (res.status === 'insufficient_funds') {
-        const reason =
-          res.failureReason ||
-          res.error ||
-          res.message ||
-          'Your mobile-money account has insufficient funds to complete this payment.';
-        await createOrUpdateUploadPayment({
-          uploadId,
-          uploadType,
-          title,
-          paymentMethod: network,
-          phoneNumber: cleanPhone,
-          paymentReference: res.paymentReference,
-          providerTransactionId: res.providerTransactionId,
-          status: 'insufficient_funds',
-          workflowStatus: 'PAYMENT_FAILED',
-          failureReason: reason,
-          statusMessage: reason,
-        }).catch(() => {});
-        setFailedStatusKind('insufficient_funds');
-        setPhase('insufficient_funds');
-        setErrorDetail(reason);
-        return;
-      }
-
-      if (
-        res.status === 'failed' ||
-        res.status === 'declined' ||
-        res.status === 'cancelled' ||
-        res.status === 'timeout'
-      ) {
-        const reason =
-          res.failureReason ||
-          res.error ||
-          res.message ||
-          'The payment was declined or could not be completed.';
-        await createOrUpdateUploadPayment({
-          uploadId,
-          uploadType,
-          title,
-          paymentMethod: network,
-          phoneNumber: cleanPhone,
-          paymentReference: res.paymentReference,
-          providerTransactionId: res.providerTransactionId,
-          status: res.status,
-          workflowStatus: 'PAYMENT_FAILED',
-          failureReason: reason,
-          statusMessage: reason,
-        }).catch(() => {});
-        setFailedStatusKind(res.status);
-        setPhase('failed');
-        setErrorDetail(reason);
+      if (TERMINAL_FAIL_STATUSES.has(res.status)) {
+        handlePaymentFailure(
+          res.status as FailedUploadPaymentStatus,
+          res.failureReason || res.error || res.message,
+          res.paymentReference,
+          res.providerTransactionId
+        );
         return;
       }
 
@@ -371,7 +379,6 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           paymentReference: res.paymentReference,
           providerTransactionId: txId,
           status: 'paid',
-          workflowStatus: 'PAYMENT_SUCCESSFUL',
           statusMessage: 'K12 payment verified.',
           uploadAuthProof: res.uploadAuthToken,
           verifiedAt: verifiedIso,
@@ -397,7 +404,6 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         paymentReference: res.paymentReference,
         providerTransactionId: res.providerTransactionId,
         status: 'pending',
-        workflowStatus: 'PENDING_PAYMENT',
         statusMessage: res.merchantInstructions || 'Awaiting Mobile Money PIN confirmation.',
       }).catch(() => {});
 
@@ -410,34 +416,16 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     } catch (err) {
       const anyErr = err as Error & { code?: string; paymentReference?: string };
       const msg = anyErr?.message || 'Unable to initiate Mobile Money checkout.';
+      if (anyErr?.paymentReference) {
+        setPaymentReference(anyErr.paymentReference);
+      }
       if (anyErr?.code === 'INSUFFICIENT_FUNDS' || /insufficient|low balance|not enough funds/i.test(msg)) {
-        setFailedStatusKind('insufficient_funds');
-        setPhase('insufficient_funds');
-        setErrorDetail(msg);
+        handlePaymentFailure('insufficient_funds', msg, anyErr?.paymentReference);
       } else if (/fetch|network|timeout/i.test(msg)) {
-        setFailedStatusKind('failed');
         setPhase('network_error');
         setErrorDetail(msg);
       } else {
-        setFailedStatusKind('failed');
-        setPhase('failed');
-        setErrorDetail(msg);
-      }
-
-      if (anyErr?.paymentReference) {
-        setPaymentReference(anyErr.paymentReference);
-        await createOrUpdateUploadPayment({
-          uploadId,
-          uploadType,
-          title,
-          paymentMethod: network,
-          phoneNumber: cleanPhone,
-          paymentReference: anyErr.paymentReference,
-          status: anyErr.code === 'INSUFFICIENT_FUNDS' ? 'insufficient_funds' : 'failed',
-          workflowStatus: 'PAYMENT_FAILED',
-          failureReason: msg,
-          statusMessage: msg,
-        }).catch(() => {});
+        handlePaymentFailure('failed', msg, anyErr?.paymentReference);
       }
     }
   };
@@ -593,20 +581,10 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
               )}
             </div>
 
-            <div className="flex items-center justify-between gap-2 text-xs text-[#5A6B82]">
-              <span className="inline-flex items-center gap-1.5 font-bold text-[#236BCE]">
-                <RefreshCw className={`w-3.5 h-3.5 ${checkingStatus ? 'animate-spin' : ''}`} />
-                {pollTimedOut ? 'Confirmation taking longer than expected' : 'Verifying payment confirmation with Lipila...'}
-              </span>
-              <span className="font-mono text-[11px] tabular-nums">{pollElapsedSec}s</span>
+            <div className="flex items-center gap-2 text-xs text-[#5A6B82] justify-center">
+              <RefreshCw className={`w-3.5 h-3.5 text-[#236BCE] ${checkingStatus ? 'animate-spin' : ''}`} />
+              <span>Verifying payment confirmation with Lipila...</span>
             </div>
-
-            {pollTimedOut && (
-              <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-[11px] text-amber-900 space-y-1">
-                <p className="font-bold">Still waiting for Lipila confirmation</p>
-                <p>If you approved the prompt, tap Check Status below. If it was cancelled or timed out, tap Retry Payment.</p>
-              </div>
-            )}
 
             <button
               type="button"
@@ -615,7 +593,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
               className="w-full bg-[#236BCE] hover:bg-[#1D5BB3] disabled:opacity-60 text-white font-bold py-3 rounded-2xl text-xs flex items-center justify-center gap-1.5"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${checkingStatus ? 'animate-spin' : ''}`} />
-              {checkingStatus ? 'Checking with Lipila...' : 'Check Status'}
+              Refresh Status
             </button>
 
             <button
@@ -623,93 +601,82 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
               onClick={() => {
                 setPhase('select');
                 setErrorDetail('');
-                setPollTimedOut(false);
               }}
               className="w-full text-center text-xs text-[#5A6B82] hover:text-[#071B3A] font-semibold"
             >
-              {pollTimedOut ? 'Retry Payment with Same or Another Number' : 'Try Another Number or Cancel'}
+              Try Another Number or Cancel
             </button>
           </div>
         )}
 
-        {/* Phase: Insufficient Funds (Clear Red FAILED Badge + Exact Reason + Retry Payment) */}
+        {/* Phase: Insufficient Funds (Upload Cancelled With Note) */}
         {phase === 'insufficient_funds' && (
           <div className="space-y-4 text-center">
             <div className="w-12 h-12 rounded-2xl bg-red-50 border border-red-200 text-red-600 flex items-center justify-center mx-auto">
               <XCircle className="w-7 h-7" />
             </div>
-            <div className="flex justify-center">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-red-600 text-white text-[11px] font-extrabold uppercase tracking-wider">
-                <XCircle className="w-3.5 h-3.5" /> FAILED
-              </span>
-            </div>
             <div className="space-y-2">
-              <h4 className="font-display text-lg font-extrabold text-red-700 tracking-wide">
-                PAYMENT FAILED
+              <h4 className="font-display text-lg font-extrabold text-[#071B3A] tracking-wide">
+                PAYMENT FAILED — UPLOAD CANCELLED
               </h4>
-              <p className="text-xs font-semibold text-[#142238]">
-                {errorDetail || 'Your mobile-money account has insufficient funds to complete this payment.'}
+              <p className="text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+                {uploadType === 'song' ? 'Song' : 'Video'} upload was automatically cancelled. Nothing was published.
               </p>
-              <p className="text-xs font-extrabold text-[#071B3A]">Upload fee: K12 ZMW</p>
+              <p className="text-xs font-semibold text-[#142238]">
+                Your mobile-money account has insufficient funds to complete this payment.
+              </p>
+              <p className="text-xs font-extrabold text-[#071B3A]">Upload fee: K12</p>
+              <p className="text-xs text-[#5A6B82]">
+                Please top up your mobile-money account and try again.
+              </p>
               {paymentReference && (
                 <p className="text-[11px] font-mono text-[#5A6B82]">Ref: {paymentReference}</p>
               )}
-              <p className="text-xs text-[#5A6B82]">
-                Please top up your mobile-money account and tap Retry Payment. Your upload details are preserved.
-              </p>
             </div>
             <div className="grid grid-cols-2 gap-2.5 pt-2">
               <button
                 type="button"
                 onClick={() => {
+                  failedNotifiedRef.current = null;
                   setPhase('select');
                   setErrorDetail('');
                 }}
-                className="bg-red-600 hover:bg-red-700 text-white font-bold py-3 rounded-2xl text-xs"
+                className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold py-3 rounded-2xl text-xs"
               >
-                Retry Payment
+                Try Again
               </button>
               <button
                 type="button"
                 onClick={onCancel}
                 className="bg-[#F5F7FA] hover:bg-[#EAF0F8] border border-[#DCE6F2] text-[#071B3A] font-bold py-3 rounded-2xl text-xs"
               >
-                Cancel Upload
+                Close
               </button>
             </div>
           </div>
         )}
 
-        {/* Phase: Failed / Declined / Cancelled / Timeout */}
+        {/* Phase: Generic Failed / Declined / Cancelled / Timed Out */}
         {(phase === 'failed' || phase === 'network_error') && (
           <div className="space-y-4 text-center">
-            <div className="w-12 h-12 rounded-2xl bg-red-50 border border-red-200 text-red-600 flex items-center justify-center mx-auto">
+            <div className={`w-12 h-12 rounded-2xl flex items-center justify-center mx-auto border ${phase === 'network_error' ? 'bg-amber-50 border-amber-200 text-amber-600' : 'bg-red-50 border-red-200 text-red-600'}`}>
               {phase === 'network_error' ? <WifiOff className="w-6 h-6" /> : <XCircle className="w-7 h-7" />}
             </div>
-            <div className="flex justify-center">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-red-600 text-white text-[11px] font-extrabold uppercase tracking-wider">
-                <XCircle className="w-3.5 h-3.5" /> FAILED
-              </span>
-            </div>
             <div className="space-y-1.5">
-              <h4 className="font-display text-base font-extrabold text-red-700 tracking-wide">
-                {phase === 'network_error'
-                  ? 'NETWORK CONNECTION ISSUE'
-                  : failedStatusKind === 'cancelled'
-                    ? 'PAYMENT CANCELLED'
-                    : failedStatusKind === 'timeout'
-                      ? 'PAYMENT EXPIRED'
-                      : 'PAYMENT FAILED'}
+              <h4 className="font-display text-base font-extrabold text-[#071B3A]">
+                {phase === 'network_error' ? 'NETWORK CONNECTION ISSUE' : 'PAYMENT FAILED — UPLOAD CANCELLED'}
               </h4>
-              <p className="text-xs font-semibold text-[#142238] leading-relaxed">
-                {errorDetail || 'Payment could not be verified. Your upload was not published.'}
+              {phase !== 'network_error' && (
+                <p className="text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+                  {uploadType === 'song' ? 'Song' : 'Video'} upload was automatically cancelled. Nothing was published.
+                </p>
+              )}
+              <p className="text-xs text-[#5A6B82]">
+                {errorDetail || 'Payment could not be verified. Your upload was cancelled.'}
               </p>
               {paymentReference && (
                 <p className="text-[11px] font-mono text-[#5A6B82]">Ref: {paymentReference}</p>
               )}
-              <p className="text-[11px] text-[#5A6B82]">
-                Your upload details remain saved — tap Retry Payment to try again.
-              </p>
             </div>
             <div className="space-y-2 pt-1">
               {paymentReference && (
@@ -717,47 +684,131 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                   type="button"
                   disabled={checkingStatus}
                   onClick={() => void checkStatusOnce(paymentReference)}
-                  className="w-full bg-[#236BCE] hover:bg-[#1D5BB3] disabled:opacity-60 text-white font-bold py-2.5 rounded-2xl text-xs"
+                  className="w-full bg-[#236BCE] hover:bg-[#1D5BB3] text-white font-bold py-2.5 rounded-2xl text-xs"
                 >
-                  {checkingStatus ? 'Checking with Lipila...' : 'Re-Check Payment Status'}
+                  {checkingStatus ? 'Checking...' : 'Refresh Status'}
                 </button>
               )}
               <div className="grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
                   onClick={() => {
+                    failedNotifiedRef.current = null;
                     setPhase('select');
                     setErrorDetail('');
                   }}
-                  className="bg-red-600 hover:bg-red-700 text-white font-bold py-2.5 rounded-2xl text-xs"
+                  className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold py-2.5 rounded-2xl text-xs"
                 >
-                  Retry Payment
+                  Try Again
                 </button>
                 <button
                   type="button"
                   onClick={onCancel}
                   className="bg-[#F5F7FA] hover:bg-[#EAF0F8] border border-[#DCE6F2] text-[#071B3A] font-bold py-2.5 rounded-2xl text-xs"
                 >
-                  Cancel Upload
+                  Close
                 </button>
               </div>
             </div>
           </div>
         )}
 
-        {/* Phase: Verified */}
+        {/* Phase: Verified -> Transforms into live Song / Video Upload Progress */}
         {phase === 'verified' && (
-          <div className="text-center py-4 space-y-3">
-            <CheckCircle2 className="w-12 h-12 text-emerald-600 mx-auto" />
-            <h4 className="font-display font-extrabold text-base text-[#071B3A]">
-              K12 Payment Verified
-            </h4>
-            <p className="text-xs text-[#5A6B82]">
-              Transaction ID: <span className="font-mono font-bold text-[#071B3A]">{providerTxId || paymentReference}</span>
-            </p>
-            <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#236BCE]">
-              <ShieldCheck className="w-4 h-4" /> Proceeding to finalize your upload...
+          <div className="space-y-4 py-2">
+            <div className="text-center space-y-1.5">
+              <CheckCircle2 className="w-11 h-11 text-emerald-600 mx-auto" />
+              <h4 className="font-display font-extrabold text-base text-[#071B3A]">
+                {uploadProgress?.statusMsg?.type === 'success'
+                  ? `${uploadType === 'song' ? 'Song' : 'Video'} Published!`
+                  : 'K12 Payment Verified'}
+              </h4>
+              <p className="text-[11px] text-[#5A6B82]">
+                Transaction ID:{' '}
+                <span className="font-mono font-bold text-[#071B3A]">
+                  {providerTxId || paymentReference}
+                </span>
+              </p>
             </div>
+
+            {uploadProgress ? (
+              <div className="space-y-3">
+                <div className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-2xl p-4 space-y-2.5">
+                  <div className="flex items-center justify-between text-xs font-bold text-[#071B3A]">
+                    <span>
+                      {uploadProgress.statusMsg?.type === 'success'
+                        ? 'Upload Complete'
+                        : uploadProgress.statusMsg?.type === 'warning'
+                          ? 'Upload Paused'
+                          : `Uploading ${uploadType === 'song' ? 'Song' : 'Video'}...`}
+                    </span>
+                    <span className="tabular-nums text-[#236BCE]">
+                      {Math.min(100, Math.max(0, Math.round(uploadProgress.progress)))}%
+                    </span>
+                  </div>
+                  <div className="w-full bg-[#DCE6F2] rounded-full h-2.5 overflow-hidden">
+                    <div
+                      className={`h-full transition-all duration-300 ${
+                        uploadProgress.statusMsg?.type === 'success'
+                          ? 'bg-emerald-500'
+                          : uploadProgress.statusMsg?.type === 'warning'
+                            ? 'bg-amber-500'
+                            : 'bg-[#236BCE]'
+                      }`}
+                      style={{
+                        width: `${Math.min(100, Math.max(4, Math.round(uploadProgress.progress)))}%`,
+                      }}
+                    />
+                  </div>
+                  <p className="text-[11px] text-[#5A6B82] leading-relaxed">
+                    {uploadProgress.statusMsg?.type === 'success'
+                      ? `${uploadProgress.statusMsg.text} Returning to Home...`
+                      : uploadProgress.statusMsg?.type === 'warning'
+                        ? uploadProgress.statusMsg.text
+                        : uploadProgress.stepLabel || `Publishing "${title}" automatically...`}
+                  </p>
+                </div>
+
+                {uploadProgress.submitting && uploadProgress.onCancelUpload && (
+                  <button
+                    type="button"
+                    onClick={uploadProgress.onCancelUpload}
+                    className="w-full text-center text-xs text-[#5A6B82] hover:text-red-600 font-semibold py-1"
+                  >
+                    Pause / Cancel Upload
+                  </button>
+                )}
+
+                {!uploadProgress.submitting && uploadProgress.statusMsg?.type === 'warning' && (
+                  <div className="grid grid-cols-2 gap-2.5">
+                    {uploadProgress.statusMsg.canRetry && uploadProgress.onRetryUpload && (
+                      <button
+                        type="button"
+                        onClick={uploadProgress.onRetryUpload}
+                        className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold py-2.5 rounded-2xl text-xs inline-flex items-center justify-center gap-1.5"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" /> Retry Upload
+                      </button>
+                    )}
+                    {uploadProgress.onClose && (
+                      <button
+                        type="button"
+                        onClick={uploadProgress.onClose}
+                        className="bg-[#F5F7FA] hover:bg-[#EAF0F8] border border-[#DCE6F2] text-[#071B3A] font-bold py-2.5 rounded-2xl text-xs"
+                      >
+                        Return to Form
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="text-center">
+                <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#236BCE]">
+                  <ShieldCheck className="w-4 h-4" /> Proceeding to finalize your upload...
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>

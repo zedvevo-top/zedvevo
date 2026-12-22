@@ -154,6 +154,7 @@ import { fetchMetaPublicConfig, logDownloadEvent, triggerMetaAutoPublish } from 
 import { triggerAdsterraPopunderOnDownload } from '../utils/adsterraPopunder';
 import {
   fetchAllSupabaseCatalog,
+  getSupabaseAccessToken,
   getSupabaseClient,
   subscribeSupabaseRealtime,
   type SupabaseRealtimeStatus,
@@ -3140,7 +3141,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
   }, []);
 
-  // Track & Sync Real-time Site Views across Server Analytics + Firestore
+  // Track & Sync Real-time Permanent Site Views across Server Database + Firestore
   useEffect(() => {
     let active = true;
     const todayKey = new Date().toISOString().split('T')[0];
@@ -3152,40 +3153,91 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         sessionId = `vis_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
         localStorage.setItem('zedvevo_visitor_id', sessionId);
       }
-      const recordedKey = sessionStorage.getItem('zedvevo_site_view_day');
+      const recordedKey = localStorage.getItem('zedvevo_site_view_day');
       if (recordedKey === todayKey) {
         shouldIncrementServer = false;
-      } else {
-        sessionStorage.setItem('zedvevo_site_view_day', todayKey);
       }
     } catch {
       sessionId = `vis_${Date.now()}`;
     }
 
+    let retryTimer: number | null = null;
+    let visitConfirmed = !shouldIncrementServer;
+
+    const mergeServerMetrics = (next: SiteMetrics) => {
+      setServerSiteMetrics((prev) => {
+        const nextTotal = Math.max(Number(prev.totalViews) || 0, Number(next.totalViews) || 0);
+        const sameDay = next.dayKey === todayKey;
+        const prevSameDay = prev.dayKey === todayKey;
+        return {
+          ...prev,
+          ...next,
+          totalViews: nextTotal,
+          dailyViews: Math.max(
+            prevSameDay ? Number(prev.dailyViews) || 0 : 0,
+            sameDay ? Number(next.dailyViews) || 0 : 0
+          ),
+          yesterdayViews: Math.max(Number(prev.yesterdayViews) || 0, Number(next.yesterdayViews) || 0),
+          weeklyViews: Math.max(Number(prev.weeklyViews) || 0, Number(next.weeklyViews) || 0),
+          monthlyViews: Math.max(Number(prev.monthlyViews) || 0, Number(next.monthlyViews) || 0),
+          registeredVisitors: Math.max(Number(prev.registeredVisitors) || 0, Number(next.registeredVisitors) || 0),
+          activeVisitors: Math.max(1, Number(next.activeVisitors) || 1),
+          dayKey: todayKey,
+        };
+      });
+    };
+
     const syncServerViews = async (incrementFlag: boolean) => {
       try {
+        const sbToken = await getSupabaseAccessToken().catch(() => null);
         const res = await fetch('/api/analytics/site-views', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(sbToken ? { 'X-Supabase-Access-Token': sbToken } : {}),
+          },
+          cache: 'no-store',
           body: JSON.stringify({ sessionId, increment: incrementFlag }),
         });
-        if (res.ok && active) {
-          const data = (await res.json()) as SiteMetrics;
-          setServerSiteMetrics(data);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = (await res.json()) as SiteMetrics;
+        if (active) {
+          if (incrementFlag) {
+            visitConfirmed = true;
+            try {
+              localStorage.setItem('zedvevo_site_view_day', todayKey);
+            } catch {
+              // Ignore storage restriction
+            }
+          }
+          mergeServerMetrics(data);
         }
       } catch {
-        // Non-fatal if offline
+        // Safely retry unconfirmed visits when network recovers
+        if (active && incrementFlag && !visitConfirmed && !retryTimer) {
+          retryTimer = window.setTimeout(() => {
+            retryTimer = null;
+            if (active && !visitConfirmed) void syncServerViews(true);
+          }, 5000);
+        }
       }
     };
 
+    const handleOnline = () => {
+      if (active) void syncServerViews(!visitConfirmed);
+    };
+    window.addEventListener('online', handleOnline);
+
     void syncServerViews(shouldIncrementServer);
     const heartbeat = setInterval(() => {
-      void syncServerViews(false);
-    }, 60000);
+      void syncServerViews(!visitConfirmed);
+    }, 30000);
 
     return () => {
       active = false;
       clearInterval(heartbeat);
+      if (retryTimer) window.clearTimeout(retryTimer);
+      window.removeEventListener('online', handleOnline);
     };
   }, []);
 
@@ -3234,9 +3286,14 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       id: 'global',
       totalViews: Math.max(fsTotal, srvTotal),
       dailyViews: Math.max(fsDaily, srvDaily),
+      yesterdayViews: Number(serverSiteMetrics.yesterdayViews) || 0,
+      weeklyViews: Number(serverSiteMetrics.weeklyViews) || Math.max(fsDaily, srvDaily),
+      monthlyViews: Number(serverSiteMetrics.monthlyViews) || Math.max(fsDaily, srvDaily),
+      registeredVisitors: Number(serverSiteMetrics.registeredVisitors) || 0,
+      persistence: serverSiteMetrics.persistence,
       dayKey: todayKey,
       activeVisitors: Math.max(1, Number(serverSiteMetrics.activeVisitors) || 1),
-      updatedAt: firestoreSiteMetrics.updatedAt || serverSiteMetrics.updatedAt,
+      updatedAt: serverSiteMetrics.updatedAt || firestoreSiteMetrics.updatedAt,
     };
   }, [firestoreSiteMetrics, serverSiteMetrics]);
 

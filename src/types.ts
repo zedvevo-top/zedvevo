@@ -1282,6 +1282,11 @@ export interface SiteMetrics {
   id?: string;
   totalViews: number;
   dailyViews: number;
+  yesterdayViews?: number;
+  weeklyViews?: number;
+  monthlyViews?: number;
+  registeredVisitors?: number;
+  persistence?: string;
   dayKey: string;
   activeVisitors?: number;
   updatedAt?: unknown;

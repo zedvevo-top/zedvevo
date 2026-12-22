@@ -51,7 +51,7 @@ import {
 } from '../../services/uploadService';
 import { AccountRole, MusicTrack, PublicProfile, VideoItem, YouTubeChannelVideo } from '../../types';
 import { extractVideoThumbnailFile } from '../../utils/mediaMetadata';
-import { PaymentModal, VerifiedUploadPaymentProof } from '../PaymentModal';
+import { FailedUploadPaymentInfo, PaymentModal, VerifiedUploadPaymentProof } from '../PaymentModal';
 import { SmartImage } from '../SmartImage';
 import heroStudioImg from '../../assets/images/hero_zedvevo_studio_1797167435758.jpg';
 import {
@@ -1218,8 +1218,49 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
     });
   };
 
+  const handlePaymentFailed = (info: FailedUploadPaymentInfo) => {
+    const refNote = info.paymentReference ? ` (Ref: ${info.paymentReference})` : '';
+    const cancelNote = `Upload cancelled — Payment failed: ${info.reason}${refNote}. Your ${info.uploadType} was not published. Please resolve the payment issue and try again.`;
+    if (info.uploadType === 'song') {
+      if (verifiedSongProof?.uploadId === info.uploadId) {
+        setVerifiedSongProof(null);
+      }
+      musicUploadAbortRef.current?.abort();
+      setMusicSubmitting(false);
+      setMusicProgress(0);
+      setMusicStepLabel('');
+      setMusicStatusMsg({
+        type: 'warning',
+        canRetry: false,
+        text: cancelNote,
+      });
+    } else {
+      if (verifiedVideoProof?.uploadId === info.uploadId) {
+        setVerifiedVideoProof(null);
+      }
+      setVideoSubmitting(false);
+      setVideoProgress(0);
+      setVideoStatusMsg({
+        type: 'warning',
+        canRetry: false,
+        text: cancelNote,
+      });
+    }
+    void saveUploadProcessingJob({
+      id: `job_${info.uploadId}`,
+      uploadId: info.uploadId,
+      uploadType: info.uploadType,
+      title:
+        info.uploadType === 'song'
+          ? songDraftRef.current.songTitle.trim() || 'Untitled Song'
+          : videoDraftRef.current.videoTitle.trim() || 'Untitled Video',
+      paymentReference: info.paymentReference,
+      status: 'failed',
+      message: cancelNote,
+    }).catch(() => {});
+  };
+
   const handlePaymentVerified = (proof: VerifiedUploadPaymentProof) => {
-    setActiveCheckout(null);
     if (proof.uploadId === songDraftRef.current.songUploadId || proof.uploadId === songUploadId) {
       setStudioTab('upload_music');
       setVerifiedSongProof(proof);
@@ -1233,6 +1274,8 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       setVideoSubmitting(true);
       setVideoProgress(8);
       void executeVideoUploadAndPublish(proof);
+    } else {
+      setActiveCheckout(null);
     }
   };
 
@@ -3813,14 +3856,47 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
         </div>
       )}
 
-      {/* Lipila K12 Mobile Money Checkout Modal */}
+      {/* Lipila K12 Mobile Money Checkout Modal (transforms into live Upload Progress once verified) */}
       {activeCheckout && (
         <PaymentModal
           uploadType={activeCheckout.uploadType}
           uploadId={activeCheckout.uploadId}
           title={activeCheckout.title}
+          uploadProgress={
+            activeCheckout.uploadType === 'song'
+              ? {
+                  submitting: musicSubmitting,
+                  progress: musicProgress,
+                  stepLabel: musicStepLabel || 'Uploading song and cover artwork...',
+                  statusMsg: musicStatusMsg,
+                  onCancelUpload: () => musicUploadAbortRef.current?.abort(),
+                  onRetryUpload: () =>
+                    void executeSongProcessingAndPublish(verifiedSongProof, { adminDirect: isAdmin }),
+                  onClose: () => setActiveCheckout(null),
+                }
+              : {
+                  submitting: videoSubmitting,
+                  progress: videoProgress,
+                  stepLabel: 'Uploading & publishing video...',
+                  statusMsg: videoStatusMsg
+                    ? {
+                        type: videoStatusMsg.type,
+                        text: videoStatusMsg.text,
+                        canRetry: videoStatusMsg.canRetry,
+                      }
+                    : null,
+                  onRetryUpload: () =>
+                    void executeVideoUploadAndPublish(verifiedVideoProof, { adminDirect: isAdmin }),
+                  onClose: () => setActiveCheckout(null),
+                }
+          }
           onVerified={handlePaymentVerified}
-          onCancel={() => setActiveCheckout(null)}
+          onFailed={handlePaymentFailed}
+          onCancel={() => {
+            if (!musicSubmitting && !videoSubmitting) {
+              setActiveCheckout(null);
+            }
+          }}
         />
       )}
 
