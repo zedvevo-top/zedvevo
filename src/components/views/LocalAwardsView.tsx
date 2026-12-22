@@ -28,7 +28,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { useZedvevo, makeContentSlug } from '../../context/ZedvevoContext';
-import { scrollWindowToTop } from '../../utils/refreshHelper';
+import { broadcastLiveDataSync, scrollWindowToTop } from '../../utils/refreshHelper';
 import {
   AwardsCampaign,
   AwardCategory,
@@ -427,15 +427,9 @@ export const LocalAwardsView: React.FC = () => {
         ? Math.max(0, Number(fsDoc.voteCount || 0) + Number(pubDoc?.ledgerBonusVotes || 0))
         : 0;
       const pubVotes = pubDoc ? Math.max(0, Number(pubDoc.voteCount || 0)) : 0;
-      const fsTs = fsDoc ? Date.parse(String(fsDoc.updatedAt || '')) || 0 : 0;
-      const pubTs = pubDoc ? Date.parse(String(pubDoc.updatedAt || '')) || 0 : 0;
       const backendVotes =
         fsDoc && pubDoc
-          ? pubTs > fsTs
-            ? pubVotes
-            : fsTs > pubTs
-              ? fsVotes
-              : Math.max(fsVotes, pubVotes)
+          ? Math.max(fsVotes, pubVotes)
           : fsDoc
             ? fsVotes
             : Math.max(0, Number(baseDoc.voteCount || 0));
@@ -564,6 +558,7 @@ export const LocalAwardsView: React.FC = () => {
   // Vote helpers
   const openVoteModal = (nominee: AwardNominee) => {
     if (votePollRef.current) window.clearInterval(votePollRef.current);
+    voteFinalizedRef.current = false;
     setVoteNominee(nominee);
     setVoteQuantity(1);
     setVoteError('');
@@ -616,6 +611,7 @@ export const LocalAwardsView: React.FC = () => {
       receipt,
     });
     void refreshPublicAwards();
+    broadcastLiveDataSync('award-vote');
     scrollWindowToTop();
   };
 

@@ -39,6 +39,7 @@ import {
   rehydrateMissingAudioFromVault,
   uploadDeviceFile,
 } from '../services/uploadService';
+import { isZedvevoHostedMediaUrl } from '../utils/mediaMetadata';
 import type {
   DownloadFormatOption,
   DownloadJobInfo,
@@ -131,11 +132,15 @@ export const DownloadCenterModal: React.FC = () => {
       disarmDownloadPopunderScripts();
     }
 
+    const isCandidateMediaUrl = (u: string) =>
+      isZedvevoHostedMediaUrl(u) ||
+      (downloadCenterTarget.mediaType === 'song' && /^https?:\/\//i.test(u) && !/youtu\.?be/i.test(u));
+
     const candidates = Array.from(
       new Set(
         [downloadCenterTarget.fileUrl, ...(downloadCenterTarget.fallbackFileUrls || [])]
           .map((u) => (typeof u === 'string' ? u.trim() : ''))
-          .filter((u) => u.startsWith('/uploads/'))
+          .filter(isCandidateMediaUrl)
       )
     );
     const isPermitted = downloadCenterTarget.downloadPermitted !== false && candidates.length > 0;
@@ -146,9 +151,11 @@ export const DownloadCenterModal: React.FC = () => {
         ok: false,
         authorized: false,
         qualities: [],
-        error: downloadCenterTarget.isYouTube
-          ? 'Streaming available inside Zedvevo. YouTube downloads are only permitted when the rights holder directly uploads the source file to Zedvevo.'
-          : 'Downloads are disabled for this release or the file is not hosted on Zedvevo storage.',
+        error: downloadCenterTarget.downloadPermitted === false
+          ? 'Downloads have been disabled by the rights holder for this release.'
+          : downloadCenterTarget.isYouTube
+            ? 'Streaming available inside Zedvevo. YouTube downloads are only permitted when the rights holder directly uploads the source file to Zedvevo.'
+            : 'No downloadable audio file is attached to this release yet.',
       });
       return;
     }
@@ -168,7 +175,7 @@ export const DownloadCenterModal: React.FC = () => {
             winningUrl = res.resolvedFileUrl || candidateUrl;
             break;
           }
-          if (res && !res.missingFile && !res.authorized && res.error) {
+          if (res && !res.missingFile && !res.authorized && res.error && downloadCenterTarget.downloadPermitted === false) {
             break;
           }
         } catch (err) {
@@ -188,6 +195,38 @@ export const DownloadCenterModal: React.FC = () => {
         qualities: [],
         error: 'The source media file is missing from Zedvevo storage. Please ask the artist or admin to re-upload it.',
       };
+
+      // Guarantee direct song downloads remain available whenever the song is permitted and has a valid hosted audio URL
+      if (
+        downloadCenterTarget.mediaType === 'song' &&
+        downloadCenterTarget.downloadPermitted !== false &&
+        candidates.length > 0 &&
+        (!finalRes.ok || !finalRes.authorized || !Array.isArray(finalRes.qualities) || finalRes.qualities.length === 0) &&
+        !finalRes.missingFile
+      ) {
+        winningUrl = candidates[0];
+        finalRes = {
+          ok: true,
+          authorized: true,
+          mediaKind: 'audio',
+          resolvedFileUrl: winningUrl,
+          durationFormatted: downloadCenterTarget.duration,
+          qualities: [
+            {
+              id: 'mp3-320',
+              format: 'mp3',
+              label: 'MP3 Audio (High Quality 320 kbps)',
+              bitrateKbps: 320,
+              recommended: true,
+            },
+            {
+              id: 'original',
+              format: 'original',
+              label: 'Original Quality Audio',
+            },
+          ],
+        };
+      }
 
       // If the server is missing the file, check this browser's IndexedDB Audio Vault
       if (finalRes.missingFile && downloadCenterTarget.mediaType !== 'video') {
@@ -464,7 +503,9 @@ export const DownloadCenterModal: React.FC = () => {
     // before firing the pop-under redirect so the browser begins saving the file right away.
     const isDirectSongDownload =
       downloadCenterTarget.mediaType === 'song' &&
-      (activeQuality.format === 'mp3' || activeQuality.id === 'original');
+      (activeQuality.format === 'mp3' ||
+        activeQuality.format === 'original' ||
+        activeQuality.id === 'original');
     if (isDirectSongDownload) {
       const cleanBaseName = `${downloadCenterTarget.artistName || matchedTrack?.artistName || 'Zedvevo Artist'} - ${downloadCenterTarget.title || matchedTrack?.title || 'Zedvevo Track'}`
         .replace(/[\\/:*?"<>|]+/g, ' ')
@@ -767,13 +808,19 @@ export const DownloadCenterModal: React.FC = () => {
                       ? 'Audio File Unavailable'
                       : probe?.authorized && probe.qualities.length === 0
                         ? 'No Download Formats Available'
-                        : 'Download Not Authorized'}
+                        : downloadCenterTarget.downloadPermitted === false
+                          ? 'Downloads Disabled'
+                          : downloadCenterTarget.isYouTube
+                            ? 'YouTube Streaming Only'
+                            : 'Download Unavailable'}
                   </p>
                   <p className="text-xs text-blue-100/80 leading-relaxed">
                     {probe?.error ||
                       (probe?.authorized && probe.qualities.length === 0
                         ? 'No download formats are currently enabled for this file.'
-                        : 'Streaming is available inside Zedvevo, but downloading requires rights-holder authorization.')}
+                        : downloadCenterTarget.downloadPermitted === false
+                          ? 'Downloads have been disabled by the rights holder for this release.'
+                          : 'Please ask the artist or admin to re-upload the media file.')}
                   </p>
                 </div>
               </div>

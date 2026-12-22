@@ -391,8 +391,28 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
     let active = true;
     const loadMine = () => {
       void fetchMyLipilaTransactionsApi().then((list) => {
-        if (!active) return;
-        setServerMyPayments(list);
+        if (!active || !Array.isArray(list) || list.length === 0) return;
+        setServerMyPayments((prev) => {
+          const map = new Map(prev.map((item) => [item.paymentReference, item]));
+          for (const item of list) {
+            if (!item.paymentReference) continue;
+            const ex = map.get(item.paymentReference);
+            if (!ex) {
+              map.set(item.paymentReference, item);
+            } else {
+              map.set(item.paymentReference, {
+                ...ex,
+                ...item,
+                status: ex.status === 'paid' ? 'paid' : item.status,
+                workflowStatus:
+                  ex.workflowStatus === 'UPLOAD_COMPLETED'
+                    ? 'UPLOAD_COMPLETED'
+                    : item.workflowStatus || ex.workflowStatus,
+              });
+            }
+          }
+          return Array.from(map.values());
+        });
       });
     };
     loadMine();
@@ -725,37 +745,40 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       });
 
       publishedProofRef.current.add(lockKey);
-      if (proof?.paymentReference && !adminFree) {
-        void updateLipilaUploadStageApi({
-          paymentReference: proof.paymentReference,
-          uploadAuthToken: proof.uploadAuthToken,
-          stage: 'UPLOAD_COMPLETED',
-          progress: 100,
-          contentId: createdTrackId,
+      const songFinishTasks: Array<Promise<unknown>> = [
+        saveUploadProcessingJob({
+          id: `job_${uploadIdToUse}`,
+          uploadId: uploadIdToUse,
+          uploadType: 'song',
           title: titleSnap,
-        });
+          paymentReference: proof?.paymentReference || (adminFree ? 'ADMIN_FREE' : undefined),
+          status: 'completed',
+          message: jingleRes.jingleApplied
+            ? 'Branded MP3 published successfully.'
+            : 'Uploaded & published successfully.',
+        }),
+        createUploadRecord({
+          id: uploadIdToUse,
+          uploadType: 'song',
+          title: titleSnap,
+          status: 'published',
+          paymentReference: proof?.paymentReference || (adminFree ? 'ADMIN_FREE' : undefined),
+          contentId: createdTrackId,
+        }),
+      ];
+      if (proof?.paymentReference && !adminFree) {
+        songFinishTasks.push(
+          updateLipilaUploadStageApi({
+            paymentReference: proof.paymentReference,
+            uploadAuthToken: proof.uploadAuthToken,
+            stage: 'UPLOAD_COMPLETED',
+            progress: 100,
+            contentId: createdTrackId,
+            title: titleSnap,
+          })
+        );
       }
-
-      void saveUploadProcessingJob({
-        id: `job_${uploadIdToUse}`,
-        uploadId: uploadIdToUse,
-        uploadType: 'song',
-        title: titleSnap,
-        paymentReference: proof?.paymentReference || (adminFree ? 'ADMIN_FREE' : undefined),
-        status: 'completed',
-        message: jingleRes.jingleApplied
-          ? 'Branded MP3 published successfully.'
-          : 'Uploaded & published successfully.',
-      }).catch(() => {});
-
-      void createUploadRecord({
-        id: uploadIdToUse,
-        uploadType: 'song',
-        title: titleSnap,
-        status: 'published',
-        paymentReference: proof?.paymentReference || (adminFree ? 'ADMIN_FREE' : undefined),
-        contentId: createdTrackId,
-      }).catch(() => {});
+      await Promise.allSettled(songFinishTasks);
 
       const storageSuffix =
         jingleRes.persisted === false
@@ -994,26 +1017,41 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
           onProgress: (p) => setVideoProgress(22 + Math.round(p * 0.78)),
         });
 
-        void saveUploadProcessingJob({
-          id: `job_${uploadIdToUse}`,
-          uploadId: uploadIdToUse,
-          uploadType: 'video',
-          title: res.title,
-          paymentReference: proof?.paymentReference || (adminFree ? 'ADMIN_FREE' : undefined),
-          status: 'completed',
-          message: res.publishedAsDirectStream
-            ? 'Live on Zedvevo Videos (queued for @ZedvevoVideos YouTube sync).'
-            : `Published to Official Zedvevo Videos (${res.youtubeId}).`,
-        }).catch(() => {});
-
-        void createUploadRecord({
-          id: uploadIdToUse,
-          uploadType: 'video',
-          title: res.title,
-          status: 'published',
-          paymentReference: proof?.paymentReference || (adminFree ? 'ADMIN_FREE' : undefined),
-          contentId: res.videoId || res.youtubeId,
-        }).catch(() => {});
+        publishedProofRef.current.add(lockKey);
+        const centralVideoTasks: Array<Promise<unknown>> = [
+          saveUploadProcessingJob({
+            id: `job_${uploadIdToUse}`,
+            uploadId: uploadIdToUse,
+            uploadType: 'video',
+            title: res.title,
+            paymentReference: proof?.paymentReference || (adminFree ? 'ADMIN_FREE' : undefined),
+            status: 'completed',
+            message: res.publishedAsDirectStream
+              ? 'Live on Zedvevo Videos (queued for @ZedvevoVideos YouTube sync).'
+              : `Published to Official Zedvevo Videos (${res.youtubeId}).`,
+          }),
+          createUploadRecord({
+            id: uploadIdToUse,
+            uploadType: 'video',
+            title: res.title,
+            status: 'published',
+            paymentReference: proof?.paymentReference || (adminFree ? 'ADMIN_FREE' : undefined),
+            contentId: res.videoId || res.youtubeId,
+          }),
+        ];
+        if (proof?.paymentReference && !adminFree) {
+          centralVideoTasks.push(
+            updateLipilaUploadStageApi({
+              paymentReference: proof.paymentReference,
+              uploadAuthToken: proof.uploadAuthToken,
+              stage: 'UPLOAD_COMPLETED',
+              progress: 100,
+              contentId: res.videoId || res.youtubeId,
+              title: res.title || titleSnap,
+            })
+          );
+        }
+        await Promise.allSettled(centralVideoTasks);
 
         setVideoProgress(100);
         savedVideoIdForShare = res.videoId || res.youtubeId || uploadIdToUse;
@@ -1081,24 +1119,38 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
         }
         publishedProofRef.current.add(lockKey);
 
-        void saveUploadProcessingJob({
-          id: `job_${uploadIdToUse}`,
-          uploadId: uploadIdToUse,
-          uploadType: 'video',
-          title: titleSnap,
-          paymentReference: proof?.paymentReference || (adminFree ? 'ADMIN_FREE' : undefined),
-          status: 'completed',
-          message: 'Direct stream uploaded to Zedvevo Videos.',
-        }).catch(() => {});
-
-        void createUploadRecord({
-          id: uploadIdToUse,
-          uploadType: 'video',
-          title: titleSnap,
-          status: 'published',
-          paymentReference: proof?.paymentReference || (adminFree ? 'ADMIN_FREE' : undefined),
-          contentId: createdVidId,
-        }).catch(() => {});
+        const directVideoTasks: Array<Promise<unknown>> = [
+          saveUploadProcessingJob({
+            id: `job_${uploadIdToUse}`,
+            uploadId: uploadIdToUse,
+            uploadType: 'video',
+            title: titleSnap,
+            paymentReference: proof?.paymentReference || (adminFree ? 'ADMIN_FREE' : undefined),
+            status: 'completed',
+            message: 'Direct stream uploaded to Zedvevo Videos.',
+          }),
+          createUploadRecord({
+            id: uploadIdToUse,
+            uploadType: 'video',
+            title: titleSnap,
+            status: 'published',
+            paymentReference: proof?.paymentReference || (adminFree ? 'ADMIN_FREE' : undefined),
+            contentId: createdVidId,
+          }),
+        ];
+        if (proof?.paymentReference && !adminFree) {
+          directVideoTasks.push(
+            updateLipilaUploadStageApi({
+              paymentReference: proof.paymentReference,
+              uploadAuthToken: proof.uploadAuthToken,
+              stage: 'UPLOAD_COMPLETED',
+              progress: 100,
+              contentId: createdVidId,
+              title: titleSnap,
+            })
+          );
+        }
+        await Promise.allSettled(directVideoTasks);
 
         setVideoProgress(100);
         savedVideoIdForShare = createdVidId;

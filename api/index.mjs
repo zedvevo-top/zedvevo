@@ -3117,8 +3117,13 @@ function getEffectiveAdsterraPublisherId() {
   const cleaned = (process.env.ADSTERRA_PUBLISHER_ID || DEFAULT_ADSTERRA_PUBLISHER_ID).trim().replace(/^["']|["']$/g, "");
   return cleaned || DEFAULT_ADSTERRA_PUBLISHER_ID;
 }
+function sanitizeAdsterraApiKey(raw) {
+  let cleaned = (raw || "").trim().replace(/^["']|["']$/g, "").trim();
+  cleaned = cleaned.replace(/^(?:ADSTERRA_API_KEY\s*=|x-api-key\s*:|bearer\s+)/i, "").trim();
+  return cleaned.replace(/^["']|["']$/g, "").trim();
+}
 function getEffectiveAdsterraApiKey() {
-  return (process.env.ADSTERRA_API_KEY || "").trim().replace(/^["']|["']$/g, "");
+  return sanitizeAdsterraApiKey(process.env.ADSTERRA_API_KEY || "");
 }
 function createAdsterraService(serviceOptions) {
   const cache = /* @__PURE__ */ new Map();
@@ -3156,7 +3161,7 @@ function createAdsterraService(serviceOptions) {
   function resolveApiKey() {
     const custom = serviceOptions?.getApiKey?.();
     if (typeof custom === "string" && custom.trim()) {
-      return custom.trim().replace(/^["']|["']$/g, "");
+      return sanitizeAdsterraApiKey(custom);
     }
     return getEffectiveAdsterraApiKey();
   }
@@ -3170,7 +3175,7 @@ function createAdsterraService(serviceOptions) {
   function clearCache() {
     cache.clear();
   }
-  async function adsterraGet(apiKey, endpoint, params) {
+  async function adsterraGet(apiKey, endpoint, params, attempt = 0) {
     const url = new URL(`${ADSTERRA_API_BASE}/${endpoint}`);
     if (params) {
       for (const [k, v] of Object.entries(params)) {
@@ -3188,18 +3193,24 @@ function createAdsterraService(serviceOptions) {
       signal: AbortSignal.timeout(12e3)
     });
     if (!res.ok) {
+      if ((res.status === 429 || res.status === 502 || res.status === 503 || res.status === 504) && attempt < 1) {
+        await new Promise((resolve) => setTimeout(resolve, 450));
+        return adsterraGet(apiKey, endpoint, params, attempt + 1);
+      }
       const errText = await res.text().catch(() => "");
       let msg = `Adsterra API returned HTTP ${res.status}`;
+      let detail = "";
+      try {
+        const parsed = JSON.parse(errText);
+        detail = (parsed?.message || parsed?.error || "").trim();
+      } catch {
+      }
       if (res.status === 401 || res.status === 403) {
-        msg = `Adsterra API rejected the API token (HTTP ${res.status}). Check your Publisher API token and save again.`;
+        msg = detail ? `Adsterra API rejected the API token (HTTP ${res.status}): ${detail}` : `Adsterra API rejected the API token (HTTP ${res.status}). Check your Publisher API token and save again.`;
       } else if (res.status === 429) {
         msg = "Adsterra API rate limit reached (HTTP 429). Please wait a moment and click Refresh Live.";
-      } else {
-        try {
-          const parsed = JSON.parse(errText);
-          if (parsed?.message) msg = `Adsterra API: ${parsed.message} (HTTP ${res.status})`;
-        } catch {
-        }
+      } else if (detail) {
+        msg = `Adsterra API: ${detail} (HTTP ${res.status})`;
       }
       throw new Error(msg);
     }
@@ -3308,7 +3319,9 @@ function createAdsterraService(serviceOptions) {
     try {
       const [domainsRes, placementsRes] = await Promise.all([
         adsterraGet(apiKey, "domains.json"),
-        adsterraGet(apiKey, "placements.json")
+        adsterraGet(apiKey, "placements.json").catch(() => ({
+          items: []
+        }))
       ]);
       const availableDomains = (domainsRes.items || []).filter((d) => typeof d.id === "number" && typeof d.title === "string").map((d) => ({ id: d.id, title: d.title }));
       const domainMap = /* @__PURE__ */ new Map();
@@ -3415,14 +3428,15 @@ function createAdsterraService(serviceOptions) {
       placementsRes,
       daily12mRes,
       prevYearRes,
-      priorYearsResList,
       byDomain12mRes,
       byPlacementRangeRes,
       byCountryRangeRes,
       dailyRangeRes
     ] = await Promise.all([
       adsterraGet(apiKey, "domains.json"),
-      adsterraGet(apiKey, "placements.json"),
+      adsterraGet(apiKey, "placements.json").catch(() => ({
+        items: []
+      })),
       adsterraGet(apiKey, "stats.json", {
         start_date: rollingStartIso,
         finish_date: todayIso,
@@ -3437,28 +3451,17 @@ function createAdsterraService(serviceOptions) {
         domain: domainFilterParam,
         placement: placementFilterParam
       }).catch(() => ({ items: [] })),
-      Promise.all(
-        priorYears.map(
-          (yr) => adsterraGet(apiKey, "stats.json", {
-            start_date: `${yr}-01-01`,
-            finish_date: `${yr}-12-31`,
-            "group_by[]": "date",
-            domain: domainFilterParam,
-            placement: placementFilterParam
-          }).catch(() => ({ items: [] }))
-        )
-      ),
       adsterraGet(apiKey, "stats.json", {
         start_date: rollingStartIso,
         finish_date: todayIso,
         "group_by[]": "domain"
-      }),
+      }).catch(() => ({ items: [] })),
       adsterraGet(apiKey, "stats.json", {
         start_date: rangeStart,
         finish_date: rangeFinish,
         "group_by[]": "placement",
         domain: domainFilterParam
-      }),
+      }).catch(() => ({ items: [] })),
       adsterraGet(apiKey, "stats.json", {
         start_date: rangeStart,
         finish_date: rangeFinish,
@@ -3472,8 +3475,19 @@ function createAdsterraService(serviceOptions) {
         "group_by[]": "date",
         domain: domainFilterParam,
         placement: placementFilterParam
-      })
+      }).catch(() => ({ items: [] }))
     ]);
+    const priorYearsResList = [];
+    for (const yr of priorYears.slice(0, 2)) {
+      const yrRes = await adsterraGet(apiKey, "stats.json", {
+        start_date: `${yr}-01-01`,
+        finish_date: `${yr}-12-31`,
+        "group_by[]": "date",
+        domain: domainFilterParam,
+        placement: placementFilterParam
+      }).catch(() => ({ items: [] }));
+      priorYearsResList.push(yrRes);
+    }
     const availableDomains = (domainsRes.items || []).filter((d) => typeof d.id === "number" && typeof d.title === "string").map((d) => ({ id: d.id, title: d.title }));
     const domainTitleMap = /* @__PURE__ */ new Map();
     let zedvevoDomainId = null;
@@ -5811,9 +5825,14 @@ function classifyWriteKey(key) {
 }
 var runtimeOverride = {};
 function setRuntimeSupabaseWriteConfig(override) {
+  const nextUrl = override.url ? override.url.trim().replace(/\/+$/, "") : void 0;
+  const nextSecret = override.secretKey ? sanitizeApiKey(override.secretKey) : void 0;
+  if (runtimeOverride.url === nextUrl && runtimeOverride.secretKey === nextSecret) {
+    return;
+  }
   runtimeOverride = {
-    url: override.url ? override.url.trim().replace(/\/+$/, "") : void 0,
-    secretKey: override.secretKey ? sanitizeApiKey(override.secretKey) : void 0
+    url: nextUrl,
+    secretKey: nextSecret
   };
   cachedWriteClient = null;
   cachedWriteSig = "";
@@ -6413,11 +6432,61 @@ async function pushBatchToSupabase(collections, options) {
   const results = [];
   let totalPushed = 0;
   let globalFirstError;
+  const PROTECTED_IMAGE_FIELDS = {
+    app_settings: ["logoUrl", "faviconUrl", "heroBannerUrl", "backgroundImageUrl", "playerLogoUrl"],
+    public_profiles: ["avatarUrl", "coverUrl"],
+    artist_profiles: ["avatarUrl", "coverUrl"]
+  };
   for (const [rawTable, rawItems] of Object.entries(collections)) {
     if (!isValidSupabaseTable(rawTable) || !Array.isArray(rawItems)) continue;
-    const rows = rawItems.slice(0, 1e3).map(
-      (item) => item && typeof item === "object" ? mapRecordToSupabaseRow(rawTable, item) : null
-    ).filter((r) => r !== null);
+    let itemsToMap = rawItems.slice(0, 1e3).filter((item) => Boolean(item && typeof item === "object"));
+    const protectedFields = PROTECTED_IMAGE_FIELDS[rawTable];
+    if (protectedFields && itemsToMap.length > 0) {
+      const idsToCheck = Array.from(
+        new Set(
+          itemsToMap.filter((item) => {
+            const id = String(item.id || item.uid || "").trim();
+            if (!id) return false;
+            if (rawTable === "app_settings" && id !== "admin_settings") return false;
+            return true;
+          }).map((item) => String(item.id || item.uid || "").trim())
+        )
+      );
+      const existingById = /* @__PURE__ */ new Map();
+      for (let i = 0; i < idsToCheck.length; i += 100) {
+        const idChunk = idsToCheck.slice(i, i + 100);
+        const { data: exRows } = await writer.from(rawTable).select("id,payload").in("id", idChunk);
+        if (Array.isArray(exRows)) {
+          for (const ex of exRows) {
+            const eid = String(ex?.id || "").trim();
+            if (eid && ex?.payload && typeof ex.payload === "object") {
+              existingById.set(eid, ex.payload);
+            }
+          }
+        }
+      }
+      itemsToMap = itemsToMap.map((item) => {
+        const id = String(item.id || item.uid || "").trim();
+        const explicitClears = new Set(
+          Array.isArray(item._explicitClearFields) ? item._explicitClearFields.map((f) => String(f || "").trim()) : []
+        );
+        const cleaned = { ...item };
+        delete cleaned._explicitClearFields;
+        const existing = existingById.get(id);
+        if (!existing) return cleaned;
+        if (rawTable === "app_settings" && id !== "admin_settings") return cleaned;
+        for (const field of protectedFields) {
+          if (explicitClears.has(field)) continue;
+          const existingVal = typeof existing[field] === "string" ? existing[field].trim() : "";
+          const incomingVal = typeof cleaned[field] === "string" ? cleaned[field].trim() : "";
+          if (existingVal && !incomingVal) {
+            cleaned[field] = existingVal;
+          }
+        }
+        return cleaned;
+      });
+    }
+    const rows = itemsToMap.map((item) => mapRecordToSupabaseRow(rawTable, item)).filter((r) => r !== null);
     if (rows.length === 0) {
       results.push({ table: rawTable, attempted: 0, pushed: 0 });
       continue;
@@ -6504,13 +6573,29 @@ var STORAGE_MIME_MAP = {
   ".webp": "image/webp",
   ".gif": "image/gif",
   ".svg": "image/svg+xml",
+  ".avif": "image/avif",
+  ".ico": "image/x-icon",
   ".mp3": "audio/mpeg",
+  ".mpga": "audio/mpeg",
+  ".mp2": "audio/mpeg",
   ".m4a": "audio/mp4",
+  ".aac": "audio/aac",
   ".wav": "audio/wav",
+  ".wave": "audio/wav",
+  ".bwf": "audio/wav",
+  ".flac": "audio/flac",
   ".ogg": "audio/ogg",
+  ".opus": "audio/ogg",
+  ".amr": "audio/amr",
   ".mp4": "video/mp4",
-  ".webm": "video/webm"
+  ".m4v": "video/mp4",
+  ".mov": "video/quicktime",
+  ".webm": "video/webm",
+  ".mkv": "video/x-matroska",
+  ".avi": "video/x-msvideo",
+  ".mpg": "video/mpeg"
 };
+var MAX_BUCKET_FILE_SIZE_BYTES = 200 * 1024 * 1024;
 var ensuredBucketOk = false;
 function getSupabasePublicMediaUrl(filename) {
   const cfg = getServerSupabaseConfig();
@@ -6522,6 +6607,9 @@ async function ensureSupabaseMediaBucket(options) {
   if (ensuredBucketOk) return { ok: true };
   const writeCtx = resolveWriteClient(options?.userAccessToken);
   if (!writeCtx) return { ok: false, error: "Supabase write access not configured." };
+  if (writeCtx.mode === "user_jwt") {
+    return { ok: true };
+  }
   const writer = writeCtx.client;
   try {
     const { data: buckets, error: listErr } = await writer.storage.listBuckets();
@@ -6530,10 +6618,21 @@ async function ensureSupabaseMediaBucket(options) {
       return { ok: true };
     }
     const { error: createErr } = await writer.storage.createBucket(SUPABASE_MEDIA_BUCKET, {
-      public: true
+      public: true,
+      fileSizeLimit: MAX_BUCKET_FILE_SIZE_BYTES
     });
-    if (createErr && !String(createErr.message || "").toLowerCase().includes("already exists")) {
-      return { ok: false, error: createErr.message };
+    const createMsg = String(createErr?.message || "").toLowerCase();
+    if (createErr && !createMsg.includes("already exists") && !createMsg.includes("duplicate")) {
+      const { error: fallbackErr } = await writer.storage.createBucket(SUPABASE_MEDIA_BUCKET, {
+        public: true
+      });
+      const fallbackMsg = String(fallbackErr?.message || "").toLowerCase();
+      if (fallbackErr && !fallbackMsg.includes("already exists") && !fallbackMsg.includes("duplicate")) {
+        if (/permission|row-level security|not authorized|unauthorized/i.test(fallbackMsg || createMsg)) {
+          return { ok: true };
+        }
+        return { ok: false, error: fallbackErr.message || createErr.message };
+      }
     }
     ensuredBucketOk = true;
     return { ok: true };
@@ -6553,14 +6652,34 @@ async function putBufferToSupabaseStorage(filename, buffer, mimeType, options) {
   const bucketRes = await ensureSupabaseMediaBucket(options);
   if (!bucketRes.ok) return { ok: false, error: bucketRes.error };
   const ext = path8.extname(cleanName).toLowerCase();
-  const contentType = mimeType && mimeType !== "application/octet-stream" ? mimeType : STORAGE_MIME_MAP[ext] || "application/octet-stream";
-  const { error } = await writeCtx.client.storage.from(SUPABASE_MEDIA_BUCKET).upload(cleanName, buffer, {
-    contentType,
-    upsert: true,
-    cacheControl: "31536000"
-  });
-  if (error) return { ok: false, error: error.message };
-  return { ok: true, publicUrl: getSupabasePublicMediaUrl(cleanName) || void 0 };
+  const normalizedRawMime = (mimeType || "").split(";")[0].trim().toLowerCase();
+  const contentType = normalizedRawMime === "audio/mp3" || normalizedRawMime === "audio/x-mpeg" || normalizedRawMime === "audio/x-mp3" || normalizedRawMime === "audio/mpeg3" || normalizedRawMime === "audio/x-mpeg-3" ? "audio/mpeg" : normalizedRawMime === "audio/x-wav" || normalizedRawMime === "audio/wave" || normalizedRawMime === "audio/vnd.wave" || normalizedRawMime === "audio/x-pn-wav" || normalizedRawMime === "audio/x-wave" ? "audio/wav" : normalizedRawMime && normalizedRawMime !== "application/octet-stream" ? normalizedRawMime : STORAGE_MIME_MAP[ext] || "application/octet-stream";
+  let lastError = "Upload to Supabase Storage failed.";
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const { error } = await writeCtx.client.storage.from(SUPABASE_MEDIA_BUCKET).upload(cleanName, buffer, {
+        contentType,
+        upsert: true,
+        cacheControl: "31536000"
+      });
+      if (!error) {
+        return { ok: true, publicUrl: getSupabasePublicMediaUrl(cleanName) || void 0 };
+      }
+      lastError = error.message || lastError;
+      if (/bucket not found/i.test(lastError)) {
+        ensuredBucketOk = false;
+        await ensureSupabaseMediaBucket(options);
+      } else if (/mime type|not allowed|too large|exceeded|unauthorized|permission|row-level security/i.test(lastError)) {
+        break;
+      }
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : String(err);
+    }
+    if (attempt < 3) {
+      await new Promise((r) => setTimeout(r, 800 * attempt));
+    }
+  }
+  return { ok: false, error: lastError };
 }
 async function getBufferFromSupabaseStorage(filename) {
   const publicUrl = getSupabasePublicMediaUrl(filename);
@@ -6640,13 +6759,26 @@ async function putSupabaseStorageObjectAtPath(objectPath, buffer, mimeType = "ap
   if (!writeCtx) return { ok: false, error: "Supabase write access not configured." };
   const bucketRes = await ensureSupabaseMediaBucket(options);
   if (!bucketRes.ok) return { ok: false, error: bucketRes.error };
-  try {
-    const { error } = await writeCtx.client.storage.from(SUPABASE_MEDIA_BUCKET).upload(safePath, buffer, { contentType: mimeType, upsert: true, cacheControl: "300" });
-    if (error) return { ok: false, error: error.message };
-    return { ok: true };
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  let lastError = "Chunk staging failed.";
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const { error } = await writeCtx.client.storage.from(SUPABASE_MEDIA_BUCKET).upload(safePath, buffer, { contentType: mimeType, upsert: true, cacheControl: "300" });
+      if (!error) return { ok: true };
+      lastError = error.message || lastError;
+      if (/bucket not found/i.test(lastError)) {
+        ensuredBucketOk = false;
+        await ensureSupabaseMediaBucket(options);
+      } else if (/mime type|not allowed|too large|exceeded|unauthorized|permission|row-level security/i.test(lastError)) {
+        break;
+      }
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : String(err);
+    }
+    if (attempt < 3) {
+      await new Promise((r) => setTimeout(r, 600 * attempt));
+    }
   }
+  return { ok: false, error: lastError };
 }
 async function getSupabaseStorageObjectAtPath(objectPath, options) {
   const safePath = sanitizeStorageObjectPath(objectPath);
@@ -6843,6 +6975,84 @@ async function writeEncryptedServerConfigToSupabase(configId, encryptedPayload, 
     return { ok: true };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+async function upsertLipilaTransactionRowInSupabase(tx, options) {
+  const ref = asString(tx.paymentReference || tx.id, "").trim();
+  if (!ref) return { ok: false, error: "Missing paymentReference." };
+  const writeCtx = resolveWriteClient(options?.userAccessToken);
+  if (!writeCtx) {
+    return { ok: false, error: "Supabase write access not configured." };
+  }
+  try {
+    const cleanPayload = sanitizeJsonPayload(tx, ref);
+    const { error } = await writeCtx.client.from("lipila_transactions").upsert(
+      [
+        {
+          id: ref,
+          payment_reference: ref,
+          provider_transaction_id: asString(tx.providerTransactionId, "").slice(0, 160) || null,
+          user_id: asString(tx.userId, "").slice(0, 160) || null,
+          user_email: asString(tx.userEmail, "").slice(0, 240) || null,
+          upload_id: asString(tx.uploadId, "").slice(0, 160) || null,
+          upload_type: asString(tx.uploadType || tx.kind, "song").slice(0, 40),
+          title: asString(tx.title, "").slice(0, 240) || null,
+          amount: asNumber(tx.amount, 0),
+          currency: asString(tx.currency, "ZMW").slice(0, 12),
+          payment_method: asString(tx.paymentMethod, "").slice(0, 80) || null,
+          phone_number: asString(tx.phoneNumber || tx.maskedPhone, "").slice(0, 60) || null,
+          status: asString(tx.status, "pending").slice(0, 40),
+          workflow_status: asString(tx.workflowStatus, "PENDING_PAYMENT").slice(0, 40),
+          failure_reason: asString(tx.failureReason || tx.mediaError, "").slice(0, 480) || null,
+          payload: cleanPayload,
+          created_at: asIsoTimestamp(tx.createdAt),
+          updated_at: asIsoTimestamp(tx.updatedAt || tx.createdAt)
+        }
+      ],
+      { onConflict: "id" }
+    );
+    if (error) {
+      if (error.code === "PGRST205" || error.code === "42P01") {
+        return { ok: false, missingTable: true, error: error.message };
+      }
+      return { ok: false, error: formatSupabaseError(error) };
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+async function listLipilaTransactionRowsFromSupabase(limitCount = 2e3, options) {
+  const reader = resolveReadClient(options?.userAccessToken);
+  if (!reader) return { ok: false, rows: [] };
+  try {
+    const { data, error } = await reader.from("lipila_transactions").select("id,payload,status,workflow_status,failure_reason,provider_transaction_id,updated_at").order("updated_at", { ascending: false }).limit(Math.min(Math.max(1, limitCount), 5e3));
+    if (error) {
+      if (error.code === "PGRST205" || error.code === "42P01") {
+        return { ok: false, rows: [], missingTable: true };
+      }
+      return { ok: false, rows: [] };
+    }
+    const rows = [];
+    for (const row of data || []) {
+      const r = row;
+      const base = r.payload && typeof r.payload === "object" && !Array.isArray(r.payload) ? { ...r.payload } : {};
+      const resolvedId = asString(base.paymentReference || base.id || r.id, "").trim();
+      if (!resolvedId) continue;
+      rows.push({
+        ...base,
+        id: resolvedId,
+        paymentReference: resolvedId,
+        ...r.status && !base.status ? { status: r.status } : {},
+        ...r.workflow_status && !base.workflowStatus ? { workflowStatus: r.workflow_status } : {},
+        ...r.failure_reason && !base.failureReason ? { failureReason: r.failure_reason } : {},
+        ...r.provider_transaction_id && !base.providerTransactionId ? { providerTransactionId: r.provider_transaction_id } : {},
+        ...r.updated_at && !base.updatedAt ? { updatedAt: r.updated_at } : {}
+      });
+    }
+    return { ok: true, rows };
+  } catch {
+    return { ok: false, rows: [] };
   }
 }
 
@@ -7325,11 +7535,23 @@ function createRateLimiter(options) {
 }
 var paymentRateLimiter = createRateLimiter({ windowMs: 6e4, max: 25, label: "payment" });
 var uploadRateLimiter = createRateLimiter({ windowMs: 6e4, max: 120, label: "upload" });
-var chunkUploadRateLimiter = createRateLimiter({ windowMs: 6e4, max: 300, label: "chunked upload" });
+var chunkUploadRateLimiter = createRateLimiter({ windowMs: 6e4, max: 600, label: "chunked upload" });
 var adminRateLimiter = createRateLimiter({ windowMs: 6e4, max: 45, label: "admin configuration" });
 var shareRateLimiter = createRateLimiter({ windowMs: 6e4, max: 60, label: "share metadata" });
 var awardsVoteRateLimiter = createRateLimiter({ windowMs: 6e4, max: 15, label: "awards voting" });
 var awardsNominationRateLimiter = createRateLimiter({ windowMs: 6e4, max: 10, label: "nominee registration" });
+function derivePaymentWorkflowStatus(tx) {
+  if (tx.status === "paid") {
+    if (tx.consumedByMedia && !tx.mediaProcessingFailed) return "UPLOAD_COMPLETED";
+    if (tx.mediaProcessingFailed) return "UPLOAD_FAILED";
+    if (tx.workflowStatus === "UPLOAD_PROCESSING") return "UPLOAD_PROCESSING";
+    if (tx.workflowStatus === "UPLOAD_COMPLETED") return "UPLOAD_COMPLETED";
+    if (tx.workflowStatus === "UPLOAD_FAILED") return "UPLOAD_FAILED";
+    return "PAYMENT_SUCCESSFUL";
+  }
+  if (tx.status === "pending") return "PENDING_PAYMENT";
+  return "PAYMENT_FAILED";
+}
 var inMemoryLedger = null;
 function readLedger2() {
   try {
@@ -7660,32 +7882,31 @@ function mapMethodToLipilaType(method) {
   if (method === "Airtel Money") return "AIRTEL";
   return "ZAMTEL";
 }
-function classifyLipilaGatewayStatus(rawStatus, rawMessage) {
-  const statusStr = String(rawStatus || "").trim().toLowerCase();
-  const msgStr = String(rawMessage || "").trim().toLowerCase();
-  const combined = `${statusStr} ${msgStr}`;
-  if (combined.includes("insufficient") || combined.includes("low balance") || combined.includes("not enough funds") || combined.includes("not enough balance") || combined.includes("balance too low")) {
+function classifyLipilaGatewayStatus(rawStatus, rawMessage, opts) {
+  const statusStr = rawStatus === false ? "false" : String(rawStatus ?? "").trim().toLowerCase();
+  const msgStr = String(rawMessage ?? "").trim().toLowerCase();
+  const codeStr = String(opts?.code ?? "").trim().toLowerCase();
+  const explicitFailed = opts?.explicitSuccess === false || opts?.explicitSuccess === "false";
+  const combined = `${statusStr} ${msgStr} ${codeStr}`;
+  if (combined.includes("insufficient") || combined.includes("low balance") || combined.includes("not enough funds") || combined.includes("not enough balance") || combined.includes("not enough") || combined.includes("balance too low") || combined.includes("exceeded limit")) {
     return "insufficient_funds";
   }
-  if (combined.includes("cancel") || combined.includes("aborted")) {
+  if (combined.includes("cancel") || combined.includes("aborted") || combined.includes("terminated by user")) {
     return "cancelled";
   }
-  if (combined.includes("timeout") || combined.includes("timed out") || combined.includes("expired")) {
+  if (combined.includes("timeout") || combined.includes("timed out") || combined.includes("time out") || combined.includes("expired") || combined.includes("expiry")) {
     return "timeout";
   }
-  if (combined.includes("wrong pin") || combined.includes("incorrect pin") || combined.includes("invalid pin") || combined.includes("pin error") || combined.includes("pin failed") || combined.includes("wrong secret")) {
+  if (combined.includes("wrong pin") || combined.includes("incorrect pin") || combined.includes("invalid pin") || combined.includes("pin error") || combined.includes("pin failed") || combined.includes("pin blocked") || combined.includes("pin locked") || combined.includes("wrong secret") || combined.includes("declin") || combined.includes("reject") || combined.includes("denied") || combined.includes("barred") || combined.includes("not registered") || combined.includes("unregistered") || combined.includes("subscriber not found")) {
     return "declined";
   }
-  if (combined.includes("declin") || combined.includes("reject") || combined.includes("denied")) {
-    return "declined";
-  }
-  if (statusStr === "paid" || statusStr === "success" || statusStr === "successful" || statusStr === "completed" || statusStr === "complete" || statusStr === "settled" || statusStr === "approved") {
+  if (!explicitFailed && (statusStr === "paid" || statusStr === "success" || statusStr === "successful" || statusStr === "completed" || statusStr === "complete" || statusStr === "settled" || statusStr === "approved" || statusStr === "confirmed") && !msgStr.includes("pending") && !msgStr.includes("awaiting") && !msgStr.includes("initiated")) {
     return "paid";
   }
-  if (statusStr === "pending" || statusStr === "processing" || statusStr === "initiated" || statusStr === "created" || statusStr === "queued") {
+  if (!explicitFailed && (statusStr === "pending" || statusStr === "processing" || statusStr === "initiated" || statusStr === "created" || statusStr === "queued" || statusStr === "in_progress" || statusStr === "awaiting" || statusStr === "awaiting_confirmation")) {
     return "pending";
   }
-  if (statusStr === "failed" || statusStr === "error" || combined.includes("fail")) {
+  if (explicitFailed || statusStr === "failed" || statusStr === "fail" || statusStr === "error" || statusStr === "unsuccessful" || statusStr === "reversed" || statusStr === "voided" || statusStr === "false" || combined.includes("fail") || combined.includes("unsuccessful") || combined.includes("error") || combined.includes("invalid")) {
     return "failed";
   }
   return "pending";
@@ -8526,11 +8747,19 @@ var ALLOWED_UPLOAD_TYPES = {
   "audio/x-mpeg-3": { ext: ".mp3", mime: "audio/mpeg", category: "audio" },
   "audio/x-mpeg": { ext: ".mp3", mime: "audio/mpeg", category: "audio" },
   "audio/x-mp3": { ext: ".mp3", mime: "audio/mpeg", category: "audio" },
+  "audio/mpga": { ext: ".mp3", mime: "audio/mpeg", category: "audio" },
+  "audio/mp2": { ext: ".mp3", mime: "audio/mpeg", category: "audio" },
+  "audio/x-mp2": { ext: ".mp3", mime: "audio/mpeg", category: "audio" },
+  "application/x-mp3": { ext: ".mp3", mime: "audio/mpeg", category: "audio" },
   "audio/wav": { ext: ".wav", mime: "audio/wav", category: "audio" },
   "audio/x-wav": { ext: ".wav", mime: "audio/wav", category: "audio" },
   "audio/vnd.wave": { ext: ".wav", mime: "audio/wav", category: "audio" },
   "audio/wave": { ext: ".wav", mime: "audio/wav", category: "audio" },
+  "audio/x-wave": { ext: ".wav", mime: "audio/wav", category: "audio" },
+  "audio/x-pn-wav": { ext: ".wav", mime: "audio/wav", category: "audio" },
   "audio/l16": { ext: ".wav", mime: "audio/wav", category: "audio" },
+  "audio/pcm": { ext: ".wav", mime: "audio/wav", category: "audio" },
+  "application/x-wav": { ext: ".wav", mime: "audio/wav", category: "audio" },
   "audio/flac": { ext: ".flac", mime: "audio/flac", category: "audio" },
   "audio/x-flac": { ext: ".flac", mime: "audio/flac", category: "audio" },
   "audio/ogg": { ext: ".ogg", mime: "audio/ogg", category: "audio" },
@@ -8562,11 +8791,19 @@ var ALLOWED_UPLOAD_TYPES = {
   "image/avif": { ext: ".avif", mime: "image/avif", category: "image" },
   "image/svg+xml": { ext: ".svg", mime: "image/svg+xml", category: "image" },
   "image/x-icon": { ext: ".ico", mime: "image/x-icon", category: "image" },
-  "image/vnd.microsoft.icon": { ext: ".ico", mime: "image/x-icon", category: "image" }
+  "image/vnd.microsoft.icon": { ext: ".ico", mime: "image/x-icon", category: "image" },
+  "image/ico": { ext: ".ico", mime: "image/x-icon", category: "image" },
+  "image/icon": { ext: ".ico", mime: "image/x-icon", category: "image" },
+  "application/ico": { ext: ".ico", mime: "image/x-icon", category: "image" },
+  "application/x-icon": { ext: ".ico", mime: "image/x-icon", category: "image" }
 };
 var ALLOWED_UPLOAD_EXT_INFO = {
   ".mp3": { ext: ".mp3", mime: "audio/mpeg", category: "audio" },
+  ".mpga": { ext: ".mp3", mime: "audio/mpeg", category: "audio" },
+  ".mp2": { ext: ".mp3", mime: "audio/mpeg", category: "audio" },
   ".wav": { ext: ".wav", mime: "audio/wav", category: "audio" },
+  ".wave": { ext: ".wav", mime: "audio/wav", category: "audio" },
+  ".bwf": { ext: ".wav", mime: "audio/wav", category: "audio" },
   ".flac": { ext: ".flac", mime: "audio/flac", category: "audio" },
   ".ogg": { ext: ".ogg", mime: "audio/ogg", category: "audio" },
   ".opus": { ext: ".ogg", mime: "audio/opus", category: "audio" },
@@ -8592,12 +8829,15 @@ var ALLOWED_UPLOAD_EXT_INFO = {
 };
 function resolveAllowedUploadType(rawMime, originalName) {
   const cleanMime = String(rawMime || "").split(";")[0].trim().toLowerCase();
+  const ext = path9.extname(String(originalName || "")).toLowerCase();
   if (cleanMime && ALLOWED_UPLOAD_TYPES[cleanMime]) {
+    if (ext && ALLOWED_UPLOAD_EXT_INFO[ext] && ALLOWED_UPLOAD_EXT_INFO[ext].category === "audio" && ALLOWED_UPLOAD_TYPES[cleanMime].category === "audio") {
+      return ALLOWED_UPLOAD_EXT_INFO[ext];
+    }
     return ALLOWED_UPLOAD_TYPES[cleanMime];
   }
-  const isGenericOrEmpty = !cleanMime || cleanMime === "application/octet-stream" || cleanMime === "binary/octet-stream" || cleanMime === "application/unknown";
+  const isGenericOrEmpty = !cleanMime || cleanMime === "application/octet-stream" || cleanMime === "binary/octet-stream" || cleanMime === "application/unknown" || cleanMime === "application/force-download" || cleanMime === "application/x-download";
   if (isGenericOrEmpty || cleanMime.startsWith("audio/") || cleanMime.startsWith("video/") || cleanMime.startsWith("image/")) {
-    const ext = path9.extname(String(originalName || "")).toLowerCase();
     if (ext && ALLOWED_UPLOAD_EXT_INFO[ext]) {
       return ALLOWED_UPLOAD_EXT_INFO[ext];
     }
@@ -8606,7 +8846,11 @@ function resolveAllowedUploadType(rawMime, originalName) {
 }
 var UPLOAD_MIME_BY_EXT = {
   ".mp3": "audio/mpeg",
+  ".mpga": "audio/mpeg",
+  ".mp2": "audio/mpeg",
   ".wav": "audio/wav",
+  ".wave": "audio/wav",
+  ".bwf": "audio/wav",
   ".flac": "audio/flac",
   ".ogg": "audio/ogg",
   ".opus": "audio/ogg",
@@ -9132,6 +9376,7 @@ function createApiApp(options = {}) {
           category: resolvedCategory,
           persisted: persistRes.persisted,
           storageBackend: persistRes.backend,
+          serverless: isServerlessRuntime(),
           ...persistRes.error ? { persistError: persistRes.error } : {}
         });
       } catch (uploadErr) {
@@ -9145,8 +9390,9 @@ function createApiApp(options = {}) {
     });
   });
   const CHUNKS_ROOT_DIR = path9.resolve(UPLOADS_DIR, ".chunks");
-  const CHUNK_MEMORY_TTL_MS = 30 * 60 * 1e3;
-  const CHUNK_MEMORY_MAX_BYTES = 80 * 1024 * 1024;
+  const CHUNK_MEMORY_TTL_MS = 2 * 60 * 60 * 1e3;
+  const CHUNK_MEMORY_MAX_BYTES = 120 * 1024 * 1024;
+  const MAX_UPLOAD_CHUNKS = 2e3;
   const uploadChunkMemoryCache = /* @__PURE__ */ new Map();
   let uploadChunkMemoryBytes = 0;
   let lastChunkSweepAt = 0;
@@ -9203,7 +9449,7 @@ function createApiApp(options = {}) {
         const dirPath = path9.resolve(CHUNKS_ROOT_DIR, entry.name);
         if (!dirPath.startsWith(CHUNKS_ROOT_DIR + path9.sep)) continue;
         const stat = await fs8.promises.stat(dirPath).catch(() => null);
-        if (stat && now - stat.mtimeMs > 45 * 60 * 1e3) {
+        if (stat && now - stat.mtimeMs > 3 * 60 * 60 * 1e3) {
           await fs8.promises.rm(dirPath, { recursive: true, force: true }).catch(() => {
           });
         }
@@ -9218,18 +9464,18 @@ function createApiApp(options = {}) {
         for (const folder of folders || []) {
           if (!folder?.name) continue;
           const folderUpdatedMs = folder.updated_at ? Date.parse(folder.updated_at) : 0;
-          if (folderUpdatedMs && now - folderUpdatedMs < 60 * 60 * 1e3) continue;
-          const { data: parts } = await writeCtx.client.storage.from(SUPABASE_MEDIA_BUCKET).list(`_chunks/${folder.name}`, { limit: 200 });
+          if (folderUpdatedMs && now - folderUpdatedMs < 4 * 60 * 60 * 1e3) continue;
+          const { data: parts } = await writeCtx.client.storage.from(SUPABASE_MEDIA_BUCKET).list(`_chunks/${folder.name}`, { limit: 1e3 });
           for (const part of parts || []) {
             if (!part?.name) continue;
             const partMs = part.updated_at ? Date.parse(part.updated_at) : 0;
-            if (!partMs || now - partMs > 60 * 60 * 1e3) {
+            if (!partMs || now - partMs > 4 * 60 * 60 * 1e3) {
               stalePaths.push(`_chunks/${folder.name}/${part.name}`);
             }
           }
         }
         if (stalePaths.length > 0) {
-          await removeSupabaseStoragePaths(stalePaths.slice(0, 200));
+          await removeSupabaseStoragePaths(stalePaths.slice(0, 500));
         }
       }
     } catch {
@@ -9273,7 +9519,7 @@ function createApiApp(options = {}) {
     }
     let filename = `${crypto6.randomUUID()}${info.ext}`;
     const rawRequested = typeof body.requestedFilename === "string" ? path9.basename(body.requestedFilename.trim()) : "";
-    if (rawRequested && /^[a-f0-9-]{8,64}\.(mp3|m4a|wav|aac|ogg|opus|flac|amr|webm|mp4|mov|jpg|jpeg|png|webp)$/i.test(rawRequested)) {
+    if (rawRequested && /^[a-f0-9-]{8,64}\.(mp3|mpga|mp2|m4a|wav|wave|bwf|aac|ogg|opus|flac|amr|webm|mp4|mov|jpg|jpeg|png|webp|gif|svg|ico)$/i.test(rawRequested)) {
       const existingUrl = getSupabasePublicMediaUrl(rawRequested);
       const alreadyExists = existingUrl ? await fetch(existingUrl, { method: "HEAD", signal: AbortSignal.timeout(4e3) }).then((r) => r.ok).catch(() => false) : false;
       if (!alreadyExists) {
@@ -9344,7 +9590,7 @@ function createApiApp(options = {}) {
   app2.get("/api/upload/status", requireFirebaseAuth, uploadRateLimiter, safeAsync(async (req, res) => {
     const sessionInfo = resolveUserChunkSessionInfo(req.uid, req.query.uploadSessionId);
     const totalChunks = Number(req.query.totalChunks || 0);
-    if (!sessionInfo || !Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > 200) {
+    if (!sessionInfo || !Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > MAX_UPLOAD_CHUNKS) {
       res.status(400).json({ ok: false, error: "Valid uploadSessionId and totalChunks required." });
       return;
     }
@@ -9376,14 +9622,19 @@ function createApiApp(options = {}) {
     }
     if (writeCtx && uploadedSet.size < totalChunks) {
       try {
-        const { data: cloudParts } = await writeCtx.client.storage.from(SUPABASE_MEDIA_BUCKET).list(`_chunks/${sessionInfo.key}`, { limit: 200 });
-        for (const p of cloudParts || []) {
-          const m = String(p?.name || "").match(/^part_(\d+)$/);
-          if (!m) continue;
-          const idx = Number(m[1]);
-          if (Number.isInteger(idx) && idx >= 0 && idx < totalChunks) {
-            uploadedSet.add(idx);
+        const PAGE_SIZE = 500;
+        for (let offset = 0; offset < totalChunks; offset += PAGE_SIZE) {
+          const { data: cloudParts } = await writeCtx.client.storage.from(SUPABASE_MEDIA_BUCKET).list(`_chunks/${sessionInfo.key}`, { limit: PAGE_SIZE, offset });
+          if (!Array.isArray(cloudParts) || cloudParts.length === 0) break;
+          for (const p of cloudParts) {
+            const m = String(p?.name || "").match(/^part_(\d+)$/);
+            if (!m) continue;
+            const idx = Number(m[1]);
+            if (Number.isInteger(idx) && idx >= 0 && idx < totalChunks) {
+              uploadedSet.add(idx);
+            }
           }
+          if (cloudParts.length < PAGE_SIZE) break;
         }
       } catch {
       }
@@ -9400,8 +9651,10 @@ function createApiApp(options = {}) {
     chunkUpload.single("chunk")(req, res, async (err) => {
       try {
         if (err) {
+          const multerCode = err?.code;
+          const statusCode = multerCode === "LIMIT_FILE_SIZE" ? 413 : 400;
           const message = err instanceof Error ? err.message : "Upload chunk rejected.";
-          res.status(400).json({ error: message });
+          res.status(statusCode).json({ error: message });
           return;
         }
         if (!req.file || !req.file.buffer || req.file.buffer.length === 0) {
@@ -9416,7 +9669,7 @@ function createApiApp(options = {}) {
         const sessionDir = sessionInfo.dir;
         const chunkIndex = Number(req.body?.chunkIndex);
         const totalChunks = Number(req.body?.totalChunks);
-        if (!Number.isInteger(chunkIndex) || !Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > 200 || chunkIndex < 0 || chunkIndex >= totalChunks) {
+        if (!Number.isInteger(chunkIndex) || !Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > MAX_UPLOAD_CHUNKS || chunkIndex < 0 || chunkIndex >= totalChunks) {
           res.status(400).json({ error: "Invalid upload chunk index or count." });
           return;
         }
@@ -9489,7 +9742,7 @@ function createApiApp(options = {}) {
     const sessionDir = sessionInfo.dir;
     const memSession = uploadChunkMemoryCache.get(sessionInfo.key);
     const totalChunks = Number(body.totalChunks);
-    if (!Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > 200) {
+    if (!Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > MAX_UPLOAD_CHUNKS) {
       res.status(400).json({ error: "Invalid chunk count for completion." });
       return;
     }
@@ -9605,12 +9858,6 @@ function createApiApp(options = {}) {
       });
       return;
     }
-    await fs8.promises.rm(sessionDir, { recursive: true, force: true }).catch(() => {
-    });
-    dropMemoryChunkSession(sessionInfo.key);
-    if (hasCloudChunks) {
-      void removeSupabaseStoragePaths(chunkStoragePaths, { userAccessToken: sbTokenForChunks });
-    }
     const persistRes = await persistUploadToMediaStoreDetailed({
       filename: finalFilename,
       filePath: finalPath,
@@ -9619,6 +9866,18 @@ function createApiApp(options = {}) {
       authToken: req.authToken,
       supabaseAccessToken: sbTokenForChunks
     });
+    const isServerless = isServerlessRuntime();
+    if (persistRes.persisted || !isServerless) {
+      await fs8.promises.rm(sessionDir, { recursive: true, force: true }).catch(() => {
+      });
+      dropMemoryChunkSession(sessionInfo.key);
+      if (hasCloudChunks) {
+        void removeSupabaseStoragePaths(chunkStoragePaths, { userAccessToken: sbTokenForChunks });
+      }
+    } else {
+      await fs8.promises.unlink(finalPath).catch(() => {
+      });
+    }
     const resolvedChunkUrl = persistRes.persisted && persistRes.publicUrl ? persistRes.publicUrl : `/uploads/${finalFilename}`;
     res.json({
       url: resolvedChunkUrl,
@@ -9630,6 +9889,7 @@ function createApiApp(options = {}) {
       category: info.category,
       persisted: persistRes.persisted,
       storageBackend: persistRes.backend,
+      serverless: isServerless,
       ...persistRes.error ? { persistError: persistRes.error } : {}
     });
   }));
@@ -9668,7 +9928,8 @@ function createApiApp(options = {}) {
       firebaseStorageReachable: false,
       firebaseStorageStatus: "Disconnected (using Supabase Storage)",
       firestoreQuotaExceeded: false,
-      ephemeralDisk: !unlimitedConfigured,
+      ephemeralDisk: !unlimitedConfigured && isServerlessRuntime(),
+      serverless: isServerlessRuntime(),
       firestoreFallbackLimitMb: 0,
       ...isAdminCaller ? {
         s3Bucket: objStatus.s3Bucket,
@@ -9688,7 +9949,7 @@ function createApiApp(options = {}) {
           return;
         }
         const requestedName = path9.basename(String(req.body?.filename || "").trim());
-        if (!requestedName || !/^[a-zA-Z0-9._\-]+\.(mp3|m4a|wav|aac|ogg|opus|flac|amr|webm|jpg|jpeg|png|webp)$/i.test(requestedName)) {
+        if (!requestedName || !/^[a-zA-Z0-9._\-]+\.(mp3|mpga|mp2|m4a|wav|wave|bwf|aac|ogg|opus|flac|amr|webm|jpg|jpeg|png|webp)$/i.test(requestedName)) {
           res.status(400).json({ error: "Invalid media filename for storage restore." });
           return;
         }
@@ -9757,21 +10018,30 @@ function createApiApp(options = {}) {
   });
   function extractCleanUploadFilename(mediaUrl) {
     if (typeof mediaUrl !== "string") return null;
-    const marker = `/storage/v1/object/public/${SUPABASE_MEDIA_BUCKET}/`;
-    if (mediaUrl.startsWith("/uploads/")) {
-      const withoutQuery = mediaUrl.slice("/uploads/".length).split("?")[0].split("#")[0];
+    const raw = mediaUrl.trim();
+    if (!raw) return null;
+    if (raw.startsWith("/uploads/")) {
+      const withoutQuery = raw.slice("/uploads/".length).split("?")[0].split("#")[0];
       const filename = path9.basename(decodeURIComponent(withoutQuery.trim()));
       if (!filename || filename === "." || filename === ".." || filename.includes("..")) return null;
       return filename;
     }
-    const markerIdx = mediaUrl.indexOf(marker);
-    if (markerIdx !== -1) {
-      const after = mediaUrl.slice(markerIdx + marker.length).split("?")[0].split("#")[0];
+    const objMatch = raw.match(/\/storage\/v1\/object\/(?:public|sign)\/[^/?#]+\/(.+)$/i);
+    if (objMatch?.[1]) {
+      const after = objMatch[1].split("?")[0].split("#")[0];
       const filename = path9.basename(decodeURIComponent(after.trim()));
       if (!filename || filename === "." || filename === ".." || filename.includes("..")) return null;
       return filename;
     }
     return null;
+  }
+  function isAuthorizedZedvevoMediaUrl(mediaUrl) {
+    if (typeof mediaUrl !== "string") return false;
+    const raw = mediaUrl.trim();
+    if (!raw) return false;
+    if (extractCleanUploadFilename(raw)) return true;
+    if (/^https?:\/\//i.test(raw) && /\/storage\/v1\/object\//i.test(raw)) return true;
+    return false;
   }
   function resolveUploadUrlPath(mediaUrl) {
     const filename = extractCleanUploadFilename(mediaUrl);
@@ -9790,16 +10060,35 @@ function createApiApp(options = {}) {
     const existing = resolveUploadUrlPath(mediaUrl);
     if (existing) return existing;
     const filename = extractCleanUploadFilename(mediaUrl);
-    if (!filename) return null;
-    const resolved = path9.resolve(UPLOADS_DIR, filename);
-    if (!resolved.startsWith(UPLOADS_DIR + path9.sep)) return null;
-    const stored = await readUploadFromMediaStore(filename);
-    if (!stored || stored.buffer.length <= 0) return null;
-    fs8.mkdirSync(UPLOADS_DIR, { recursive: true });
-    const tmpPath = `${resolved}.${process.pid}.${Date.now()}.tmp`;
-    await fs8.promises.writeFile(tmpPath, stored.buffer);
-    await fs8.promises.rename(tmpPath, resolved);
-    return resolved;
+    if (filename) {
+      const resolved = path9.resolve(UPLOADS_DIR, filename);
+      if (!resolved.startsWith(UPLOADS_DIR + path9.sep)) return null;
+      const stored = await readUploadFromMediaStore(filename);
+      if (stored && stored.buffer.length > 0) {
+        fs8.mkdirSync(UPLOADS_DIR, { recursive: true });
+        const tmpPath = `${resolved}.${process.pid}.${Date.now()}.tmp`;
+        await fs8.promises.writeFile(tmpPath, stored.buffer);
+        await fs8.promises.rename(tmpPath, resolved);
+        return resolved;
+      }
+      if (typeof mediaUrl === "string" && /^https?:\/\//i.test(mediaUrl.trim())) {
+        try {
+          const remoteRes = await fetch(mediaUrl.trim(), { signal: AbortSignal.timeout(15e3) });
+          if (remoteRes.ok) {
+            const arr = await remoteRes.arrayBuffer();
+            if (arr.byteLength > 128 && arr.byteLength <= 150 * 1024 * 1024) {
+              fs8.mkdirSync(UPLOADS_DIR, { recursive: true });
+              const tmpPath = `${resolved}.${process.pid}.${Date.now()}.tmp`;
+              await fs8.promises.writeFile(tmpPath, Buffer.from(arr));
+              await fs8.promises.rename(tmpPath, resolved);
+              return resolved;
+            }
+          }
+        } catch {
+        }
+      }
+    }
+    return null;
   }
   async function probeAudioDuration(filePath) {
     try {
@@ -10619,19 +10908,27 @@ function createApiApp(options = {}) {
       }
       verifiedPaymentRef = proofCheck.payload.paymentReference;
     }
-    const markPaymentConsumed = () => {
+    const sbJingleToken = extractSupabaseToken(req);
+    await hydrateSupabaseSecretConfig(req.authToken);
+    const markPaymentConsumed = async () => {
       if (!verifiedPaymentRef) return;
+      await ensureLedgerHydratedFromSupabase(req.authToken, sbJingleToken);
       const ledger = readLedger2();
       const tx = ledger.transactions[verifiedPaymentRef];
       if (tx) {
         tx.consumedByMedia = true;
         tx.mediaProcessingFailed = false;
+        tx.mediaError = void 0;
+        tx.workflowStatus = "UPLOAD_COMPLETED";
+        tx.uploadProgress = 100;
         tx.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+        ledger.transactions[verifiedPaymentRef] = tx;
         writeLedger2(ledger);
+        await saveLipilaTxToSupabase(tx, void 0, req.authToken, sbJingleToken).catch(() => {
+        });
+        broadcastPaymentSync(tx);
       }
     };
-    await hydrateSupabaseSecretConfig(req.authToken);
-    const sbJingleToken = extractSupabaseToken(req);
     const jingleCfg = await getHydratedJingleConfig(req.authToken);
     const assignedJingle = enabled ? pickAssignedJingle(
       jingleCfg,
@@ -10651,7 +10948,7 @@ function createApiApp(options = {}) {
       process.env.VERCEL || process.env.VERCEL_ENV || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.LAMBDA_TASK_ROOT
     );
     if (isServerlessHost && !jingleCfg.workerUrl && originalStat && originalStat.size > 7 * 1024 * 1024) {
-      markPaymentConsumed();
+      await markPaymentConsumed();
       res.status(200).json({
         status: "completed",
         jingleApplied: Boolean(assignedJingle),
@@ -10766,7 +11063,7 @@ function createApiApp(options = {}) {
       }
       const durableBrandedUrl = brandedPersistRes.persisted ? brandedPersistRes.publicUrl || `/uploads/${outFilename}` : "";
       const actuallyMixedJingle = Boolean(assignedJingle && jinglePath && brandedPersistRes.persisted);
-      markPaymentConsumed();
+      await markPaymentConsumed();
       res.json({
         status: "completed",
         jingleApplied: actuallyMixedJingle || Boolean(assignedJingle),
@@ -10785,7 +11082,7 @@ function createApiApp(options = {}) {
       });
       return;
     }
-    markPaymentConsumed();
+    await markPaymentConsumed();
     res.status(200).json({
       status: "completed",
       jingleApplied: Boolean(assignedJingle),
@@ -11212,6 +11509,7 @@ function createApiApp(options = {}) {
       res.status(403).json({ error: "Only verified administrators can view Adsterra API settings." });
       return;
     }
+    await hydrateSupabaseSecretConfig(req.authToken);
     await hydrateAdsterraConfigFromFirestore(req.authToken);
     res.json(buildAdsterraConfigSummary());
   }));
@@ -11220,14 +11518,13 @@ function createApiApp(options = {}) {
       res.status(403).json({ error: "Only verified administrators can update the Adsterra API token." });
       return;
     }
+    await hydrateSupabaseSecretConfig(req.authToken);
     await hydrateAdsterraConfigFromFirestore(req.authToken);
     const existing = readStoredAdsterraConfig();
     const body = req.body || {};
     const clearToken = body.clearApiToken === true;
     let submittedToken = typeof body.apiToken === "string" ? sanitizeCredentialInput(body.apiToken) : "";
-    if (/^x-api-key\s*:/i.test(submittedToken)) {
-      submittedToken = submittedToken.replace(/^x-api-key\s*:/i, "").trim();
-    }
+    submittedToken = submittedToken.replace(/^(?:ADSTERRA_API_KEY\s*=|x-api-key\s*:|bearer\s+)/i, "").trim().replace(/^["']|["']$/g, "").trim();
     if (submittedToken && (submittedToken.length < 8 || submittedToken.length > 256 || /\s/.test(submittedToken))) {
       res.status(400).json({ error: "Enter a valid Adsterra Publisher API token (8\u2013256 characters, no spaces)." });
       return;
@@ -11356,6 +11653,7 @@ function createApiApp(options = {}) {
       res.status(403).json({ error: "Only verified administrators can test the Adsterra connection." });
       return;
     }
+    await hydrateSupabaseSecretConfig(req.authToken);
     await hydrateAdsterraConfigFromFirestore(req.authToken);
     const result = await adsterraService.testConnection();
     if (result.connected && result.lastSyncedAt) {
@@ -11371,6 +11669,7 @@ function createApiApp(options = {}) {
       res.status(403).json({ error: "Only verified administrators can view Adsterra earnings." });
       return;
     }
+    await hydrateSupabaseSecretConfig(req.authToken);
     await hydrateAdsterraConfigFromFirestore(req.authToken);
     const forceRefresh = req.query.refresh === "1" || req.query.refresh === "true";
     const rawDomainId = typeof req.query.domainId === "string" ? Number(req.query.domainId) : NaN;
@@ -11487,12 +11786,12 @@ function createApiApp(options = {}) {
       if (rawId.startsWith("yt_")) detectedYoutubeId = stripped;
     }
     let zedKeyOrSlug = rawId.replace(/^yt_/, "").trim();
-    let directUploadPath = rawUrl.startsWith("/uploads/") ? rawUrl : "";
+    let directUploadPath = isAuthorizedZedvevoMediaUrl(rawUrl) ? rawUrl : "";
     if (!directUploadPath && rawUrl) {
       try {
         const parsed = new URL(rawUrl, "https://zedvevo.xyz");
-        if (parsed.pathname.startsWith("/uploads/")) {
-          directUploadPath = parsed.pathname;
+        if (isAuthorizedZedvevoMediaUrl(rawUrl) || parsed.pathname.startsWith("/uploads/")) {
+          directUploadPath = rawUrl.startsWith("http") ? rawUrl : parsed.pathname;
         }
         const shareVid = parsed.searchParams.get("shareVideo");
         if (shareVid && !zedKeyOrSlug) {
@@ -11531,7 +11830,7 @@ function createApiApp(options = {}) {
           typeof matchedDoc?.allowedDownloadUrl === "string" ? matchedDoc.allowedDownloadUrl.trim() : "",
           typeof matchedDoc?.videoUrl === "string" ? matchedDoc.videoUrl.trim() : "",
           directUploadPath
-        ].filter((u) => u.startsWith("/uploads/"))
+        ].filter((u) => isAuthorizedZedvevoMediaUrl(u))
       )
     );
     const downloadPermitted = matchedDoc ? matchedDoc.downloadPermitted !== false : Boolean(directUploadPath);
@@ -11679,18 +11978,19 @@ function createApiApp(options = {}) {
         });
         return;
       }
-      if ((!fileUrl || !fileUrl.startsWith("/uploads/")) && fsDoc) {
-        const candidate = mediaType === "video" ? typeof fsDoc.allowedDownloadUrl === "string" && fsDoc.allowedDownloadUrl || typeof fsDoc.videoUrl === "string" && fsDoc.videoUrl || "" : typeof fsDoc.originalAudioUrl === "string" && fsDoc.originalAudioUrl || typeof fsDoc.audioUrl === "string" && fsDoc.audioUrl || "";
-        if (candidate.startsWith("/uploads/")) {
+      if ((!fileUrl || !isAuthorizedZedvevoMediaUrl(fileUrl) && !(mediaType === "song" && /^https?:\/\//i.test(fileUrl))) && fsDoc) {
+        const candidate = mediaType === "video" ? typeof fsDoc.allowedDownloadUrl === "string" && fsDoc.allowedDownloadUrl || typeof fsDoc.videoUrl === "string" && fsDoc.videoUrl || "" : typeof fsDoc.originalAudioUrl === "string" && fsDoc.originalAudioUrl || typeof fsDoc.audioUrl === "string" && fsDoc.audioUrl || typeof fsDoc.brandedAudioUrl === "string" && fsDoc.brandedAudioUrl || "";
+        if (isAuthorizedZedvevoMediaUrl(candidate) || mediaType === "song" && /^https?:\/\//i.test(candidate)) {
           fileUrl = candidate;
         }
       }
     }
-    if (!fileUrl || !fileUrl.startsWith("/uploads/")) {
+    const isSongDirectHttp = mediaType === "song" && /^https?:\/\//i.test(fileUrl) && !extractYouTubeId(fileUrl);
+    if (!fileUrl || !isAuthorizedZedvevoMediaUrl(fileUrl) && !isSongDirectHttp) {
       res.json({
         ok: false,
         authorized: false,
-        error: "Streaming available \u2014 Download is only authorized for files uploaded directly to Zedvevo or explicitly cleared by the rights holder.",
+        error: "Streaming available \u2014 Download is only available for files uploaded directly to Zedvevo.",
         qualities: []
       });
       return;
@@ -11700,7 +12000,7 @@ function createApiApp(options = {}) {
     if (!diskPath && fsDoc) {
       const altUrls = mediaType === "song" ? [fsDoc.originalAudioUrl, fsDoc.audioUrl, fsDoc.brandedAudioUrl] : [fsDoc.allowedDownloadUrl, fsDoc.videoUrl];
       for (const alt of altUrls) {
-        if (typeof alt === "string" && alt.startsWith("/uploads/") && alt !== resolvedFileUrl) {
+        if (typeof alt === "string" && isAuthorizedZedvevoMediaUrl(alt) && alt !== resolvedFileUrl) {
           const found = await ensureUploadFileOnDisk(alt);
           if (found) {
             diskPath = found;
@@ -11709,6 +12009,39 @@ function createApiApp(options = {}) {
           }
         }
       }
+    }
+    const cfg = await hydrateDownloadSettings();
+    if (!diskPath && isSongDirectHttp) {
+      res.json({
+        ok: true,
+        authorized: true,
+        mediaKind: "audio",
+        resolvedFileUrl,
+        qualities: [
+          ...cfg.mp3Enabled ? [
+            {
+              id: "mp3-320",
+              format: "mp3",
+              label: "MP3 Audio (High Quality 320 kbps)",
+              bitrateKbps: 320,
+              recommended: true
+            }
+          ] : [],
+          {
+            id: "original",
+            format: "original",
+            label: "Original Quality Audio",
+            recommended: !cfg.mp3Enabled
+          }
+        ],
+        settings: {
+          mp3Enabled: cfg.mp3Enabled,
+          mp4Enabled: cfg.mp4Enabled,
+          originalEnabled: cfg.originalEnabled,
+          requireAuth: cfg.requireAuth
+        }
+      });
+      return;
     }
     if (!diskPath) {
       res.status(404).json({
@@ -11720,7 +12053,6 @@ function createApiApp(options = {}) {
       });
       return;
     }
-    const cfg = await hydrateDownloadSettings();
     const probe = await downloadManager.probeMediaFile(diskPath, cfg);
     res.json({
       ...probe,
@@ -11766,12 +12098,13 @@ function createApiApp(options = {}) {
       res.status(403).json({ error: "Original-quality downloads are currently disabled by the administrator." });
       return;
     }
+    const mediaType = body.mediaType === "video" ? "video" : "song";
     const fileUrl = typeof body.fileUrl === "string" ? body.fileUrl.trim() : "";
-    if (!fileUrl.startsWith("/uploads/")) {
-      res.status(403).json({ error: "Only authorized Zedvevo uploads can be converted and downloaded." });
+    const isSongDirectHttp = mediaType === "song" && /^https?:\/\//i.test(fileUrl) && !extractYouTubeId(fileUrl);
+    if (!fileUrl || !isAuthorizedZedvevoMediaUrl(fileUrl) && !isSongDirectHttp) {
+      res.status(403).json({ error: "Only Zedvevo uploads can be converted and downloaded." });
       return;
     }
-    const mediaType = body.mediaType === "video" ? "video" : "song";
     const mediaId = typeof body.mediaId === "string" ? body.mediaId.trim().slice(0, 128) : "";
     let fsDocForJob = null;
     if (mediaId) {
@@ -11795,7 +12128,7 @@ function createApiApp(options = {}) {
     if (!sourceFilePath && fsDocForJob) {
       const altUrls = mediaType === "song" ? [fsDocForJob.originalAudioUrl, fsDocForJob.audioUrl, fsDocForJob.brandedAudioUrl] : [fsDocForJob.allowedDownloadUrl, fsDocForJob.videoUrl];
       for (const alt of altUrls) {
-        if (typeof alt === "string" && alt.startsWith("/uploads/") && alt !== resolvedJobFileUrl) {
+        if (typeof alt === "string" && isAuthorizedZedvevoMediaUrl(alt) && alt !== resolvedJobFileUrl) {
           const found = await ensureUploadFileOnDisk(alt);
           if (found) {
             sourceFilePath = found;
@@ -11826,7 +12159,7 @@ function createApiApp(options = {}) {
     const resolveCoverPathForJob = async (rawCover) => {
       const candidate = typeof rawCover === "string" ? rawCover.trim() : "";
       if (!candidate) return null;
-      if (candidate.startsWith("/uploads/")) {
+      if (isAuthorizedZedvevoMediaUrl(candidate)) {
         return ensureUploadFileOnDisk(candidate);
       }
       if (candidate.startsWith("/assets/")) {
@@ -12824,27 +13157,34 @@ function createApiApp(options = {}) {
         lastHttpStatus = res.status;
         const data = await res.json().catch(() => ({}));
         lastData = data;
-        if (res.ok && data && typeof data === "object") {
-          const payloadObj = data.data && typeof data.data === "object" ? data.data : data;
-          const rawStatus = payloadObj.status || payloadObj.transactionStatus || data.status || "";
-          const rawMsg = payloadObj.message || payloadObj.reason || payloadObj.statusReason || data.message || "";
-          const mapped = classifyLipilaGatewayStatus(rawStatus, rawMsg);
+        if (data && typeof data === "object") {
+          const payloadObj = (data.data && typeof data.data === "object" ? data.data : null) || (data.result && typeof data.result === "object" ? data.result : null) || (data.transaction && typeof data.transaction === "object" ? data.transaction : null) || (data.payment && typeof data.payment === "object" ? data.payment : null) || data;
+          const explicitSuccess = typeof payloadObj.isSuccessful === "boolean" ? payloadObj.isSuccessful : typeof payloadObj.success === "boolean" ? payloadObj.success : typeof data.isSuccessful === "boolean" ? data.isSuccessful : typeof data.success === "boolean" ? data.success : void 0;
+          const rawStatus = payloadObj.status ?? payloadObj.transactionStatus ?? payloadObj.paymentStatus ?? payloadObj.state ?? payloadObj.result ?? data.status ?? data.transactionStatus ?? data.paymentStatus ?? "";
+          const rawMsg = payloadObj.responseMessage || payloadObj.statusDescription || payloadObj.statusMessage || payloadObj.failureReason || payloadObj.message || payloadObj.reason || payloadObj.statusReason || payloadObj.description || payloadObj.errorMessage || payloadObj.error || data.responseMessage || data.statusDescription || data.message || data.error || "";
+          const rawCode = payloadObj.responseCode ?? payloadObj.statusCode ?? payloadObj.errorCode ?? data.responseCode ?? data.statusCode ?? "";
+          const mapped = classifyLipilaGatewayStatus(rawStatus, rawMsg, { explicitSuccess, code: rawCode });
           const providerTransactionId = String(
-            payloadObj.transactionId || payloadObj.externalId || payloadObj.id || payloadObj.referenceId || ""
+            payloadObj.transactionId || payloadObj.externalId || payloadObj.providerTransactionId || payloadObj.id || payloadObj.referenceId || ""
           );
           const parsedAmount = Number(payloadObj.amount ?? payloadObj.totalAmount ?? expectedFallbackAmount ?? 0);
           const verifiedAmount = Number.isFinite(parsedAmount) ? parsedAmount : 0;
           const verifiedCurrency = String(payloadObj.currency || lipilaCfg.currency || "ZMW").toUpperCase();
-          return {
-            ok: true,
-            httpStatus: res.status,
-            status: mapped,
-            providerTransactionId,
-            amount: verifiedAmount,
-            currency: verifiedCurrency,
-            message: String(rawMsg || rawStatus || "Status retrieved from Lipila."),
-            raw: data
-          };
+          const isTerminalErrorStatus = mapped === "insufficient_funds" || mapped === "declined" || mapped === "cancelled" || mapped === "timeout" || mapped === "failed";
+          const isDefinitiveHttpRejection = res.status === 400 || res.status === 402 || res.status === 409 || res.status === 422;
+          if (res.ok || isDefinitiveHttpRejection) {
+            const effectiveStatus = isDefinitiveHttpRejection && !isTerminalErrorStatus ? "failed" : mapped;
+            return {
+              ok: true,
+              httpStatus: res.status,
+              status: effectiveStatus,
+              providerTransactionId,
+              amount: verifiedAmount,
+              currency: verifiedCurrency,
+              message: String(rawMsg || rawStatus || (isDefinitiveHttpRejection ? "Payment rejected by Lipila." : "Status retrieved from Lipila.")),
+              raw: data
+            };
+          }
         }
         if (res.status === 404 || res.status === 405) {
           continue;
@@ -12859,12 +13199,12 @@ function createApiApp(options = {}) {
       providerTransactionId: "",
       amount: 0,
       currency: lipilaCfg.currency || "ZMW",
-      message: String(lastData?.message || "Unable to verify payment status with Lipila at this moment."),
+      message: String(lastData?.message || lastData?.error || "Unable to verify payment status with Lipila at this moment."),
       raw: lastData
     };
   }
   app2.post("/api/payments/lipila/initiate", requireFirebaseAuth, paymentRateLimiter, safeAsync(async (req, res) => {
-    const { uploadType, uploadId, phoneNumber, method, narration } = req.body || {};
+    const { uploadType, uploadId, phoneNumber, method, narration, title } = req.body || {};
     if (uploadType !== "song" && uploadType !== "video") {
       res.status(400).json({ error: "Upload type must be song or video." });
       return;
@@ -12873,6 +13213,7 @@ function createApiApp(options = {}) {
       res.status(400).json({ error: "A valid upload session ID is required." });
       return;
     }
+    const cleanTitle = typeof title === "string" && title.trim() ? title.trim().slice(0, 200) : void 0;
     if (isVerifiedAdminRequest(req)) {
       const nowIso2 = (/* @__PURE__ */ new Date()).toISOString();
       const paymentReference2 = `ZED-ADMIN-FREE-${uploadType.toUpperCase()}-${Date.now()}-${crypto6.randomBytes(3).toString("hex").toUpperCase()}`;
@@ -12892,6 +13233,7 @@ function createApiApp(options = {}) {
         free: true,
         adminBypass: true,
         status: "paid",
+        workflowStatus: "PAYMENT_SUCCESSFUL",
         amount: 0,
         currency: "ZMW",
         paymentReference: paymentReference2,
@@ -12926,21 +13268,39 @@ function createApiApp(options = {}) {
       });
       return;
     }
-    const ledger = readLedger2();
-    const existingPaid = Object.values(ledger.transactions).find(
+    await hydrateSupabaseSecretConfig(req.authToken);
+    const mergedLedger = await mergeLedgerWithSupabase(req.authToken, extractSupabaseToken(req));
+    const existingPaid = Object.values(mergedLedger.transactions).find(
       (t) => t.userId === req.uid && t.uploadId === uploadId.trim() && t.uploadType === uploadType && t.status === "paid" && (!t.consumedByMedia || t.mediaProcessingFailed)
     );
-    if (existingPaid && existingPaid.uploadAuthProof) {
+    if (existingPaid) {
+      const proofToken = existingPaid.uploadAuthProof || mintUploadAuthToken({
+        paymentReference: existingPaid.paymentReference,
+        uploadId: existingPaid.uploadId,
+        uploadType: existingPaid.uploadType,
+        userId: existingPaid.userId,
+        providerTransactionId: existingPaid.providerTransactionId || existingPaid.paymentReference,
+        amount: UPLOAD_FEE_ZMW,
+        currency: "ZMW",
+        verifiedAt: existingPaid.verifiedAt || (/* @__PURE__ */ new Date()).toISOString()
+      });
+      existingPaid.uploadAuthProof = proofToken;
+      existingPaid.workflowStatus = derivePaymentWorkflowStatus(existingPaid);
+      const localLedger = readLedger2();
+      localLedger.transactions[existingPaid.paymentReference] = existingPaid;
+      writeLedger2(localLedger);
       res.json({
         configured: true,
         alreadyPaid: true,
         status: "paid",
+        workflowStatus: existingPaid.workflowStatus,
         amount: UPLOAD_FEE_ZMW,
         currency: "ZMW",
         paymentReference: existingPaid.paymentReference,
         providerTransactionId: existingPaid.providerTransactionId,
         method: existingPaid.paymentMethod,
-        uploadAuthToken: existingPaid.uploadAuthProof,
+        title: existingPaid.title || cleanTitle,
+        uploadAuthToken: proofToken,
         message: "Your K12 payment for this upload is already verified. Continuing upload without charging again."
       });
       return;
@@ -12975,11 +13335,14 @@ function createApiApp(options = {}) {
           ...lipilaCfg.merchantChatId ? { merchantChatId: lipilaCfg.merchantChatId } : {},
           narration: typeof narration === "string" && narration.trim() ? narration.trim().slice(0, 120) : `Zedvevo ${uploadType === "song" ? "Song" : "Video"} Upload Fee (K12)`
         }),
-        signal: AbortSignal.timeout(8e3)
+        signal: AbortSignal.timeout(12e3)
       });
       const data = await response.json().catch(() => ({}));
       const inner = data.data && typeof data.data === "object" ? data.data : data;
-      const gatewayMsg = String(inner?.message || data?.message || "");
+      const explicitInitSuccess = typeof inner?.isSuccessful === "boolean" ? inner.isSuccessful : typeof inner?.success === "boolean" ? inner.success : typeof data?.isSuccessful === "boolean" ? data.isSuccessful : typeof data?.success === "boolean" ? data.success : void 0;
+      const gatewayMsg = String(
+        inner?.responseMessage || inner?.statusDescription || inner?.statusMessage || inner?.failureReason || inner?.message || inner?.error || data?.responseMessage || data?.message || data?.error || ""
+      );
       const providerTxId = String(inner?.transactionId || inner?.externalId || inner?.id || "");
       const merchantAccount = String(
         inner?.merchantAccount || inner?.tillNumber || inner?.merchantCode || lipilaCfg.merchantId || ""
@@ -12988,8 +13351,12 @@ function createApiApp(options = {}) {
         inner?.instructions || inner?.ussdPrompt || inner?.message || "Approve the Mobile Money prompt on your handset."
       );
       if (!response.ok) {
-        const classifiedFailure = classifyLipilaGatewayStatus("failed", gatewayMsg);
+        const classifiedFailure = classifyLipilaGatewayStatus(inner?.status ?? data?.status ?? "failed", gatewayMsg, {
+          explicitSuccess: explicitInitSuccess ?? false,
+          code: inner?.responseCode ?? data?.responseCode
+        });
         const finalStatus = classifiedFailure === "insufficient_funds" || classifiedFailure === "declined" || classifiedFailure === "cancelled" || classifiedFailure === "timeout" ? classifiedFailure : "failed";
+        const failReason = gatewayMsg || "Lipila.io rejected the payment request.";
         const txRecord2 = {
           id: paymentReference,
           paymentReference,
@@ -12998,31 +13365,44 @@ function createApiApp(options = {}) {
           userEmail: req.userEmail || "",
           uploadId: uploadId.trim(),
           uploadType,
+          title: cleanTitle,
           amount: UPLOAD_FEE_ZMW,
           currency: "ZMW",
           paymentMethod: method,
           phoneNumber: normalizedPhone,
           status: finalStatus,
-          statusMessage: gatewayMsg || "Lipila.io rejected the payment request.",
+          workflowStatus: "PAYMENT_FAILED",
+          failureReason: failReason,
+          statusMessage: failReason,
           gatewayResponse: data,
           createdAt: nowIso,
           updatedAt: nowIso
         };
-        ledger.transactions[paymentReference] = txRecord2;
-        writeLedger2(ledger);
+        const ledger2 = readLedger2();
+        ledger2.transactions[paymentReference] = txRecord2;
+        writeLedger2(ledger2);
+        await saveLipilaTxToSupabase(txRecord2, void 0, req.authToken, extractSupabaseToken(req));
+        await persistLipilaTxToFirestore(txRecord2, req.authToken);
+        broadcastPaymentSync(txRecord2);
         res.status(response.status === 402 ? 402 : response.status).json({
           configured: true,
           status: finalStatus,
+          workflowStatus: "PAYMENT_FAILED",
+          failureReason: failReason,
           paymentReference,
           amount: UPLOAD_FEE_ZMW,
           currency: "ZMW",
           method,
-          error: gatewayMsg || "Lipila.io gateway rejected the payment request.",
+          error: failReason,
           gatewayResponse: data
         });
         return;
       }
-      const initialStatus = classifyLipilaGatewayStatus(inner?.status || data?.status || "pending", gatewayMsg);
+      const rawInitStatus = inner?.status ?? data?.status ?? (explicitInitSuccess === false ? "failed" : "pending");
+      const initialStatus = classifyLipilaGatewayStatus(rawInitStatus, gatewayMsg, {
+        explicitSuccess: explicitInitSuccess,
+        code: inner?.responseCode ?? data?.responseCode
+      });
       let resolvedStatus = initialStatus === "paid" ? "pending" : initialStatus;
       let resolvedProviderTxId = providerTxId || "";
       let resolvedVerifiedAt;
@@ -13054,6 +13434,9 @@ function createApiApp(options = {}) {
           });
         }
       }
+      const isFailedInit = resolvedStatus === "insufficient_funds" || resolvedStatus === "declined" || resolvedStatus === "cancelled" || resolvedStatus === "timeout" || resolvedStatus === "failed";
+      const resolvedFailureReason = isFailedInit ? gatewayMsg || "Payment could not be completed by the mobile-money provider." : void 0;
+      const resolvedWorkflow = resolvedStatus === "paid" ? "PAYMENT_SUCCESSFUL" : isFailedInit ? "PAYMENT_FAILED" : "PENDING_PAYMENT";
       const txRecord = {
         id: paymentReference,
         paymentReference,
@@ -13062,12 +13445,15 @@ function createApiApp(options = {}) {
         userEmail: req.userEmail || "",
         uploadId: uploadId.trim(),
         uploadType,
+        title: cleanTitle,
         amount: UPLOAD_FEE_ZMW,
         currency: "ZMW",
         paymentMethod: method,
         phoneNumber: normalizedPhone,
         status: resolvedStatus,
-        statusMessage: resolvedStatus === "paid" ? "Payment confirmed by Lipila! Proceeding to upload." : merchantInstructions,
+        workflowStatus: resolvedWorkflow,
+        failureReason: resolvedFailureReason,
+        statusMessage: resolvedStatus === "paid" ? "Payment confirmed by Lipila! Proceeding to upload." : isFailedInit ? resolvedFailureReason : merchantInstructions,
         merchantAccount: merchantAccount || void 0,
         merchantInstructions,
         verifiedAt: resolvedVerifiedAt,
@@ -13076,12 +13462,19 @@ function createApiApp(options = {}) {
         createdAt: nowIso,
         updatedAt: nowIso
       };
+      const sbInitToken = extractSupabaseToken(req);
+      await ensureLedgerHydratedFromSupabase(req.authToken, sbInitToken);
+      const ledger = readLedger2();
       ledger.transactions[paymentReference] = txRecord;
       writeLedger2(ledger);
+      await saveLipilaTxToSupabase(txRecord, void 0, req.authToken, sbInitToken);
       await persistLipilaTxToFirestore(txRecord, req.authToken);
+      broadcastPaymentSync(txRecord);
       res.json({
         configured: true,
         status: txRecord.status,
+        workflowStatus: resolvedWorkflow,
+        failureReason: resolvedFailureReason,
         verified: resolvedStatus === "paid",
         paymentReference,
         providerTransactionId: resolvedProviderTxId || void 0,
@@ -13089,6 +13482,7 @@ function createApiApp(options = {}) {
         currency: "ZMW",
         method,
         phoneNumber: normalizedPhone,
+        title: cleanTitle,
         merchantAccount: merchantAccount || void 0,
         merchantInstructions,
         verifiedAt: resolvedVerifiedAt,
@@ -13096,17 +13490,71 @@ function createApiApp(options = {}) {
         gatewayResponse: data
       });
     } catch {
-      res.status(502).json({ error: "Unable to reach Lipila.io gateway at this time. Please retry shortly." });
+      const failReason = "Unable to reach Lipila.io gateway at this time. Please retry shortly.";
+      const txRecord = {
+        id: paymentReference,
+        paymentReference,
+        userId: req.uid || "",
+        userEmail: req.userEmail || "",
+        uploadId: uploadId.trim(),
+        uploadType,
+        title: cleanTitle,
+        amount: UPLOAD_FEE_ZMW,
+        currency: "ZMW",
+        paymentMethod: method,
+        phoneNumber: normalizedPhone,
+        status: "failed",
+        workflowStatus: "PAYMENT_FAILED",
+        failureReason: failReason,
+        statusMessage: failReason,
+        createdAt: nowIso,
+        updatedAt: nowIso
+      };
+      const sbCatchToken = extractSupabaseToken(req);
+      await ensureLedgerHydratedFromSupabase(req.authToken, sbCatchToken).catch(() => {
+      });
+      const ledger = readLedger2();
+      ledger.transactions[paymentReference] = txRecord;
+      writeLedger2(ledger);
+      await saveLipilaTxToSupabase(txRecord, void 0, req.authToken, sbCatchToken).catch(() => {
+      });
+      broadcastPaymentSync(txRecord);
+      res.status(502).json({
+        configured: true,
+        status: "failed",
+        workflowStatus: "PAYMENT_FAILED",
+        failureReason: failReason,
+        paymentReference,
+        amount: UPLOAD_FEE_ZMW,
+        currency: "ZMW",
+        method,
+        error: failReason
+      });
     }
   }));
   app2.get("/api/payments/lipila/status/:referenceId", requireFirebaseAuth, safeAsync(async (req, res) => {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
     const referenceId = String(req.params.referenceId || "").trim();
     if (!referenceId) {
       res.status(400).json({ error: "Payment reference is required." });
       return;
     }
+    const sbToken = extractSupabaseToken(req);
+    await hydrateSupabaseSecretConfig(req.authToken);
+    await ensureLedgerHydratedFromSupabase(req.authToken, sbToken);
     const ledger = readLedger2();
     let tx = ledger.transactions[referenceId];
+    if (!tx) {
+      const sbStore = await readLipilaTxStoreFromSupabase(req.authToken, sbToken);
+      if (sbStore.transactions[referenceId]) {
+        tx = {
+          ...sbStore.transactions[referenceId],
+          userEmail: req.userEmail || sbStore.transactions[referenceId].userEmail || ""
+        };
+        ledger.transactions[referenceId] = tx;
+        writeLedger2(ledger);
+      }
+    }
     if (!tx) {
       const fromFs = await readLipilaTxFromFirestore(referenceId, req.authToken);
       if (fromFs) {
@@ -13124,6 +13572,7 @@ function createApiApp(options = {}) {
       const qMethod = ALLOWED_MOBILE_MONEY_METHODS.includes(req.query.method) ? req.query.method : "MTN Mobile Money";
       const qPhone = typeof req.query.phoneNumber === "string" ? req.query.phoneNumber.trim() : "";
       if (qUploadId && req.uid) {
+        const nowIso2 = (/* @__PURE__ */ new Date()).toISOString();
         tx = {
           id: referenceId,
           paymentReference: referenceId,
@@ -13136,8 +13585,9 @@ function createApiApp(options = {}) {
           paymentMethod: qMethod,
           phoneNumber: qPhone,
           status: "pending",
-          createdAt: (/* @__PURE__ */ new Date()).toISOString(),
-          updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+          workflowStatus: "PENDING_PAYMENT",
+          createdAt: nowIso2,
+          updatedAt: nowIso2
         };
         ledger.transactions[referenceId] = tx;
       } else {
@@ -13161,14 +13611,20 @@ function createApiApp(options = {}) {
         verifiedAt: tx.verifiedAt
       });
       tx.uploadAuthProof = proofToken;
+      const wf = derivePaymentWorkflowStatus(tx);
       res.json({
         status: "paid",
+        workflowStatus: wf,
         verified: true,
         paymentReference: tx.paymentReference,
         providerTransactionId: tx.providerTransactionId,
         amount: tx.amount,
         currency: tx.currency,
         method: tx.paymentMethod,
+        title: tx.title,
+        contentId: tx.contentId,
+        uploadProgress: tx.uploadProgress,
+        mediaError: tx.mediaError,
         verifiedAt: tx.verifiedAt,
         uploadAuthToken: proofToken,
         message: "K12 Mobile Money payment verified."
@@ -13177,27 +13633,84 @@ function createApiApp(options = {}) {
     }
     const lipilaCfg = getEffectiveLipilaConfig();
     if (!lipilaCfg.apiKey) {
-      res.status(503).json({ error: "Lipila.io live credentials are not configured on the server." });
+      const errMsg = "Lipila.io live credentials are not configured on the server.";
+      res.status(503).json({
+        status: "failed",
+        workflowStatus: "PAYMENT_FAILED",
+        failureReason: errMsg,
+        verified: false,
+        paymentReference: tx.paymentReference,
+        error: errMsg
+      });
       return;
     }
+    const ageMs = Date.now() - (Date.parse(tx.createdAt || "") || Date.now());
+    const expiredPrompt = tx.status === "pending" && ageMs >= 18e4;
+    const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+    const persistTimeoutFailure = async (rawGw, gwProviderTxId) => {
+      const timeoutMsg = "Payment prompt expired or timed out before Mobile Money confirmation.";
+      tx.status = "timeout";
+      tx.workflowStatus = "PAYMENT_FAILED";
+      tx.failureReason = timeoutMsg;
+      tx.statusMessage = timeoutMsg;
+      tx.providerTransactionId = gwProviderTxId || tx.providerTransactionId;
+      if (rawGw !== void 0) tx.gatewayResponse = rawGw;
+      tx.updatedAt = nowIso;
+      ledger.transactions[tx.paymentReference] = tx;
+      writeLedger2(ledger);
+      await saveLipilaTxToSupabase(tx, void 0, req.authToken, sbToken).catch(() => {
+      });
+      await persistLipilaTxToFirestore(tx, req.authToken).catch(() => {
+      });
+      broadcastPaymentSync(tx);
+      res.json({
+        status: "timeout",
+        workflowStatus: "PAYMENT_FAILED",
+        failureReason: timeoutMsg,
+        verified: false,
+        expiredPrompt: true,
+        paymentReference: tx.paymentReference,
+        providerTransactionId: tx.providerTransactionId,
+        amount: tx.amount,
+        currency: tx.currency,
+        method: tx.paymentMethod,
+        message: timeoutMsg,
+        error: timeoutMsg
+      });
+    };
     if (lipilaCfg.verificationMode === "strict_webhook") {
+      if (expiredPrompt) {
+        await persistTimeoutFailure();
+        return;
+      }
+      const wf = derivePaymentWorkflowStatus(tx);
       res.json({
         status: tx.status,
+        workflowStatus: wf,
+        failureReason: tx.failureReason,
         verified: false,
+        expiredPrompt: false,
         paymentReference: tx.paymentReference,
         amount: tx.amount,
         currency: tx.currency,
         method: tx.paymentMethod,
-        message: "Awaiting verified Lipila webhook confirmation."
+        message: tx.failureReason || tx.statusMessage || "Awaiting verified Lipila webhook confirmation."
       });
       return;
     }
-    const gw = await queryLipilaGatewayTransaction(referenceId);
-    const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+    const gw = await queryLipilaGatewayTransaction(referenceId, tx.amount);
     if (!gw.ok) {
+      if (expiredPrompt) {
+        await persistTimeoutFailure(gw.raw, gw.providerTransactionId);
+        return;
+      }
+      const wf = derivePaymentWorkflowStatus(tx);
       res.json({
         status: tx.status,
+        workflowStatus: wf,
+        failureReason: tx.failureReason,
         verified: false,
+        expiredPrompt: false,
         paymentReference: tx.paymentReference,
         amount: tx.amount,
         currency: tx.currency,
@@ -13208,17 +13721,24 @@ function createApiApp(options = {}) {
     }
     if (gw.status === "paid") {
       if (gw.currency !== "ZMW" || gw.amount < UPLOAD_FEE_ZMW || !gw.providerTransactionId) {
+        const failReason = "Gateway amount, currency (ZMW), or transaction reference did not match K12 verification requirements.";
         tx.status = "failed";
-        tx.statusMessage = "Gateway amount, currency (ZMW), or transaction reference did not match K12 verification requirements.";
+        tx.workflowStatus = "PAYMENT_FAILED";
+        tx.failureReason = failReason;
+        tx.statusMessage = failReason;
         tx.gatewayResponse = gw.raw;
         tx.updatedAt = nowIso;
         writeLedger2(ledger);
+        await saveLipilaTxToSupabase(tx, void 0, req.authToken, sbToken);
         await persistLipilaTxToFirestore(tx, req.authToken);
+        broadcastPaymentSync(tx);
         res.status(400).json({
           status: "failed",
+          workflowStatus: "PAYMENT_FAILED",
+          failureReason: failReason,
           verified: false,
           paymentReference: tx.paymentReference,
-          error: tx.statusMessage
+          error: failReason
         });
         return;
       }
@@ -13233,6 +13753,8 @@ function createApiApp(options = {}) {
         verifiedAt: nowIso
       });
       tx.status = "paid";
+      tx.workflowStatus = "PAYMENT_SUCCESSFUL";
+      tx.failureReason = void 0;
       tx.providerTransactionId = gw.providerTransactionId;
       tx.verifiedAt = nowIso;
       tx.updatedAt = nowIso;
@@ -13240,59 +13762,347 @@ function createApiApp(options = {}) {
       tx.uploadAuthProof = proofToken;
       tx.gatewayResponse = gw.raw;
       writeLedger2(ledger);
+      await saveLipilaTxToSupabase(tx, void 0, req.authToken, sbToken);
       await persistLipilaTxToFirestore(tx, req.authToken);
+      broadcastPaymentSync(tx);
       res.json({
         status: "paid",
+        workflowStatus: "PAYMENT_SUCCESSFUL",
         verified: true,
         paymentReference: tx.paymentReference,
         providerTransactionId: tx.providerTransactionId,
         amount: tx.amount,
         currency: tx.currency,
         method: tx.paymentMethod,
+        title: tx.title,
         verifiedAt: tx.verifiedAt,
         uploadAuthToken: proofToken,
         message: "Payment confirmed! Proceeding to finalize your upload."
       });
       return;
     }
+    if (gw.status === "pending" && expiredPrompt) {
+      await persistTimeoutFailure(gw.raw, gw.providerTransactionId);
+      return;
+    }
+    const prevStatus = tx.status;
+    const isTerminalFail = gw.status === "insufficient_funds" || gw.status === "declined" || gw.status === "cancelled" || gw.status === "timeout" || gw.status === "failed";
+    const failMsg = isTerminalFail ? gw.message || (gw.status === "insufficient_funds" ? "Your mobile-money account has insufficient funds to complete this payment." : gw.status === "cancelled" ? "Payment was cancelled on the handset." : gw.status === "timeout" ? "Payment prompt expired or timed out before confirmation." : "Payment was declined by the mobile-money provider.") : gw.message;
     tx.status = gw.status;
+    tx.workflowStatus = isTerminalFail ? "PAYMENT_FAILED" : "PENDING_PAYMENT";
+    tx.failureReason = isTerminalFail ? failMsg : void 0;
     tx.providerTransactionId = gw.providerTransactionId || tx.providerTransactionId;
-    tx.statusMessage = gw.message;
+    tx.statusMessage = failMsg;
     tx.gatewayResponse = gw.raw;
     tx.updatedAt = nowIso;
     writeLedger2(ledger);
+    if (isTerminalFail || prevStatus !== gw.status) {
+      await saveLipilaTxToSupabase(tx, void 0, req.authToken, sbToken);
+      await persistLipilaTxToFirestore(tx, req.authToken);
+      broadcastPaymentSync(tx);
+    }
     res.json({
       status: tx.status,
+      workflowStatus: tx.workflowStatus,
+      failureReason: tx.failureReason,
       verified: false,
+      expiredPrompt: !isTerminalFail && expiredPrompt,
       paymentReference: tx.paymentReference,
       providerTransactionId: tx.providerTransactionId,
       amount: tx.amount,
       currency: tx.currency,
       method: tx.paymentMethod,
-      message: gw.message
+      message: failMsg,
+      error: isTerminalFail ? failMsg : void 0
     });
   }));
-  app2.post("/api/payments/lipila/consume-video-proof", requireFirebaseAuth, (req, res) => {
+  app2.post("/api/payments/lipila/consume-video-proof", requireFirebaseAuth, safeAsync(async (req, res) => {
     if (isVerifiedAdminRequest(req)) {
       res.json({ ok: true, adminBypass: true, paymentReference: "ADMIN-FREE" });
       return;
     }
-    const { uploadAuthToken } = req.body || {};
+    const { uploadAuthToken, contentId } = req.body || {};
     const check = verifyUploadAuthToken(uploadAuthToken, req.uid || "", "video");
     if (!check.ok || !check.payload) {
       res.status(402).json({ error: check.error || "Verified K12 payment receipt required." });
       return;
     }
+    const sbToken = extractSupabaseToken(req);
+    await hydrateSupabaseSecretConfig(req.authToken);
+    await ensureLedgerHydratedFromSupabase(req.authToken, sbToken);
     const ledger = readLedger2();
-    const tx = ledger.transactions[check.payload.paymentReference];
+    let tx = ledger.transactions[check.payload.paymentReference];
+    if (!tx) {
+      const sbStore = await readLipilaTxStoreFromSupabase(req.authToken, sbToken);
+      tx = sbStore.transactions[check.payload.paymentReference];
+    }
     if (tx) {
       tx.consumedByMedia = true;
       tx.mediaProcessingFailed = false;
+      tx.mediaError = void 0;
+      tx.workflowStatus = "UPLOAD_COMPLETED";
+      tx.uploadProgress = 100;
+      if (typeof contentId === "string" && contentId.trim()) {
+        tx.contentId = contentId.trim().slice(0, 120);
+      }
       tx.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+      ledger.transactions[tx.paymentReference] = tx;
+      writeLedger2(ledger);
+      await saveLipilaTxToSupabase(tx, void 0, req.authToken, sbToken).catch(() => {
+      });
+      broadcastPaymentSync(tx);
+    }
+    res.json({ ok: true, paymentReference: check.payload.paymentReference, workflowStatus: "UPLOAD_COMPLETED" });
+  }));
+  app2.post("/api/payments/lipila/upload-stage", requireFirebaseAuth, safeAsync(async (req, res) => {
+    const { paymentReference, uploadAuthToken, stage, progress, contentId, errorMessage, title } = req.body || {};
+    const cleanRef = typeof paymentReference === "string" ? paymentReference.trim() : "";
+    if (!cleanRef) {
+      res.status(400).json({ error: "Payment reference is required." });
+      return;
+    }
+    const allowedStages = /* @__PURE__ */ new Set(["UPLOAD_PROCESSING", "UPLOAD_COMPLETED", "UPLOAD_FAILED"]);
+    if (!allowedStages.has(String(stage))) {
+      res.status(400).json({ error: "Invalid upload workflow stage." });
+      return;
+    }
+    const sbToken = extractSupabaseToken(req);
+    await hydrateSupabaseSecretConfig(req.authToken);
+    await ensureLedgerHydratedFromSupabase(req.authToken, sbToken);
+    const ledger = readLedger2();
+    let tx = ledger.transactions[cleanRef];
+    if (!tx) {
+      const sbStore = await readLipilaTxStoreFromSupabase(req.authToken, sbToken);
+      tx = sbStore.transactions[cleanRef];
+    }
+    if (!tx) {
+      res.status(404).json({ error: "Payment transaction not found." });
+      return;
+    }
+    if (tx.userId !== req.uid && !isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: "Not authorized to update this payment transaction." });
+      return;
+    }
+    if (tx.status !== "paid") {
+      if (uploadAuthToken) {
+        const chk = verifyUploadAuthToken(uploadAuthToken, req.uid || "", tx.uploadType);
+        if (!chk.ok || !chk.payload || chk.payload.paymentReference !== cleanRef) {
+          res.status(402).json({ error: "Cannot advance upload workflow before payment is verified." });
+          return;
+        }
+        tx.status = "paid";
+        tx.verifiedAt = tx.verifiedAt || chk.payload.verifiedAt || (/* @__PURE__ */ new Date()).toISOString();
+      } else {
+        res.status(402).json({ error: "Cannot advance upload workflow before payment is verified." });
+        return;
+      }
+    }
+    const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+    const nextStage = String(stage);
+    if (typeof title === "string" && title.trim()) {
+      tx.title = title.trim().slice(0, 200);
+    }
+    if (nextStage === "UPLOAD_COMPLETED") {
+      tx.consumedByMedia = true;
+      tx.mediaProcessingFailed = false;
+      tx.mediaError = void 0;
+      tx.workflowStatus = "UPLOAD_COMPLETED";
+      tx.uploadProgress = 100;
+      if (typeof contentId === "string" && contentId.trim() && !tx.contentId) {
+        tx.contentId = contentId.trim().slice(0, 120);
+      }
+    } else if (nextStage === "UPLOAD_FAILED") {
+      tx.mediaProcessingFailed = true;
+      tx.consumedByMedia = false;
+      tx.workflowStatus = "UPLOAD_FAILED";
+      tx.mediaError = typeof errorMessage === "string" ? errorMessage.trim().slice(0, 480) : "Upload processing failed.";
+      if (typeof progress === "number" && Number.isFinite(progress)) {
+        tx.uploadProgress = Math.max(0, Math.min(99, Math.round(progress)));
+      }
+    } else {
+      if (tx.workflowStatus !== "UPLOAD_COMPLETED") {
+        tx.workflowStatus = "UPLOAD_PROCESSING";
+        tx.mediaProcessingFailed = false;
+        tx.mediaError = void 0;
+        if (typeof progress === "number" && Number.isFinite(progress)) {
+          tx.uploadProgress = Math.max(0, Math.min(99, Math.round(progress)));
+        }
+      }
+    }
+    tx.updatedAt = nowIso;
+    ledger.transactions[cleanRef] = tx;
+    writeLedger2(ledger);
+    await saveLipilaTxToSupabase(tx, void 0, req.authToken, sbToken).catch(() => {
+    });
+    broadcastPaymentSync(tx);
+    res.json({ ok: true, transaction: { ...tx, gatewayResponse: void 0 } });
+  }));
+  async function syncPendingLipilaTransactions(transactionsMap, authToken, sbToken) {
+    const lipilaCfg = getEffectiveLipilaConfig();
+    const pendingList = Object.values(transactionsMap).filter((t) => t.status === "pending").sort((a, b) => Date.parse(b.createdAt || b.updatedAt || "") - Date.parse(a.createdAt || a.updatedAt || "")).slice(0, 15);
+    if (pendingList.length === 0) return;
+    const ledger = readLedger2();
+    let anyChanged = false;
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    for (let i = 0; i < pendingList.length; i += 4) {
+      const batch = pendingList.slice(i, i + 4);
+      await Promise.all(
+        batch.map(async (tx) => {
+          const ageMs = nowMs - (Date.parse(tx.createdAt || "") || nowMs);
+          if (!lipilaCfg.apiKey || lipilaCfg.verificationMode === "strict_webhook") {
+            if (ageMs >= 18e4) {
+              const timeoutMsg = "Payment prompt expired or timed out before Mobile Money confirmation.";
+              tx.status = "timeout";
+              tx.workflowStatus = "PAYMENT_FAILED";
+              tx.failureReason = timeoutMsg;
+              tx.statusMessage = timeoutMsg;
+              tx.updatedAt = nowIso;
+              transactionsMap[tx.paymentReference] = tx;
+              ledger.transactions[tx.paymentReference] = tx;
+              anyChanged = true;
+              await saveLipilaTxToSupabase(tx, void 0, authToken, sbToken).catch(() => {
+              });
+              await persistLipilaTxToFirestore(tx, authToken).catch(() => {
+              });
+              broadcastPaymentSync(tx);
+            }
+            return;
+          }
+          const gw = await queryLipilaGatewayTransaction(tx.paymentReference, tx.amount);
+          if (gw.ok && gw.status === "paid" && gw.currency === "ZMW" && gw.amount >= tx.amount && gw.providerTransactionId) {
+            const proofToken = mintUploadAuthToken({
+              paymentReference: tx.paymentReference,
+              uploadId: tx.uploadId,
+              uploadType: tx.uploadType,
+              userId: tx.userId,
+              providerTransactionId: gw.providerTransactionId,
+              amount: UPLOAD_FEE_ZMW,
+              currency: "ZMW",
+              verifiedAt: nowIso
+            });
+            tx.status = "paid";
+            tx.workflowStatus = "PAYMENT_SUCCESSFUL";
+            tx.failureReason = void 0;
+            tx.providerTransactionId = gw.providerTransactionId;
+            tx.verifiedAt = nowIso;
+            tx.updatedAt = nowIso;
+            tx.statusMessage = "Payment confirmed by Lipila.";
+            tx.uploadAuthProof = proofToken;
+            tx.gatewayResponse = gw.raw;
+            transactionsMap[tx.paymentReference] = tx;
+            ledger.transactions[tx.paymentReference] = tx;
+            anyChanged = true;
+            await saveLipilaTxToSupabase(tx, void 0, authToken, sbToken).catch(() => {
+            });
+            await persistLipilaTxToFirestore(tx, authToken).catch(() => {
+            });
+            broadcastPaymentSync(tx);
+            return;
+          }
+          const isTerminalFail = gw.ok && (gw.status === "insufficient_funds" || gw.status === "declined" || gw.status === "cancelled" || gw.status === "timeout" || gw.status === "failed");
+          if (isTerminalFail) {
+            const failMsg = gw.message || (gw.status === "insufficient_funds" ? "Your mobile-money account has insufficient funds to complete this payment." : gw.status === "cancelled" ? "Payment was cancelled on the handset." : gw.status === "timeout" ? "Payment prompt expired or timed out before confirmation." : "Payment was declined by the mobile-money provider.");
+            tx.status = gw.status;
+            tx.workflowStatus = "PAYMENT_FAILED";
+            tx.failureReason = failMsg;
+            tx.providerTransactionId = gw.providerTransactionId || tx.providerTransactionId;
+            tx.statusMessage = failMsg;
+            tx.gatewayResponse = gw.raw;
+            tx.updatedAt = nowIso;
+            transactionsMap[tx.paymentReference] = tx;
+            ledger.transactions[tx.paymentReference] = tx;
+            anyChanged = true;
+            await saveLipilaTxToSupabase(tx, void 0, authToken, sbToken).catch(() => {
+            });
+            await persistLipilaTxToFirestore(tx, authToken).catch(() => {
+            });
+            broadcastPaymentSync(tx);
+            return;
+          }
+          if (ageMs >= 18e4) {
+            const timeoutMsg = "Payment prompt expired or timed out before Mobile Money confirmation.";
+            tx.status = "timeout";
+            tx.workflowStatus = "PAYMENT_FAILED";
+            tx.failureReason = timeoutMsg;
+            tx.statusMessage = timeoutMsg;
+            tx.providerTransactionId = gw.providerTransactionId || tx.providerTransactionId;
+            if (gw.raw) tx.gatewayResponse = gw.raw;
+            tx.updatedAt = nowIso;
+            transactionsMap[tx.paymentReference] = tx;
+            ledger.transactions[tx.paymentReference] = tx;
+            anyChanged = true;
+            await saveLipilaTxToSupabase(tx, void 0, authToken, sbToken).catch(() => {
+            });
+            await persistLipilaTxToFirestore(tx, authToken).catch(() => {
+            });
+            broadcastPaymentSync(tx);
+          }
+        })
+      );
+    }
+    if (anyChanged) {
       writeLedger2(ledger);
     }
-    res.json({ ok: true, paymentReference: check.payload.paymentReference });
-  });
+  }
+  app2.get("/api/payments/lipila/my-transactions", requireFirebaseAuth, safeAsync(async (req, res) => {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+    const sbToken = extractSupabaseToken(req);
+    await hydrateSupabaseSecretConfig(req.authToken);
+    const merged = await mergeLedgerWithSupabase(req.authToken, sbToken);
+    const minePending = {};
+    for (const [ref, tx] of Object.entries(merged.transactions)) {
+      if (tx.userId === req.uid && tx.status === "pending") {
+        minePending[ref] = tx;
+      }
+    }
+    if (Object.keys(minePending).length > 0) {
+      await syncPendingLipilaTransactions(minePending, req.authToken, sbToken);
+      for (const [ref, tx] of Object.entries(minePending)) {
+        merged.transactions[ref] = tx;
+      }
+    }
+    const mine = Object.values(merged.transactions).filter((t) => t.userId === req.uid).sort((a, b) => Date.parse(b.updatedAt || b.createdAt || "") - Date.parse(a.updatedAt || a.createdAt || "")).map((t) => {
+      const wf = derivePaymentWorkflowStatus(t);
+      const needsResume = t.status === "paid" && (!t.consumedByMedia || t.mediaProcessingFailed);
+      const proofToken = needsResume ? t.uploadAuthProof || mintUploadAuthToken({
+        paymentReference: t.paymentReference,
+        uploadId: t.uploadId,
+        uploadType: t.uploadType,
+        userId: t.userId,
+        providerTransactionId: t.providerTransactionId || t.paymentReference,
+        amount: UPLOAD_FEE_ZMW,
+        currency: "ZMW",
+        verifiedAt: t.verifiedAt || (/* @__PURE__ */ new Date()).toISOString()
+      }) : void 0;
+      return {
+        id: t.id,
+        paymentReference: t.paymentReference,
+        providerTransactionId: t.providerTransactionId,
+        uploadId: t.uploadId,
+        uploadType: t.uploadType,
+        title: t.title,
+        amount: t.amount,
+        currency: t.currency,
+        paymentMethod: t.paymentMethod,
+        phoneNumber: t.phoneNumber,
+        status: t.status,
+        workflowStatus: wf,
+        failureReason: t.failureReason,
+        statusMessage: t.statusMessage,
+        contentId: t.contentId,
+        uploadProgress: t.uploadProgress,
+        consumedByMedia: Boolean(t.consumedByMedia),
+        mediaProcessingFailed: Boolean(t.mediaProcessingFailed),
+        mediaError: t.mediaError,
+        uploadAuthToken: proofToken,
+        verifiedAt: t.verifiedAt,
+        createdAt: t.createdAt,
+        updatedAt: t.updatedAt
+      };
+    });
+    res.json({ transactions: mine });
+  }));
   function verifyLipilaWebhookAuthenticity(req, webhookSecret) {
     if (!webhookSecret || !webhookSecret.trim()) {
       return { ok: true };
@@ -13360,11 +14170,24 @@ function createApiApp(options = {}) {
     const payload = body.data && typeof body.data === "object" ? body.data : body;
     const referenceId = String(payload.referenceId || payload.reference || body.referenceId || "").trim();
     const providerTxId = String(payload.transactionId || payload.externalId || payload.id || "").trim();
-    const rawStatus = String(payload.status || payload.transactionStatus || body.status || "");
+    const rawStatusValue = payload.status ?? payload.transactionStatus ?? payload.paymentStatus ?? body.status ?? "";
+    const rawStatus = rawStatusValue === false ? "false" : String(rawStatusValue);
+    const webhookMsg = String(
+      payload.responseMessage || payload.statusDescription || payload.statusMessage || payload.failureReason || payload.message || payload.reason || payload.error || body.responseMessage || body.message || body.error || ""
+    );
+    const webhookExplicitSuccess = typeof payload.isSuccessful === "boolean" ? payload.isSuccessful : typeof payload.success === "boolean" ? payload.success : typeof body.isSuccessful === "boolean" ? body.isSuccessful : typeof body.success === "boolean" ? body.success : void 0;
+    const webhookClassified = classifyLipilaGatewayStatus(rawStatusValue, webhookMsg, {
+      explicitSuccess: webhookExplicitSuccess,
+      code: payload.responseCode ?? body.responseCode
+    });
+    const webhookIsTerminalFail = webhookClassified === "insufficient_funds" || webhookClassified === "declined" || webhookClassified === "cancelled" || webhookClassified === "timeout" || webhookClassified === "failed";
     const eventType = String(body.event || body.eventType || "payment.update");
+    await hydrateSupabaseSecretConfig();
+    await ensureLedgerHydratedFromSupabase();
     const ledger = readLedger2();
+    const sbStore = await readLipilaTxStoreFromSupabase();
     const dedupeKey = `${referenceId}:${providerTxId}:${rawStatus}:${eventType}`;
-    const alreadyLogged = ledger.webhooks.some((w) => w.dedupeKey === dedupeKey);
+    const alreadyLogged = ledger.webhooks.some((w) => w.dedupeKey === dedupeKey) || sbStore.webhooks.some((w) => w.dedupeKey === dedupeKey);
     if (alreadyLogged) {
       res.json({ received: true, duplicate: true });
       return;
@@ -13372,7 +14195,10 @@ function createApiApp(options = {}) {
     const isAwardRef = referenceId.startsWith("ZED-NOM-") || referenceId.startsWith("ZED-VOTE-");
     const webhookEventId = `wh_${Date.now()}_${crypto6.randomBytes(4).toString("hex")}`;
     const nowIso = (/* @__PURE__ */ new Date()).toISOString();
-    ledger.webhooks.unshift({
+    if (referenceId && !ledger.transactions[referenceId] && sbStore.transactions[referenceId]) {
+      ledger.transactions[referenceId] = sbStore.transactions[referenceId];
+    }
+    const webhookEntry = {
       id: webhookEventId,
       dedupeKey,
       paymentReference: referenceId,
@@ -13382,7 +14208,8 @@ function createApiApp(options = {}) {
       verified: Boolean(referenceId && (ledger.transactions[referenceId] || isAwardRef)),
       payload: body,
       receivedAt: nowIso
-    });
+    };
+    ledger.webhooks.unshift(webhookEntry);
     if (ledger.webhooks.length > 500) {
       ledger.webhooks = ledger.webhooks.slice(0, 500);
     }
@@ -13418,12 +14245,24 @@ function createApiApp(options = {}) {
         recordAdminSdkFailure(err);
       }
     }
+    let updatedUploadTx;
     if (referenceId && ledger.transactions[referenceId]) {
       const tx = ledger.transactions[referenceId];
-      if (tx.status !== "paid" && lipilaCfg.apiKey) {
-        const gw = await queryLipilaGatewayTransaction(referenceId, tx.amount);
+      if (tx.status !== "paid") {
+        const gw = lipilaCfg.apiKey ? await queryLipilaGatewayTransaction(referenceId, tx.amount) : {
+          ok: false,
+          httpStatus: 0,
+          status: "pending",
+          providerTransactionId: "",
+          amount: 0,
+          currency: "ZMW",
+          message: "",
+          raw: body
+        };
         if (gw.ok && gw.status === "paid" && gw.currency === "ZMW" && gw.amount >= tx.amount && gw.providerTransactionId) {
           tx.status = "paid";
+          tx.workflowStatus = "PAYMENT_SUCCESSFUL";
+          tx.failureReason = void 0;
           tx.providerTransactionId = gw.providerTransactionId;
           tx.verifiedAt = nowIso;
           tx.updatedAt = nowIso;
@@ -13439,26 +14278,75 @@ function createApiApp(options = {}) {
             verifiedAt: nowIso
           });
           tx.gatewayResponse = gw.raw;
-        } else if (gw.ok) {
+          updatedUploadTx = tx;
+        } else if (gw.ok && (gw.status === "insufficient_funds" || gw.status === "declined" || gw.status === "cancelled" || gw.status === "timeout" || gw.status === "failed")) {
           tx.status = gw.status;
-          tx.statusMessage = gw.message;
+          tx.workflowStatus = "PAYMENT_FAILED";
+          tx.failureReason = gw.message || webhookMsg || "Payment failed at Lipila gateway.";
+          tx.providerTransactionId = gw.providerTransactionId || providerTxId || tx.providerTransactionId;
+          tx.statusMessage = tx.failureReason;
           tx.updatedAt = nowIso;
           tx.gatewayResponse = gw.raw;
+          updatedUploadTx = tx;
+        } else if (webhookIsTerminalFail) {
+          const failMsg = webhookMsg || (webhookClassified === "insufficient_funds" ? "Your mobile-money account has insufficient funds to complete this payment." : webhookClassified === "cancelled" ? "Payment was cancelled on the handset." : webhookClassified === "timeout" ? "Payment prompt expired or timed out before confirmation." : "Payment failed or was declined by the mobile-money provider.");
+          tx.status = webhookClassified;
+          tx.workflowStatus = "PAYMENT_FAILED";
+          tx.failureReason = failMsg;
+          tx.providerTransactionId = providerTxId || gw.providerTransactionId || tx.providerTransactionId;
+          tx.statusMessage = failMsg;
+          tx.updatedAt = nowIso;
+          tx.gatewayResponse = body;
+          updatedUploadTx = tx;
+        } else if (gw.ok) {
+          tx.status = gw.status;
+          tx.workflowStatus = "PENDING_PAYMENT";
+          tx.failureReason = void 0;
+          tx.providerTransactionId = gw.providerTransactionId || providerTxId || tx.providerTransactionId;
+          tx.statusMessage = gw.message || webhookMsg || tx.statusMessage;
+          tx.updatedAt = nowIso;
+          tx.gatewayResponse = gw.raw;
+          updatedUploadTx = tx;
         }
       }
     }
-    if (referenceId && isAwardRef && lipilaCfg.apiKey) {
+    if (referenceId && isAwardRef) {
       try {
-        if (referenceId.startsWith("ZED-NOM-")) {
-          await verifyAndFulfillNomineeRegistration(referenceId);
-        } else if (referenceId.startsWith("ZED-VOTE-")) {
-          await verifyAndFulfillPublicVote(referenceId);
+        let awardResultStatus = "pending";
+        if (lipilaCfg.apiKey) {
+          const resAward = referenceId.startsWith("ZED-NOM-") ? await verifyAndFulfillNomineeRegistration(referenceId) : await verifyAndFulfillPublicVote(referenceId);
+          awardResultStatus = resAward.status;
+        }
+        if (webhookIsTerminalFail && awardResultStatus === "pending") {
+          const failMsg = webhookMsg || `Lipila webhook reported status: ${rawStatus || webhookClassified}`;
+          if (referenceId.startsWith("ZED-NOM-")) {
+            updateLedgerRegistrationStatus(referenceId, webhookClassified, providerTxId, failMsg);
+          } else if (referenceId.startsWith("ZED-VOTE-")) {
+            updateLedgerTransactionStatus(referenceId, webhookClassified, providerTxId, failMsg);
+            const existingAwardTx = await readAwardTxFromSupabase(referenceId).catch(() => null);
+            if (existingAwardTx && existingAwardTx.status !== "paid") {
+              await saveAwardTxInSupabase(referenceId, {
+                ...existingAwardTx,
+                status: webhookClassified,
+                providerTransactionId: providerTxId || existingAwardTx.providerTransactionId || "",
+                statusMessage: failMsg,
+                updatedAt: nowIso
+              });
+            }
+          }
         }
       } catch (err) {
         console.warn("[lipila-webhook] Award fulfillment check failed:", err);
       }
     }
     writeLedger2(ledger);
+    await saveLipilaTxToSupabase(updatedUploadTx, webhookEntry).catch(() => {
+    });
+    if (updatedUploadTx) {
+      await persistLipilaTxToFirestore(updatedUploadTx).catch(() => {
+      });
+      broadcastPaymentSync(updatedUploadTx);
+    }
     res.json({ received: true });
   }));
   function buildLipilaConfigResponse(req, cfg, extra = {}) {
@@ -13717,34 +14605,63 @@ function createApiApp(options = {}) {
       res.status(500).json({ error: "Failed to inspect server storage directory." });
     }
   }));
-  app2.get("/api/payments/lipila/ledger", requireFirebaseAuth, (req, res) => {
+  app2.get("/api/payments/lipila/ledger", requireFirebaseAuth, safeAsync(async (req, res) => {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
     if (!isVerifiedAdminRequest(req)) {
       res.status(403).json({ error: "Only verified administrators can inspect payment ledger data." });
       return;
     }
-    const ledger = readLedger2();
-    const transactions = Object.values(ledger.transactions).sort(
-      (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)
-    );
+    const sbToken = extractSupabaseToken(req);
+    await hydrateSupabaseSecretConfig(req.authToken);
+    const merged = await mergeLedgerWithSupabase(req.authToken, sbToken);
+    await syncPendingLipilaTransactions(merged.transactions, req.authToken, sbToken);
+    const transactions = Object.values(merged.transactions).map((t) => ({
+      ...t,
+      workflowStatus: derivePaymentWorkflowStatus(t),
+      gatewayResponse: void 0
+    })).sort((a, b) => Date.parse(b.updatedAt || b.createdAt || "") - Date.parse(a.updatedAt || a.createdAt || ""));
+    const summary = {
+      successful: transactions.filter((t) => t.status === "paid").length,
+      failed: transactions.filter(
+        (t) => ["failed", "insufficient_funds", "declined", "timeout"].includes(t.status)
+      ).length,
+      cancelled: transactions.filter((t) => t.status === "cancelled").length,
+      pending: transactions.filter((t) => t.status === "pending").length,
+      awaitingProcessing: transactions.filter(
+        (t) => t.status === "paid" && !t.consumedByMedia && !t.mediaProcessingFailed && t.workflowStatus !== "UPLOAD_COMPLETED"
+      ).length,
+      completedUploads: transactions.filter((t) => t.workflowStatus === "UPLOAD_COMPLETED").length,
+      failedUploads: transactions.filter(
+        (t) => t.status === "paid" && (t.mediaProcessingFailed || t.workflowStatus === "UPLOAD_FAILED")
+      ).length
+    };
     res.json({
       transactions,
-      webhooks: ledger.webhooks
+      webhooks: merged.webhooks,
+      summary
     });
-  });
+  }));
   app2.post("/api/payments/lipila/reconcile/:referenceId", requireFirebaseAuth, paymentRateLimiter, safeAsync(async (req, res) => {
     if (!isVerifiedAdminRequest(req)) {
       res.status(403).json({ error: "Only verified administrators can reconcile Lipila payments." });
       return;
     }
     const referenceId = String(req.params.referenceId || "").trim();
+    const sbToken = extractSupabaseToken(req);
+    await hydrateSupabaseSecretConfig(req.authToken);
+    await ensureLedgerHydratedFromSupabase(req.authToken, sbToken);
     const ledger = readLedger2();
-    const tx = ledger.transactions[referenceId];
+    let tx = ledger.transactions[referenceId];
+    if (!tx) {
+      const sbStore = await readLipilaTxStoreFromSupabase(req.authToken, sbToken);
+      tx = sbStore.transactions[referenceId];
+    }
     if (!tx) {
       res.status(404).json({ error: "Transaction reference not found in server ledger." });
       return;
     }
     const lipilaCfg = getEffectiveLipilaConfig();
-    if (!lipilaCfg.apiKey || !lipilaCfg.apiSecret) {
+    if (!lipilaCfg.apiKey) {
       res.status(503).json({ error: "Lipila.io server credentials are required to reconcile with the gateway." });
       return;
     }
@@ -13754,26 +14671,39 @@ function createApiApp(options = {}) {
       res.status(502).json({ error: gw.message || "Lipila gateway query failed." });
       return;
     }
-    tx.status = gw.status;
-    tx.providerTransactionId = gw.providerTransactionId || tx.providerTransactionId;
-    tx.statusMessage = gw.message;
-    tx.gatewayResponse = gw.raw;
-    tx.updatedAt = nowIso;
-    if (gw.status === "paid" && gw.currency === "ZMW" && gw.amount >= UPLOAD_FEE_ZMW && gw.providerTransactionId) {
-      tx.verifiedAt = tx.verifiedAt || nowIso;
-      tx.uploadAuthProof = tx.uploadAuthProof || mintUploadAuthToken({
-        paymentReference: tx.paymentReference,
-        uploadId: tx.uploadId,
-        uploadType: tx.uploadType,
-        userId: tx.userId,
-        providerTransactionId: gw.providerTransactionId,
-        amount: UPLOAD_FEE_ZMW,
-        currency: "ZMW",
-        verifiedAt: tx.verifiedAt
+    if (tx.status !== "paid") {
+      const isTerminalFail = gw.status === "insufficient_funds" || gw.status === "declined" || gw.status === "cancelled" || gw.status === "timeout" || gw.status === "failed";
+      tx.status = gw.status;
+      tx.providerTransactionId = gw.providerTransactionId || tx.providerTransactionId;
+      tx.statusMessage = gw.message;
+      tx.failureReason = isTerminalFail ? gw.message : void 0;
+      tx.gatewayResponse = gw.raw;
+      tx.updatedAt = nowIso;
+      if (gw.status === "paid" && gw.currency === "ZMW" && gw.amount >= UPLOAD_FEE_ZMW && gw.providerTransactionId) {
+        tx.verifiedAt = tx.verifiedAt || nowIso;
+        tx.workflowStatus = "PAYMENT_SUCCESSFUL";
+        tx.uploadAuthProof = tx.uploadAuthProof || mintUploadAuthToken({
+          paymentReference: tx.paymentReference,
+          uploadId: tx.uploadId,
+          uploadType: tx.uploadType,
+          userId: tx.userId,
+          providerTransactionId: gw.providerTransactionId,
+          amount: UPLOAD_FEE_ZMW,
+          currency: "ZMW",
+          verifiedAt: tx.verifiedAt
+        });
+      } else {
+        tx.workflowStatus = isTerminalFail ? "PAYMENT_FAILED" : "PENDING_PAYMENT";
+      }
+      ledger.transactions[referenceId] = tx;
+      writeLedger2(ledger);
+      await saveLipilaTxToSupabase(tx, void 0, req.authToken).catch(() => {
       });
+      await persistLipilaTxToFirestore(tx, req.authToken).catch(() => {
+      });
+      broadcastPaymentSync(tx);
     }
-    writeLedger2(ledger);
-    res.json({ transaction: tx });
+    res.json({ transaction: { ...tx, workflowStatus: derivePaymentWorkflowStatus(tx), gatewayResponse: void 0 } });
   }));
   function formatIsoDuration(iso) {
     if (!iso) return "";
@@ -14782,13 +15712,21 @@ function createApiApp(options = {}) {
           const retryName = await ensureRetryName();
           preserveForRetry = true;
           if (verifiedPaymentRef) {
+            await ensureLedgerHydratedFromSupabase(req.authToken, extractSupabaseToken(req)).catch(() => {
+            });
             const ledger = readLedger2();
             const tx = ledger.transactions[verifiedPaymentRef];
             if (tx) {
               tx.mediaProcessingFailed = true;
               tx.consumedByMedia = false;
+              tx.workflowStatus = "UPLOAD_FAILED";
+              tx.mediaError = "Official publishing channel is not authorized yet.";
               tx.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+              ledger.transactions[verifiedPaymentRef] = tx;
               writeLedger2(ledger);
+              await saveLipilaTxToSupabase(tx, void 0, req.authToken, extractSupabaseToken(req)).catch(() => {
+              });
+              broadcastPaymentSync(tx);
             }
           }
           res.status(503).json({
@@ -14826,13 +15764,21 @@ function createApiApp(options = {}) {
           const retryName = await ensureRetryName();
           preserveForRetry = true;
           if (verifiedPaymentRef) {
+            await ensureLedgerHydratedFromSupabase(req.authToken, extractSupabaseToken(req)).catch(() => {
+            });
             const ledger = readLedger2();
             const tx = ledger.transactions[verifiedPaymentRef];
             if (tx) {
               tx.mediaProcessingFailed = true;
               tx.consumedByMedia = false;
+              tx.workflowStatus = "UPLOAD_FAILED";
+              tx.mediaError = result.error || "Central publishing upload failed.";
               tx.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+              ledger.transactions[verifiedPaymentRef] = tx;
               writeLedger2(ledger);
+              await saveLipilaTxToSupabase(tx, void 0, req.authToken, extractSupabaseToken(req)).catch(() => {
+              });
+              broadcastPaymentSync(tx);
             }
           }
           res.status(result.status || 502).json({
@@ -14853,13 +15799,22 @@ function createApiApp(options = {}) {
         }).catch(() => {
         });
         if (verifiedPaymentRef) {
+          await ensureLedgerHydratedFromSupabase(req.authToken, extractSupabaseToken(req)).catch(() => {
+          });
           const ledger = readLedger2();
           const tx = ledger.transactions[verifiedPaymentRef];
           if (tx) {
             tx.consumedByMedia = true;
             tx.mediaProcessingFailed = false;
+            tx.mediaError = void 0;
+            tx.workflowStatus = "UPLOAD_COMPLETED";
+            tx.uploadProgress = 100;
             tx.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+            ledger.transactions[verifiedPaymentRef] = tx;
             writeLedger2(ledger);
+            await saveLipilaTxToSupabase(tx, void 0, req.authToken, extractSupabaseToken(req)).catch(() => {
+            });
+            broadcastPaymentSync(tx);
           }
         }
         res.json({
@@ -14869,13 +15824,21 @@ function createApiApp(options = {}) {
         });
       } catch {
         if (verifiedPaymentRef) {
+          await ensureLedgerHydratedFromSupabase(req.authToken, extractSupabaseToken(req)).catch(() => {
+          });
           const ledger = readLedger2();
           const tx = ledger.transactions[verifiedPaymentRef];
           if (tx) {
             tx.mediaProcessingFailed = true;
             tx.consumedByMedia = false;
+            tx.workflowStatus = "UPLOAD_FAILED";
+            tx.mediaError = "Network error during centralized video publishing.";
             tx.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+            ledger.transactions[verifiedPaymentRef] = tx;
             writeLedger2(ledger);
+            await saveLipilaTxToSupabase(tx, void 0, req.authToken, extractSupabaseToken(req)).catch(() => {
+            });
+            broadcastPaymentSync(tx);
           }
         }
         if (!res.headersSent) {
@@ -15645,8 +16608,42 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
       const videos = rawVideos.filter((r) => r.isPublished !== false);
       const podcasts = rawPodcasts.filter((r) => r.isPublished !== false);
       const podcastEpisodes = rawPodcastEpisodes.filter((r) => r.isPublished !== false);
-      const awardsCampaigns = rawAwardsCampaigns.filter((r) => ["active", "paused", "closed"].includes(String(r.status || "")));
-      const awardNominees = rawAwardNominees.filter((r) => r.status === "approved");
+      const awardsVoteCredits = getLedgerUnsyncedVoteCredits();
+      const awardsNomCounts = getLedgerUnsyncedNomineeCounts();
+      const ledgerAwardNominees = getPublicLedgerNominees();
+      const awardsCampaigns = rawAwardsCampaigns.filter((r) => ["active", "paused", "closed"].includes(String(r.status || ""))).map((c) => {
+        const id = String(c.id || "");
+        return {
+          ...c,
+          totalVotes: Number(c.totalVotes || 0) + (awardsVoteCredits.byCampaign[id] || 0),
+          totalNominees: Number(c.totalNominees || 0) + (awardsNomCounts.byCampaign[id] || 0)
+        };
+      });
+      const mergedAwardCategories = (awardCategories || []).map((cat) => {
+        const id = String(cat.id || "");
+        return {
+          ...cat,
+          totalVotes: Number(cat.totalVotes || 0) + (awardsVoteCredits.byCategory[id] || 0),
+          nomineeCount: Number(cat.nomineeCount || 0) + (awardsNomCounts.byCategory[id] || 0)
+        };
+      });
+      const mergedNomineesMap = /* @__PURE__ */ new Map();
+      for (const r of rawAwardNominees) {
+        if (r.status !== "approved") continue;
+        const id = String(r.id || "");
+        const bonus = awardsVoteCredits.byNominee[id] || 0;
+        mergedNomineesMap.set(id, {
+          ...r,
+          ...bonus > 0 ? { ledgerBonusVotes: bonus, voteCount: Number(r.voteCount || 0) + bonus } : {}
+        });
+      }
+      for (const ln of ledgerAwardNominees) {
+        const id = String(ln.id || "");
+        if (id && !mergedNomineesMap.has(id)) {
+          mergedNomineesMap.set(id, ln);
+        }
+      }
+      const awardNominees = Array.from(mergedNomineesMap.values());
       basePayload = {
         ok: true,
         ts: realtimeVersionTs,
@@ -15659,14 +16656,16 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
         podcasts: podcasts || [],
         podcastEpisodes: podcastEpisodes || [],
         awardsCampaigns: awardsCampaigns || [],
-        awardCategories: awardCategories || [],
+        awardCategories: mergedAwardCategories,
         awardNominees: awardNominees || [],
         heroBanners: heroBanners || [],
         advertisements: advertisements || [],
         ads: ads || [],
         feedPosts: feedPosts || [],
         weeklyTopSongs: weeklyTopSongs || [],
-        appSettings: appSettings || []
+        appSettings: (appSettings || []).filter(
+          (r) => String(r.id || "") !== "award_vote_txs" && String(r.id || "") !== "lipila_upload_txs" && String(r.id || "") !== "site_metrics" && String(r.id || "") !== "site_views_ledger" && !String(r.id || "").startsWith("award_tx_")
+        )
       };
       publicCatalogCache = { ts: Date.now(), data: basePayload };
     }
@@ -16744,30 +17743,267 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
     });
   }));
   let inMemorySiteMetrics = null;
+  let hasHydratedSiteMetricsFromSb = false;
+  let siteMetricsHydratePromise = null;
+  let lastSiteMetricsHydrateMs = 0;
+  let siteMetricsWriteChain = Promise.resolve();
+  const SITE_METRICS_SETTINGS_ID = "site_metrics";
+  const SITE_VIEWS_LEDGER_SETTINGS_ID = "site_views_ledger";
+  function isoDateOffsetDays(baseDayKey, deltaDays) {
+    const baseMs = Date.parse(`${baseDayKey}T12:00:00.000Z`);
+    const dt = Number.isFinite(baseMs) ? new Date(baseMs) : /* @__PURE__ */ new Date();
+    dt.setUTCDate(dt.getUTCDate() + deltaDays);
+    return dt.toISOString().split("T")[0];
+  }
+  function mergeDailyCountsMaps(a, b) {
+    const merged = {};
+    for (const src of [a, b]) {
+      if (!src || typeof src !== "object" || Array.isArray(src)) continue;
+      for (const [day, rawVal] of Object.entries(src)) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) continue;
+        const n = typeof rawVal === "number" && Number.isFinite(rawVal) ? Math.max(0, Math.round(rawVal)) : 0;
+        merged[day] = Math.max(merged[day] || 0, n);
+      }
+    }
+    const sortedDays = Object.keys(merged).sort();
+    if (sortedDays.length > 400) {
+      const trimmed = {};
+      for (const k of sortedDays.slice(-400)) trimmed[k] = merged[k];
+      return trimmed;
+    }
+    return merged;
+  }
+  function mergeKnownVisitorsLists(a, b) {
+    const set = /* @__PURE__ */ new Set();
+    for (const src of [a, b]) {
+      if (!Array.isArray(src)) continue;
+      for (const item of src) {
+        if (typeof item === "string" && item.trim()) {
+          set.add(item.trim().slice(0, 80));
+        }
+      }
+    }
+    const arr = Array.from(set);
+    return arr.length > 5e3 ? arr.slice(-5e3) : arr;
+  }
+  function mergeSiteRemotePayload(local, remote, today) {
+    if (!remote || typeof remote !== "object") return false;
+    let changed = false;
+    const mergedDailyCounts = mergeDailyCountsMaps(
+      local.dailyCounts,
+      remote.dailyCounts
+    );
+    const remoteDayKey = typeof remote.dayKey === "string" ? remote.dayKey : "";
+    const remoteDailyRaw = typeof remote.dailyViews === "number" && Number.isFinite(remote.dailyViews) ? Math.max(0, Math.round(remote.dailyViews)) : 0;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(remoteDayKey) && remoteDailyRaw > 0) {
+      mergedDailyCounts[remoteDayKey] = Math.max(mergedDailyCounts[remoteDayKey] || 0, remoteDailyRaw);
+    }
+    const mergedVisitors = mergeKnownVisitorsLists(local.knownVisitors, remote.knownVisitors);
+    const remoteRegCount = typeof remote.registeredVisitors === "number" && Number.isFinite(remote.registeredVisitors) ? Math.max(0, Math.round(remote.registeredVisitors)) : 0;
+    const remoteTotal = typeof remote.totalViews === "number" && Number.isFinite(remote.totalViews) ? Math.max(0, Math.round(remote.totalViews)) : 0;
+    const dailySum = Object.values(mergedDailyCounts).reduce((acc, n) => acc + n, 0);
+    const nextTotal = Math.max(local.totalViews, remoteTotal, dailySum);
+    const remoteTodayViews = remoteDayKey === today ? Math.max(remoteDailyRaw, mergedDailyCounts[today] || 0) : mergedDailyCounts[today] || 0;
+    const nextDaily = Math.max(local.dailyViews, remoteTodayViews);
+    const nextRegCount = Math.max(local.registeredVisitorsCount, remoteRegCount, mergedVisitors.length);
+    if (nextTotal !== local.totalViews || nextDaily !== local.dailyViews || nextRegCount !== local.registeredVisitorsCount || mergedVisitors.length !== local.knownVisitors.length || Object.keys(mergedDailyCounts).length !== Object.keys(local.dailyCounts).length) {
+      changed = true;
+    }
+    local.totalViews = nextTotal;
+    local.dailyViews = nextDaily;
+    local.dayKey = today;
+    mergedDailyCounts[today] = Math.max(mergedDailyCounts[today] || 0, nextDaily);
+    local.dailyCounts = mergedDailyCounts;
+    local.knownVisitors = mergedVisitors;
+    local.registeredVisitorsCount = nextRegCount;
+    return changed;
+  }
+  async function hydrateSiteMetricsFromSupabase(authToken, sbToken) {
+    const now = Date.now();
+    if (hasHydratedSiteMetricsFromSb && now - lastSiteMetricsHydrateMs < 2e4) return;
+    if (siteMetricsHydratePromise) {
+      await siteMetricsHydratePromise;
+      return;
+    }
+    siteMetricsHydratePromise = (async () => {
+      try {
+        await hydrateSupabaseSecretConfig(authToken);
+        const [remoteMetrics, remoteLedger] = await Promise.all([
+          fetchExistingSupabasePayload("app_settings", SITE_METRICS_SETTINGS_ID, {
+            userAccessToken: sbToken
+          }).catch(() => null),
+          fetchExistingSupabasePayload("app_settings", SITE_VIEWS_LEDGER_SETTINGS_ID, {
+            userAccessToken: sbToken
+          }).catch(() => null)
+        ]);
+        const local = readSiteMetricsStore();
+        const today = (/* @__PURE__ */ new Date()).toISOString().split("T")[0];
+        const c1 = mergeSiteRemotePayload(local, remoteMetrics, today);
+        const c2 = mergeSiteRemotePayload(local, remoteLedger, today);
+        hasHydratedSiteMetricsFromSb = true;
+        lastSiteMetricsHydrateMs = Date.now();
+        if (c1 || c2) {
+          writeSiteMetricsStore(local);
+        }
+      } catch {
+      } finally {
+        siteMetricsHydratePromise = null;
+      }
+    })();
+    await siteMetricsHydratePromise;
+  }
+  function persistSiteMetricsToSupabaseAsync(store, sbToken) {
+    const snapshot = {
+      ...store,
+      dailyCounts: { ...store.dailyCounts },
+      knownVisitors: [...store.knownVisitors],
+      recentSessions: { ...store.recentSessions }
+    };
+    siteMetricsWriteChain = siteMetricsWriteChain.catch(() => void 0).then(async () => {
+      try {
+        await hydrateSupabaseSecretConfig();
+        const [remoteMetrics, remoteLedger] = await Promise.all([
+          fetchExistingSupabasePayload("app_settings", SITE_METRICS_SETTINGS_ID, {
+            userAccessToken: sbToken
+          }).catch(() => null),
+          fetchExistingSupabasePayload("app_settings", SITE_VIEWS_LEDGER_SETTINGS_ID, {
+            userAccessToken: sbToken
+          }).catch(() => null)
+        ]);
+        const today = (/* @__PURE__ */ new Date()).toISOString().split("T")[0];
+        const merged = {
+          ...snapshot,
+          dailyCounts: { ...snapshot.dailyCounts },
+          knownVisitors: [...snapshot.knownVisitors],
+          recentSessions: { ...snapshot.recentSessions }
+        };
+        mergeSiteRemotePayload(merged, remoteMetrics, today);
+        mergeSiteRemotePayload(merged, remoteLedger, today);
+        merged.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+        const live = readSiteMetricsStore();
+        if (merged.totalViews > live.totalViews || merged.dailyViews > live.dailyViews) {
+          live.totalViews = Math.max(live.totalViews, merged.totalViews);
+          live.dailyViews = Math.max(live.dailyViews, merged.dailyViews);
+          live.dailyCounts = mergeDailyCountsMaps(live.dailyCounts, merged.dailyCounts);
+          live.knownVisitors = mergeKnownVisitorsLists(live.knownVisitors, merged.knownVisitors);
+          live.registeredVisitorsCount = Math.max(live.registeredVisitorsCount, merged.registeredVisitorsCount);
+          writeSiteMetricsStore(live);
+        }
+        const formatted = pruneAndFormatSiteMetrics(merged);
+        await pushBatchToSupabase(
+          {
+            app_settings: [
+              {
+                id: SITE_METRICS_SETTINGS_ID,
+                totalViews: formatted.totalViews,
+                dailyViews: formatted.dailyViews,
+                yesterdayViews: formatted.yesterdayViews,
+                weeklyViews: formatted.weeklyViews,
+                monthlyViews: formatted.monthlyViews,
+                registeredVisitors: formatted.registeredVisitors,
+                dailyCounts: merged.dailyCounts,
+                knownVisitors: merged.knownVisitors,
+                dayKey: formatted.dayKey,
+                updatedAt: merged.updatedAt
+              },
+              {
+                id: SITE_VIEWS_LEDGER_SETTINGS_ID,
+                totalViews: formatted.totalViews,
+                dailyCounts: merged.dailyCounts,
+                knownVisitors: merged.knownVisitors,
+                registeredVisitors: formatted.registeredVisitors,
+                dayKey: formatted.dayKey,
+                updatedAt: merged.updatedAt
+              }
+            ]
+          },
+          { userAccessToken: sbToken }
+        );
+      } catch {
+      }
+    });
+  }
   function readSiteMetricsStore() {
     const today = (/* @__PURE__ */ new Date()).toISOString().split("T")[0];
+    let diskStore = null;
     try {
       if (fs8.existsSync(SITE_METRICS_FILE)) {
         const parsed = JSON.parse(fs8.readFileSync(SITE_METRICS_FILE, "utf8"));
         const dayMatch = parsed.dayKey === today;
-        const store = {
-          totalViews: typeof parsed.totalViews === "number" && Number.isFinite(parsed.totalViews) ? parsed.totalViews : 0,
-          dailyViews: dayMatch && typeof parsed.dailyViews === "number" && Number.isFinite(parsed.dailyViews) ? parsed.dailyViews : 0,
+        const dailyCounts = mergeDailyCountsMaps(parsed.dailyCounts, null);
+        const dailyVal = Math.max(
+          dayMatch && typeof parsed.dailyViews === "number" && Number.isFinite(parsed.dailyViews) ? Math.max(0, Math.round(parsed.dailyViews)) : 0,
+          dailyCounts[today] || 0
+        );
+        if (typeof parsed.dayKey === "string" && /^\d{4}-\d{2}-\d{2}$/.test(parsed.dayKey) && typeof parsed.dailyViews === "number") {
+          dailyCounts[parsed.dayKey] = Math.max(dailyCounts[parsed.dayKey] || 0, Math.max(0, Math.round(parsed.dailyViews)));
+        }
+        dailyCounts[today] = Math.max(dailyCounts[today] || 0, dailyVal);
+        const knownVisitors = mergeKnownVisitorsLists(parsed.knownVisitors, null);
+        const regCount = typeof parsed.registeredVisitorsCount === "number" && Number.isFinite(parsed.registeredVisitorsCount) ? Math.max(knownVisitors.length, Math.round(parsed.registeredVisitorsCount)) : knownVisitors.length;
+        diskStore = {
+          totalViews: Math.max(
+            typeof parsed.totalViews === "number" && Number.isFinite(parsed.totalViews) ? Math.max(0, Math.round(parsed.totalViews)) : 0,
+            Object.values(dailyCounts).reduce((acc, n) => acc + n, 0)
+          ),
+          dailyViews: dailyVal,
           dayKey: today,
+          dailyCounts,
+          knownVisitors,
+          registeredVisitorsCount: regCount,
           recentSessions: parsed.recentSessions && typeof parsed.recentSessions === "object" ? parsed.recentSessions : {},
           updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : (/* @__PURE__ */ new Date()).toISOString()
         };
-        inMemorySiteMetrics = store;
-        return store;
       }
     } catch {
     }
+    if (inMemorySiteMetrics && diskStore) {
+      const memDayMatch = inMemorySiteMetrics.dayKey === today;
+      const dailyCounts = mergeDailyCountsMaps(diskStore.dailyCounts, inMemorySiteMetrics.dailyCounts);
+      const knownVisitors = mergeKnownVisitorsLists(diskStore.knownVisitors, inMemorySiteMetrics.knownVisitors);
+      const dailyViews = Math.max(
+        memDayMatch ? inMemorySiteMetrics.dailyViews : 0,
+        diskStore.dailyViews,
+        dailyCounts[today] || 0
+      );
+      dailyCounts[today] = Math.max(dailyCounts[today] || 0, dailyViews);
+      const merged = {
+        totalViews: Math.max(
+          inMemorySiteMetrics.totalViews,
+          diskStore.totalViews,
+          Object.values(dailyCounts).reduce((acc, n) => acc + n, 0)
+        ),
+        dailyViews,
+        dayKey: today,
+        dailyCounts,
+        knownVisitors,
+        registeredVisitorsCount: Math.max(
+          inMemorySiteMetrics.registeredVisitorsCount || 0,
+          diskStore.registeredVisitorsCount || 0,
+          knownVisitors.length
+        ),
+        recentSessions: { ...diskStore.recentSessions, ...inMemorySiteMetrics.recentSessions },
+        updatedAt: Date.parse(inMemorySiteMetrics.updatedAt) >= Date.parse(diskStore.updatedAt) ? inMemorySiteMetrics.updatedAt : diskStore.updatedAt
+      };
+      inMemorySiteMetrics = merged;
+      return merged;
+    }
+    if (diskStore) {
+      inMemorySiteMetrics = diskStore;
+      return diskStore;
+    }
     if (inMemorySiteMetrics) {
       const dayMatch = inMemorySiteMetrics.dayKey === today;
+      const dailyCounts = mergeDailyCountsMaps(inMemorySiteMetrics.dailyCounts, null);
+      const dailyViews = Math.max(dayMatch ? inMemorySiteMetrics.dailyViews : 0, dailyCounts[today] || 0);
+      dailyCounts[today] = Math.max(dailyCounts[today] || 0, dailyViews);
       return {
-        totalViews: inMemorySiteMetrics.totalViews,
-        dailyViews: dayMatch ? inMemorySiteMetrics.dailyViews : 0,
+        totalViews: Math.max(inMemorySiteMetrics.totalViews, Object.values(dailyCounts).reduce((acc, n) => acc + n, 0)),
+        dailyViews,
         dayKey: today,
+        dailyCounts,
+        knownVisitors: [...inMemorySiteMetrics.knownVisitors],
+        registeredVisitorsCount: Math.max(inMemorySiteMetrics.registeredVisitorsCount || 0, inMemorySiteMetrics.knownVisitors.length),
         recentSessions: { ...inMemorySiteMetrics.recentSessions },
         updatedAt: inMemorySiteMetrics.updatedAt
       };
@@ -16776,6 +18012,9 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
       totalViews: 0,
       dailyViews: 0,
       dayKey: today,
+      dailyCounts: {},
+      knownVisitors: [],
+      registeredVisitorsCount: 0,
       recentSessions: {},
       updatedAt: (/* @__PURE__ */ new Date()).toISOString()
     };
@@ -16783,6 +18022,8 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
   function writeSiteMetricsStore(store) {
     inMemorySiteMetrics = {
       ...store,
+      dailyCounts: { ...store.dailyCounts },
+      knownVisitors: [...store.knownVisitors],
       recentSessions: { ...store.recentSessions }
     };
     try {
@@ -16803,35 +18044,67 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
       }
     }
     store.recentSessions = pruned;
+    const today = store.dayKey || (/* @__PURE__ */ new Date()).toISOString().split("T")[0];
+    const yesterdayKey = isoDateOffsetDays(today, -1);
+    const yesterdayViews = store.dailyCounts?.[yesterdayKey] || 0;
+    let weeklyViews = 0;
+    for (let i = 0; i < 7; i++) {
+      weeklyViews += store.dailyCounts?.[isoDateOffsetDays(today, -i)] || 0;
+    }
+    let monthlyViews = 0;
+    for (let i = 0; i < 30; i++) {
+      monthlyViews += store.dailyCounts?.[isoDateOffsetDays(today, -i)] || 0;
+    }
+    weeklyViews = Math.max(weeklyViews, store.dailyViews);
+    monthlyViews = Math.max(monthlyViews, weeklyViews);
     return {
       totalViews: store.totalViews,
       dailyViews: store.dailyViews,
-      dayKey: store.dayKey,
-      activeVisitors: Object.keys(pruned).length,
+      yesterdayViews,
+      weeklyViews,
+      monthlyViews,
+      registeredVisitors: Math.max(store.registeredVisitorsCount || 0, store.knownVisitors?.length || 0),
+      persistence: "supabase+disk",
+      dayKey: today,
+      activeVisitors: Math.max(1, Object.keys(pruned).length),
       updatedAt: store.updatedAt
     };
   }
-  app2.get("/api/analytics/site-views", (_req, res) => {
+  app2.get("/api/analytics/site-views", safeAsync(async (req, res) => {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+    await hydrateSiteMetricsFromSupabase(void 0, extractSupabaseToken(req));
     const store = readSiteMetricsStore();
     const formatted = pruneAndFormatSiteMetrics(store);
     res.json(formatted);
-  });
-  app2.post("/api/analytics/site-views", (req, res) => {
+  }));
+  app2.post("/api/analytics/site-views", safeAsync(async (req, res) => {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+    const sbToken = extractSupabaseToken(req);
+    await hydrateSiteMetricsFromSupabase(void 0, sbToken);
     const store = readSiteMetricsStore();
     const rawSessionId = typeof req.body?.sessionId === "string" ? req.body.sessionId.trim().slice(0, 64) : "";
     const ipHint = (req.headers["x-forwarded-for"] || req.ip || "anon").toString().split(",")[0].trim();
     const sessionKey = rawSessionId || crypto6.createHash("sha256").update(ipHint).digest("hex").slice(0, 16);
     const incrementView = req.body?.increment !== false;
+    const isNewVisitor = Boolean(sessionKey && !store.knownVisitors.includes(sessionKey));
+    if (isNewVisitor) {
+      store.knownVisitors = mergeKnownVisitorsLists(store.knownVisitors, [sessionKey]);
+      store.registeredVisitorsCount = Math.max(store.registeredVisitorsCount || 0, store.knownVisitors.length);
+    }
     if (incrementView) {
       store.totalViews += 1;
       store.dailyViews += 1;
+      store.dailyCounts[store.dayKey] = Math.max(store.dailyCounts[store.dayKey] || 0, store.dailyViews);
     }
     store.recentSessions[sessionKey] = Date.now();
     store.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
     const formatted = pruneAndFormatSiteMetrics(store);
     writeSiteMetricsStore(store);
+    if (incrementView || isNewVisitor) {
+      persistSiteMetricsToSupabaseAsync(store, sbToken);
+    }
     res.json(formatted);
-  });
+  }));
   const ENGAGEMENT_BUCKETS = /* @__PURE__ */ new Set([
     "song",
     "video",
@@ -17042,8 +18315,358 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
     }
     return out;
   }
+  const AWARD_SUPABASE_TABLES = /* @__PURE__ */ new Set([
+    "awards_campaigns",
+    "award_categories",
+    "award_nominees"
+  ]);
+  const AWARD_TX_SETTINGS_ID = "award_vote_txs";
+  const awardVoteWriteQueue = [];
+  const LIPILA_TX_SETTINGS_ID = "lipila_upload_txs";
+  const lipilaTxWriteQueue = [];
+  function runSerializedLipilaTxOp(fn) {
+    const prev = lipilaTxWriteQueue[lipilaTxWriteQueue.length - 1] || Promise.resolve();
+    const next = prev.catch(() => void 0).then(fn);
+    lipilaTxWriteQueue.push(next);
+    return next.finally(() => {
+      const idx = lipilaTxWriteQueue.indexOf(next);
+      if (idx !== -1) lipilaTxWriteQueue.splice(idx, 1);
+    });
+  }
+  let ledgerHydratedFromSupabase = false;
+  let ledgerHydratePromise = null;
+  async function ensureLedgerHydratedFromSupabase(authToken, supabaseAccessToken) {
+    if (ledgerHydratedFromSupabase) return;
+    if (ledgerHydratePromise) {
+      await ledgerHydratePromise;
+      return;
+    }
+    ledgerHydratePromise = (async () => {
+      try {
+        await hydrateSupabaseSecretConfig(authToken);
+        const merged = await mergeLedgerWithSupabase(authToken, supabaseAccessToken);
+        if (Object.keys(merged.transactions).length > 0 || merged.webhooks.length > 0) {
+          writeLedger2(merged);
+        }
+        ledgerHydratedFromSupabase = true;
+      } catch {
+      } finally {
+        ledgerHydratePromise = null;
+      }
+    })();
+    await ledgerHydratePromise;
+  }
+  async function readLipilaTxStoreFromSupabase(authToken, supabaseAccessToken) {
+    try {
+      await hydrateSupabaseSecretConfig(authToken);
+      const [payload, tableRes] = await Promise.all([
+        fetchExistingSupabasePayload("app_settings", LIPILA_TX_SETTINGS_ID, {
+          userAccessToken: supabaseAccessToken
+        }),
+        listLipilaTransactionRowsFromSupabase(2e3, {
+          userAccessToken: supabaseAccessToken
+        })
+      ]);
+      const rawTxs = payload?.transactions;
+      const rawHooks = payload?.webhooks;
+      const transactions = rawTxs && typeof rawTxs === "object" && !Array.isArray(rawTxs) ? { ...rawTxs } : {};
+      if (tableRes.ok && Array.isArray(tableRes.rows)) {
+        for (const row of tableRes.rows) {
+          const ref = String(row.paymentReference || row.id || "").trim();
+          if (!ref) continue;
+          const rowTx = row;
+          const existing = transactions[ref];
+          if (!existing) {
+            transactions[ref] = rowTx;
+          } else if (existing.status === "paid" && rowTx.status !== "paid") {
+          } else if (rowTx.status === "paid" && existing.status !== "paid") {
+            transactions[ref] = rowTx;
+          } else {
+            const eTs = Date.parse(existing.updatedAt || existing.createdAt || "") || 0;
+            const rTs = Date.parse(rowTx.updatedAt || rowTx.createdAt || "") || 0;
+            transactions[ref] = rTs >= eTs ? rowTx : existing;
+          }
+        }
+      }
+      return {
+        transactions,
+        webhooks: Array.isArray(rawHooks) ? [...rawHooks] : []
+      };
+    } catch {
+      return { transactions: {}, webhooks: [] };
+    }
+  }
+  async function saveLipilaTxToSupabase(tx, webhook, authToken, supabaseAccessToken) {
+    if (!tx && !webhook) return true;
+    return runSerializedLipilaTxOp(async () => {
+      try {
+        await hydrateSupabaseSecretConfig(authToken);
+        const store = await readLipilaTxStoreFromSupabase(authToken, supabaseAccessToken);
+        let rowToPersist;
+        if (tx) {
+          const existing = store.transactions[tx.paymentReference];
+          const sanitizedTx = { ...tx, gatewayResponse: void 0 };
+          if (existing && existing.status === "paid" && sanitizedTx.status !== "paid") {
+            rowToPersist = { ...existing, updatedAt: (/* @__PURE__ */ new Date()).toISOString() };
+            store.transactions[tx.paymentReference] = rowToPersist;
+          } else {
+            rowToPersist = {
+              ...existing || {},
+              ...sanitizedTx,
+              workflowStatus: derivePaymentWorkflowStatus(sanitizedTx)
+            };
+            store.transactions[tx.paymentReference] = rowToPersist;
+          }
+        }
+        if (webhook) {
+          if (!store.webhooks.some((w) => w.dedupeKey === webhook.dedupeKey)) {
+            const compactHook = {
+              id: webhook.id,
+              dedupeKey: webhook.dedupeKey,
+              paymentReference: webhook.paymentReference,
+              providerTransactionId: webhook.providerTransactionId,
+              eventType: webhook.eventType,
+              status: webhook.status,
+              verified: webhook.verified,
+              payload: void 0,
+              receivedAt: webhook.receivedAt
+            };
+            store.webhooks.unshift(compactHook);
+            if (store.webhooks.length > 500) {
+              store.webhooks = store.webhooks.slice(0, 500);
+            }
+          }
+        }
+        const [batchRes, rowRes] = await Promise.all([
+          pushBatchToSupabase(
+            {
+              app_settings: [
+                {
+                  id: LIPILA_TX_SETTINGS_ID,
+                  transactions: store.transactions,
+                  webhooks: store.webhooks,
+                  updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+                }
+              ]
+            },
+            { userAccessToken: supabaseAccessToken }
+          ),
+          rowToPersist ? upsertLipilaTransactionRowInSupabase(
+            rowToPersist,
+            { userAccessToken: supabaseAccessToken }
+          ) : Promise.resolve({ ok: true })
+        ]);
+        return batchRes.ok || rowRes.ok;
+      } catch {
+        return false;
+      }
+    });
+  }
+  async function mergeLedgerWithSupabase(authToken, supabaseAccessToken) {
+    const local = readLedger2();
+    const sb = await readLipilaTxStoreFromSupabase(authToken, supabaseAccessToken);
+    const mergedTxs = { ...sb.transactions };
+    for (const [ref, localTx] of Object.entries(local.transactions)) {
+      const sbTx = mergedTxs[ref];
+      if (!sbTx) {
+        mergedTxs[ref] = localTx;
+      } else if (sbTx.status === "paid" && localTx.status !== "paid") {
+        mergedTxs[ref] = sbTx;
+      } else if (localTx.status === "paid" && sbTx.status !== "paid") {
+        mergedTxs[ref] = localTx;
+      } else {
+        const localTs = Date.parse(localTx.updatedAt || localTx.createdAt || "") || 0;
+        const sbTs = Date.parse(sbTx.updatedAt || sbTx.createdAt || "") || 0;
+        mergedTxs[ref] = localTs >= sbTs ? localTx : sbTx;
+      }
+    }
+    const seenHooks = /* @__PURE__ */ new Set();
+    const mergedHooks = [];
+    for (const h of [...local.webhooks, ...sb.webhooks]) {
+      const k = h.dedupeKey || h.id;
+      if (!k || seenHooks.has(k)) continue;
+      seenHooks.add(k);
+      mergedHooks.push(h);
+    }
+    mergedHooks.sort((a, b) => Date.parse(b.receivedAt || "") - Date.parse(a.receivedAt || ""));
+    return {
+      transactions: mergedTxs,
+      webhooks: mergedHooks.slice(0, 500)
+    };
+  }
+  function broadcastPaymentSync(tx) {
+    broadcastRealtimeEvent({
+      table: "payment_sync",
+      eventType: "UPDATE",
+      id: tx.paymentReference,
+      record: {
+        paymentReference: tx.paymentReference,
+        providerTransactionId: tx.providerTransactionId,
+        uploadId: tx.uploadId,
+        uploadType: tx.uploadType,
+        userId: tx.userId,
+        title: tx.title,
+        status: tx.status,
+        workflowStatus: derivePaymentWorkflowStatus(tx),
+        failureReason: tx.failureReason,
+        statusMessage: tx.statusMessage,
+        contentId: tx.contentId,
+        uploadProgress: tx.uploadProgress,
+        consumedByMedia: Boolean(tx.consumedByMedia),
+        mediaProcessingFailed: Boolean(tx.mediaProcessingFailed),
+        mediaError: tx.mediaError,
+        verifiedAt: tx.verifiedAt,
+        updatedAt: tx.updatedAt
+      }
+    });
+  }
+  async function readAwardTxStoreFromSupabase() {
+    try {
+      const payload = await fetchExistingSupabasePayload("app_settings", AWARD_TX_SETTINGS_ID);
+      const txs = payload?.txs;
+      if (txs && typeof txs === "object" && !Array.isArray(txs)) {
+        return { ...txs };
+      }
+      return {};
+    } catch {
+      return {};
+    }
+  }
+  async function readAwardTxFromSupabase(referenceId) {
+    if (!referenceId) return null;
+    const txs = await readAwardTxStoreFromSupabase();
+    return txs[referenceId] || null;
+  }
+  async function saveAwardTxInSupabase(referenceId, tx) {
+    if (!referenceId) return false;
+    try {
+      await hydrateSupabaseSecretConfig();
+      const txs = await readAwardTxStoreFromSupabase();
+      const existing = txs[referenceId];
+      if (existing && existing.status === "paid" && tx.status !== "paid") {
+        txs[referenceId] = { ...existing, updatedAt: (/* @__PURE__ */ new Date()).toISOString() };
+      } else {
+        txs[referenceId] = { ...existing || {}, ...tx };
+      }
+      const res = await pushBatchToSupabase({
+        app_settings: [{ id: AWARD_TX_SETTINGS_ID, txs, updatedAt: (/* @__PURE__ */ new Date()).toISOString() }]
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
+  async function runSerializedAwardVoteOp(fn) {
+    const prev = awardVoteWriteQueue[awardVoteWriteQueue.length - 1] || Promise.resolve();
+    const next = prev.catch(() => void 0).then(fn);
+    awardVoteWriteQueue.push(next);
+    try {
+      return await next;
+    } finally {
+      const idx = awardVoteWriteQueue.indexOf(next);
+      if (idx !== -1) awardVoteWriteQueue.splice(idx, 1);
+    }
+  }
+  async function incrementAwardVotesInSupabase(params) {
+    return runSerializedAwardVoteOp(async () => {
+      await hydrateSupabaseSecretConfig(params.authToken);
+      const txs = await readAwardTxStoreFromSupabase();
+      const existingTx = txs[params.paymentReference];
+      if (existingTx && existingTx.status === "paid" && existingTx.fulfilled === true) {
+        const freshNom = await fetchExistingSupabasePayload("award_nominees", params.nomineeId).catch(() => null);
+        return {
+          ok: true,
+          alreadyFulfilled: true,
+          nextVoteCount: freshNom ? Math.max(0, Number(freshNom.voteCount || 0)) : void 0
+        };
+      }
+      const [nomPayload, catPayload, campPayload, allSbNominees] = await Promise.all([
+        fetchExistingSupabasePayload("award_nominees", params.nomineeId).catch(() => null),
+        fetchExistingSupabasePayload("award_categories", params.categoryId).catch(() => null),
+        fetchExistingSupabasePayload("awards_campaigns", params.campaignId).catch(() => null),
+        listSupabaseRows("award_nominees", 500).catch(() => [])
+      ]);
+      if (!nomPayload) {
+        return { ok: false, error: "Nominee record not found in Supabase." };
+      }
+      const qty = Math.max(1, Math.round(Number(params.voteQuantity || 1)));
+      const amountZmw = Math.max(0, Number(params.amountZmw || 0));
+      const nextVoteCount = Math.max(0, Number(nomPayload.voteCount || 0) + qty);
+      const updatedNominee = {
+        ...nomPayload,
+        id: params.nomineeId,
+        voteCount: nextVoteCount,
+        updatedAt: params.nowIso
+      };
+      const batch = {
+        award_nominees: [updatedNominee]
+      };
+      const categoryNomSumAfter = allSbNominees.filter((n) => String(n.categoryId || "") === params.categoryId).reduce((sum, n) => sum + (String(n.id || "") === params.nomineeId ? nextVoteCount : Math.max(0, Number(n.voteCount || 0))), 0);
+      const campaignNomSumAfter = allSbNominees.filter((n) => String(n.campaignId || "") === params.campaignId).reduce((sum, n) => sum + (String(n.id || "") === params.nomineeId ? nextVoteCount : Math.max(0, Number(n.voteCount || 0))), 0);
+      if (catPayload) {
+        batch.award_categories = [
+          {
+            ...catPayload,
+            id: params.categoryId,
+            totalVotes: Math.max(0, Number(catPayload.totalVotes || 0) + qty, categoryNomSumAfter),
+            updatedAt: params.nowIso
+          }
+        ];
+      }
+      if (campPayload) {
+        batch.awards_campaigns = [
+          {
+            ...campPayload,
+            id: params.campaignId,
+            totalVotes: Math.max(0, Number(campPayload.totalVotes || 0) + qty, campaignNomSumAfter),
+            ...amountZmw > 0 ? {
+              votingRevenueZmw: Math.round((Number(campPayload.votingRevenueZmw || 0) + amountZmw) * 100) / 100,
+              totalRevenueZmw: Math.round((Number(campPayload.totalRevenueZmw || 0) + amountZmw) * 100) / 100
+            } : {},
+            updatedAt: params.nowIso
+          }
+        ];
+      }
+      const mergedTx = {
+        ...existingTx || {},
+        ...params.txRecord || {},
+        id: params.paymentReference,
+        paymentReference: params.paymentReference,
+        campaignId: params.campaignId,
+        categoryId: params.categoryId,
+        nomineeId: params.nomineeId,
+        voteQuantity: qty,
+        amount: amountZmw,
+        status: "paid",
+        fulfilled: true,
+        verifiedAt: params.nowIso,
+        updatedAt: params.nowIso
+      };
+      txs[params.paymentReference] = mergedTx;
+      batch.app_settings = [{ id: AWARD_TX_SETTINGS_ID, txs, updatedAt: params.nowIso }];
+      const writeRes = await pushBatchToSupabase(batch, { userAccessToken: params.supabaseAccessToken });
+      if (!writeRes.ok) {
+        return { ok: false, error: writeRes.error || "Failed to save vote in Supabase." };
+      }
+      publicCatalogCache = null;
+      const publicBatch = { ...batch };
+      delete publicBatch.app_settings;
+      broadcastBatchMutation(publicBatch, "UPDATE");
+      return { ok: true, alreadyFulfilled: false, nextVoteCount };
+    });
+  }
   async function readAwardDoc(collectionName, docId) {
     if (!docId) return null;
+    if (AWARD_SUPABASE_TABLES.has(collectionName)) {
+      const sbRow = await fetchExistingSupabasePayload(collectionName, docId).catch(() => null);
+      if (sbRow) return { ...sbRow, id: sbRow.id || docId };
+    } else if (collectionName === "award_settings") {
+      const sbSettings = await fetchExistingSupabasePayload("app_settings", "award_settings").catch(() => null);
+      if (sbSettings) return sbSettings;
+    } else if (collectionName === "award_transactions") {
+      const sbTx = await readAwardTxFromSupabase(docId).catch(() => null);
+      if (sbTx) return sbTx;
+    }
     const adminDb = getAdminFirestore();
     if (adminDb) {
       try {
@@ -17056,7 +18679,9 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
         recordAdminSdkFailure(err);
       }
     }
-    if (!firebaseProjectId || !firestoreDatabaseId) return null;
+    if (!firebaseProjectId || !firestoreDatabaseId) {
+      return collectionName === "award_nominees" ? getLedgerNomineeById(docId) : null;
+    }
     try {
       const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/${encodeURIComponent(collectionName)}/${encodeURIComponent(docId)}`;
       const res = await fetch(url, { signal: AbortSignal.timeout(4e3) });
@@ -17071,6 +18696,16 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
     }
   }
   async function listAwardCollection(collectionName, maxRows = 300, authToken) {
+    if (AWARD_SUPABASE_TABLES.has(collectionName)) {
+      const sbRows = await listSupabaseRows(collectionName, maxRows).catch(() => []);
+      if (sbRows.length > 0) return sbRows;
+    } else if (collectionName === "award_transactions" || collectionName === "award_votes") {
+      const sbTxs = await readAwardTxStoreFromSupabase().catch(() => ({}));
+      const list = Object.values(sbTxs).filter(
+        (row) => collectionName === "award_votes" ? row.status === "paid" && row.fulfilled === true : true
+      );
+      if (list.length > 0) return list.slice(0, maxRows);
+    }
     const adminDb = getAdminFirestore();
     if (adminDb) {
       try {
@@ -17211,6 +18846,60 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
     }
     const gw = await queryLipilaGatewayTransaction(referenceId, amountZmw);
     const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+    const regAgeMs = Date.now() - (Date.parse(serializeTimestampMaybe(regData.createdAt) || String(regData.createdAt || "")) || Date.now());
+    const regExpired = (!gw.ok || gw.status === "pending") && regAgeMs >= 18e4;
+    if (regExpired) {
+      const timeoutMsg = "Nomination payment prompt expired or timed out before Mobile Money confirmation.";
+      if (useLedgerFallback || !regRef || !adminDb) {
+        updateLedgerRegistrationStatus(referenceId, "timeout", gw.providerTransactionId || "", timeoutMsg);
+      } else {
+        await Promise.all([
+          regRef.set(
+            {
+              paymentStatus: "timeout",
+              providerTransactionId: gw.providerTransactionId || regData.providerTransactionId || "",
+              statusMessage: timeoutMsg,
+              updatedAt: FieldValue.serverTimestamp()
+            },
+            { merge: true }
+          ),
+          adminDb.collection("award_payments").doc(referenceId).set(
+            {
+              status: "timeout",
+              providerTransactionId: gw.providerTransactionId || "",
+              statusMessage: timeoutMsg,
+              updatedAt: FieldValue.serverTimestamp()
+            },
+            { merge: true }
+          ),
+          adminDb.collection("award_transactions").doc(referenceId).set(
+            {
+              status: "timeout",
+              providerTransactionId: gw.providerTransactionId || "",
+              statusMessage: timeoutMsg,
+              updatedAt: FieldValue.serverTimestamp()
+            },
+            { merge: true }
+          ),
+          adminDb.collection("lipila_transactions").doc(referenceId).set(
+            {
+              status: "timeout",
+              providerTransactionId: gw.providerTransactionId || "",
+              statusMessage: timeoutMsg,
+              updatedAt: FieldValue.serverTimestamp()
+            },
+            { merge: true }
+          )
+        ]);
+      }
+      return {
+        ok: true,
+        status: "timeout",
+        verified: false,
+        approved: false,
+        message: timeoutMsg
+      };
+    }
     if (!gw.ok) {
       return {
         ok: true,
@@ -17289,6 +18978,7 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
     const nomineeId = String(regData.nomineeId || `nom_${Date.now()}_${crypto6.randomBytes(3).toString("hex")}`);
     if (useLedgerFallback || !regRef || !adminDb) {
       fulfillNominationInLedger(referenceId, gw.providerTransactionId, nowIso);
+      publicCatalogCache = null;
       return {
         ok: true,
         status: "paid",
@@ -17305,107 +18995,118 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
         message: "Payment verified! Your nomination is live in its registered category."
       };
     }
-    await adminDb.runTransaction(async (txn) => {
-      const freshReg = await txn.get(regRef);
-      const freshData = freshReg.data();
-      if (freshData?.fulfilled === true && freshData?.status === "approved") return;
-      const nomineeRef = adminDb.collection("award_nominees").doc(nomineeId);
-      const campaignRef = adminDb.collection("awards_campaigns").doc(String(regData.campaignId));
-      const categoryRef = adminDb.collection("award_categories").doc(String(regData.categoryId));
-      txn.set(
-        nomineeRef,
-        {
-          id: nomineeId,
-          campaignId: String(regData.campaignId),
-          categoryId: String(regData.categoryId),
-          name: String(regData.fullName || ""),
-          bio: String(regData.bio || ""),
-          photoUrl: String(regData.photoUrl || ""),
-          promoImageUrl: String(regData.promoImageUrl || ""),
-          location: String(regData.location || ""),
-          phoneNumber: String(regData.phoneNumber || ""),
-          email: String(regData.email || ""),
-          socialLinks: regData.socialLinks && typeof regData.socialLinks === "object" ? regData.socialLinks : {},
-          status: "approved",
-          paymentStatus: "paid",
-          registrationReference: referenceId,
-          amountPaidZmw: amountZmw,
-          voteCount: 0,
-          isWinner: false,
-          createdAt: FieldValue.serverTimestamp(),
-          updatedAt: FieldValue.serverTimestamp()
-        },
-        { merge: true }
-      );
-      txn.set(
-        regRef,
-        {
-          nomineeId,
-          status: "approved",
-          paymentStatus: "paid",
-          fulfilled: true,
-          providerTransactionId: gw.providerTransactionId,
-          verifiedAt: nowIso,
-          statusMessage: "Payment verified and nominee automatically approved.",
-          updatedAt: FieldValue.serverTimestamp()
-        },
-        { merge: true }
-      );
-      txn.set(
-        adminDb.collection("award_payments").doc(referenceId),
-        {
-          status: "paid",
-          fulfilled: true,
-          providerTransactionId: gw.providerTransactionId,
-          verifiedAt: nowIso,
-          statusMessage: "Nomination fee confirmed by Lipila.",
-          updatedAt: FieldValue.serverTimestamp()
-        },
-        { merge: true }
-      );
-      txn.set(
-        adminDb.collection("award_transactions").doc(referenceId),
-        {
-          status: "paid",
-          fulfilled: true,
-          nomineeId,
-          providerTransactionId: gw.providerTransactionId,
-          verifiedAt: nowIso,
-          statusMessage: "Nomination fee verified & published.",
-          updatedAt: FieldValue.serverTimestamp()
-        },
-        { merge: true }
-      );
-      txn.set(
-        adminDb.collection("lipila_transactions").doc(referenceId),
-        {
-          status: "paid",
-          providerTransactionId: gw.providerTransactionId,
-          verifiedAt: nowIso,
-          statusMessage: "Nomination fee confirmed.",
-          updatedAt: FieldValue.serverTimestamp()
-        },
-        { merge: true }
-      );
-      txn.set(
-        campaignRef,
-        {
-          totalNominees: FieldValue.increment(1),
-          nominationRevenueZmw: FieldValue.increment(amountZmw),
-          totalRevenueZmw: FieldValue.increment(amountZmw),
-          updatedAt: FieldValue.serverTimestamp()
-        },
-        { merge: true }
-      );
-      txn.set(
-        categoryRef,
-        {
-          nomineeCount: FieldValue.increment(1),
-          updatedAt: FieldValue.serverTimestamp()
-        },
-        { merge: true }
-      );
-    });
+    let fsFulfilled = false;
+    try {
+      await adminDb.runTransaction(async (txn) => {
+        const freshReg = await txn.get(regRef);
+        const freshData = freshReg.data();
+        if (freshData?.fulfilled === true && freshData?.status === "approved") return;
+        const nomineeRef = adminDb.collection("award_nominees").doc(nomineeId);
+        const campaignRef = adminDb.collection("awards_campaigns").doc(String(regData.campaignId));
+        const categoryRef = adminDb.collection("award_categories").doc(String(regData.categoryId));
+        txn.set(
+          nomineeRef,
+          {
+            id: nomineeId,
+            campaignId: String(regData.campaignId),
+            categoryId: String(regData.categoryId),
+            name: String(regData.fullName || ""),
+            bio: String(regData.bio || ""),
+            photoUrl: String(regData.photoUrl || ""),
+            promoImageUrl: String(regData.promoImageUrl || ""),
+            location: String(regData.location || ""),
+            phoneNumber: String(regData.phoneNumber || ""),
+            email: String(regData.email || ""),
+            socialLinks: regData.socialLinks && typeof regData.socialLinks === "object" ? regData.socialLinks : {},
+            status: "approved",
+            paymentStatus: "paid",
+            registrationReference: referenceId,
+            amountPaidZmw: amountZmw,
+            voteCount: 0,
+            isWinner: false,
+            createdAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp()
+          },
+          { merge: true }
+        );
+        txn.set(
+          regRef,
+          {
+            nomineeId,
+            status: "approved",
+            paymentStatus: "paid",
+            fulfilled: true,
+            providerTransactionId: gw.providerTransactionId,
+            verifiedAt: nowIso,
+            statusMessage: "Payment verified and nominee automatically approved.",
+            updatedAt: FieldValue.serverTimestamp()
+          },
+          { merge: true }
+        );
+        txn.set(
+          adminDb.collection("award_payments").doc(referenceId),
+          {
+            status: "paid",
+            fulfilled: true,
+            providerTransactionId: gw.providerTransactionId,
+            verifiedAt: nowIso,
+            statusMessage: "Nomination fee confirmed by Lipila.",
+            updatedAt: FieldValue.serverTimestamp()
+          },
+          { merge: true }
+        );
+        txn.set(
+          adminDb.collection("award_transactions").doc(referenceId),
+          {
+            status: "paid",
+            fulfilled: true,
+            nomineeId,
+            providerTransactionId: gw.providerTransactionId,
+            verifiedAt: nowIso,
+            statusMessage: "Nomination fee verified & published.",
+            updatedAt: FieldValue.serverTimestamp()
+          },
+          { merge: true }
+        );
+        txn.set(
+          adminDb.collection("lipila_transactions").doc(referenceId),
+          {
+            status: "paid",
+            providerTransactionId: gw.providerTransactionId,
+            verifiedAt: nowIso,
+            statusMessage: "Nomination fee confirmed.",
+            updatedAt: FieldValue.serverTimestamp()
+          },
+          { merge: true }
+        );
+        txn.set(
+          campaignRef,
+          {
+            totalNominees: FieldValue.increment(1),
+            nominationRevenueZmw: FieldValue.increment(amountZmw),
+            totalRevenueZmw: FieldValue.increment(amountZmw),
+            updatedAt: FieldValue.serverTimestamp()
+          },
+          { merge: true }
+        );
+        txn.set(
+          categoryRef,
+          {
+            nomineeCount: FieldValue.increment(1),
+            updatedAt: FieldValue.serverTimestamp()
+          },
+          { merge: true }
+        );
+      });
+      fsFulfilled = true;
+    } catch (err) {
+      recordAdminSdkFailure(err);
+      if (!isPermissionDeniedError(err)) throw err;
+    }
+    if (!fsFulfilled) {
+      fulfillNominationInLedger(referenceId, gw.providerTransactionId, nowIso);
+    }
+    publicCatalogCache = null;
     return {
       ok: true,
       status: "paid",
@@ -17423,10 +19124,16 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
     };
   }
   async function verifyAndFulfillPublicVote(referenceId) {
+    await hydrateSupabaseSecretConfig();
     const adminDb = getAdminFirestore();
     let txData = null;
     let useLedgerFallback = false;
-    if (adminDb) {
+    const sbTx = await readAwardTxFromSupabase(referenceId).catch(() => null);
+    if (sbTx) {
+      txData = sbTx;
+      useLedgerFallback = true;
+    }
+    if (!txData && adminDb) {
       try {
         const txRef2 = adminDb.collection("award_transactions").doc(referenceId);
         const txSnap = await txRef2.get();
@@ -17440,7 +19147,7 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
         }
         useLedgerFallback = true;
       }
-    } else {
+    } else if (!txData) {
       useLedgerFallback = true;
     }
     if (!txData) {
@@ -17499,6 +19206,53 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
     }
     const gw = await queryLipilaGatewayTransaction(referenceId, amountZmw);
     const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+    const voteAgeMs = Date.now() - (Date.parse(serializeTimestampMaybe(txData.createdAt) || String(txData.createdAt || "")) || Date.now());
+    const voteExpired = (!gw.ok || gw.status === "pending") && voteAgeMs >= 18e4;
+    if (voteExpired) {
+      const timeoutMsg = "Vote payment prompt expired or timed out before Mobile Money confirmation.";
+      await saveAwardTxInSupabase(referenceId, {
+        ...txData,
+        status: "timeout",
+        providerTransactionId: gw.providerTransactionId || txData.providerTransactionId || "",
+        statusMessage: timeoutMsg,
+        updatedAt: nowIso
+      }).catch(() => {
+      });
+      if (useLedgerFallback || !txRef || !adminDb) {
+        updateLedgerTransactionStatus(referenceId, "timeout", gw.providerTransactionId || "", timeoutMsg);
+      } else {
+        await Promise.all([
+          txRef.set(
+            {
+              status: "timeout",
+              providerTransactionId: gw.providerTransactionId || txData.providerTransactionId || "",
+              statusMessage: timeoutMsg,
+              updatedAt: FieldValue.serverTimestamp()
+            },
+            { merge: true }
+          ),
+          adminDb.collection("award_payments").doc(referenceId).set(
+            {
+              status: "timeout",
+              providerTransactionId: gw.providerTransactionId || "",
+              statusMessage: timeoutMsg,
+              updatedAt: FieldValue.serverTimestamp()
+            },
+            { merge: true }
+          ),
+          adminDb.collection("lipila_transactions").doc(referenceId).set(
+            {
+              status: "timeout",
+              providerTransactionId: gw.providerTransactionId || "",
+              statusMessage: timeoutMsg,
+              updatedAt: FieldValue.serverTimestamp()
+            },
+            { merge: true }
+          )
+        ]);
+      }
+      return { ok: true, status: "timeout", verified: false, message: timeoutMsg };
+    }
     if (!gw.ok) {
       return {
         ok: true,
@@ -17508,6 +19262,14 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
       };
     }
     if (gw.status !== "paid") {
+      await saveAwardTxInSupabase(referenceId, {
+        ...txData,
+        status: gw.status,
+        providerTransactionId: gw.providerTransactionId || txData.providerTransactionId || "",
+        statusMessage: gw.message,
+        updatedAt: nowIso
+      }).catch(() => {
+      });
       if (useLedgerFallback || !txRef || !adminDb) {
         updateLedgerTransactionStatus(referenceId, gw.status, gw.providerTransactionId || "", gw.message);
       } else {
@@ -17552,8 +19314,25 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
       }
       return { ok: false, status: "failed", verified: false, message: mismatchMsg };
     }
-    if (useLedgerFallback || !txRef || !adminDb) {
+    const sbVoteRes = await incrementAwardVotesInSupabase({
+      campaignId: String(txData.campaignId || ""),
+      categoryId: String(txData.categoryId || ""),
+      nomineeId: String(txData.nomineeId || ""),
+      voteQuantity,
+      amountZmw,
+      paymentReference: referenceId,
+      nowIso,
+      txRecord: {
+        ...txData,
+        kind: "vote",
+        providerTransactionId: gw.providerTransactionId,
+        maskedPhone: formatMaskedPhone(String(txData.phoneNumber || "")),
+        statusMessage: `${voteQuantity} votes confirmed and recorded.`
+      }
+    });
+    if (sbVoteRes.ok) {
       fulfillVoteInLedger(referenceId, gw.providerTransactionId, formatMaskedPhone(String(txData.phoneNumber || "")), nowIso);
+      markLedgerVoteSynced(referenceId);
       return {
         ok: true,
         status: "paid",
@@ -17564,99 +19343,131 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
           status: "paid",
           verifiedAt: nowIso
         },
-        message: `Thank you! ${voteQuantity} vote${voteQuantity > 1 ? "s" : ""} counted immediately for ${String(txData.nomineeName || "nominee")}.`
+        message: `Thank you! ${voteQuantity} vote${voteQuantity > 1 ? "s" : ""} counted for ${String(txData.nomineeName || "nominee")}.`
       };
     }
-    await adminDb.runTransaction(async (txn) => {
-      const freshTx = await txn.get(txRef);
-      const freshData = freshTx.data();
-      if (freshData?.fulfilled === true) return;
-      const nomineeRef = adminDb.collection("award_nominees").doc(String(txData.nomineeId));
-      const categoryRef = adminDb.collection("award_categories").doc(String(txData.categoryId));
-      const campaignRef = adminDb.collection("awards_campaigns").doc(String(txData.campaignId));
-      const voteRef = adminDb.collection("award_votes").doc(referenceId);
-      txn.set(voteRef, {
-        id: referenceId,
-        paymentReference: referenceId,
-        providerTransactionId: gw.providerTransactionId,
-        campaignId: String(txData.campaignId),
-        campaignTitle: String(txData.campaignTitle || ""),
-        categoryId: String(txData.categoryId),
-        categoryName: String(txData.categoryName || ""),
-        nomineeId: String(txData.nomineeId),
-        nomineeName: String(txData.nomineeName || ""),
-        voteQuantity,
-        unitPriceZmw: Number(txData.unitPriceZmw || 0),
-        amountPaidZmw: amountZmw,
-        currency: "ZMW",
-        paymentMethod: String(txData.paymentMethod || "Mobile Money"),
-        maskedPhone: formatMaskedPhone(String(txData.phoneNumber || "")),
-        status: "confirmed",
-        verifiedAt: nowIso,
-        createdAt: FieldValue.serverTimestamp()
-      });
-      txn.set(
-        txRef,
-        {
+    if (!useLedgerFallback && txRef && adminDb) {
+      let fsVoteSaved = false;
+      try {
+        await adminDb.runTransaction(async (txn) => {
+          const freshTx = await txn.get(txRef);
+          const freshData = freshTx.data();
+          if (freshData?.fulfilled === true) return;
+          const nomineeRef = adminDb.collection("award_nominees").doc(String(txData.nomineeId));
+          const categoryRef = adminDb.collection("award_categories").doc(String(txData.categoryId));
+          const campaignRef = adminDb.collection("awards_campaigns").doc(String(txData.campaignId));
+          const voteRef = adminDb.collection("award_votes").doc(referenceId);
+          txn.set(voteRef, {
+            id: referenceId,
+            paymentReference: referenceId,
+            providerTransactionId: gw.providerTransactionId,
+            campaignId: String(txData.campaignId),
+            campaignTitle: String(txData.campaignTitle || ""),
+            categoryId: String(txData.categoryId),
+            categoryName: String(txData.categoryName || ""),
+            nomineeId: String(txData.nomineeId),
+            nomineeName: String(txData.nomineeName || ""),
+            voteQuantity,
+            unitPriceZmw: Number(txData.unitPriceZmw || 0),
+            amountPaidZmw: amountZmw,
+            currency: "ZMW",
+            paymentMethod: String(txData.paymentMethod || "Mobile Money"),
+            maskedPhone: formatMaskedPhone(String(txData.phoneNumber || "")),
+            status: "confirmed",
+            verifiedAt: nowIso,
+            createdAt: FieldValue.serverTimestamp()
+          });
+          txn.set(
+            txRef,
+            {
+              status: "paid",
+              fulfilled: true,
+              providerTransactionId: gw.providerTransactionId,
+              verifiedAt: nowIso,
+              statusMessage: `${voteQuantity} votes confirmed and recorded.`,
+              updatedAt: FieldValue.serverTimestamp()
+            },
+            { merge: true }
+          );
+          txn.set(
+            adminDb.collection("award_payments").doc(referenceId),
+            {
+              status: "paid",
+              fulfilled: true,
+              providerTransactionId: gw.providerTransactionId,
+              verifiedAt: nowIso,
+              statusMessage: "Vote payment confirmed by Lipila.",
+              updatedAt: FieldValue.serverTimestamp()
+            },
+            { merge: true }
+          );
+          txn.set(
+            adminDb.collection("lipila_transactions").doc(referenceId),
+            {
+              status: "paid",
+              providerTransactionId: gw.providerTransactionId,
+              verifiedAt: nowIso,
+              statusMessage: "Vote payment confirmed.",
+              updatedAt: FieldValue.serverTimestamp()
+            },
+            { merge: true }
+          );
+          txn.set(
+            nomineeRef,
+            { voteCount: FieldValue.increment(voteQuantity), updatedAt: FieldValue.serverTimestamp() },
+            { merge: true }
+          );
+          txn.set(
+            categoryRef,
+            { totalVotes: FieldValue.increment(voteQuantity), updatedAt: FieldValue.serverTimestamp() },
+            { merge: true }
+          );
+          txn.set(
+            campaignRef,
+            {
+              totalVotes: FieldValue.increment(voteQuantity),
+              voteRevenueZmw: FieldValue.increment(amountZmw),
+              totalRevenueZmw: FieldValue.increment(amountZmw),
+              updatedAt: FieldValue.serverTimestamp()
+            },
+            { merge: true }
+          );
+        });
+        fsVoteSaved = true;
+      } catch (err) {
+        recordAdminSdkFailure(err);
+        if (!isPermissionDeniedError(err)) throw err;
+      }
+      if (fsVoteSaved) {
+        return {
+          ok: true,
           status: "paid",
-          fulfilled: true,
-          providerTransactionId: gw.providerTransactionId,
-          verifiedAt: nowIso,
-          statusMessage: `${voteQuantity} votes confirmed and recorded.`,
-          updatedAt: FieldValue.serverTimestamp()
-        },
-        { merge: true }
-      );
-      txn.set(
-        adminDb.collection("award_payments").doc(referenceId),
-        {
-          status: "paid",
-          fulfilled: true,
-          providerTransactionId: gw.providerTransactionId,
-          verifiedAt: nowIso,
-          statusMessage: "Vote payment confirmed by Lipila.",
-          updatedAt: FieldValue.serverTimestamp()
-        },
-        { merge: true }
-      );
-      txn.set(
-        adminDb.collection("lipila_transactions").doc(referenceId),
-        {
-          status: "paid",
-          providerTransactionId: gw.providerTransactionId,
-          verifiedAt: nowIso,
-          statusMessage: "Vote payment confirmed.",
-          updatedAt: FieldValue.serverTimestamp()
-        },
-        { merge: true }
-      );
-      txn.set(
-        nomineeRef,
-        {
-          voteCount: FieldValue.increment(voteQuantity),
-          updatedAt: FieldValue.serverTimestamp()
-        },
-        { merge: true }
-      );
-      txn.set(
-        categoryRef,
-        {
-          totalVotes: FieldValue.increment(voteQuantity),
-          updatedAt: FieldValue.serverTimestamp()
-        },
-        { merge: true }
-      );
-      txn.set(
-        campaignRef,
-        {
-          totalVotes: FieldValue.increment(voteQuantity),
-          votingRevenueZmw: FieldValue.increment(amountZmw),
-          totalRevenueZmw: FieldValue.increment(amountZmw),
-          updatedAt: FieldValue.serverTimestamp()
-        },
-        { merge: true }
-      );
-    });
+          verified: true,
+          receipt: {
+            ...receiptBase,
+            providerTransactionId: gw.providerTransactionId,
+            status: "paid",
+            verifiedAt: nowIso
+          },
+          message: `Thank you! ${voteQuantity} vote${voteQuantity > 1 ? "s" : ""} counted for ${String(txData.nomineeName || "nominee")}.`
+        };
+      }
+    }
+    fulfillVoteInLedger(referenceId, gw.providerTransactionId, formatMaskedPhone(String(txData.phoneNumber || "")), nowIso);
+    publicCatalogCache = null;
+    broadcastBatchMutation(
+      {
+        award_nominees: [
+          {
+            id: String(txData.nomineeId || ""),
+            campaignId: String(txData.campaignId || ""),
+            categoryId: String(txData.categoryId || ""),
+            updatedAt: nowIso
+          }
+        ]
+      },
+      "UPDATE"
+    );
     return {
       ok: true,
       status: "paid",
@@ -17667,7 +19478,7 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
         status: "paid",
         verifiedAt: nowIso
       },
-      message: `Thank you! ${voteQuantity} vote${voteQuantity > 1 ? "s" : ""} recorded for ${String(txData.nomineeName || "nominee")}.`
+      message: `Thank you! ${voteQuantity} vote${voteQuantity > 1 ? "s" : ""} counted for ${String(txData.nomineeName || "nominee")}.`
     };
   }
   const awardPhotoUpload = multer({
@@ -17724,6 +19535,9 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
     });
   });
   app2.get("/api/awards/public", safeAsync(async (_req, res) => {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+    res.setHeader("Pragma", "no-cache");
+    await hydrateSupabaseSecretConfig();
     const [campaigns, categories, nominees, settings] = await Promise.all([
       listAwardCollection("awards_campaigns", 50),
       listAwardCollection("award_categories", 200),
@@ -17845,7 +19659,77 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
       const freeMethodLabel = isAdminReq ? "Admin Free Access" : "Free Nomination";
       const freeStatusMsg = isAdminReq ? "Admin nomination published immediately at no cost." : "Free nomination approved automatically.";
       let wroteDurably = false;
-      if (adminDb) {
+      const sbNomToken = extractSupabaseToken(req);
+      const sbNomPayload = {
+        id: nomineeId,
+        campaignId,
+        categoryId,
+        name: fullName,
+        bio,
+        photoUrl,
+        promoImageUrl,
+        location,
+        phoneNumber: cleanPhone,
+        email,
+        socialLinks,
+        status: "approved",
+        paymentStatus: "free",
+        registrationReference: paymentReference,
+        amountPaidZmw: 0,
+        voteCount: 0,
+        isWinner: false,
+        submittedByUid: req.uid || "",
+        createdAt: nowIso,
+        updatedAt: nowIso
+      };
+      const sbNomBatch = {
+        award_nominees: [sbNomPayload],
+        award_categories: [
+          {
+            ...category,
+            id: categoryId,
+            nomineeCount: Math.max(0, Number(category.nomineeCount || 0) + 1),
+            updatedAt: nowIso
+          }
+        ],
+        awards_campaigns: [
+          {
+            ...campaign,
+            id: campaignId,
+            totalNominees: Math.max(0, Number(campaign.totalNominees || 0) + 1),
+            updatedAt: nowIso
+          }
+        ]
+      };
+      const sbNomRes = await pushBatchToSupabase(sbNomBatch, { userAccessToken: sbNomToken }).catch(() => ({ ok: false }));
+      if (sbNomRes.ok) {
+        wroteDurably = true;
+        publicCatalogCache = null;
+        broadcastBatchMutation(sbNomBatch, "UPDATE");
+        await saveAwardTxInSupabase(paymentReference, {
+          id: paymentReference,
+          paymentReference,
+          kind: "nomination",
+          campaignId,
+          campaignTitle: String(campaign.title || "Zedvevo Local Awards"),
+          categoryId,
+          categoryName: String(category.name || "Category"),
+          nomineeId,
+          nomineeName: fullName,
+          amount: 0,
+          currency: "ZMW",
+          paymentMethod: freeMethodLabel,
+          maskedPhone: formatMaskedPhone(cleanPhone),
+          status: "paid",
+          fulfilled: true,
+          verifiedAt: nowIso,
+          statusMessage: freeStatusMsg,
+          createdAt: nowIso,
+          updatedAt: nowIso
+        }).catch(() => {
+        });
+      }
+      if (!wroteDurably && adminDb) {
         try {
           await adminDb.runTransaction(async (txn) => {
             txn.set(adminDb.collection("award_nominees").doc(nomineeId), {
@@ -18004,14 +19888,11 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
           }),
           signal: AbortSignal.timeout(8e3)
         });
-        if (!restRes.ok) {
-          const txt = await restRes.text().catch(() => "");
-          res.status(restRes.status).json({
-            error: `Could not publish admin nominee in Firestore (HTTP ${restRes.status}): ${txt.slice(0, 180)}`
-          });
-          return;
+        if (restRes.ok) {
+          wroteDurably = true;
+        } else {
+          console.warn("[awards-nominee] Firestore REST fallback denied, using server awards ledger:", restRes.status);
         }
-        wroteDurably = true;
       }
       if (!wroteDurably) {
         recordInstantFreeNominationInLedger({
@@ -18166,13 +20047,25 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
     });
     const data = await response.json().catch(() => ({}));
     const inner = data.data && typeof data.data === "object" ? data.data : data;
-    const gatewayMsg = String(inner?.message || data?.message || "");
+    const explicitInitSuccess = typeof inner?.isSuccessful === "boolean" ? inner.isSuccessful : typeof inner?.success === "boolean" ? inner.success : typeof data?.isSuccessful === "boolean" ? data.isSuccessful : typeof data?.success === "boolean" ? data.success : void 0;
+    const gatewayMsg = String(
+      inner?.responseMessage || inner?.statusDescription || inner?.statusMessage || inner?.failureReason || inner?.message || inner?.error || data?.responseMessage || data?.message || data?.error || ""
+    );
     const providerTxId = String(inner?.transactionId || inner?.externalId || inner?.id || "");
     const merchantAccount = String(inner?.merchantAccount || inner?.tillNumber || lipilaCfg.merchantId || "");
     const merchantInstructions = String(
       inner?.instructions || inner?.ussdPrompt || inner?.message || "Approve the Mobile Money PIN prompt on your phone to complete your nomination."
     );
-    const initialStatus = !response.ok ? classifyLipilaGatewayStatus("failed", gatewayMsg) : "pending";
+    const classifiedInitStatus = classifyLipilaGatewayStatus(
+      inner?.status ?? data?.status ?? (!response.ok || explicitInitSuccess === false ? "failed" : "pending"),
+      gatewayMsg,
+      {
+        explicitSuccess: !response.ok ? false : explicitInitSuccess,
+        code: inner?.responseCode ?? data?.responseCode
+      }
+    );
+    const initFailed = !response.ok || explicitInitSuccess === false || ["failed", "insufficient_funds", "declined", "cancelled", "timeout"].includes(classifiedInitStatus);
+    const initialStatus = initFailed ? classifiedInitStatus === "pending" || classifiedInitStatus === "paid" ? "failed" : classifiedInitStatus : "pending";
     let savedPendingInDb = false;
     if (adminDb) {
       try {
@@ -18324,8 +20217,8 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
         }
       );
     }
-    if (!response.ok) {
-      res.status(response.status === 402 ? 402 : response.status).json({
+    if (initFailed) {
+      res.status(!response.ok ? response.status === 402 ? 402 : response.status : 400).json({
         configured: true,
         free: false,
         approved: false,
@@ -18365,6 +20258,7 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
   }));
   app2.post("/api/awards/vote/initiate", awardsVoteRateLimiter, safeAsync(async (req, res) => {
     await extractOptionalAuth(req);
+    await hydrateSupabaseSecretConfig(req.authToken);
     const body = req.body || {};
     const campaignId = String(body.campaignId || "").trim();
     const categoryId = String(body.categoryId || "").trim();
@@ -18422,7 +20316,40 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
       const cleanPhone = normalizeZambianMobile(phoneRaw) || phoneRaw.slice(0, 30) || (isAdminReq ? "Admin" : "Free Vote");
       const freeVoteMethod = isAdminReq ? "Admin Free Access" : "Free Vote";
       let voteWroteDurably = false;
-      if (adminDb) {
+      let nextVoteCountFromSb;
+      let lastPersistError = "";
+      const sbVoteToken = extractSupabaseToken(req);
+      const sbVoteRes = await incrementAwardVotesInSupabase({
+        campaignId,
+        categoryId,
+        nomineeId,
+        voteQuantity,
+        amountZmw: 0,
+        paymentReference,
+        nowIso,
+        authToken: req.authToken,
+        supabaseAccessToken: sbVoteToken,
+        txRecord: {
+          kind: "vote",
+          campaignTitle: String(campaign.title || "Zedvevo Local Awards"),
+          categoryName: String(category.name || "Category"),
+          nomineeName: String(nominee.name || "Nominee"),
+          unitPriceZmw: 0,
+          currency: "ZMW",
+          paymentMethod: freeVoteMethod,
+          maskedPhone: formatMaskedPhone(cleanPhone),
+          voterName,
+          statusMessage: isAdminReq ? "Admin vote counted immediately at no cost." : "Free vote recorded.",
+          createdAt: nowIso
+        }
+      });
+      if (sbVoteRes.ok) {
+        voteWroteDurably = true;
+        nextVoteCountFromSb = sbVoteRes.nextVoteCount;
+      } else {
+        lastPersistError = sbVoteRes.error || "Could not persist vote in Supabase.";
+      }
+      if (!voteWroteDurably && adminDb) {
         try {
           await adminDb.runTransaction(async (txn) => {
             txn.set(adminDb.collection("award_votes").doc(paymentReference), {
@@ -18487,6 +20414,7 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
           voteWroteDurably = true;
         } catch (err) {
           recordAdminSdkFailure(err);
+          lastPersistError = err instanceof Error ? err.message : lastPersistError;
           if (!isPermissionDeniedError(err) && !isAdminVoteFallback) {
             throw err;
           }
@@ -18496,6 +20424,7 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
         const isLedgerOnlyNom = Boolean(getLedgerNomineeById(nomineeId));
         if (isLedgerOnlyNom) {
           incrementLedgerNomineeVoteIfPresent(nomineeId, voteQuantity, nowIso);
+          voteWroteDurably = true;
         } else {
           const dbPath = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents`;
           const commitUrl = `https://firestore.googleapis.com/v1/${dbPath}:commit`;
@@ -18538,66 +20467,93 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
             }),
             signal: AbortSignal.timeout(8e3)
           });
-          if (!restRes.ok) {
-            const txt = await restRes.text().catch(() => "");
-            res.status(restRes.status).json({
-              error: `Could not record admin vote in Firestore (HTTP ${restRes.status}): ${txt.slice(0, 180)}`
-            });
-            return;
+          if (restRes.ok) {
+            voteWroteDurably = true;
+          } else {
+            console.warn("[awards-vote] Firestore REST fallback denied, recording vote in server awards ledger:", restRes.status);
           }
-          voteWroteDurably = true;
         }
       }
       if (!voteWroteDurably) {
-        recordInstantFreeVoteInLedger(
-          {
-            id: paymentReference,
-            paymentReference,
-            providerTransactionId: "",
-            campaignId,
-            campaignTitle: String(campaign.title || "Zedvevo Local Awards"),
-            categoryId,
-            categoryName: String(category.name || "Category"),
-            nomineeId,
-            nomineeName: String(nominee.name || "Nominee"),
-            voteQuantity,
-            unitPriceZmw: 0,
-            amountPaidZmw: 0,
-            currency: "ZMW",
-            paymentMethod: freeVoteMethod,
-            maskedPhone: formatMaskedPhone(cleanPhone),
-            voterName,
-            status: "confirmed",
-            verifiedAt: nowIso,
-            createdAt: nowIso
-          },
-          {
-            id: paymentReference,
-            paymentReference,
-            providerTransactionId: "",
-            kind: "vote",
-            campaignId,
-            campaignTitle: String(campaign.title || "Zedvevo Local Awards"),
-            categoryId,
-            categoryName: String(category.name || "Category"),
-            nomineeId,
-            nomineeName: String(nominee.name || "Nominee"),
-            voteQuantity,
-            unitPriceZmw: 0,
-            amount: 0,
-            currency: "ZMW",
-            paymentMethod: freeVoteMethod,
-            phoneNumber: cleanPhone,
-            voterName,
-            status: "paid",
-            fulfilled: true,
-            statusMessage: isAdminReq ? "Admin vote counted immediately at no cost." : "Free vote recorded.",
-            verifiedAt: nowIso,
-            createdAt: nowIso,
-            updatedAt: nowIso
-          }
-        );
+        const existingCredits = getLedgerUnsyncedVoteCredits();
+        const prevBonus = existingCredits.byNominee[nomineeId] || 0;
+        const computedNextVotes = Math.max(0, Number(nominee.voteCount || 0) + prevBonus + voteQuantity);
+        nextVoteCountFromSb = computedNextVotes;
         voteWroteDurably = true;
+        publicCatalogCache = null;
+        broadcastBatchMutation(
+          {
+            award_nominees: [{ ...nominee, id: nomineeId, voteCount: computedNextVotes, updatedAt: nowIso }],
+            award_categories: [
+              {
+                ...category,
+                id: categoryId,
+                totalVotes: Math.max(0, Number(category.totalVotes || 0) + (existingCredits.byCategory[categoryId] || 0) + voteQuantity),
+                updatedAt: nowIso
+              }
+            ],
+            awards_campaigns: [
+              {
+                ...campaign,
+                id: campaignId,
+                totalVotes: Math.max(0, Number(campaign.totalVotes || 0) + (existingCredits.byCampaign[campaignId] || 0) + voteQuantity),
+                updatedAt: nowIso
+              }
+            ]
+          },
+          "UPDATE"
+        );
+      }
+      recordInstantFreeVoteInLedger(
+        {
+          id: paymentReference,
+          paymentReference,
+          providerTransactionId: "",
+          campaignId,
+          campaignTitle: String(campaign.title || "Zedvevo Local Awards"),
+          categoryId,
+          categoryName: String(category.name || "Category"),
+          nomineeId,
+          nomineeName: String(nominee.name || "Nominee"),
+          voteQuantity,
+          unitPriceZmw: 0,
+          amountPaidZmw: 0,
+          currency: "ZMW",
+          paymentMethod: freeVoteMethod,
+          maskedPhone: formatMaskedPhone(cleanPhone),
+          voterName,
+          status: "confirmed",
+          verifiedAt: nowIso,
+          createdAt: nowIso
+        },
+        {
+          id: paymentReference,
+          paymentReference,
+          providerTransactionId: "",
+          kind: "vote",
+          campaignId,
+          campaignTitle: String(campaign.title || "Zedvevo Local Awards"),
+          categoryId,
+          categoryName: String(category.name || "Category"),
+          nomineeId,
+          nomineeName: String(nominee.name || "Nominee"),
+          voteQuantity,
+          unitPriceZmw: 0,
+          amount: 0,
+          currency: "ZMW",
+          paymentMethod: freeVoteMethod,
+          phoneNumber: cleanPhone,
+          voterName,
+          status: "paid",
+          fulfilled: true,
+          statusMessage: isAdminReq ? "Admin vote counted immediately at no cost." : "Free vote recorded.",
+          verifiedAt: nowIso,
+          createdAt: nowIso,
+          updatedAt: nowIso
+        }
+      );
+      if (sbVoteRes.ok) {
+        markLedgerVoteSynced(paymentReference);
       }
       res.json({
         ok: true,
@@ -18607,6 +20563,7 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
         status: "paid",
         paymentReference,
         voteQuantity,
+        nextVoteCount: nextVoteCountFromSb,
         unitPriceZmw: 0,
         amount: 0,
         currency: "ZMW",
@@ -18675,13 +20632,25 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
     });
     const data = await response.json().catch(() => ({}));
     const inner = data.data && typeof data.data === "object" ? data.data : data;
-    const gatewayMsg = String(inner?.message || data?.message || "");
+    const explicitVoteSuccess = typeof inner?.isSuccessful === "boolean" ? inner.isSuccessful : typeof inner?.success === "boolean" ? inner.success : typeof data?.isSuccessful === "boolean" ? data.isSuccessful : typeof data?.success === "boolean" ? data.success : void 0;
+    const gatewayMsg = String(
+      inner?.responseMessage || inner?.statusDescription || inner?.statusMessage || inner?.failureReason || inner?.message || inner?.error || data?.responseMessage || data?.message || data?.error || ""
+    );
     const providerTxId = String(inner?.transactionId || inner?.externalId || inner?.id || "");
     const merchantAccount = String(inner?.merchantAccount || inner?.tillNumber || lipilaCfg.merchantId || "");
     const merchantInstructions = String(
       inner?.instructions || inner?.ussdPrompt || inner?.message || "Approve the Mobile Money PIN prompt on your handset to count your votes."
     );
-    const initialStatus = !response.ok ? classifyLipilaGatewayStatus("failed", gatewayMsg) : "pending";
+    const classifiedVoteInitStatus = classifyLipilaGatewayStatus(
+      inner?.status ?? data?.status ?? (!response.ok || explicitVoteSuccess === false ? "failed" : "pending"),
+      gatewayMsg,
+      {
+        explicitSuccess: !response.ok ? false : explicitVoteSuccess,
+        code: inner?.responseCode ?? data?.responseCode
+      }
+    );
+    const voteInitFailed = !response.ok || explicitVoteSuccess === false || ["failed", "insufficient_funds", "declined", "cancelled", "timeout"].includes(classifiedVoteInitStatus);
+    const initialStatus = voteInitFailed ? classifiedVoteInitStatus === "pending" || classifiedVoteInitStatus === "paid" ? "failed" : classifiedVoteInitStatus : "pending";
     let savedPendingVoteInDb = false;
     if (adminDb) {
       try {
@@ -18756,6 +20725,31 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
         if (!isPermissionDeniedError(err)) throw err;
       }
     }
+    await saveAwardTxInSupabase(paymentReference, {
+      id: paymentReference,
+      paymentReference,
+      providerTransactionId: providerTxId || "",
+      kind: "vote",
+      campaignId,
+      campaignTitle: String(campaign.title || "Zedvevo Local Awards"),
+      categoryId,
+      categoryName: String(category.name || "Category"),
+      nomineeId,
+      nomineeName: String(nominee.name || "Nominee"),
+      voteQuantity,
+      unitPriceZmw,
+      amount: totalAmountZmw,
+      currency: "ZMW",
+      paymentMethod,
+      maskedPhone: formatMaskedPhone(normalizedPhone),
+      voterName,
+      status: initialStatus,
+      fulfilled: false,
+      statusMessage: response.ok ? merchantInstructions : gatewayMsg,
+      verifiedAt: "",
+      createdAt: nowIso,
+      updatedAt: nowIso
+    });
     if (!savedPendingVoteInDb) {
       recordPendingVoteInLedger({
         id: paymentReference,
@@ -18783,8 +20777,8 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
         updatedAt: nowIso
       });
     }
-    if (!response.ok) {
-      res.status(response.status === 402 ? 402 : response.status).json({
+    if (voteInitFailed) {
+      res.status(!response.ok ? response.status === 402 ? 402 : response.status : 400).json({
         configured: true,
         free: false,
         verified: false,
@@ -18831,7 +20825,8 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
       res.status(400).json({ error: "Receipt reference is required." });
       return;
     }
-    const tx = await readAwardDoc("award_transactions", referenceId) || getLedgerTransaction(referenceId);
+    await hydrateSupabaseSecretConfig();
+    const tx = await readAwardTxFromSupabase(referenceId).catch(() => null) || await readAwardDoc("award_transactions", referenceId) || getLedgerTransaction(referenceId);
     if (!tx) {
       res.status(404).json({ error: "Receipt not found." });
       return;
@@ -18857,125 +20852,176 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
   }));
   app2.post("/api/admin/awards/sync-ledger", requireFirebaseAuth, adminRateLimiter, safeAsync(async (req, res) => {
     if (!isVerifiedAdminRequest(req) || !req.authToken) {
-      res.status(403).json({ error: "Only verified administrators can sync awards ledger records to Firestore." });
+      res.status(403).json({ error: "Only verified administrators can sync awards ledger records." });
       return;
     }
-    if (!firebaseProjectId || !firestoreDatabaseId) {
-      res.status(503).json({ error: "Firebase project configuration is missing." });
-      return;
-    }
+    const sbToken = extractSupabaseToken(req);
+    await hydrateSupabaseSecretConfig(req.authToken);
     const pending = getLedgerSyncPendingItems();
-    const dbPath = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents`;
-    const commitUrl = `https://firestore.googleapis.com/v1/${dbPath}:commit`;
     let syncedNominees = 0;
     let syncedVotes = 0;
     const errors = [];
+    const nowIso = (/* @__PURE__ */ new Date()).toISOString();
     for (const nom of pending.nominees) {
-      const restRes = await fetch(commitUrl, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${req.authToken}`, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          writes: [
-            {
-              update: {
-                name: `${dbPath}/award_nominees/${nom.id}`,
-                fields: {
-                  id: { stringValue: nom.id },
-                  campaignId: { stringValue: nom.campaignId },
-                  categoryId: { stringValue: nom.categoryId },
-                  name: { stringValue: nom.name },
-                  bio: { stringValue: nom.bio || "" },
-                  photoUrl: { stringValue: nom.photoUrl || "" },
-                  promoImageUrl: { stringValue: nom.promoImageUrl || "" },
-                  location: { stringValue: nom.location || "" },
-                  phoneNumber: { stringValue: nom.phoneNumber || "" },
-                  email: { stringValue: nom.email || "" },
-                  status: { stringValue: "approved" },
-                  paymentStatus: { stringValue: nom.paymentStatus },
-                  registrationReference: { stringValue: nom.registrationReference },
-                  amountPaidZmw: { doubleValue: Number(nom.amountPaidZmw || 0) },
-                  voteCount: { integerValue: "0" },
-                  isWinner: { booleanValue: Boolean(nom.isWinner) },
-                  submittedByUid: { stringValue: nom.submittedByUid || "" }
+      try {
+        const [camp, cat] = await Promise.all([
+          fetchExistingSupabasePayload("awards_campaigns", nom.campaignId, { userAccessToken: sbToken }).catch(() => null),
+          fetchExistingSupabasePayload("award_categories", nom.categoryId, { userAccessToken: sbToken }).catch(() => null)
+        ]);
+        const sbPayload = {
+          id: nom.id,
+          campaignId: nom.campaignId,
+          categoryId: nom.categoryId,
+          name: nom.name,
+          bio: nom.bio || "",
+          photoUrl: nom.photoUrl || "",
+          promoImageUrl: nom.promoImageUrl || "",
+          location: nom.location || "",
+          phoneNumber: nom.phoneNumber || "",
+          email: nom.email || "",
+          socialLinks: nom.socialLinks || {},
+          status: "approved",
+          paymentStatus: nom.paymentStatus || "free",
+          registrationReference: nom.registrationReference,
+          amountPaidZmw: Number(nom.amountPaidZmw || 0),
+          voteCount: Number(nom.voteCount || 0),
+          isWinner: Boolean(nom.isWinner),
+          submittedByUid: nom.submittedByUid || "",
+          createdAt: nom.createdAt || nowIso,
+          updatedAt: nowIso
+        };
+        const batch = {
+          award_nominees: [sbPayload]
+        };
+        if (cat) {
+          batch.award_categories = [
+            { ...cat, id: nom.categoryId, nomineeCount: Math.max(0, Number(cat.nomineeCount || 0) + 1), updatedAt: nowIso }
+          ];
+        }
+        if (camp) {
+          batch.awards_campaigns = [
+            { ...camp, id: nom.campaignId, totalNominees: Math.max(0, Number(camp.totalNominees || 0) + 1), updatedAt: nowIso }
+          ];
+        }
+        const sbRes = await pushBatchToSupabase(batch, { userAccessToken: sbToken });
+        if (sbRes.ok) {
+          markLedgerNomineeSynced(nom.id);
+          syncedNominees += 1;
+          publicCatalogCache = null;
+          continue;
+        }
+      } catch {
+      }
+      if (firebaseProjectId && firestoreDatabaseId) {
+        try {
+          const dbPath = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents`;
+          const commitUrl = `https://firestore.googleapis.com/v1/${dbPath}:commit`;
+          const restRes = await fetch(commitUrl, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${req.authToken}`, "Content-Type": "application/json" },
+            body: JSON.stringify({
+              writes: [
+                {
+                  update: {
+                    name: `${dbPath}/award_nominees/${nom.id}`,
+                    fields: {
+                      id: { stringValue: nom.id },
+                      campaignId: { stringValue: nom.campaignId },
+                      categoryId: { stringValue: nom.categoryId },
+                      name: { stringValue: nom.name },
+                      bio: { stringValue: nom.bio || "" },
+                      photoUrl: { stringValue: nom.photoUrl || "" },
+                      promoImageUrl: { stringValue: nom.promoImageUrl || "" },
+                      location: { stringValue: nom.location || "" },
+                      phoneNumber: { stringValue: nom.phoneNumber || "" },
+                      email: { stringValue: nom.email || "" },
+                      status: { stringValue: "approved" },
+                      paymentStatus: { stringValue: nom.paymentStatus },
+                      registrationReference: { stringValue: nom.registrationReference },
+                      amountPaidZmw: { doubleValue: Number(nom.amountPaidZmw || 0) },
+                      voteCount: { integerValue: String(Math.max(0, Number(nom.voteCount || 0))) },
+                      isWinner: { booleanValue: Boolean(nom.isWinner) },
+                      submittedByUid: { stringValue: nom.submittedByUid || "" }
+                    }
+                  }
                 }
-              },
-              updateTransforms: [
-                { fieldPath: "createdAt", setToServerValue: "REQUEST_TIME" },
-                { fieldPath: "updatedAt", setToServerValue: "REQUEST_TIME" }
               ]
-            },
-            {
-              transform: {
-                document: `${dbPath}/awards_campaigns/${nom.campaignId}`,
-                fieldTransforms: [
-                  { fieldPath: "totalNominees", increment: { integerValue: "1" } },
-                  { fieldPath: "updatedAt", setToServerValue: "REQUEST_TIME" }
-                ]
-              }
-            },
-            {
-              transform: {
-                document: `${dbPath}/award_categories/${nom.categoryId}`,
-                fieldTransforms: [
-                  { fieldPath: "nomineeCount", increment: { integerValue: "1" } },
-                  { fieldPath: "updatedAt", setToServerValue: "REQUEST_TIME" }
-                ]
-              }
-            }
-          ]
-        }),
-        signal: AbortSignal.timeout(8e3)
-      });
-      if (restRes.ok) {
-        markLedgerNomineeSynced(nom.id);
-        syncedNominees += 1;
-      } else {
-        errors.push(`nominee ${nom.id}: HTTP ${restRes.status}`);
+            }),
+            signal: AbortSignal.timeout(8e3)
+          });
+          if (restRes.ok) {
+            markLedgerNomineeSynced(nom.id);
+            syncedNominees += 1;
+          } else {
+            errors.push(`nominee ${nom.id}: HTTP ${restRes.status}`);
+          }
+        } catch (err) {
+          errors.push(`nominee ${nom.id}: ${err instanceof Error ? err.message : "sync error"}`);
+        }
       }
     }
     for (const vote of pending.votes) {
       const qty = Math.max(1, Math.round(Number(vote.voteQuantity || 1)));
-      const restRes = await fetch(commitUrl, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${req.authToken}`, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          writes: [
-            {
-              transform: {
-                document: `${dbPath}/award_nominees/${vote.nomineeId}`,
-                fieldTransforms: [
-                  { fieldPath: "voteCount", increment: { integerValue: String(qty) } },
-                  { fieldPath: "updatedAt", setToServerValue: "REQUEST_TIME" }
-                ]
-              }
-            },
-            {
-              transform: {
-                document: `${dbPath}/award_categories/${vote.categoryId}`,
-                fieldTransforms: [
-                  { fieldPath: "totalVotes", increment: { integerValue: String(qty) } },
-                  { fieldPath: "updatedAt", setToServerValue: "REQUEST_TIME" }
-                ]
-              }
-            },
-            {
-              transform: {
-                document: `${dbPath}/awards_campaigns/${vote.campaignId}`,
-                fieldTransforms: [
-                  { fieldPath: "totalVotes", increment: { integerValue: String(qty) } },
-                  { fieldPath: "updatedAt", setToServerValue: "REQUEST_TIME" }
-                ]
-              }
-            }
-          ]
-        }),
-        signal: AbortSignal.timeout(8e3)
-      });
-      if (restRes.ok) {
+      const sbVoteRes = await incrementAwardVotesInSupabase({
+        campaignId: vote.campaignId,
+        categoryId: vote.categoryId,
+        nomineeId: vote.nomineeId,
+        voteQuantity: qty,
+        amountZmw: Number(vote.amountPaidZmw || 0),
+        paymentReference: vote.paymentReference,
+        nowIso: vote.verifiedAt || nowIso,
+        authToken: req.authToken,
+        supabaseAccessToken: sbToken,
+        txRecord: {
+          kind: "vote",
+          campaignTitle: vote.campaignTitle,
+          categoryName: vote.categoryName,
+          nomineeName: vote.nomineeName,
+          unitPriceZmw: vote.unitPriceZmw,
+          currency: vote.currency || "ZMW",
+          paymentMethod: vote.paymentMethod,
+          maskedPhone: vote.maskedPhone,
+          voterName: vote.voterName,
+          createdAt: vote.createdAt || nowIso
+        }
+      }).catch(() => ({ ok: false }));
+      if (sbVoteRes.ok) {
         markLedgerVoteSynced(vote.paymentReference);
         syncedVotes += 1;
-      } else {
-        errors.push(`vote ${vote.paymentReference}: HTTP ${restRes.status}`);
+        publicCatalogCache = null;
+        continue;
+      }
+      if (firebaseProjectId && firestoreDatabaseId) {
+        try {
+          const dbPath = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents`;
+          const commitUrl = `https://firestore.googleapis.com/v1/${dbPath}:commit`;
+          const restRes = await fetch(commitUrl, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${req.authToken}`, "Content-Type": "application/json" },
+            body: JSON.stringify({
+              writes: [
+                {
+                  transform: {
+                    document: `${dbPath}/award_nominees/${vote.nomineeId}`,
+                    fieldTransforms: [
+                      { fieldPath: "voteCount", increment: { integerValue: String(qty) } },
+                      { fieldPath: "updatedAt", setToServerValue: "REQUEST_TIME" }
+                    ]
+                  }
+                }
+              ]
+            }),
+            signal: AbortSignal.timeout(8e3)
+          });
+          if (restRes.ok) {
+            markLedgerVoteSynced(vote.paymentReference);
+            syncedVotes += 1;
+          } else {
+            errors.push(`vote ${vote.paymentReference}: HTTP ${restRes.status}`);
+          }
+        } catch (err) {
+          errors.push(`vote ${vote.paymentReference}: ${err instanceof Error ? err.message : "sync error"}`);
+        }
       }
     }
     res.json({ ok: errors.length === 0, syncedNominees, syncedVotes, errors });
@@ -18985,7 +21031,7 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
       res.status(403).json({ error: "Only verified administrators can inspect awards financial ledgers." });
       return;
     }
-    const [campaigns, categories, nominees, transactions, payments, votes, registrations, webhooks, auditLogs] = await Promise.all([
+    const [campaigns, categories, nominees, initialTransactions, payments, votes, registrations, webhooks, auditLogs] = await Promise.all([
       listAwardCollection("awards_campaigns", 200, req.authToken),
       listAwardCollection("award_categories", 300, req.authToken),
       listAwardCollection("award_nominees", 1e3, req.authToken),
@@ -18996,7 +21042,7 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
       listAwardCollection("award_webhook_events", 250, req.authToken),
       listAwardCollection("admin_audit_logs", 200, req.authToken)
     ]);
-    const ledgerSnap = getAdminLedgerSnapshot();
+    let ledgerSnap = getAdminLedgerSnapshot();
     const mergeUniqueById = (primary, fallback) => {
       const byId = /* @__PURE__ */ new Map();
       for (const row of fallback) {
@@ -19013,6 +21059,29 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
       updatedAt: serializeTimestampMaybe(r.updatedAt) || r.updatedAt,
       verifiedAt: serializeTimestampMaybe(r.verifiedAt) || r.verifiedAt
     })).sort((a, b) => Date.parse(String(b.createdAt || "")) - Date.parse(String(a.createdAt || "")));
+    const preMergedTxs = mergeUniqueById(initialTransactions, ledgerSnap.transactions);
+    const pendingAwardRefs = preMergedTxs.filter((t) => {
+      if (String(t.status || "") !== "pending") return false;
+      const createdMs = Date.parse(String(serializeTimestampMaybe(t.createdAt) || t.createdAt || "")) || 0;
+      return Date.now() - createdMs >= 8e3;
+    }).slice(0, 8).map((t) => String(t.paymentReference || t.id || "").trim()).filter(Boolean);
+    let transactions = initialTransactions;
+    if (pendingAwardRefs.length > 0 && getEffectiveLipilaConfig().apiKey) {
+      await Promise.all(
+        pendingAwardRefs.map(async (ref) => {
+          try {
+            if (ref.startsWith("ZED-NOM-")) {
+              await verifyAndFulfillNomineeRegistration(ref);
+            } else if (ref.startsWith("ZED-VOTE-")) {
+              await verifyAndFulfillPublicVote(ref);
+            }
+          } catch {
+          }
+        })
+      );
+      ledgerSnap = getAdminLedgerSnapshot();
+      transactions = await listAwardCollection("award_transactions", 400, req.authToken);
+    }
     const mergedNominees = mergeUniqueById(nominees, ledgerSnap.nominees);
     const mergedTransactions = mergeUniqueById(transactions, ledgerSnap.transactions);
     const mergedVotes = mergeUniqueById(votes, ledgerSnap.votes);
@@ -19645,6 +21714,40 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
         if (!Array.isArray(items)) continue;
         sanitized[tableName] = items.filter((item) => Boolean(item && typeof item === "object" && !Array.isArray(item))).slice(0, 1e3);
       }
+      const parseAwardTs = (val) => {
+        if (typeof val === "string") {
+          const ms = Date.parse(val);
+          return Number.isNaN(ms) ? 0 : ms;
+        }
+        if (val && typeof val === "object") {
+          const o = val;
+          const sec = typeof o.seconds === "number" ? o.seconds : typeof o._seconds === "number" ? o._seconds : null;
+          if (sec !== null && Number.isFinite(sec)) return sec * 1e3;
+        }
+        return 0;
+      };
+      for (const protectedTbl of ["awards_campaigns", "award_categories", "award_nominees"]) {
+        const incomingRows = sanitized[protectedTbl];
+        if (!incomingRows || incomingRows.length === 0) continue;
+        const existingRows = await listSupabaseRows(protectedTbl, 1e3, { userAccessToken: sbToken }).catch(() => []);
+        if (existingRows.length === 0) continue;
+        const existingById = /* @__PURE__ */ new Map();
+        for (const row of existingRows) {
+          const rid = String(row.id || "").trim();
+          if (rid) existingById.set(rid, row);
+        }
+        const filtered = incomingRows.filter((item) => {
+          const rid = String(item.id || "").trim();
+          if (!rid) return true;
+          const existing = existingById.get(rid);
+          if (!existing) return true;
+          const exTs = parseAwardTs(existing.updatedAt || existing.updated_at);
+          const inTs = parseAwardTs(item.updatedAt || item.updated_at);
+          return !(exTs > inTs);
+        });
+        if (filtered.length > 0) sanitized[protectedTbl] = filtered;
+        else delete sanitized[protectedTbl];
+      }
       const result = await pushBatchToSupabase(sanitized, { userAccessToken: sbToken });
       if (!result.ok && result.totalPushed === 0 && result.error) {
         res.status(503).json(result);
@@ -19753,19 +21856,23 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
             followersCount: Number(existing?.followersCount ?? 0),
             followingCount: Number(existing?.followingCount ?? 0),
             followerIds: Array.isArray(existing?.followerIds) ? existing.followerIds : [],
-            followingIds: Array.isArray(existing?.followingIds) ? existing.followingIds : []
+            followingIds: Array.isArray(existing?.followingIds) ? existing.followingIds : [],
+            ...typeof existing?.avatarUrl === "string" && existing.avatarUrl.trim() && !(typeof record.avatarUrl === "string" && record.avatarUrl.trim()) ? { avatarUrl: existing.avatarUrl.trim() } : {},
+            ...typeof existing?.coverUrl === "string" && existing.coverUrl.trim() && !(typeof record.coverUrl === "string" && record.coverUrl.trim()) ? { coverUrl: existing.coverUrl.trim() } : {}
           } : table === "artist_profiles" ? {
             uid: req.uid,
             id: req.uid,
             followersCount: Number(existing?.followersCount ?? 0),
             followingCount: Number(existing?.followingCount ?? 0),
-            followerIds: Array.isArray(existing?.followerIds) ? existing.followerIds : []
+            followerIds: Array.isArray(existing?.followerIds) ? existing.followerIds : [],
+            ...typeof existing?.avatarUrl === "string" && existing.avatarUrl.trim() && !(typeof record.avatarUrl === "string" && record.avatarUrl.trim()) ? { avatarUrl: existing.avatarUrl.trim() } : {}
           } : table === "music_tracks" ? {
             artistId: existing?.artistId || req.uid,
-            artistName: existing?.artistName || record.artistName,
+            artistName: typeof existing?.artistName === "string" && existing.artistName.trim() ? existing.artistName : typeof record.artistName === "string" && record.artistName.trim() ? record.artistName.trim().slice(0, 120) : void 0,
             featured: Boolean(existing?.featured ?? false)
           } : table === "albums" || table === "videos" ? {
-            artistId: req.uid,
+            artistId: existing?.artistId || req.uid,
+            artistName: typeof existing?.artistName === "string" && existing.artistName.trim() ? existing.artistName : typeof record.artistName === "string" && record.artistName.trim() ? record.artistName.trim().slice(0, 120) : void 0,
             featured: Boolean(existing?.featured ?? false)
           } : table === "playlists" ? {
             ownerId: req.uid,
@@ -19926,9 +22033,9 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
         0,
         Number(targetArtistExisting?.followersCount ?? 0) || 0
       );
-      const nextFollowingCount = hasFollowingList ? Math.max(nextFollowingIds.length, prevFollowingCount + delta) : Math.max(0, prevFollowingCount + delta);
-      const nextFollowersCount = hasFollowerList ? Math.max(nextFollowerIds.length, prevFollowersCount + delta) : Math.max(0, prevFollowersCount + delta);
-      const nextArtistFollowersCount = hasArtistFollowerList ? Math.max(nextArtistFollowerIds.length, prevArtistFollowersCount + delta) : Math.max(0, prevArtistFollowersCount + delta);
+      const nextFollowingCount = hasFollowingList ? nextFollowingIds.length : Math.max(0, prevFollowingCount + delta);
+      const nextFollowersCount = hasFollowerList ? nextFollowerIds.length : Math.max(0, prevFollowersCount + delta);
+      const nextArtistFollowersCount = hasArtistFollowerList ? nextArtistFollowerIds.length : Math.max(0, prevArtistFollowersCount + delta);
       const nowIso = (/* @__PURE__ */ new Date()).toISOString();
       const updatedFollowerProfile = {
         ...followerExisting || {
@@ -20048,6 +22155,10 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
         existingSelf.displayName || incomingProfile?.displayName || (req.userEmail ? req.userEmail.split("@")[0] : "Zedvevo Member")
       ).slice(0, 120);
       const selfIsAdmin = isVerifiedAdminRequest(req) || String(existingSelf.role || "").toLowerCase() === "admin" || ADMIN_EMAILS.has(String(req.userEmail || "").trim().toLowerCase());
+      const existingSelfArtist = await fetchExistingSupabasePayload("artist_profiles", req.uid).catch(() => null);
+      const preservedSelfAvatar = String(
+        typeof existingSelf.avatarUrl === "string" && existingSelf.avatarUrl.trim() || typeof existingSelfArtist?.avatarUrl === "string" && existingSelfArtist.avatarUrl.trim() || typeof incomingProfile?.avatarUrl === "string" && incomingProfile.avatarUrl.trim() || ""
+      ).trim();
       const selfPayload = {
         ...existingSelf,
         uid: req.uid,
@@ -20056,7 +22167,7 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
         role: selfIsAdmin ? "admin" : existingSelf.role || (typeof incomingProfile?.role === "string" && incomingProfile.role !== "admin" ? incomingProfile.role : "listener"),
         verified: Boolean(existingSelf.verified ?? selfIsAdmin),
         featured: Boolean(existingSelf.featured ?? false),
-        avatarUrl: existingSelf.avatarUrl || (typeof incomingProfile?.avatarUrl === "string" ? incomingProfile.avatarUrl : ""),
+        ...preservedSelfAvatar ? { avatarUrl: preservedSelfAvatar } : {},
         bio: existingSelf.bio || (typeof incomingProfile?.bio === "string" ? incomingProfile.bio.slice(0, 1e3) : ""),
         genre: existingSelf.genre || (typeof incomingProfile?.genre === "string" ? incomingProfile.genre.slice(0, 80) : ""),
         country: existingSelf.country || (typeof incomingProfile?.country === "string" ? incomingProfile.country.slice(0, 80) : ""),
@@ -20065,7 +22176,7 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
         followersCount: Math.max(0, Number(existingSelf.followersCount ?? 0) || 0),
         followerIds: toUnique(existingSelf.followerIds),
         followingIds: nextSelfFollowing,
-        followingCount: Math.max(nextSelfFollowing.length, prevSelfFollowingCount + addedCount),
+        followingCount: nextSelfFollowing.length,
         createdAt: existingSelf.createdAt || nowIso,
         updatedAt: nowIso
       };
@@ -20119,7 +22230,7 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
               id: uid,
               uid,
               followingIds: nextF,
-              followingCount: Math.max(nextF.length, prevCount + diff),
+              followingCount: nextF.length,
               updatedAt: nowIso
             });
           }
@@ -21206,7 +23317,11 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
       ...typeof body.city === "string" ? { city: body.city.trim().slice(0, 80) } : basePublic.city ? { city: basePublic.city } : {},
       ...typeof body.location === "string" ? { location: body.location.trim().slice(0, 120) } : basePublic.location ? { location: basePublic.location } : {},
       ...typeof body.bio === "string" ? { bio: body.bio.trim().slice(0, 1e3) } : basePublic.bio ? { bio: basePublic.bio } : {},
-      ...typeof body.avatarUrl === "string" ? { avatarUrl: body.avatarUrl.trim().slice(0, 2048) } : basePublic.avatarUrl ? { avatarUrl: basePublic.avatarUrl } : {},
+      ...typeof body.avatarUrl === "string" ? { avatarUrl: body.avatarUrl.trim().slice(0, 2048) } : typeof basePublic.avatarUrl === "string" && basePublic.avatarUrl.trim() || typeof baseArtist.avatarUrl === "string" && baseArtist.avatarUrl.trim() ? {
+        avatarUrl: String(
+          typeof basePublic.avatarUrl === "string" && basePublic.avatarUrl.trim() || typeof baseArtist.avatarUrl === "string" && baseArtist.avatarUrl.trim()
+        ).slice(0, 2048)
+      } : {},
       ...typeof body.coverUrl === "string" ? { coverUrl: body.coverUrl.trim().slice(0, 2048) } : basePublic.coverUrl ? { coverUrl: basePublic.coverUrl } : {},
       ...typeof body.contactEmail === "string" ? { contactEmail: body.contactEmail.trim().slice(0, 254) } : nextEmail ? { contactEmail: nextEmail } : {},
       ...typeof body.contactPhone === "string" ? { contactPhone: body.contactPhone.trim().slice(0, 40) } : basePublic.contactPhone ? { contactPhone: basePublic.contactPhone } : {}
@@ -21223,6 +23338,9 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
     };
     let updatedArtistDoc = null;
     if (finalRole !== "listener" || sbArtist) {
+      const preservedArtistAvatar = typeof body.avatarUrl === "string" ? body.avatarUrl.trim().slice(0, 2048) : String(
+        typeof baseArtist.avatarUrl === "string" && baseArtist.avatarUrl.trim() || typeof publicUpdates.avatarUrl === "string" && publicUpdates.avatarUrl.trim() || ""
+      ).slice(0, 2048);
       updatedArtistDoc = {
         uid: targetUid,
         artistName: displayName,
@@ -21230,7 +23348,7 @@ data: ${JSON.stringify({ ok: true, mode: "stream", ts: realtimeVersionTs })}
         country: String(publicUpdates.country || baseArtist.country || "Zambia").slice(0, 80),
         city: String(publicUpdates.city || baseArtist.city || "Lusaka").slice(0, 80),
         bio: String(publicUpdates.bio || baseArtist.bio || "").slice(0, 1e3),
-        avatarUrl: String(publicUpdates.avatarUrl || baseArtist.avatarUrl || ""),
+        ...preservedArtistAvatar ? { avatarUrl: preservedArtistAvatar } : {},
         verified: Boolean(publicUpdates.verified),
         followersCount: Number(publicUpdates.followersCount ?? 0),
         followingCount: Number(publicUpdates.followingCount ?? 0),

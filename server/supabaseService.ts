@@ -1600,7 +1600,7 @@ export async function upsertLipilaTransactionRowInSupabase(
 }
 
 export async function listLipilaTransactionRowsFromSupabase(
-  limitCount = 500,
+  limitCount = 2000,
   options?: { userAccessToken?: string }
 ): Promise<{ ok: boolean; rows: Record<string, unknown>[]; missingTable?: boolean }> {
   const reader = resolveReadClient(options?.userAccessToken);
@@ -1610,7 +1610,7 @@ export async function listLipilaTransactionRowsFromSupabase(
       .from('lipila_transactions')
       .select('id,payload,status,workflow_status,failure_reason,provider_transaction_id,updated_at')
       .order('updated_at', { ascending: false })
-      .limit(Math.min(Math.max(1, limitCount), 1000));
+      .limit(Math.min(Math.max(1, limitCount), 5000));
     if (error) {
       if (error.code === 'PGRST205' || error.code === '42P01') {
         return { ok: false, rows: [], missingTable: true };

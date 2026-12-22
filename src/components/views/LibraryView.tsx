@@ -22,6 +22,7 @@ import { AdSlot } from '../AdSlot';
 import { SmartImage } from '../SmartImage';
 import { formatFollowersMetric } from '../../utils/formatMetrics';
 import { formatBytes } from '../../services/downloadMetaService';
+import { isZedvevoHostedMediaUrl } from '../../utils/mediaMetadata';
 
 interface LibraryViewProps {
   setActiveTab: (tab: string) => void;
@@ -560,7 +561,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   ? (foundTrack.brandedAudioUrl || foundTrack.originalAudioUrl || foundTrack.audioUrl) &&
                       foundTrack.downloadPermitted !== false
                   : foundVideo
-                    ? (foundVideo.allowedDownloadUrl || foundVideo.videoUrl || '').startsWith('/uploads/') &&
+                    ? isZedvevoHostedMediaUrl(foundVideo.allowedDownloadUrl || foundVideo.videoUrl) &&
                       foundVideo.downloadPermitted !== false
                     : false
               );

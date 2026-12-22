@@ -31,7 +31,7 @@ async function checkServerBuildVersionAndResetIfChanged(): Promise<void> {
     if (activeBuildId !== nextBuildId) {
       activeBuildId = nextBuildId;
       setStoredBuildId(nextBuildId);
-      await purgeStaleBrowserCaches(true, true);
+      await purgeStaleBrowserCaches(true, false);
       const isMediaPlaying = Array.from(document.querySelectorAll('audio, video')).some(
         (el) => !(el as HTMLMediaElement).paused
       );
@@ -60,7 +60,7 @@ if (typeof window !== 'undefined') {
     } catch {
       // Proceed without session guard if storage blocked
     }
-    void purgeStaleBrowserCaches(true, true).finally(() => {
+    void purgeStaleBrowserCaches(true, false).finally(() => {
       window.location.reload();
     });
   });

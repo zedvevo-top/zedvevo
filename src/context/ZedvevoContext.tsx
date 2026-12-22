@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useMemo } from 'react';
-import { broadcastLiveDataSync, clearStaleLocalDataCaches, purgeStaleBrowserCaches } from '../utils/refreshHelper';
+import { broadcastLiveDataSync, purgeStaleBrowserCaches } from '../utils/refreshHelper';
 import {
   User,
   onAuthStateChanged,
@@ -140,12 +140,14 @@ import {
   JingleProcessingResult,
   fetchAdminAwardsLedger,
   initiatePublicAwardVoteApi,
+  fetchMyLipilaTransactionsApi,
 } from '../services/uploadService';
 import { getAudioFromVault } from '../utils/audioVault';
 import {
   buildSongMetadataFields,
   buildVideoMetadataFields,
   deriveVariantsFromManagedUrl,
+  isZedvevoHostedMediaUrl,
   resolveTrackArtwork,
   resolveVideoArtwork,
   toSupabaseCdnUrl,
@@ -742,6 +744,133 @@ function writeLocalLikes(uid: string, items: UnifiedLike[]): void {
   } catch {
     // Ignore storage quota error
   }
+}
+
+const SITE_METRICS_CACHE_KEY = 'zedvevo_site_metrics_cache_v1';
+
+function mergeSiteMetricsMonotonic(prev: SiteMetrics, incoming: Partial<SiteMetrics>): SiteMetrics {
+  const todayKey = new Date().toISOString().split('T')[0];
+  const nextDayKey = typeof incoming.dayKey === 'string' && incoming.dayKey ? incoming.dayKey : prev.dayKey || todayKey;
+  const prevSameDay = prev.dayKey === todayKey;
+  const incSameDay = nextDayKey === todayKey;
+  const prevDaily = prevSameDay ? Number(prev.dailyViews || 0) : 0;
+  const incDaily = incSameDay ? Number(incoming.dailyViews || 0) : 0;
+  return {
+    id: 'global',
+    totalViews: Math.max(Number(prev.totalViews || 0), Number(incoming.totalViews || 0)),
+    dailyViews: Math.max(prevDaily, incDaily),
+    yesterdayViews: Math.max(Number(prev.yesterdayViews || 0), Number(incoming.yesterdayViews || 0)),
+    weeklyViews: Math.max(Number(prev.weeklyViews || 0), Number(incoming.weeklyViews || 0)),
+    monthlyViews: Math.max(Number(prev.monthlyViews || 0), Number(incoming.monthlyViews || 0)),
+    registeredVisitors: Math.max(Number(prev.registeredVisitors || 0), Number(incoming.registeredVisitors || 0)),
+    persistence: typeof incoming.persistence === 'string' ? incoming.persistence : prev.persistence,
+    dayKey: todayKey,
+    activeVisitors: Math.max(1, Number(incoming.activeVisitors ?? prev.activeVisitors ?? 1)),
+    updatedAt: incoming.updatedAt || prev.updatedAt || new Date().toISOString(),
+  };
+}
+
+function readSiteMetricsLocal(): SiteMetrics {
+  const todayKey = new Date().toISOString().split('T')[0];
+  const fallback: SiteMetrics = {
+    id: 'global',
+    totalViews: 0,
+    dailyViews: 0,
+    yesterdayViews: 0,
+    weeklyViews: 0,
+    monthlyViews: 0,
+    registeredVisitors: 0,
+    dayKey: todayKey,
+    activeVisitors: 1,
+  };
+  try {
+    const raw = localStorage.getItem(SITE_METRICS_CACHE_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<SiteMetrics>;
+    if (!parsed || typeof parsed !== 'object') return fallback;
+    return mergeSiteMetricsMonotonic(fallback, parsed);
+  } catch {
+    return fallback;
+  }
+}
+
+function writeSiteMetricsLocal(metrics: SiteMetrics): void {
+  try {
+    localStorage.setItem(SITE_METRICS_CACHE_KEY, JSON.stringify(metrics));
+  } catch {
+    // Ignore storage error
+  }
+}
+
+function getUploadPaymentsCacheKey(uid: string): string {
+  return `zedvevo_upload_payments_v1_${uid}`;
+}
+
+function readUploadPaymentsLocal(uid: string): UploadPayment[] {
+  if (!uid) return [];
+  try {
+    const raw = localStorage.getItem(getUploadPaymentsCacheKey(uid));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as UploadPayment[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeUploadPaymentsLocal(uid: string, items: UploadPayment[]): void {
+  if (!uid) return;
+  try {
+    localStorage.setItem(getUploadPaymentsCacheKey(uid), JSON.stringify(items));
+  } catch {
+    // Ignore storage quota error
+  }
+}
+
+function mergeUploadPaymentsList(prev: UploadPayment[], incoming: UploadPayment[]): UploadPayment[] {
+  const map = new Map<string, UploadPayment>();
+  const rankStatus = (st?: string): number => {
+    if (st === 'paid') return 4;
+    if (st && ['insufficient_funds', 'declined', 'cancelled', 'timeout', 'failed'].includes(st)) return 3;
+    if (st === 'pending') return 2;
+    return 1;
+  };
+  for (const p of prev) {
+    const k = p.paymentReference || p.id;
+    if (k) map.set(k, p);
+  }
+  for (const inc of incoming) {
+    const k = inc.paymentReference || inc.id;
+    if (!k) continue;
+    const ex = map.get(k);
+    if (!ex) {
+      map.set(k, inc);
+      continue;
+    }
+    const exTs = Date.parse(String(ex.updatedAt || ex.createdAt || '')) || 0;
+    const incTs = Date.parse(String(inc.updatedAt || inc.createdAt || '')) || 0;
+    const newer = incTs >= exTs ? { ...ex, ...inc } : { ...inc, ...ex };
+    const status = rankStatus(ex.status) > rankStatus(inc.status) ? ex.status : rankStatus(inc.status) > rankStatus(ex.status) ? inc.status : newer.status;
+    const workflowStatus =
+      ex.workflowStatus === 'UPLOAD_COMPLETED'
+        ? 'UPLOAD_COMPLETED'
+        : inc.workflowStatus === 'UPLOAD_COMPLETED'
+          ? 'UPLOAD_COMPLETED'
+          : newer.workflowStatus;
+    map.set(k, {
+      ...newer,
+      status,
+      workflowStatus,
+      uploadAuthProof: inc.uploadAuthProof || ex.uploadAuthProof,
+      contentId: inc.contentId || ex.contentId,
+      consumedByMedia: Boolean(inc.consumedByMedia || ex.consumedByMedia),
+    });
+  }
+  return Array.from(map.values()).sort(
+    (a, b) =>
+      (Date.parse(String(b.updatedAt || b.createdAt || '')) || 0) -
+      (Date.parse(String(a.updatedAt || a.createdAt || '')) || 0)
+  );
 }
 
 function getLocalStreamHistoryKey(uid: string): string {
@@ -1778,13 +1907,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     dailyViews: 0,
     dayKey: new Date().toISOString().split('T')[0],
   });
-  const [serverSiteMetrics, setServerSiteMetrics] = useState<SiteMetrics>({
-    id: 'global',
-    totalViews: 0,
-    dailyViews: 0,
-    dayKey: new Date().toISOString().split('T')[0],
-    activeVisitors: 1,
-  });
+  const [serverSiteMetrics, setServerSiteMetrics] = useState<SiteMetrics>(() => readSiteMetricsLocal());
   const [jingleSettings, setJingleSettings] = useState<JingleSettings>(DEFAULT_JINGLE_SETTINGS);
   const [audioProcessingJobs, setAudioProcessingJobs] = useState<AudioProcessingJob[]>([]);
   const [downloadRecords, setDownloadRecords] = useState<DownloadRecord[]>([]);
@@ -1839,6 +1962,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const lastRemoteSupabaseTsRef = useRef(0);
   const supabaseMirrorInFlightRef = useRef(false);
   const autoMediaMigrationDoneRef = useRef(false);
+  const recentVoteProtectRef = useRef<Map<string, { minVotes: number; expiresAt: number }>>(new Map());
   const [downloadProgress, setDownloadProgress] = useState<Record<string, number>>({});
   const [recentTrackIds, setRecentTrackIds] = useState<string[]>(() => {
     try {
@@ -2926,6 +3050,57 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setFirebaseAdminDiagnosticMode(isAdmin);
   }, [isAdmin]);
 
+  // Hydrate signed-in user's upload payment history from durable local cache + Supabase backend
+  useEffect(() => {
+    const uid = firebaseUser?.uid;
+    if (!uid) return;
+    let active = true;
+    const localCached = readUploadPaymentsLocal(uid);
+    if (localCached.length > 0) {
+      setUploadPayments((prev) => mergeUploadPaymentsList(prev, localCached));
+    }
+    void fetchMyLipilaTransactionsApi()
+      .then((list) => {
+        if (!active || !Array.isArray(list) || list.length === 0) return;
+        const mapped: UploadPayment[] = list.map((item) => ({
+          id: item.id || item.paymentReference.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 120),
+          paymentReference: item.paymentReference,
+          providerTransactionId: item.providerTransactionId,
+          userId: uid,
+          userEmail: firebaseUser.email || '',
+          uploadId: item.uploadId,
+          uploadType: item.uploadType,
+          title: item.title,
+          amount: 12,
+          currency: 'ZMW',
+          paymentMethod: item.paymentMethod,
+          phoneNumber: item.phoneNumber,
+          status: item.status,
+          workflowStatus: item.workflowStatus,
+          failureReason: item.failureReason,
+          statusMessage: item.statusMessage,
+          uploadAuthProof: item.uploadAuthToken,
+          contentId: item.contentId,
+          uploadProgress: item.uploadProgress,
+          consumedByMedia: item.consumedByMedia,
+          mediaProcessingFailed: item.mediaProcessingFailed,
+          mediaError: item.mediaError,
+          verifiedAt: item.verifiedAt,
+          createdAt: item.createdAt,
+          updatedAt: item.updatedAt,
+        }));
+        setUploadPayments((prev) => {
+          const merged = mergeUploadPaymentsList(prev, mapped);
+          writeUploadPaymentsLocal(uid, merged);
+          return merged;
+        });
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [firebaseUser?.uid]);
+
   // Public Catalog Live Listeners (disconnected when Supabase is primary to avoid Firebase 429 quota exhaustion)
   useEffect(() => {
     if (FIRESTORE_CATALOG_DISCONNECTED) {
@@ -3178,7 +3353,11 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         });
         if (res.ok && active) {
           const data = (await res.json()) as SiteMetrics;
-          setServerSiteMetrics(data);
+          setServerSiteMetrics((prev) => {
+            const merged = mergeSiteMetricsMonotonic(prev, data);
+            writeSiteMetricsLocal(merged);
+            return merged;
+          });
         }
       } catch {
         // Non-fatal if offline
@@ -3242,9 +3421,14 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       id: 'global',
       totalViews: Math.max(fsTotal, srvTotal),
       dailyViews: Math.max(fsDaily, srvDaily),
+      yesterdayViews: Number(serverSiteMetrics.yesterdayViews) || 0,
+      weeklyViews: Math.max(Number(serverSiteMetrics.weeklyViews) || 0, Math.max(fsTotal, srvTotal) > 0 ? Math.max(fsDaily, srvDaily) : 0),
+      monthlyViews: Math.max(Number(serverSiteMetrics.monthlyViews) || 0, Math.max(fsTotal, srvTotal) > 0 ? Math.max(fsDaily, srvDaily) : 0),
+      registeredVisitors: Number(serverSiteMetrics.registeredVisitors) || 0,
+      persistence: serverSiteMetrics.persistence,
       dayKey: todayKey,
       activeVisitors: Math.max(1, Number(serverSiteMetrics.activeVisitors) || 1),
-      updatedAt: firestoreSiteMetrics.updatedAt || serverSiteMetrics.updatedAt,
+      updatedAt: serverSiteMetrics.updatedAt || firestoreSiteMetrics.updatedAt,
     };
   }, [firestoreSiteMetrics, serverSiteMetrics]);
 
@@ -8569,7 +8753,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
 
     const candidateFileUrl = params.authorizedUrl || params.fileUrl || '';
-    const isAuthorizedLocalFile = candidateFileUrl.startsWith('/uploads/');
+    const isAuthorizedLocalFile = isZedvevoHostedMediaUrl(candidateFileUrl);
     if ((params.isYouTube && !isAuthorizedLocalFile) || !isAuthorizedLocalFile) {
       throw new Error('Streaming available – Download not authorized.');
     }
@@ -9060,11 +9244,11 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       createdAt: nowIso,
       updatedAt: nowIso,
     };
-    setUploadPayments((prev) =>
-      prev.some((p) => p.id === cleanPayId)
-        ? prev.map((p) => (p.id === cleanPayId ? { ...p, ...payObj } : p))
-        : [payObj, ...prev]
-    );
+    setUploadPayments((prev) => {
+      const next = mergeUploadPaymentsList(prev, [payObj]);
+      writeUploadPaymentsLocal(firebaseUser.uid, next);
+      return next;
+    });
     if (FIRESTORE_CATALOG_DISCONNECTED) {
       void recordActivityLog({
         actionType: hadLocal ? 'payment_status_updated' : 'payment_created',
@@ -13445,6 +13629,9 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     if (FIRESTORE_CATALOG_DISCONNECTED) {
       if (!target) throw new Error('Nominee not found.');
+      recentVoteProtectRef.current.delete(nomineeId);
+      recentVoteProtectRef.current.delete(target.categoryId);
+      recentVoteProtectRef.current.delete(target.campaignId);
       const updatedNominee: AwardNominee = { ...target, voteCount: nextVotes, updatedAt: nowIso };
       const updatedNominees = awardNominees.map((n) => (n.id === nomineeId ? updatedNominee : n));
       setAwardNominees(updatedNominees);
@@ -13470,6 +13657,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         ...(updatedCamp ? { awards_campaigns: [{ ...(updatedCamp as unknown as Record<string, unknown>), id: updatedCamp.id }] } : {}),
       });
       if (!res.ok) throw new Error(res.error || 'Could not update nominee votes in Supabase.');
+      broadcastLiveDataSync('award-vote');
       logAdminAction('Adjusted Nominee Votes', 'award_nominee', nomineeId, `Votes set to ${nextVotes}`);
       return;
     }
@@ -13536,23 +13724,28 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           ? Math.max(0, Math.round(apiRes.nextVoteCount))
           : nextVoteCount;
       const nowIso = new Date().toISOString();
+      const protectUntil = Date.now() + 25_000;
+      recentVoteProtectRef.current.set(params.nomineeId, { minVotes: confirmedVotes, expiresAt: protectUntil });
       setAwardNominees((prev) =>
         prev.map((n) => (n.id === params.nomineeId ? { ...n, voteCount: confirmedVotes, updatedAt: nowIso } : n))
       );
       setAwardCategories((prev) =>
-        prev.map((c) =>
-          c.id === params.categoryId
-            ? { ...c, totalVotes: Math.max(0, Number(c.totalVotes || 0) + qty), updatedAt: nowIso }
-            : c
-        )
+        prev.map((c) => {
+          if (c.id !== params.categoryId) return c;
+          const nextTotal = Math.max(0, Number(c.totalVotes || 0) + qty);
+          recentVoteProtectRef.current.set(params.categoryId, { minVotes: nextTotal, expiresAt: protectUntil });
+          return { ...c, totalVotes: nextTotal, updatedAt: nowIso };
+        })
       );
       setAwardsCampaigns((prev) =>
-        prev.map((c) =>
-          c.id === params.campaignId
-            ? { ...c, totalVotes: Math.max(0, Number(c.totalVotes || 0) + qty), updatedAt: nowIso }
-            : c
-        )
+        prev.map((c) => {
+          if (c.id !== params.campaignId) return c;
+          const nextTotal = Math.max(0, Number(c.totalVotes || 0) + qty);
+          recentVoteProtectRef.current.set(params.campaignId, { minVotes: nextTotal, expiresAt: protectUntil });
+          return { ...c, totalVotes: nextTotal, updatedAt: nowIso };
+        })
       );
+      broadcastLiveDataSync('award-vote');
       logAdminAction('Admin Free Vote', 'award_nominee', params.nomineeId, `+${qty} votes (${apiRes.paymentReference})`);
       return { paymentReference: apiRes.paymentReference, nextVoteCount: confirmedVotes };
     }
@@ -13810,6 +14003,21 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           const existingTs = parseAnyTsMs(existing.updatedAt || existing.createdAt);
           const nextTs = parseAnyTsMs(next.updatedAt || next.createdAt);
           const baseMerged = nextTs >= existingTs ? { ...existing, ...next } : { ...next, ...existing };
+          const guard = recentVoteProtectRef.current.get(k);
+          if (guard && guard.expiresAt > Date.now()) {
+            if (typeof baseMerged.voteCount === 'number' || typeof existing.voteCount === 'number') {
+              baseMerged.voteCount = Math.max(Number(baseMerged.voteCount || 0), guard.minVotes);
+            }
+            if (typeof baseMerged.totalVotes === 'number' || typeof existing.totalVotes === 'number') {
+              baseMerged.totalVotes = Math.max(Number(baseMerged.totalVotes || 0), guard.minVotes);
+            }
+          } else if (nextTs === existingTs) {
+            for (const voteKey of ['voteCount', 'totalVotes']) {
+              if (typeof next[voteKey] === 'number' || typeof existing[voteKey] === 'number') {
+                baseMerged[voteKey] = Math.max(Number(next[voteKey] || 0), Number(existing[voteKey] || 0));
+              }
+            }
+          }
           const preserved =
             keyField === 'uid' ? preserveMediaFields(existing, baseMerged) : baseMerged;
           map.set(k, preserved as T);
@@ -13829,14 +14037,23 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const idx = prev.findIndex((item) => String(item[keyField] || '') === k);
         if (idx === -1) return [record, ...prev];
         const next = prev.slice();
-        const combined = { ...prev[idx], ...record };
+        const combined = { ...prev[idx], ...record } as Record<string, unknown>;
+        const guard = recentVoteProtectRef.current.get(k);
+        if (guard && guard.expiresAt > Date.now()) {
+          if (typeof combined.voteCount === 'number') {
+            combined.voteCount = Math.max(Number(combined.voteCount || 0), guard.minVotes);
+          }
+          if (typeof combined.totalVotes === 'number') {
+            combined.totalVotes = Math.max(Number(combined.totalVotes || 0), guard.minVotes);
+          }
+        }
         next[idx] =
           keyField === 'uid'
             ? (preserveMediaFields(
                 prev[idx] as unknown as Record<string, unknown>,
-                combined as unknown as Record<string, unknown>
+                combined
               ) as T)
-            : combined;
+            : (combined as T);
         return next;
       });
     };
@@ -14118,7 +14335,14 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
                     merged[numKey] = Math.max(Number(incRec[numKey] || 0), Number(exRec[numKey] || 0));
                   }
                 }
-                if (incTs === exTs) {
+                const guard = recentVoteProtectRef.current.get(k);
+                if (guard && guard.expiresAt > Date.now()) {
+                  for (const voteKey of ['voteCount', 'totalVotes']) {
+                    if (typeof incRec[voteKey] === 'number' || typeof exRec[voteKey] === 'number') {
+                      merged[voteKey] = Math.max(Number(merged[voteKey] || 0), guard.minVotes);
+                    }
+                  }
+                } else if (incTs === exTs) {
                   for (const voteKey of ['voteCount', 'totalVotes']) {
                     if (typeof incRec[voteKey] === 'number' || typeof exRec[voteKey] === 'number') {
                       merged[voteKey] = Math.max(Number(incRec[voteKey] || 0), Number(exRec[voteKey] || 0));
@@ -14292,7 +14516,6 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
               if (rid) applySettingRow(rid, row);
             }
           }
-          clearStaleLocalDataCaches();
         })
         .catch(() => {})
         .finally(() => {
@@ -14341,7 +14564,6 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
 
       const isDel = eventType === 'DELETE' || !record;
-      clearStaleLocalDataCaches();
       switch (table) {
         case 'public_profiles':
           if (isDel) applyDelete(setProfiles, id, 'uid');
@@ -14534,7 +14756,44 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
                 const cleanPayId = ref.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 120);
                 setUploadPayments((prev) => {
                   const idx = prev.findIndex((p) => p.paymentReference === ref || p.id === cleanPayId);
-                  if (idx === -1) return prev;
+                  const uid = auth.currentUser?.uid || '';
+                  if (idx === -1) {
+                    if (uid && String(rec.userId || '') === uid) {
+                      const created: UploadPayment = {
+                        id: cleanPayId,
+                        paymentReference: ref,
+                        providerTransactionId:
+                          typeof rec.providerTransactionId === 'string' ? rec.providerTransactionId : undefined,
+                        userId: uid,
+                        userEmail: auth.currentUser?.email || '',
+                        uploadId: String(rec.uploadId || ''),
+                        uploadType: rec.uploadType === 'video' ? 'video' : 'song',
+                        title: typeof rec.title === 'string' ? rec.title : undefined,
+                        amount: 12,
+                        currency: 'ZMW',
+                        paymentMethod:
+                          (rec.network as MobileMoneyNetwork) || 'MTN Mobile Money',
+                        phoneNumber: String(rec.phoneNumber || ''),
+                        status: (String(rec.status || 'pending') as UploadPayment['status']),
+                        workflowStatus: rec.workflowStatus as UploadPayment['workflowStatus'],
+                        failureReason: typeof rec.failureReason === 'string' ? rec.failureReason : undefined,
+                        statusMessage: typeof rec.statusMessage === 'string' ? rec.statusMessage : undefined,
+                        contentId: typeof rec.contentId === 'string' ? rec.contentId : undefined,
+                        uploadProgress: typeof rec.uploadProgress === 'number' ? rec.uploadProgress : undefined,
+                        verifiedAt: typeof rec.verifiedAt === 'string' ? rec.verifiedAt : undefined,
+                        consumedByMedia: typeof rec.consumedByMedia === 'boolean' ? rec.consumedByMedia : undefined,
+                        mediaProcessingFailed:
+                          typeof rec.mediaProcessingFailed === 'boolean' ? rec.mediaProcessingFailed : undefined,
+                        mediaError: typeof rec.mediaError === 'string' ? rec.mediaError : undefined,
+                        createdAt: typeof rec.createdAt === 'string' ? rec.createdAt : new Date().toISOString(),
+                        updatedAt: typeof rec.updatedAt === 'string' ? rec.updatedAt : new Date().toISOString(),
+                      };
+                      const nextList = mergeUploadPaymentsList(prev, [created]);
+                      writeUploadPaymentsLocal(uid, nextList);
+                      return nextList;
+                    }
+                    return prev;
+                  }
                   const existing = prev[idx];
                   const next = [...prev];
                   const incomingStatus = String(rec.status || existing.status) as UploadPayment['status'];
@@ -14561,6 +14820,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
                     mediaError: typeof rec.mediaError === 'string' ? rec.mediaError : existing.mediaError,
                     updatedAt: typeof rec.updatedAt === 'string' ? rec.updatedAt : new Date().toISOString(),
                   };
+                  if (uid) writeUploadPaymentsLocal(uid, next);
                   return next;
                 });
                 window.dispatchEvent(new CustomEvent('zedvevo:payment-sync', { detail: rec }));

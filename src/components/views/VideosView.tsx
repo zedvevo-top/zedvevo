@@ -41,6 +41,7 @@ import { ZedvevoWatermark } from '../ZedvevoWatermark';
 import { SmartImage } from '../SmartImage';
 import { ZedvevoVideoPlayer } from '../video/ZedvevoVideoPlayer';
 import { registerShareMetadata } from '../../services/uploadService';
+import { isZedvevoHostedMediaUrl } from '../../utils/mediaMetadata';
 import {
   disarmDownloadPopunderScripts,
   triggerAdsterraPopunderOnDownload,
@@ -499,7 +500,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
 
   const canDownloadCurrent = Boolean(
     activeVideo &&
-      (activeVideo.allowedDownloadUrl || activeVideo.videoUrl || '').startsWith('/uploads/') &&
+      isZedvevoHostedMediaUrl(activeVideo.allowedDownloadUrl || activeVideo.videoUrl) &&
       activeVideo.downloadPermitted !== false &&
       adminSettings.playerDefaultDownloadsEnabled !== false &&
       adminSettings.defaultDownloadsEnabled !== false
@@ -1612,7 +1613,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
                           const fileUrl = matched ? (matched.allowedDownloadUrl || matched.videoUrl) : undefined;
                           const canDl = Boolean(
                             fileUrl &&
-                              fileUrl.startsWith('/uploads/') &&
+                              isZedvevoHostedMediaUrl(fileUrl) &&
                               matched?.downloadPermitted !== false &&
                               adminSettings.playerDefaultDownloadsEnabled !== false &&
                               adminSettings.defaultDownloadsEnabled !== false
@@ -1705,7 +1706,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
                           const fileUrl = matched ? (matched.allowedDownloadUrl || matched.videoUrl) : undefined;
                           const canDl = Boolean(
                             fileUrl &&
-                              fileUrl.startsWith('/uploads/') &&
+                              isZedvevoHostedMediaUrl(fileUrl) &&
                               matched?.downloadPermitted !== false &&
                               adminSettings.playerDefaultDownloadsEnabled !== false &&
                               adminSettings.defaultDownloadsEnabled !== false
@@ -1820,7 +1821,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
                           const fileUrl = video.allowedDownloadUrl || video.videoUrl;
                           const canDl = Boolean(
                             fileUrl &&
-                              fileUrl.startsWith('/uploads/') &&
+                              isZedvevoHostedMediaUrl(fileUrl) &&
                               video.downloadPermitted !== false &&
                               adminSettings.playerDefaultDownloadsEnabled !== false &&
                               adminSettings.defaultDownloadsEnabled !== false

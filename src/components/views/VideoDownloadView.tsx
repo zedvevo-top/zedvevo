@@ -34,6 +34,7 @@ import {
   preloadDownloadPopunderScripts,
   triggerAdsterraPopunderOnDownload,
 } from '../../utils/adsterraPopunder';
+import { isZedvevoHostedMediaUrl } from '../../utils/mediaMetadata';
 import type { DownloadJobInfo, MediaQualityOption } from '../../types';
 
 interface VideoDownloadViewProps {
@@ -214,7 +215,7 @@ export const VideoDownloadView: React.FC<VideoDownloadViewProps> = ({
       (v) =>
         (cleanId && (v.id === cleanId || v.slug === cleanId)) ||
         (ytId && v.youtubeId === ytId) ||
-        (urlInput.trim().startsWith('/uploads/') &&
+        (isZedvevoHostedMediaUrl(urlInput.trim()) &&
           (v.allowedDownloadUrl === urlInput.trim() || v.videoUrl === urlInput.trim()))
     );
     if (zedMatch) {

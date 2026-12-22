@@ -133,7 +133,7 @@ export function triggerPostSaveRefresh(options?: {
 }): void {
   if (typeof window === 'undefined') return;
   scrollWindowToTop();
-  void purgeStaleBrowserCaches(true, true);
+  void purgeStaleBrowserCaches(true, false);
   broadcastLiveDataSync('post-save');
 
   const delayMs = options?.delayMs ?? 900;

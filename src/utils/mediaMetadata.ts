@@ -19,6 +19,15 @@ export function toSupabaseCdnUrl(url?: string | null): string | null {
   return null;
 }
 
+export function isZedvevoHostedMediaUrl(url?: string | null): boolean {
+  const raw = (url || '').trim();
+  if (!raw) return false;
+  if (raw.startsWith('/uploads/')) return true;
+  if (/\/storage\/v1\/object\/(?:public|sign)\//i.test(raw)) return true;
+  if (raw.includes(`/storage/v1/object/public/${SUPABASE_MEDIA_BUCKET}/`)) return true;
+  return false;
+}
+
 export function makeMediaSlug(title: string, id: string): string {
   const clean = (title || 'release')
     .toLowerCase()

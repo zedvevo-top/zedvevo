@@ -3896,21 +3896,31 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
   function extractCleanUploadFilename(mediaUrl: unknown): string | null {
     if (typeof mediaUrl !== 'string') return null;
-    const marker = `/storage/v1/object/public/${SUPABASE_MEDIA_BUCKET}/`;
-    if (mediaUrl.startsWith('/uploads/')) {
-      const withoutQuery = mediaUrl.slice('/uploads/'.length).split('?')[0].split('#')[0];
+    const raw = mediaUrl.trim();
+    if (!raw) return null;
+    if (raw.startsWith('/uploads/')) {
+      const withoutQuery = raw.slice('/uploads/'.length).split('?')[0].split('#')[0];
       const filename = path.basename(decodeURIComponent(withoutQuery.trim()));
       if (!filename || filename === '.' || filename === '..' || filename.includes('..')) return null;
       return filename;
     }
-    const markerIdx = mediaUrl.indexOf(marker);
-    if (markerIdx !== -1) {
-      const after = mediaUrl.slice(markerIdx + marker.length).split('?')[0].split('#')[0];
+    const objMatch = raw.match(/\/storage\/v1\/object\/(?:public|sign)\/[^/?#]+\/(.+)$/i);
+    if (objMatch?.[1]) {
+      const after = objMatch[1].split('?')[0].split('#')[0];
       const filename = path.basename(decodeURIComponent(after.trim()));
       if (!filename || filename === '.' || filename === '..' || filename.includes('..')) return null;
       return filename;
     }
     return null;
+  }
+
+  function isAuthorizedZedvevoMediaUrl(mediaUrl: unknown): boolean {
+    if (typeof mediaUrl !== 'string') return false;
+    const raw = mediaUrl.trim();
+    if (!raw) return false;
+    if (extractCleanUploadFilename(raw)) return true;
+    if (/^https?:\/\//i.test(raw) && /\/storage\/v1\/object\//i.test(raw)) return true;
+    return false;
   }
 
   function resolveUploadUrlPath(mediaUrl: unknown): string | null {
@@ -3931,16 +3941,36 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const existing = resolveUploadUrlPath(mediaUrl);
     if (existing) return existing;
     const filename = extractCleanUploadFilename(mediaUrl);
-    if (!filename) return null;
-    const resolved = path.resolve(UPLOADS_DIR, filename);
-    if (!resolved.startsWith(UPLOADS_DIR + path.sep)) return null;
-    const stored = await readUploadFromMediaStore(filename);
-    if (!stored || stored.buffer.length <= 0) return null;
-    fs.mkdirSync(UPLOADS_DIR, { recursive: true });
-    const tmpPath = `${resolved}.${process.pid}.${Date.now()}.tmp`;
-    await fs.promises.writeFile(tmpPath, stored.buffer);
-    await fs.promises.rename(tmpPath, resolved);
-    return resolved;
+    if (filename) {
+      const resolved = path.resolve(UPLOADS_DIR, filename);
+      if (!resolved.startsWith(UPLOADS_DIR + path.sep)) return null;
+      const stored = await readUploadFromMediaStore(filename);
+      if (stored && stored.buffer.length > 0) {
+        fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+        const tmpPath = `${resolved}.${process.pid}.${Date.now()}.tmp`;
+        await fs.promises.writeFile(tmpPath, stored.buffer);
+        await fs.promises.rename(tmpPath, resolved);
+        return resolved;
+      }
+      if (typeof mediaUrl === 'string' && /^https?:\/\//i.test(mediaUrl.trim())) {
+        try {
+          const remoteRes = await fetch(mediaUrl.trim(), { signal: AbortSignal.timeout(15_000) });
+          if (remoteRes.ok) {
+            const arr = await remoteRes.arrayBuffer();
+            if (arr.byteLength > 128 && arr.byteLength <= 150 * 1024 * 1024) {
+              fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+              const tmpPath = `${resolved}.${process.pid}.${Date.now()}.tmp`;
+              await fs.promises.writeFile(tmpPath, Buffer.from(arr));
+              await fs.promises.rename(tmpPath, resolved);
+              return resolved;
+            }
+          }
+        } catch {
+          // Non-fatal
+        }
+      }
+    }
+    return null;
   }
 
   async function probeAudioDuration(filePath: string): Promise<number> {
@@ -4911,8 +4941,11 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       verifiedPaymentRef = proofCheck.payload.paymentReference;
     }
 
-    const markPaymentConsumed = () => {
+    const sbJingleToken = extractSupabaseToken(req);
+    await hydrateSupabaseSecretConfig(req.authToken);
+    const markPaymentConsumed = async () => {
       if (!verifiedPaymentRef) return;
+      await ensureLedgerHydratedFromSupabase(req.authToken, sbJingleToken);
       const ledger = readLedger();
       const tx = ledger.transactions[verifiedPaymentRef];
       if (tx) {
@@ -4922,14 +4955,13 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         tx.workflowStatus = 'UPLOAD_COMPLETED';
         tx.uploadProgress = 100;
         tx.updatedAt = new Date().toISOString();
+        ledger.transactions[verifiedPaymentRef] = tx;
         writeLedger(ledger);
-        void saveLipilaTxToSupabase(tx, undefined, req.authToken).catch(() => {});
+        await saveLipilaTxToSupabase(tx, undefined, req.authToken, sbJingleToken).catch(() => {});
         broadcastPaymentSync(tx);
       }
     };
 
-    await hydrateSupabaseSecretConfig(req.authToken);
-    const sbJingleToken = extractSupabaseToken(req);
     const jingleCfg = await getHydratedJingleConfig(req.authToken);
     const assignedJingle = enabled
       ? pickAssignedJingle(
@@ -4957,7 +4989,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     );
     // Avoid exceeding serverless execution timeouts when mixing and re-uploading very large audio files
     if (isServerlessHost && !jingleCfg.workerUrl && originalStat && originalStat.size > 7 * 1024 * 1024) {
-      markPaymentConsumed();
+      await markPaymentConsumed();
       res.status(200).json({
         status: 'completed',
         jingleApplied: Boolean(assignedJingle),
@@ -5090,7 +5122,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         ? (brandedPersistRes.publicUrl || `/uploads/${outFilename}`)
         : '';
       const actuallyMixedJingle = Boolean(assignedJingle && jinglePath && brandedPersistRes.persisted);
-      markPaymentConsumed();
+      await markPaymentConsumed();
       res.json({
         status: 'completed',
         jingleApplied: actuallyMixedJingle || Boolean(assignedJingle),
@@ -5119,7 +5151,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
 
     // 4. Graceful serverless non-MP3 publish fallback (never block release; sequential runtime jingle still plays cleanly)
-    markPaymentConsumed();
+    await markPaymentConsumed();
     res.status(200).json({
       status: 'completed',
       jingleApplied: Boolean(assignedJingle),
@@ -5955,13 +5987,13 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
 
     let zedKeyOrSlug = rawId.replace(/^yt_/, '').trim();
-    let directUploadPath = rawUrl.startsWith('/uploads/') ? rawUrl : '';
+    let directUploadPath = isAuthorizedZedvevoMediaUrl(rawUrl) ? rawUrl : '';
 
     if (!directUploadPath && rawUrl) {
       try {
         const parsed = new URL(rawUrl, 'https://zedvevo.xyz');
-        if (parsed.pathname.startsWith('/uploads/')) {
-          directUploadPath = parsed.pathname;
+        if (isAuthorizedZedvevoMediaUrl(rawUrl) || parsed.pathname.startsWith('/uploads/')) {
+          directUploadPath = rawUrl.startsWith('http') ? rawUrl : parsed.pathname;
         }
         const shareVid = parsed.searchParams.get('shareVideo');
         if (shareVid && !zedKeyOrSlug) {
@@ -6010,7 +6042,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           typeof matchedDoc?.allowedDownloadUrl === 'string' ? matchedDoc.allowedDownloadUrl.trim() : '',
           typeof matchedDoc?.videoUrl === 'string' ? matchedDoc.videoUrl.trim() : '',
           directUploadPath,
-        ].filter((u) => u.startsWith('/uploads/'))
+        ].filter((u) => isAuthorizedZedvevoMediaUrl(u))
       )
     );
 
@@ -6218,7 +6250,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         });
         return;
       }
-      if ((!fileUrl || !fileUrl.startsWith('/uploads/')) && fsDoc) {
+      if ((!fileUrl || (!isAuthorizedZedvevoMediaUrl(fileUrl) && !(mediaType === 'song' && /^https?:\/\//i.test(fileUrl)))) && fsDoc) {
         const candidate =
           mediaType === 'video'
             ? (typeof fsDoc.allowedDownloadUrl === 'string' && fsDoc.allowedDownloadUrl) ||
@@ -6226,18 +6258,20 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
               ''
             : (typeof fsDoc.originalAudioUrl === 'string' && fsDoc.originalAudioUrl) ||
               (typeof fsDoc.audioUrl === 'string' && fsDoc.audioUrl) ||
+              (typeof fsDoc.brandedAudioUrl === 'string' && fsDoc.brandedAudioUrl) ||
               '';
-        if (candidate.startsWith('/uploads/')) {
+        if (isAuthorizedZedvevoMediaUrl(candidate) || (mediaType === 'song' && /^https?:\/\//i.test(candidate))) {
           fileUrl = candidate;
         }
       }
     }
 
-    if (!fileUrl || !fileUrl.startsWith('/uploads/')) {
+    const isSongDirectHttp = mediaType === 'song' && /^https?:\/\//i.test(fileUrl) && !extractYouTubeId(fileUrl);
+    if (!fileUrl || (!isAuthorizedZedvevoMediaUrl(fileUrl) && !isSongDirectHttp)) {
       res.json({
         ok: false,
         authorized: false,
-        error: 'Streaming available — Download is only authorized for files uploaded directly to Zedvevo or explicitly cleared by the rights holder.',
+        error: 'Streaming available — Download is only available for files uploaded directly to Zedvevo.',
         qualities: [],
       });
       return;
@@ -6252,7 +6286,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           ? [fsDoc.originalAudioUrl, fsDoc.audioUrl, fsDoc.brandedAudioUrl]
           : [fsDoc.allowedDownloadUrl, fsDoc.videoUrl];
       for (const alt of altUrls) {
-        if (typeof alt === 'string' && alt.startsWith('/uploads/') && alt !== resolvedFileUrl) {
+        if (typeof alt === 'string' && isAuthorizedZedvevoMediaUrl(alt) && alt !== resolvedFileUrl) {
           const found = await ensureUploadFileOnDisk(alt);
           if (found) {
             diskPath = found;
@@ -6261,6 +6295,41 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           }
         }
       }
+    }
+    const cfg = await hydrateDownloadSettings();
+    if (!diskPath && isSongDirectHttp) {
+      res.json({
+        ok: true,
+        authorized: true,
+        mediaKind: 'audio',
+        resolvedFileUrl,
+        qualities: [
+          ...(cfg.mp3Enabled
+            ? [
+                {
+                  id: 'mp3-320',
+                  format: 'mp3',
+                  label: 'MP3 Audio (High Quality 320 kbps)',
+                  bitrateKbps: 320,
+                  recommended: true,
+                },
+              ]
+            : []),
+          {
+            id: 'original',
+            format: 'original',
+            label: 'Original Quality Audio',
+            recommended: !cfg.mp3Enabled,
+          },
+        ],
+        settings: {
+          mp3Enabled: cfg.mp3Enabled,
+          mp4Enabled: cfg.mp4Enabled,
+          originalEnabled: cfg.originalEnabled,
+          requireAuth: cfg.requireAuth,
+        },
+      });
+      return;
     }
     if (!diskPath) {
       res.status(404).json({
@@ -6273,7 +6342,6 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
 
-    const cfg = await hydrateDownloadSettings();
     const probe = await downloadManager.probeMediaFile(diskPath, cfg);
     res.json({
       ...probe,
@@ -6342,13 +6410,13 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
 
+    const mediaType: 'song' | 'video' = body.mediaType === 'video' ? 'video' : 'song';
     const fileUrl = typeof body.fileUrl === 'string' ? body.fileUrl.trim() : '';
-    if (!fileUrl.startsWith('/uploads/')) {
-      res.status(403).json({ error: 'Only authorized Zedvevo uploads can be converted and downloaded.' });
+    const isSongDirectHttp = mediaType === 'song' && /^https?:\/\//i.test(fileUrl) && !extractYouTubeId(fileUrl);
+    if (!fileUrl || (!isAuthorizedZedvevoMediaUrl(fileUrl) && !isSongDirectHttp)) {
+      res.status(403).json({ error: 'Only Zedvevo uploads can be converted and downloaded.' });
       return;
     }
-
-    const mediaType: 'song' | 'video' = body.mediaType === 'video' ? 'video' : 'song';
     const mediaId = typeof body.mediaId === 'string' ? body.mediaId.trim().slice(0, 128) : '';
     let fsDocForJob: Record<string, unknown> | null = null;
     if (mediaId) {
@@ -6377,7 +6445,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           ? [fsDocForJob.originalAudioUrl, fsDocForJob.audioUrl, fsDocForJob.brandedAudioUrl]
           : [fsDocForJob.allowedDownloadUrl, fsDocForJob.videoUrl];
       for (const alt of altUrls) {
-        if (typeof alt === 'string' && alt.startsWith('/uploads/') && alt !== resolvedJobFileUrl) {
+        if (typeof alt === 'string' && isAuthorizedZedvevoMediaUrl(alt) && alt !== resolvedJobFileUrl) {
           const found = await ensureUploadFileOnDisk(alt);
           if (found) {
             sourceFilePath = found;
@@ -6412,7 +6480,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const resolveCoverPathForJob = async (rawCover: unknown): Promise<string | null> => {
       const candidate = typeof rawCover === 'string' ? rawCover.trim() : '';
       if (!candidate) return null;
-      if (candidate.startsWith('/uploads/')) {
+      if (isAuthorizedZedvevoMediaUrl(candidate)) {
         return ensureUploadFileOnDisk(candidate);
       }
       if (candidate.startsWith('/assets/')) {
@@ -8074,10 +8142,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         createdAt: nowIso,
         updatedAt: nowIso,
       };
+      const sbInitToken = extractSupabaseToken(req);
+      await ensureLedgerHydratedFromSupabase(req.authToken, sbInitToken);
       const ledger = readLedger();
       ledger.transactions[paymentReference] = txRecord;
       writeLedger(ledger);
-      await saveLipilaTxToSupabase(txRecord, undefined, req.authToken, extractSupabaseToken(req));
+      await saveLipilaTxToSupabase(txRecord, undefined, req.authToken, sbInitToken);
       await persistLipilaTxToFirestore(txRecord, req.authToken);
       broadcastPaymentSync(txRecord);
 
@@ -8121,10 +8191,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         createdAt: nowIso,
         updatedAt: nowIso,
       };
+      const sbCatchToken = extractSupabaseToken(req);
+      await ensureLedgerHydratedFromSupabase(req.authToken, sbCatchToken).catch(() => {});
       const ledger = readLedger();
       ledger.transactions[paymentReference] = txRecord;
       writeLedger(ledger);
-      await saveLipilaTxToSupabase(txRecord, undefined, req.authToken, extractSupabaseToken(req)).catch(() => {});
+      await saveLipilaTxToSupabase(txRecord, undefined, req.authToken, sbCatchToken).catch(() => {});
       broadcastPaymentSync(txRecord);
 
       res.status(502).json({
@@ -8151,6 +8223,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
     const sbToken = extractSupabaseToken(req);
     await hydrateSupabaseSecretConfig(req.authToken);
+    await ensureLedgerHydratedFromSupabase(req.authToken, sbToken);
     const ledger = readLedger();
     let tx: LipilaLedgerTransaction | undefined = ledger.transactions[referenceId];
     if (!tx) {
@@ -8470,6 +8543,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
     const sbToken = extractSupabaseToken(req);
     await hydrateSupabaseSecretConfig(req.authToken);
+    await ensureLedgerHydratedFromSupabase(req.authToken, sbToken);
     const ledger = readLedger();
     let tx = ledger.transactions[check.payload.paymentReference];
     if (!tx) {
@@ -8509,6 +8583,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
     const sbToken = extractSupabaseToken(req);
     await hydrateSupabaseSecretConfig(req.authToken);
+    await ensureLedgerHydratedFromSupabase(req.authToken, sbToken);
     const ledger = readLedger();
     let tx = ledger.transactions[cleanRef];
     if (!tx) {
@@ -8900,6 +8975,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const eventType = String(body.event || body.eventType || 'payment.update');
 
     await hydrateSupabaseSecretConfig();
+    await ensureLedgerHydratedFromSupabase();
     const ledger = readLedger();
     const sbStore = await readLipilaTxStoreFromSupabase();
     const dedupeKey = `${referenceId}:${providerTxId}:${rawStatus}:${eventType}`;
@@ -9461,6 +9537,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const referenceId = String(req.params.referenceId || '').trim();
     const sbToken = extractSupabaseToken(req);
     await hydrateSupabaseSecretConfig(req.authToken);
+    await ensureLedgerHydratedFromSupabase(req.authToken, sbToken);
     const ledger = readLedger();
     let tx = ledger.transactions[referenceId];
     if (!tx) {
@@ -10784,6 +10861,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           const retryName = await ensureRetryName();
           preserveForRetry = true;
           if (verifiedPaymentRef) {
+            await ensureLedgerHydratedFromSupabase(req.authToken, extractSupabaseToken(req)).catch(() => {});
             const ledger = readLedger();
             const tx = ledger.transactions[verifiedPaymentRef];
             if (tx) {
@@ -10792,8 +10870,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
               tx.workflowStatus = 'UPLOAD_FAILED';
               tx.mediaError = 'Official publishing channel is not authorized yet.';
               tx.updatedAt = new Date().toISOString();
+              ledger.transactions[verifiedPaymentRef] = tx;
               writeLedger(ledger);
-              void saveLipilaTxToSupabase(tx, undefined, req.authToken).catch(() => {});
+              await saveLipilaTxToSupabase(tx, undefined, req.authToken, extractSupabaseToken(req)).catch(() => {});
               broadcastPaymentSync(tx);
             }
           }
@@ -10834,6 +10913,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           const retryName = await ensureRetryName();
           preserveForRetry = true;
           if (verifiedPaymentRef) {
+            await ensureLedgerHydratedFromSupabase(req.authToken, extractSupabaseToken(req)).catch(() => {});
             const ledger = readLedger();
             const tx = ledger.transactions[verifiedPaymentRef];
             if (tx) {
@@ -10842,8 +10922,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
               tx.workflowStatus = 'UPLOAD_FAILED';
               tx.mediaError = result.error || 'Central publishing upload failed.';
               tx.updatedAt = new Date().toISOString();
+              ledger.transactions[verifiedPaymentRef] = tx;
               writeLedger(ledger);
-              void saveLipilaTxToSupabase(tx, undefined, req.authToken).catch(() => {});
+              await saveLipilaTxToSupabase(tx, undefined, req.authToken, extractSupabaseToken(req)).catch(() => {});
               broadcastPaymentSync(tx);
             }
           }
@@ -10865,6 +10946,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           authToken: req.authToken,
         }).catch(() => {});
         if (verifiedPaymentRef) {
+          await ensureLedgerHydratedFromSupabase(req.authToken, extractSupabaseToken(req)).catch(() => {});
           const ledger = readLedger();
           const tx = ledger.transactions[verifiedPaymentRef];
           if (tx) {
@@ -10874,8 +10956,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             tx.workflowStatus = 'UPLOAD_COMPLETED';
             tx.uploadProgress = 100;
             tx.updatedAt = new Date().toISOString();
+            ledger.transactions[verifiedPaymentRef] = tx;
             writeLedger(ledger);
-            void saveLipilaTxToSupabase(tx, undefined, req.authToken).catch(() => {});
+            await saveLipilaTxToSupabase(tx, undefined, req.authToken, extractSupabaseToken(req)).catch(() => {});
             broadcastPaymentSync(tx);
           }
         }
@@ -10886,6 +10969,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         });
       } catch {
         if (verifiedPaymentRef) {
+          await ensureLedgerHydratedFromSupabase(req.authToken, extractSupabaseToken(req)).catch(() => {});
           const ledger = readLedger();
           const tx = ledger.transactions[verifiedPaymentRef];
           if (tx) {
@@ -10894,8 +10978,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             tx.workflowStatus = 'UPLOAD_FAILED';
             tx.mediaError = 'Network error during centralized video publishing.';
             tx.updatedAt = new Date().toISOString();
+            ledger.transactions[verifiedPaymentRef] = tx;
             writeLedger(ledger);
-            void saveLipilaTxToSupabase(tx, undefined, req.authToken).catch(() => {});
+            await saveLipilaTxToSupabase(tx, undefined, req.authToken, extractSupabaseToken(req)).catch(() => {});
             broadcastPaymentSync(tx);
           }
         }
@@ -11752,8 +11837,48 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       const videos = rawVideos.filter((r) => r.isPublished !== false);
       const podcasts = rawPodcasts.filter((r) => r.isPublished !== false);
       const podcastEpisodes = rawPodcastEpisodes.filter((r) => r.isPublished !== false);
-      const awardsCampaigns = rawAwardsCampaigns.filter((r) => ['active', 'paused', 'closed'].includes(String(r.status || '')));
-      const awardNominees = rawAwardNominees.filter((r) => r.status === 'approved');
+      const awardsVoteCredits = getLedgerUnsyncedVoteCredits();
+      const awardsNomCounts = getLedgerUnsyncedNomineeCounts();
+      const ledgerAwardNominees = getPublicLedgerNominees();
+
+      const awardsCampaigns = rawAwardsCampaigns
+        .filter((r) => ['active', 'paused', 'closed'].includes(String(r.status || '')))
+        .map((c) => {
+          const id = String(c.id || '');
+          return {
+            ...c,
+            totalVotes: Number(c.totalVotes || 0) + (awardsVoteCredits.byCampaign[id] || 0),
+            totalNominees: Number(c.totalNominees || 0) + (awardsNomCounts.byCampaign[id] || 0),
+          };
+        });
+
+      const mergedAwardCategories = (awardCategories || []).map((cat) => {
+        const id = String(cat.id || '');
+        return {
+          ...cat,
+          totalVotes: Number(cat.totalVotes || 0) + (awardsVoteCredits.byCategory[id] || 0),
+          nomineeCount: Number(cat.nomineeCount || 0) + (awardsNomCounts.byCategory[id] || 0),
+        };
+      });
+
+      const mergedNomineesMap = new Map<string, Record<string, unknown>>();
+      for (const r of rawAwardNominees) {
+        if (r.status !== 'approved') continue;
+        const id = String(r.id || '');
+        const bonus = awardsVoteCredits.byNominee[id] || 0;
+        mergedNomineesMap.set(id, {
+          ...r,
+          ...(bonus > 0 ? { ledgerBonusVotes: bonus, voteCount: Number(r.voteCount || 0) + bonus } : {}),
+        });
+      }
+      for (const ln of ledgerAwardNominees) {
+        const id = String(ln.id || '');
+        if (id && !mergedNomineesMap.has(id)) {
+          mergedNomineesMap.set(id, ln);
+        }
+      }
+      const awardNominees = Array.from(mergedNomineesMap.values());
+
       basePayload = {
         ok: true,
         ts: realtimeVersionTs,
@@ -11766,7 +11891,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         podcasts: podcasts || [],
         podcastEpisodes: podcastEpisodes || [],
         awardsCampaigns: awardsCampaigns || [],
-        awardCategories: awardCategories || [],
+        awardCategories: mergedAwardCategories,
         awardNominees: awardNominees || [],
         heroBanners: heroBanners || [],
         advertisements: advertisements || [],
@@ -11777,6 +11902,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           (r) =>
             String(r.id || '') !== 'award_vote_txs' &&
             String(r.id || '') !== 'lipila_upload_txs' &&
+            String(r.id || '') !== 'site_metrics' &&
+            String(r.id || '') !== 'site_views_ledger' &&
             !String(r.id || '').startsWith('award_tx_')
         ),
       };
@@ -13071,51 +13198,234 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     totalViews: number;
     dailyViews: number;
     dayKey: string;
+    dailyCounts: Record<string, number>;
+    knownVisitors: string[];
+    registeredVisitorsCount: number;
     recentSessions: Record<string, number>;
     updatedAt: string;
   }
 
   let inMemorySiteMetrics: SiteMetricsStore | null = null;
+  let hasHydratedSiteMetricsFromSb = false;
+  let siteMetricsHydratePromise: Promise<void> | null = null;
   let lastSiteMetricsHydrateMs = 0;
+  let siteMetricsWriteChain: Promise<void> = Promise.resolve();
   const SITE_METRICS_SETTINGS_ID = 'site_metrics';
+  const SITE_VIEWS_LEDGER_SETTINGS_ID = 'site_views_ledger';
+
+  function isoDateOffsetDays(baseDayKey: string, deltaDays: number): string {
+    const baseMs = Date.parse(`${baseDayKey}T12:00:00.000Z`);
+    const dt = Number.isFinite(baseMs) ? new Date(baseMs) : new Date();
+    dt.setUTCDate(dt.getUTCDate() + deltaDays);
+    return dt.toISOString().split('T')[0];
+  }
+
+  function mergeDailyCountsMaps(
+    a?: Record<string, unknown> | null,
+    b?: Record<string, unknown> | null
+  ): Record<string, number> {
+    const merged: Record<string, number> = {};
+    for (const src of [a, b]) {
+      if (!src || typeof src !== 'object' || Array.isArray(src)) continue;
+      for (const [day, rawVal] of Object.entries(src)) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) continue;
+        const n = typeof rawVal === 'number' && Number.isFinite(rawVal) ? Math.max(0, Math.round(rawVal)) : 0;
+        merged[day] = Math.max(merged[day] || 0, n);
+      }
+    }
+    const sortedDays = Object.keys(merged).sort();
+    if (sortedDays.length > 400) {
+      const trimmed: Record<string, number> = {};
+      for (const k of sortedDays.slice(-400)) trimmed[k] = merged[k];
+      return trimmed;
+    }
+    return merged;
+  }
+
+  function mergeKnownVisitorsLists(a?: unknown, b?: unknown): string[] {
+    const set = new Set<string>();
+    for (const src of [a, b]) {
+      if (!Array.isArray(src)) continue;
+      for (const item of src) {
+        if (typeof item === 'string' && item.trim()) {
+          set.add(item.trim().slice(0, 80));
+        }
+      }
+    }
+    const arr = Array.from(set);
+    return arr.length > 5000 ? arr.slice(-5000) : arr;
+  }
+
+  function mergeSiteRemotePayload(
+    local: SiteMetricsStore,
+    remote: Record<string, unknown> | null | undefined,
+    today: string
+  ): boolean {
+    if (!remote || typeof remote !== 'object') return false;
+    let changed = false;
+
+    const mergedDailyCounts = mergeDailyCountsMaps(
+      local.dailyCounts,
+      remote.dailyCounts as Record<string, unknown> | undefined
+    );
+    const remoteDayKey = typeof remote.dayKey === 'string' ? remote.dayKey : '';
+    const remoteDailyRaw =
+      typeof remote.dailyViews === 'number' && Number.isFinite(remote.dailyViews)
+        ? Math.max(0, Math.round(remote.dailyViews))
+        : 0;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(remoteDayKey) && remoteDailyRaw > 0) {
+      mergedDailyCounts[remoteDayKey] = Math.max(mergedDailyCounts[remoteDayKey] || 0, remoteDailyRaw);
+    }
+
+    const mergedVisitors = mergeKnownVisitorsLists(local.knownVisitors, remote.knownVisitors);
+    const remoteRegCount =
+      typeof remote.registeredVisitors === 'number' && Number.isFinite(remote.registeredVisitors)
+        ? Math.max(0, Math.round(remote.registeredVisitors))
+        : 0;
+    const remoteTotal =
+      typeof remote.totalViews === 'number' && Number.isFinite(remote.totalViews)
+        ? Math.max(0, Math.round(remote.totalViews))
+        : 0;
+    const dailySum = Object.values(mergedDailyCounts).reduce((acc, n) => acc + n, 0);
+    const nextTotal = Math.max(local.totalViews, remoteTotal, dailySum);
+    const remoteTodayViews =
+      remoteDayKey === today
+        ? Math.max(remoteDailyRaw, mergedDailyCounts[today] || 0)
+        : mergedDailyCounts[today] || 0;
+    const nextDaily = Math.max(local.dailyViews, remoteTodayViews);
+    const nextRegCount = Math.max(local.registeredVisitorsCount, remoteRegCount, mergedVisitors.length);
+
+    if (
+      nextTotal !== local.totalViews ||
+      nextDaily !== local.dailyViews ||
+      nextRegCount !== local.registeredVisitorsCount ||
+      mergedVisitors.length !== local.knownVisitors.length ||
+      Object.keys(mergedDailyCounts).length !== Object.keys(local.dailyCounts).length
+    ) {
+      changed = true;
+    }
+
+    local.totalViews = nextTotal;
+    local.dailyViews = nextDaily;
+    local.dayKey = today;
+    mergedDailyCounts[today] = Math.max(mergedDailyCounts[today] || 0, nextDaily);
+    local.dailyCounts = mergedDailyCounts;
+    local.knownVisitors = mergedVisitors;
+    local.registeredVisitorsCount = nextRegCount;
+    return changed;
+  }
 
   async function hydrateSiteMetricsFromSupabase(authToken?: string, sbToken?: string): Promise<void> {
     const now = Date.now();
-    if (now - lastSiteMetricsHydrateMs < 20_000) return;
-    lastSiteMetricsHydrateMs = now;
-    try {
-      await hydrateSupabaseSecretConfig(authToken);
-      const remote = await fetchExistingSupabasePayload('app_settings', SITE_METRICS_SETTINGS_ID, {
-        userAccessToken: sbToken,
-      }).catch(() => null);
-      if (!remote) return;
-      const local = readSiteMetricsStore();
-      const today = new Date().toISOString().split('T')[0];
-      const remoteTotal = typeof remote.totalViews === 'number' && Number.isFinite(remote.totalViews) ? Math.max(0, Math.round(remote.totalViews)) : 0;
-      const remoteDaily =
-        remote.dayKey === today && typeof remote.dailyViews === 'number' && Number.isFinite(remote.dailyViews)
-          ? Math.max(0, Math.round(remote.dailyViews))
-          : 0;
-      if (remoteTotal > local.totalViews || remoteDaily > local.dailyViews) {
-        local.totalViews = Math.max(local.totalViews, remoteTotal);
-        local.dailyViews = Math.max(local.dailyViews, remoteDaily);
-        local.dayKey = today;
-        writeSiteMetricsStore(local);
-      }
-    } catch {
-      // Non-fatal
+    if (hasHydratedSiteMetricsFromSb && now - lastSiteMetricsHydrateMs < 20_000) return;
+    if (siteMetricsHydratePromise) {
+      await siteMetricsHydratePromise;
+      return;
     }
+    siteMetricsHydratePromise = (async () => {
+      try {
+        await hydrateSupabaseSecretConfig(authToken);
+        const [remoteMetrics, remoteLedger] = await Promise.all([
+          fetchExistingSupabasePayload('app_settings', SITE_METRICS_SETTINGS_ID, {
+            userAccessToken: sbToken,
+          }).catch(() => null),
+          fetchExistingSupabasePayload('app_settings', SITE_VIEWS_LEDGER_SETTINGS_ID, {
+            userAccessToken: sbToken,
+          }).catch(() => null),
+        ]);
+        const local = readSiteMetricsStore();
+        const today = new Date().toISOString().split('T')[0];
+        const c1 = mergeSiteRemotePayload(local, remoteMetrics, today);
+        const c2 = mergeSiteRemotePayload(local, remoteLedger, today);
+        hasHydratedSiteMetricsFromSb = true;
+        lastSiteMetricsHydrateMs = Date.now();
+        if (c1 || c2) {
+          writeSiteMetricsStore(local);
+        }
+      } catch {
+        // Non-fatal
+      } finally {
+        siteMetricsHydratePromise = null;
+      }
+    })();
+    await siteMetricsHydratePromise;
   }
 
   function persistSiteMetricsToSupabaseAsync(store: SiteMetricsStore, sbToken?: string): void {
-    const payload = {
-      id: SITE_METRICS_SETTINGS_ID,
-      totalViews: store.totalViews,
-      dailyViews: store.dailyViews,
-      dayKey: store.dayKey,
-      updatedAt: store.updatedAt,
+    const snapshot: SiteMetricsStore = {
+      ...store,
+      dailyCounts: { ...store.dailyCounts },
+      knownVisitors: [...store.knownVisitors],
+      recentSessions: { ...store.recentSessions },
     };
-    void pushBatchToSupabase({ app_settings: [payload] }, { userAccessToken: sbToken }).catch(() => {});
+    siteMetricsWriteChain = siteMetricsWriteChain
+      .catch(() => undefined)
+      .then(async () => {
+        try {
+          await hydrateSupabaseSecretConfig();
+          const [remoteMetrics, remoteLedger] = await Promise.all([
+            fetchExistingSupabasePayload('app_settings', SITE_METRICS_SETTINGS_ID, {
+              userAccessToken: sbToken,
+            }).catch(() => null),
+            fetchExistingSupabasePayload('app_settings', SITE_VIEWS_LEDGER_SETTINGS_ID, {
+              userAccessToken: sbToken,
+            }).catch(() => null),
+          ]);
+          const today = new Date().toISOString().split('T')[0];
+          const merged = {
+            ...snapshot,
+            dailyCounts: { ...snapshot.dailyCounts },
+            knownVisitors: [...snapshot.knownVisitors],
+            recentSessions: { ...snapshot.recentSessions },
+          };
+          mergeSiteRemotePayload(merged, remoteMetrics, today);
+          mergeSiteRemotePayload(merged, remoteLedger, today);
+          merged.updatedAt = new Date().toISOString();
+
+          const live = readSiteMetricsStore();
+          if (merged.totalViews > live.totalViews || merged.dailyViews > live.dailyViews) {
+            live.totalViews = Math.max(live.totalViews, merged.totalViews);
+            live.dailyViews = Math.max(live.dailyViews, merged.dailyViews);
+            live.dailyCounts = mergeDailyCountsMaps(live.dailyCounts, merged.dailyCounts);
+            live.knownVisitors = mergeKnownVisitorsLists(live.knownVisitors, merged.knownVisitors);
+            live.registeredVisitorsCount = Math.max(live.registeredVisitorsCount, merged.registeredVisitorsCount);
+            writeSiteMetricsStore(live);
+          }
+
+          const formatted = pruneAndFormatSiteMetrics(merged);
+          await pushBatchToSupabase(
+            {
+              app_settings: [
+                {
+                  id: SITE_METRICS_SETTINGS_ID,
+                  totalViews: formatted.totalViews,
+                  dailyViews: formatted.dailyViews,
+                  yesterdayViews: formatted.yesterdayViews,
+                  weeklyViews: formatted.weeklyViews,
+                  monthlyViews: formatted.monthlyViews,
+                  registeredVisitors: formatted.registeredVisitors,
+                  dailyCounts: merged.dailyCounts,
+                  knownVisitors: merged.knownVisitors,
+                  dayKey: formatted.dayKey,
+                  updatedAt: merged.updatedAt,
+                },
+                {
+                  id: SITE_VIEWS_LEDGER_SETTINGS_ID,
+                  totalViews: formatted.totalViews,
+                  dailyCounts: merged.dailyCounts,
+                  knownVisitors: merged.knownVisitors,
+                  registeredVisitors: formatted.registeredVisitors,
+                  dayKey: formatted.dayKey,
+                  updatedAt: merged.updatedAt,
+                },
+              ],
+            },
+            { userAccessToken: sbToken }
+          );
+        } catch {
+          // Non-fatal
+        }
+      });
   }
 
   function readSiteMetricsStore(): SiteMetricsStore {
@@ -13123,12 +13433,40 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     let diskStore: SiteMetricsStore | null = null;
     try {
       if (fs.existsSync(SITE_METRICS_FILE)) {
-        const parsed = JSON.parse(fs.readFileSync(SITE_METRICS_FILE, 'utf8')) as Partial<SiteMetricsStore>;
+        const parsed = JSON.parse(fs.readFileSync(SITE_METRICS_FILE, 'utf8')) as Partial<SiteMetricsStore> & {
+          dailyCounts?: Record<string, unknown>;
+          knownVisitors?: unknown;
+          registeredVisitorsCount?: unknown;
+        };
         const dayMatch = parsed.dayKey === today;
+        const dailyCounts = mergeDailyCountsMaps(parsed.dailyCounts, null);
+        const dailyVal = Math.max(
+          dayMatch && typeof parsed.dailyViews === 'number' && Number.isFinite(parsed.dailyViews)
+            ? Math.max(0, Math.round(parsed.dailyViews))
+            : 0,
+          dailyCounts[today] || 0
+        );
+        if (typeof parsed.dayKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.dayKey) && typeof parsed.dailyViews === 'number') {
+          dailyCounts[parsed.dayKey] = Math.max(dailyCounts[parsed.dayKey] || 0, Math.max(0, Math.round(parsed.dailyViews)));
+        }
+        dailyCounts[today] = Math.max(dailyCounts[today] || 0, dailyVal);
+        const knownVisitors = mergeKnownVisitorsLists(parsed.knownVisitors, null);
+        const regCount =
+          typeof parsed.registeredVisitorsCount === 'number' && Number.isFinite(parsed.registeredVisitorsCount)
+            ? Math.max(knownVisitors.length, Math.round(parsed.registeredVisitorsCount))
+            : knownVisitors.length;
         diskStore = {
-          totalViews: typeof parsed.totalViews === 'number' && Number.isFinite(parsed.totalViews) ? parsed.totalViews : 0,
-          dailyViews: dayMatch && typeof parsed.dailyViews === 'number' && Number.isFinite(parsed.dailyViews) ? parsed.dailyViews : 0,
+          totalViews: Math.max(
+            typeof parsed.totalViews === 'number' && Number.isFinite(parsed.totalViews)
+              ? Math.max(0, Math.round(parsed.totalViews))
+              : 0,
+            Object.values(dailyCounts).reduce((acc, n) => acc + n, 0)
+          ),
+          dailyViews: dailyVal,
           dayKey: today,
+          dailyCounts,
+          knownVisitors,
+          registeredVisitorsCount: regCount,
           recentSessions: parsed.recentSessions && typeof parsed.recentSessions === 'object' ? parsed.recentSessions : {},
           updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
         };
@@ -13138,10 +13476,29 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
     if (inMemorySiteMetrics && diskStore) {
       const memDayMatch = inMemorySiteMetrics.dayKey === today;
+      const dailyCounts = mergeDailyCountsMaps(diskStore.dailyCounts, inMemorySiteMetrics.dailyCounts);
+      const knownVisitors = mergeKnownVisitorsLists(diskStore.knownVisitors, inMemorySiteMetrics.knownVisitors);
+      const dailyViews = Math.max(
+        memDayMatch ? inMemorySiteMetrics.dailyViews : 0,
+        diskStore.dailyViews,
+        dailyCounts[today] || 0
+      );
+      dailyCounts[today] = Math.max(dailyCounts[today] || 0, dailyViews);
       const merged: SiteMetricsStore = {
-        totalViews: Math.max(inMemorySiteMetrics.totalViews, diskStore.totalViews),
-        dailyViews: Math.max(memDayMatch ? inMemorySiteMetrics.dailyViews : 0, diskStore.dailyViews),
+        totalViews: Math.max(
+          inMemorySiteMetrics.totalViews,
+          diskStore.totalViews,
+          Object.values(dailyCounts).reduce((acc, n) => acc + n, 0)
+        ),
+        dailyViews,
         dayKey: today,
+        dailyCounts,
+        knownVisitors,
+        registeredVisitorsCount: Math.max(
+          inMemorySiteMetrics.registeredVisitorsCount || 0,
+          diskStore.registeredVisitorsCount || 0,
+          knownVisitors.length
+        ),
         recentSessions: { ...diskStore.recentSessions, ...inMemorySiteMetrics.recentSessions },
         updatedAt:
           Date.parse(inMemorySiteMetrics.updatedAt) >= Date.parse(diskStore.updatedAt)
@@ -13157,10 +13514,16 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
     if (inMemorySiteMetrics) {
       const dayMatch = inMemorySiteMetrics.dayKey === today;
+      const dailyCounts = mergeDailyCountsMaps(inMemorySiteMetrics.dailyCounts, null);
+      const dailyViews = Math.max(dayMatch ? inMemorySiteMetrics.dailyViews : 0, dailyCounts[today] || 0);
+      dailyCounts[today] = Math.max(dailyCounts[today] || 0, dailyViews);
       return {
-        totalViews: inMemorySiteMetrics.totalViews,
-        dailyViews: dayMatch ? inMemorySiteMetrics.dailyViews : 0,
+        totalViews: Math.max(inMemorySiteMetrics.totalViews, Object.values(dailyCounts).reduce((acc, n) => acc + n, 0)),
+        dailyViews,
         dayKey: today,
+        dailyCounts,
+        knownVisitors: [...inMemorySiteMetrics.knownVisitors],
+        registeredVisitorsCount: Math.max(inMemorySiteMetrics.registeredVisitorsCount || 0, inMemorySiteMetrics.knownVisitors.length),
         recentSessions: { ...inMemorySiteMetrics.recentSessions },
         updatedAt: inMemorySiteMetrics.updatedAt,
       };
@@ -13169,6 +13532,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       totalViews: 0,
       dailyViews: 0,
       dayKey: today,
+      dailyCounts: {},
+      knownVisitors: [],
+      registeredVisitorsCount: 0,
       recentSessions: {},
       updatedAt: new Date().toISOString(),
     };
@@ -13177,6 +13543,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   function writeSiteMetricsStore(store: SiteMetricsStore) {
     inMemorySiteMetrics = {
       ...store,
+      dailyCounts: { ...store.dailyCounts },
+      knownVisitors: [...store.knownVisitors],
       recentSessions: { ...store.recentSessions },
     };
     try {
@@ -13199,16 +13567,35 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
     }
     store.recentSessions = pruned;
+    const today = store.dayKey || new Date().toISOString().split('T')[0];
+    const yesterdayKey = isoDateOffsetDays(today, -1);
+    const yesterdayViews = store.dailyCounts?.[yesterdayKey] || 0;
+    let weeklyViews = 0;
+    for (let i = 0; i < 7; i++) {
+      weeklyViews += store.dailyCounts?.[isoDateOffsetDays(today, -i)] || 0;
+    }
+    let monthlyViews = 0;
+    for (let i = 0; i < 30; i++) {
+      monthlyViews += store.dailyCounts?.[isoDateOffsetDays(today, -i)] || 0;
+    }
+    weeklyViews = Math.max(weeklyViews, store.dailyViews);
+    monthlyViews = Math.max(monthlyViews, weeklyViews);
     return {
       totalViews: store.totalViews,
       dailyViews: store.dailyViews,
-      dayKey: store.dayKey,
+      yesterdayViews,
+      weeklyViews,
+      monthlyViews,
+      registeredVisitors: Math.max(store.registeredVisitorsCount || 0, store.knownVisitors?.length || 0),
+      persistence: 'supabase+disk',
+      dayKey: today,
       activeVisitors: Math.max(1, Object.keys(pruned).length),
       updatedAt: store.updatedAt,
     };
   }
 
   app.get('/api/analytics/site-views', safeAsync(async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
     await hydrateSiteMetricsFromSupabase(undefined, extractSupabaseToken(req));
     const store = readSiteMetricsStore();
     const formatted = pruneAndFormatSiteMetrics(store);
@@ -13216,6 +13603,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   }));
 
   app.post('/api/analytics/site-views', safeAsync(async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
     const sbToken = extractSupabaseToken(req);
     await hydrateSiteMetricsFromSupabase(undefined, sbToken);
     const store = readSiteMetricsStore();
@@ -13223,16 +13611,23 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const ipHint = (req.headers['x-forwarded-for'] || req.ip || 'anon').toString().split(',')[0].trim();
     const sessionKey = rawSessionId || crypto.createHash('sha256').update(ipHint).digest('hex').slice(0, 16);
     const incrementView = req.body?.increment !== false;
+    const isNewVisitor = Boolean(sessionKey && !store.knownVisitors.includes(sessionKey));
+
+    if (isNewVisitor) {
+      store.knownVisitors = mergeKnownVisitorsLists(store.knownVisitors, [sessionKey]);
+      store.registeredVisitorsCount = Math.max(store.registeredVisitorsCount || 0, store.knownVisitors.length);
+    }
 
     if (incrementView) {
       store.totalViews += 1;
       store.dailyViews += 1;
+      store.dailyCounts[store.dayKey] = Math.max(store.dailyCounts[store.dayKey] || 0, store.dailyViews);
     }
     store.recentSessions[sessionKey] = Date.now();
     store.updatedAt = new Date().toISOString();
     const formatted = pruneAndFormatSiteMetrics(store);
     writeSiteMetricsStore(store);
-    if (incrementView) {
+    if (incrementView || isNewVisitor) {
       persistSiteMetricsToSupabaseAsync(store, sbToken);
     }
     res.json(formatted);
@@ -13536,6 +13931,35 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     });
   }
 
+  let ledgerHydratedFromSupabase = false;
+  let ledgerHydratePromise: Promise<void> | null = null;
+
+  async function ensureLedgerHydratedFromSupabase(
+    authToken?: string,
+    supabaseAccessToken?: string
+  ): Promise<void> {
+    if (ledgerHydratedFromSupabase) return;
+    if (ledgerHydratePromise) {
+      await ledgerHydratePromise;
+      return;
+    }
+    ledgerHydratePromise = (async () => {
+      try {
+        await hydrateSupabaseSecretConfig(authToken);
+        const merged = await mergeLedgerWithSupabase(authToken, supabaseAccessToken);
+        if (Object.keys(merged.transactions).length > 0 || merged.webhooks.length > 0) {
+          writeLedger(merged);
+        }
+        ledgerHydratedFromSupabase = true;
+      } catch {
+        // Non-fatal
+      } finally {
+        ledgerHydratePromise = null;
+      }
+    })();
+    await ledgerHydratePromise;
+  }
+
   async function readLipilaTxStoreFromSupabase(
     authToken?: string,
     supabaseAccessToken?: string
@@ -13546,7 +13970,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         fetchExistingSupabasePayload('app_settings', LIPILA_TX_SETTINGS_ID, {
           userAccessToken: supabaseAccessToken,
         }),
-        listLipilaTransactionRowsFromSupabase(500, {
+        listLipilaTransactionRowsFromSupabase(2000, {
           userAccessToken: supabaseAccessToken,
         }),
       ]);
@@ -13611,14 +14035,6 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             };
             store.transactions[tx.paymentReference] = rowToPersist;
           }
-          const entries = Object.entries(store.transactions).sort((a, b) => {
-            const ta = Date.parse(a[1]?.updatedAt || a[1]?.createdAt || '') || 0;
-            const tb = Date.parse(b[1]?.updatedAt || b[1]?.createdAt || '') || 0;
-            return tb - ta;
-          });
-          const capped: Record<string, LipilaLedgerTransaction> = {};
-          for (const [k, v] of entries.slice(0, 500)) capped[k] = v;
-          store.transactions = capped;
         }
         if (webhook) {
           if (!store.webhooks.some((w) => w.dedupeKey === webhook.dedupeKey)) {
@@ -13634,8 +14050,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
               receivedAt: webhook.receivedAt,
             };
             store.webhooks.unshift(compactHook);
-            if (store.webhooks.length > 300) {
-              store.webhooks = store.webhooks.slice(0, 300);
+            if (store.webhooks.length > 500) {
+              store.webhooks = store.webhooks.slice(0, 500);
             }
           }
         }
@@ -13699,7 +14115,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     mergedHooks.sort((a, b) => Date.parse(b.receivedAt || '') - Date.parse(a.receivedAt || ''));
     return {
       transactions: mergedTxs,
-      webhooks: mergedHooks.slice(0, 300),
+      webhooks: mergedHooks.slice(0, 500),
     };
   }
 
@@ -13754,16 +14170,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     try {
       await hydrateSupabaseSecretConfig();
       const txs = await readAwardTxStoreFromSupabase();
-      txs[referenceId] = tx;
-      const entries = Object.entries(txs).sort((a, b) => {
-        const ta = Date.parse(String(a[1]?.updatedAt || a[1]?.createdAt || '')) || 0;
-        const tb = Date.parse(String(b[1]?.updatedAt || b[1]?.createdAt || '')) || 0;
-        return tb - ta;
-      });
-      const capped: Record<string, Record<string, unknown>> = {};
-      for (const [k, v] of entries.slice(0, 500)) capped[k] = v;
+      const existing = txs[referenceId];
+      if (existing && existing.status === 'paid' && tx.status !== 'paid') {
+        txs[referenceId] = { ...existing, updatedAt: new Date().toISOString() };
+      } else {
+        txs[referenceId] = { ...(existing || {}), ...tx };
+      }
       const res = await pushBatchToSupabase({
-        app_settings: [{ id: AWARD_TX_SETTINGS_ID, txs: capped, updatedAt: new Date().toISOString() }],
+        app_settings: [{ id: AWARD_TX_SETTINGS_ID, txs, updatedAt: new Date().toISOString() }],
       });
       return res.ok;
     } catch {
@@ -13808,10 +14222,11 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         };
       }
 
-      const [nomPayload, catPayload, campPayload] = await Promise.all([
+      const [nomPayload, catPayload, campPayload, allSbNominees] = await Promise.all([
         fetchExistingSupabasePayload('award_nominees', params.nomineeId).catch(() => null),
         fetchExistingSupabasePayload('award_categories', params.categoryId).catch(() => null),
         fetchExistingSupabasePayload('awards_campaigns', params.campaignId).catch(() => null),
+        listSupabaseRows('award_nominees', 500).catch(() => []),
       ]);
 
       if (!nomPayload) {
@@ -13832,12 +14247,19 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         award_nominees: [updatedNominee],
       };
 
+      const categoryNomSumAfter = allSbNominees
+        .filter((n) => String(n.categoryId || '') === params.categoryId)
+        .reduce((sum, n) => sum + (String(n.id || '') === params.nomineeId ? nextVoteCount : Math.max(0, Number(n.voteCount || 0))), 0);
+      const campaignNomSumAfter = allSbNominees
+        .filter((n) => String(n.campaignId || '') === params.campaignId)
+        .reduce((sum, n) => sum + (String(n.id || '') === params.nomineeId ? nextVoteCount : Math.max(0, Number(n.voteCount || 0))), 0);
+
       if (catPayload) {
         batch.award_categories = [
           {
             ...catPayload,
             id: params.categoryId,
-            totalVotes: Math.max(0, Number(catPayload.totalVotes || 0) + qty),
+            totalVotes: Math.max(0, Number(catPayload.totalVotes || 0) + qty, categoryNomSumAfter),
             updatedAt: params.nowIso,
           },
         ];
@@ -13848,7 +14270,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           {
             ...campPayload,
             id: params.campaignId,
-            totalVotes: Math.max(0, Number(campPayload.totalVotes || 0) + qty),
+            totalVotes: Math.max(0, Number(campPayload.totalVotes || 0) + qty, campaignNomSumAfter),
             ...(amountZmw > 0
               ? {
                   votingRevenueZmw: Math.round((Number(campPayload.votingRevenueZmw || 0) + amountZmw) * 100) / 100,
@@ -13876,14 +14298,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         updatedAt: params.nowIso,
       };
       txs[params.paymentReference] = mergedTx;
-      const entries = Object.entries(txs).sort((a, b) => {
-        const ta = Date.parse(String(a[1]?.updatedAt || a[1]?.createdAt || '')) || 0;
-        const tb = Date.parse(String(b[1]?.updatedAt || b[1]?.createdAt || '')) || 0;
-        return tb - ta;
-      });
-      const capped: Record<string, Record<string, unknown>> = {};
-      for (const [k, v] of entries.slice(0, 500)) capped[k] = v;
-      batch.app_settings = [{ id: AWARD_TX_SETTINGS_ID, txs: capped, updatedAt: params.nowIso }];
+      batch.app_settings = [{ id: AWARD_TX_SETTINGS_ID, txs, updatedAt: params.nowIso }];
 
       const writeRes = await pushBatchToSupabase(batch, { userAccessToken: params.supabaseAccessToken });
       if (!writeRes.ok) {
@@ -14258,6 +14673,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const nomineeId = String(regData.nomineeId || `nom_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`);
     if (useLedgerFallback || !regRef || !adminDb) {
       fulfillNominationInLedger(referenceId, gw.providerTransactionId, nowIso);
+      publicCatalogCache = null;
       return {
         ok: true,
         status: 'paid',
@@ -14393,6 +14809,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     if (!fsFulfilled) {
       fulfillNominationInLedger(referenceId, gw.providerTransactionId, nowIso);
     }
+    publicCatalogCache = null;
 
     return {
       ok: true,
@@ -15043,6 +15460,27 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         wroteDurably = true;
         publicCatalogCache = null;
         broadcastBatchMutation(sbNomBatch, 'UPDATE');
+        await saveAwardTxInSupabase(paymentReference, {
+          id: paymentReference,
+          paymentReference,
+          kind: 'nomination',
+          campaignId,
+          campaignTitle: String(campaign.title || 'Zedvevo Local Awards'),
+          categoryId,
+          categoryName: String(category.name || 'Category'),
+          nomineeId,
+          nomineeName: fullName,
+          amount: 0,
+          currency: 'ZMW',
+          paymentMethod: freeMethodLabel,
+          maskedPhone: formatMaskedPhone(cleanPhone),
+          status: 'paid',
+          fulfilled: true,
+          verifiedAt: nowIso,
+          statusMessage: freeStatusMsg,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        }).catch(() => {});
       }
       if (!wroteDurably && adminDb) {
         try {
@@ -16269,127 +16707,179 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
   app.post('/api/admin/awards/sync-ledger', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
     if (!isVerifiedAdminRequest(req) || !req.authToken) {
-      res.status(403).json({ error: 'Only verified administrators can sync awards ledger records to Firestore.' });
+      res.status(403).json({ error: 'Only verified administrators can sync awards ledger records.' });
       return;
     }
-    if (!firebaseProjectId || !firestoreDatabaseId) {
-      res.status(503).json({ error: 'Firebase project configuration is missing.' });
-      return;
-    }
+    const sbToken = extractSupabaseToken(req);
+    await hydrateSupabaseSecretConfig(req.authToken);
     const pending = getLedgerSyncPendingItems();
-    const dbPath = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents`;
-    const commitUrl = `https://firestore.googleapis.com/v1/${dbPath}:commit`;
     let syncedNominees = 0;
     let syncedVotes = 0;
     const errors: string[] = [];
+    const nowIso = new Date().toISOString();
 
     for (const nom of pending.nominees) {
-      const restRes = await fetch(commitUrl, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${req.authToken}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          writes: [
-            {
-              update: {
-                name: `${dbPath}/award_nominees/${nom.id}`,
-                fields: {
-                  id: { stringValue: nom.id },
-                  campaignId: { stringValue: nom.campaignId },
-                  categoryId: { stringValue: nom.categoryId },
-                  name: { stringValue: nom.name },
-                  bio: { stringValue: nom.bio || '' },
-                  photoUrl: { stringValue: nom.photoUrl || '' },
-                  promoImageUrl: { stringValue: nom.promoImageUrl || '' },
-                  location: { stringValue: nom.location || '' },
-                  phoneNumber: { stringValue: nom.phoneNumber || '' },
-                  email: { stringValue: nom.email || '' },
-                  status: { stringValue: 'approved' },
-                  paymentStatus: { stringValue: nom.paymentStatus },
-                  registrationReference: { stringValue: nom.registrationReference },
-                  amountPaidZmw: { doubleValue: Number(nom.amountPaidZmw || 0) },
-                  voteCount: { integerValue: '0' },
-                  isWinner: { booleanValue: Boolean(nom.isWinner) },
-                  submittedByUid: { stringValue: nom.submittedByUid || '' },
+      try {
+        const [camp, cat] = await Promise.all([
+          fetchExistingSupabasePayload('awards_campaigns', nom.campaignId, { userAccessToken: sbToken }).catch(() => null),
+          fetchExistingSupabasePayload('award_categories', nom.categoryId, { userAccessToken: sbToken }).catch(() => null),
+        ]);
+        const sbPayload: Record<string, unknown> = {
+          id: nom.id,
+          campaignId: nom.campaignId,
+          categoryId: nom.categoryId,
+          name: nom.name,
+          bio: nom.bio || '',
+          photoUrl: nom.photoUrl || '',
+          promoImageUrl: nom.promoImageUrl || '',
+          location: nom.location || '',
+          phoneNumber: nom.phoneNumber || '',
+          email: nom.email || '',
+          socialLinks: nom.socialLinks || {},
+          status: 'approved',
+          paymentStatus: nom.paymentStatus || 'free',
+          registrationReference: nom.registrationReference,
+          amountPaidZmw: Number(nom.amountPaidZmw || 0),
+          voteCount: Number(nom.voteCount || 0),
+          isWinner: Boolean(nom.isWinner),
+          submittedByUid: nom.submittedByUid || '',
+          createdAt: nom.createdAt || nowIso,
+          updatedAt: nowIso,
+        };
+        const batch: Partial<Record<SupabaseTableName, Record<string, unknown>[]>> = {
+          award_nominees: [sbPayload],
+        };
+        if (cat) {
+          batch.award_categories = [
+            { ...cat, id: nom.categoryId, nomineeCount: Math.max(0, Number(cat.nomineeCount || 0) + 1), updatedAt: nowIso },
+          ];
+        }
+        if (camp) {
+          batch.awards_campaigns = [
+            { ...camp, id: nom.campaignId, totalNominees: Math.max(0, Number(camp.totalNominees || 0) + 1), updatedAt: nowIso },
+          ];
+        }
+        const sbRes = await pushBatchToSupabase(batch, { userAccessToken: sbToken });
+        if (sbRes.ok) {
+          markLedgerNomineeSynced(nom.id);
+          syncedNominees += 1;
+          publicCatalogCache = null;
+          continue;
+        }
+      } catch {
+        // Fall through to optional Firestore check
+      }
+      if (firebaseProjectId && firestoreDatabaseId) {
+        try {
+          const dbPath = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents`;
+          const commitUrl = `https://firestore.googleapis.com/v1/${dbPath}:commit`;
+          const restRes = await fetch(commitUrl, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${req.authToken}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              writes: [
+                {
+                  update: {
+                    name: `${dbPath}/award_nominees/${nom.id}`,
+                    fields: {
+                      id: { stringValue: nom.id },
+                      campaignId: { stringValue: nom.campaignId },
+                      categoryId: { stringValue: nom.categoryId },
+                      name: { stringValue: nom.name },
+                      bio: { stringValue: nom.bio || '' },
+                      photoUrl: { stringValue: nom.photoUrl || '' },
+                      promoImageUrl: { stringValue: nom.promoImageUrl || '' },
+                      location: { stringValue: nom.location || '' },
+                      phoneNumber: { stringValue: nom.phoneNumber || '' },
+                      email: { stringValue: nom.email || '' },
+                      status: { stringValue: 'approved' },
+                      paymentStatus: { stringValue: nom.paymentStatus },
+                      registrationReference: { stringValue: nom.registrationReference },
+                      amountPaidZmw: { doubleValue: Number(nom.amountPaidZmw || 0) },
+                      voteCount: { integerValue: String(Math.max(0, Number(nom.voteCount || 0))) },
+                      isWinner: { booleanValue: Boolean(nom.isWinner) },
+                      submittedByUid: { stringValue: nom.submittedByUid || '' },
+                    },
+                  },
                 },
-              },
-              updateTransforms: [
-                { fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' },
-                { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
               ],
-            },
-            {
-              transform: {
-                document: `${dbPath}/awards_campaigns/${nom.campaignId}`,
-                fieldTransforms: [
-                  { fieldPath: 'totalNominees', increment: { integerValue: '1' } },
-                  { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
-                ],
-              },
-            },
-            {
-              transform: {
-                document: `${dbPath}/award_categories/${nom.categoryId}`,
-                fieldTransforms: [
-                  { fieldPath: 'nomineeCount', increment: { integerValue: '1' } },
-                  { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
-                ],
-              },
-            },
-          ],
-        }),
-        signal: AbortSignal.timeout(8_000),
-      });
-      if (restRes.ok) {
-        markLedgerNomineeSynced(nom.id);
-        syncedNominees += 1;
-      } else {
-        errors.push(`nominee ${nom.id}: HTTP ${restRes.status}`);
+            }),
+            signal: AbortSignal.timeout(8_000),
+          });
+          if (restRes.ok) {
+            markLedgerNomineeSynced(nom.id);
+            syncedNominees += 1;
+          } else {
+            errors.push(`nominee ${nom.id}: HTTP ${restRes.status}`);
+          }
+        } catch (err) {
+          errors.push(`nominee ${nom.id}: ${err instanceof Error ? err.message : 'sync error'}`);
+        }
       }
     }
 
     for (const vote of pending.votes) {
       const qty = Math.max(1, Math.round(Number(vote.voteQuantity || 1)));
-      const restRes = await fetch(commitUrl, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${req.authToken}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          writes: [
-            {
-              transform: {
-                document: `${dbPath}/award_nominees/${vote.nomineeId}`,
-                fieldTransforms: [
-                  { fieldPath: 'voteCount', increment: { integerValue: String(qty) } },
-                  { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
-                ],
-              },
-            },
-            {
-              transform: {
-                document: `${dbPath}/award_categories/${vote.categoryId}`,
-                fieldTransforms: [
-                  { fieldPath: 'totalVotes', increment: { integerValue: String(qty) } },
-                  { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
-                ],
-              },
-            },
-            {
-              transform: {
-                document: `${dbPath}/awards_campaigns/${vote.campaignId}`,
-                fieldTransforms: [
-                  { fieldPath: 'totalVotes', increment: { integerValue: String(qty) } },
-                  { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
-                ],
-              },
-            },
-          ],
-        }),
-        signal: AbortSignal.timeout(8_000),
-      });
-      if (restRes.ok) {
+      const sbVoteRes = await incrementAwardVotesInSupabase({
+        campaignId: vote.campaignId,
+        categoryId: vote.categoryId,
+        nomineeId: vote.nomineeId,
+        voteQuantity: qty,
+        amountZmw: Number(vote.amountPaidZmw || 0),
+        paymentReference: vote.paymentReference,
+        nowIso: vote.verifiedAt || nowIso,
+        authToken: req.authToken,
+        supabaseAccessToken: sbToken,
+        txRecord: {
+          kind: 'vote',
+          campaignTitle: vote.campaignTitle,
+          categoryName: vote.categoryName,
+          nomineeName: vote.nomineeName,
+          unitPriceZmw: vote.unitPriceZmw,
+          currency: vote.currency || 'ZMW',
+          paymentMethod: vote.paymentMethod,
+          maskedPhone: vote.maskedPhone,
+          voterName: vote.voterName,
+          createdAt: vote.createdAt || nowIso,
+        },
+      }).catch(() => ({ ok: false }));
+      if (sbVoteRes.ok) {
         markLedgerVoteSynced(vote.paymentReference);
         syncedVotes += 1;
-      } else {
-        errors.push(`vote ${vote.paymentReference}: HTTP ${restRes.status}`);
+        publicCatalogCache = null;
+        continue;
+      }
+      if (firebaseProjectId && firestoreDatabaseId) {
+        try {
+          const dbPath = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents`;
+          const commitUrl = `https://firestore.googleapis.com/v1/${dbPath}:commit`;
+          const restRes = await fetch(commitUrl, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${req.authToken}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              writes: [
+                {
+                  transform: {
+                    document: `${dbPath}/award_nominees/${vote.nomineeId}`,
+                    fieldTransforms: [
+                      { fieldPath: 'voteCount', increment: { integerValue: String(qty) } },
+                      { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+                    ],
+                  },
+                },
+              ],
+            }),
+            signal: AbortSignal.timeout(8_000),
+          });
+          if (restRes.ok) {
+            markLedgerVoteSynced(vote.paymentReference);
+            syncedVotes += 1;
+          } else {
+            errors.push(`vote ${vote.paymentReference}: HTTP ${restRes.status}`);
+          }
+        } catch (err) {
+          errors.push(`vote ${vote.paymentReference}: ${err instanceof Error ? err.message : 'sync error'}`);
+        }
       }
     }
 
