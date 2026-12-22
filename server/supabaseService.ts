@@ -99,9 +99,14 @@ interface RuntimeSupabaseOverride {
 let runtimeOverride: RuntimeSupabaseOverride = {};
 
 export function setRuntimeSupabaseWriteConfig(override: RuntimeSupabaseOverride): void {
+  const nextUrl = override.url ? override.url.trim().replace(/\/+$/, '') : undefined;
+  const nextSecret = override.secretKey ? sanitizeApiKey(override.secretKey) : undefined;
+  if (runtimeOverride.url === nextUrl && runtimeOverride.secretKey === nextSecret) {
+    return;
+  }
   runtimeOverride = {
-    url: override.url ? override.url.trim().replace(/\/+$/, '') : undefined,
-    secretKey: override.secretKey ? sanitizeApiKey(override.secretKey) : undefined,
+    url: nextUrl,
+    secretKey: nextSecret,
   };
   cachedWriteClient = null;
   cachedWriteSig = '';
@@ -1012,6 +1017,10 @@ export async function ensureSupabaseMediaBucket(
   if (ensuredBucketOk) return { ok: true };
   const writeCtx = resolveWriteClient(options?.userAccessToken);
   if (!writeCtx) return { ok: false, error: 'Supabase write access not configured.' };
+  // Authenticated user JWTs cannot list or create buckets under Supabase RLS — skip straight to object upload
+  if (writeCtx.mode === 'user_jwt') {
+    return { ok: true };
+  }
   const writer = writeCtx.client;
   try {
     const { data: buckets, error: listErr } = await writer.storage.listBuckets();
@@ -1023,12 +1032,18 @@ export async function ensureSupabaseMediaBucket(
       public: true,
       fileSizeLimit: MAX_BUCKET_FILE_SIZE_BYTES,
     });
-    if (createErr && !String(createErr.message || '').toLowerCase().includes('already exists')) {
+    const createMsg = String(createErr?.message || '').toLowerCase();
+    if (createErr && !createMsg.includes('already exists') && !createMsg.includes('duplicate')) {
       // Retry without explicit fileSizeLimit in case the Supabase plan caps per-object size below 200 MB
       const { error: fallbackErr } = await writer.storage.createBucket(SUPABASE_MEDIA_BUCKET, {
         public: true,
       });
-      if (fallbackErr && !String(fallbackErr.message || '').toLowerCase().includes('already exists')) {
+      const fallbackMsg = String(fallbackErr?.message || '').toLowerCase();
+      if (fallbackErr && !fallbackMsg.includes('already exists') && !fallbackMsg.includes('duplicate')) {
+        // Proceed anyway if permission/RLS blocks bucket metadata so the object upload itself reports the true error
+        if (/permission|row-level security|not authorized|unauthorized/i.test(fallbackMsg || createMsg)) {
+          return { ok: true };
+        }
         return { ok: false, error: fallbackErr.message || createErr.message };
       }
     }
@@ -1214,7 +1229,7 @@ export async function putSupabaseStorageObjectAtPath(
       if (/bucket not found/i.test(lastError)) {
         ensuredBucketOk = false;
         await ensureSupabaseMediaBucket(options);
-      } else if (/unauthorized|permission|row-level security/i.test(lastError)) {
+      } else if (/mime type|not allowed|too large|exceeded|unauthorized|permission|row-level security/i.test(lastError)) {
         break;
       }
     } catch (err) {

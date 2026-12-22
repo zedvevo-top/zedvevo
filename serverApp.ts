@@ -90,6 +90,7 @@ import {
   getSupabasePublicMediaUrl,
   getSupabaseStorageObjectAtPath,
   getSupabaseWriteClient,
+  isServerlessRuntime,
   isValidSupabaseTable,
   listSupabaseRows,
   migrateLocalUploadsToSupabaseStorage,
@@ -840,7 +841,7 @@ function createRateLimiter(options: { windowMs: number; max: number; label: stri
 
 const paymentRateLimiter = createRateLimiter({ windowMs: 60_000, max: 25, label: 'payment' });
 const uploadRateLimiter = createRateLimiter({ windowMs: 60_000, max: 120, label: 'upload' });
-const chunkUploadRateLimiter = createRateLimiter({ windowMs: 60_000, max: 300, label: 'chunked upload' });
+const chunkUploadRateLimiter = createRateLimiter({ windowMs: 60_000, max: 600, label: 'chunked upload' });
 const adminRateLimiter = createRateLimiter({ windowMs: 60_000, max: 45, label: 'admin configuration' });
 const shareRateLimiter = createRateLimiter({ windowMs: 60_000, max: 60, label: 'share metadata' });
 const awardsVoteRateLimiter = createRateLimiter({ windowMs: 60_000, max: 15, label: 'awards voting' });
@@ -3097,6 +3098,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           category: resolvedCategory,
           persisted: persistRes.persisted,
           storageBackend: persistRes.backend,
+          serverless: isServerlessRuntime(),
           ...(persistRes.error ? { persistError: persistRes.error } : {}),
         });
       } catch (uploadErr) {
@@ -3411,8 +3413,10 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     chunkUpload.single('chunk')(req, res, async (err: unknown) => {
       try {
         if (err) {
+          const multerCode = (err as { code?: string })?.code;
+          const statusCode = multerCode === 'LIMIT_FILE_SIZE' ? 413 : 400;
           const message = err instanceof Error ? err.message : 'Upload chunk rejected.';
-          res.status(400).json({ error: message });
+          res.status(statusCode).json({ error: message });
           return;
         }
         if (!req.file || !req.file.buffer || req.file.buffer.length === 0) {
@@ -3638,12 +3642,6 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
 
-    await fs.promises.rm(sessionDir, { recursive: true, force: true }).catch(() => {});
-    dropMemoryChunkSession(sessionInfo.key);
-    if (hasCloudChunks) {
-      void removeSupabaseStoragePaths(chunkStoragePaths, { userAccessToken: sbTokenForChunks });
-    }
-
     const persistRes = await persistUploadToMediaStoreDetailed({
       filename: finalFilename,
       filePath: finalPath,
@@ -3652,6 +3650,19 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       authToken: req.authToken,
       supabaseAccessToken: sbTokenForChunks,
     });
+
+    const isServerless = isServerlessRuntime();
+    // Only delete staged chunks once the assembled file is safely persisted (or kept on a non-serverless disk).
+    // That way a transient Supabase hiccup never forces re-uploading all chunks from scratch.
+    if (persistRes.persisted || !isServerless) {
+      await fs.promises.rm(sessionDir, { recursive: true, force: true }).catch(() => {});
+      dropMemoryChunkSession(sessionInfo.key);
+      if (hasCloudChunks) {
+        void removeSupabaseStoragePaths(chunkStoragePaths, { userAccessToken: sbTokenForChunks });
+      }
+    } else {
+      await fs.promises.unlink(finalPath).catch(() => {});
+    }
 
     const resolvedChunkUrl =
       persistRes.persisted && persistRes.publicUrl
@@ -3667,6 +3678,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       category: info.category,
       persisted: persistRes.persisted,
       storageBackend: persistRes.backend,
+      serverless: isServerless,
       ...(persistRes.error ? { persistError: persistRes.error } : {}),
     });
   }));
@@ -3711,7 +3723,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       firebaseStorageReachable: false,
       firebaseStorageStatus: 'Disconnected (using Supabase Storage)',
       firestoreQuotaExceeded: false,
-      ephemeralDisk: !unlimitedConfigured,
+      ephemeralDisk: !unlimitedConfigured && isServerlessRuntime(),
+      serverless: isServerlessRuntime(),
       firestoreFallbackLimitMb: 0,
       ...(isAdminCaller
         ? {

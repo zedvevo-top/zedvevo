@@ -33,6 +33,7 @@ export interface UploadedMediaResult {
   size: number;
   category: 'audio' | 'video' | 'image' | 'other';
   persisted?: boolean;
+  serverless?: boolean;
   storageBackend?: string;
   persistError?: string;
   storageWarning?: string;
@@ -66,7 +67,9 @@ function toMediaBlobDocId(filename: string): string {
 
 function inferImageExtensionAndMime(file: File): { ext: string; mime: string } | null {
   const mime = (file.type || '').toLowerCase().split(';')[0].trim();
-  if (mime === 'image/jpeg' || mime === 'image/jpg') return { ext: '.jpg', mime: 'image/jpeg' };
+  if (mime === 'image/jpeg' || mime === 'image/jpg' || mime === 'image/pjpeg' || mime === 'image/jfif') {
+    return { ext: '.jpg', mime: 'image/jpeg' };
+  }
   if (mime === 'image/png') return { ext: '.png', mime: 'image/png' };
   if (mime === 'image/webp') return { ext: '.webp', mime: 'image/webp' };
   if (mime === 'image/gif') return { ext: '.gif', mime: 'image/gif' };
@@ -968,7 +971,9 @@ async function uploadDeviceFileChunked(
             totalBytes: file.size,
             message: isOffline
               ? `No internet — paused at ${pctNow}%. Will resume automatically when back online...`
-              : `Weak network — retrying part ${chunkIndex + 1}/${totalChunks} (attempt ${attempt})...`,
+              : httpErr && httpErr.status >= 500 && attempt >= 3
+                ? `Server error (${httpErr.status}) — retrying part ${chunkIndex + 1}/${totalChunks}: ${httpErr.message.slice(0, 80)}`
+                : `Weak network — retrying part ${chunkIndex + 1}/${totalChunks} (attempt ${attempt})...`,
           });
         }
         await waitForOnlineOrDelay(delayMs, signal);
@@ -1495,9 +1500,11 @@ export async function uploadDeviceFile(
   const isLocalHost =
     typeof window !== 'undefined' &&
     (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+  const requiresCloudPersistence =
+    serverResult.serverless === true || (serverResult.serverless === undefined && !isLocalHost);
 
-  // Never let an image or audio/video upload finish unpersisted on a serverless deployment
-  if (serverResult.persisted !== true && !isLocalHost) {
+  // Attempt direct-to-Supabase recovery whenever the server could not persist to Supabase Storage
+  if (serverResult.persisted !== true) {
     const recoveredDirect = await uploadDirectToSupabase(
       preparedFile,
       initialToken,
@@ -1507,11 +1514,20 @@ export async function uploadDeviceFile(
     ).catch(() => null);
     if (recoveredDirect && recoveredDirect.persisted === true && recoveredDirect.url) {
       serverResult = recoveredDirect;
-    } else {
+    } else if (requiresCloudPersistence) {
       throw new Error(
         serverResult.persistError ||
           'File could not be saved permanently to Supabase Storage. Please tap Retry or verify your Supabase connection.'
       );
+    } else if (!serverResult.url.startsWith('/uploads/')) {
+      throw new Error(
+        serverResult.persistError ||
+          'File could not be saved to Zedvevo storage. Please tap Retry or check your connection.'
+      );
+    } else {
+      serverResult.storageWarning =
+        serverResult.persistError ||
+        'Saved to server disk. Sign into Supabase Auth or add SUPABASE_SECRET_KEY for permanent cloud CDN storage.';
     }
   }
 
