@@ -1143,6 +1143,14 @@ export interface UploadRecord {
   updatedAt?: unknown;
 }
 
+export type PaymentUploadWorkflowStatus =
+  | 'PENDING_PAYMENT'
+  | 'PAYMENT_FAILED'
+  | 'PAYMENT_SUCCESSFUL'
+  | 'UPLOAD_PROCESSING'
+  | 'UPLOAD_COMPLETED'
+  | 'UPLOAD_FAILED';
+
 export interface UploadPayment {
   id: string;
   paymentReference: string;
@@ -1157,8 +1165,15 @@ export interface UploadPayment {
   paymentMethod: MobileMoneyNetwork;
   phoneNumber: string;
   status: 'pending' | 'paid' | 'insufficient_funds' | 'declined' | 'cancelled' | 'timeout' | 'failed';
+  workflowStatus?: PaymentUploadWorkflowStatus;
+  failureReason?: string;
   statusMessage?: string;
   uploadAuthProof?: string;
+  contentId?: string;
+  uploadProgress?: number;
+  mediaError?: string;
+  consumedByMedia?: boolean;
+  mediaProcessingFailed?: boolean;
   verifiedAt?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -1170,16 +1185,20 @@ export interface LipilaTransactionRecord {
   userId: string;
   userEmail?: string;
   uploadType: 'song' | 'video';
+  title?: string;
   amount: number;
   currency: 'ZMW';
   network: MobileMoneyNetwork;
   phoneNumber: string;
-  status: 'initiated' | 'pending' | 'paid' | 'failed' | 'insufficient_funds' | 'cancelled';
+  status: 'initiated' | 'pending' | 'paid' | 'failed' | 'insufficient_funds' | 'cancelled' | 'declined' | 'timeout';
+  workflowStatus?: PaymentUploadWorkflowStatus;
   providerTransactionId?: string;
   merchantAccount?: string;
   merchantInstructions?: string;
   failureCode?: string;
   failureReason?: string;
+  contentId?: string;
+  uploadProgress?: number;
   consumedByMedia?: boolean;
   mediaProcessingFailed?: boolean;
   mediaError?: string;

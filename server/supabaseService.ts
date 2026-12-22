@@ -854,13 +854,74 @@ export async function pushBatchToSupabase(
   let totalPushed = 0;
   let globalFirstError: string | undefined;
 
+  const PROTECTED_IMAGE_FIELDS: Partial<Record<SupabaseTableName, string[]>> = {
+    app_settings: ['logoUrl', 'faviconUrl', 'heroBannerUrl', 'backgroundImageUrl', 'playerLogoUrl'],
+    public_profiles: ['avatarUrl', 'coverUrl'],
+    artist_profiles: ['avatarUrl', 'coverUrl'],
+  };
+
   for (const [rawTable, rawItems] of Object.entries(collections)) {
     if (!isValidSupabaseTable(rawTable) || !Array.isArray(rawItems)) continue;
-    const rows = rawItems
+    let itemsToMap = rawItems
       .slice(0, 1000)
-      .map((item) =>
-        item && typeof item === 'object' ? mapRecordToSupabaseRow(rawTable, item) : null
-      )
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'));
+
+    const protectedFields = PROTECTED_IMAGE_FIELDS[rawTable];
+    if (protectedFields && itemsToMap.length > 0) {
+      const idsToCheck = Array.from(
+        new Set(
+          itemsToMap
+            .filter((item) => {
+              const id = String(item.id || item.uid || '').trim();
+              if (!id) return false;
+              if (rawTable === 'app_settings' && id !== 'admin_settings') return false;
+              return true;
+            })
+            .map((item) => String(item.id || item.uid || '').trim())
+        )
+      );
+      const existingById = new Map<string, Record<string, unknown>>();
+      for (let i = 0; i < idsToCheck.length; i += 100) {
+        const idChunk = idsToCheck.slice(i, i + 100);
+        const { data: exRows } = await writer
+          .from(rawTable)
+          .select('id,payload')
+          .in('id', idChunk);
+        if (Array.isArray(exRows)) {
+          for (const ex of exRows as Array<{ id?: string; payload?: Record<string, unknown> | null }>) {
+            const eid = String(ex?.id || '').trim();
+            if (eid && ex?.payload && typeof ex.payload === 'object') {
+              existingById.set(eid, ex.payload);
+            }
+          }
+        }
+      }
+      itemsToMap = itemsToMap.map((item) => {
+        const id = String(item.id || item.uid || '').trim();
+        const explicitClears = new Set<string>(
+          Array.isArray(item._explicitClearFields)
+            ? item._explicitClearFields.map((f) => String(f || '').trim())
+            : []
+        );
+        const cleaned: Record<string, unknown> = { ...item };
+        delete cleaned._explicitClearFields;
+        const existing = existingById.get(id);
+        if (!existing) return cleaned;
+        if (rawTable === 'app_settings' && id !== 'admin_settings') return cleaned;
+        for (const field of protectedFields) {
+          if (explicitClears.has(field)) continue;
+          const existingVal = typeof existing[field] === 'string' ? (existing[field] as string).trim() : '';
+          const incomingVal = typeof cleaned[field] === 'string' ? (cleaned[field] as string).trim() : '';
+          if (existingVal && !incomingVal) {
+            cleaned[field] = existingVal;
+          }
+        }
+        return cleaned;
+      });
+    }
+
+    const rows = itemsToMap
+      .map((item) => mapRecordToSupabaseRow(rawTable, item))
       .filter((r): r is Record<string, unknown> => r !== null);
 
     if (rows.length === 0) {

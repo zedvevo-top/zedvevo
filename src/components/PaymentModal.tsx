@@ -77,8 +77,12 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   const [merchantInstructions, setMerchantInstructions] = useState('');
   const [providerTxId, setProviderTxId] = useState(preVerifiedProof?.providerTransactionId || '');
   const [errorDetail, setErrorDetail] = useState('');
+  const [failedStatusKind, setFailedStatusKind] = useState<'insufficient_funds' | 'declined' | 'cancelled' | 'timeout' | 'failed'>('failed');
   const [checkingStatus, setCheckingStatus] = useState(false);
+  const [pollElapsedSec, setPollElapsedSec] = useState(0);
+  const [pollTimedOut, setPollTimedOut] = useState(false);
   const verifiedNotifiedRef = useRef(false);
+  const pollStartRef = useRef<number>(0);
 
   useEffect(() => {
     verifiedNotifiedRef.current = false;
@@ -118,6 +122,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             paymentReference: refToCheck,
             providerTransactionId: txId,
             status: 'paid',
+            workflowStatus: 'PAYMENT_SUCCESSFUL',
             statusMessage: 'Verified via Lipila gateway.',
             uploadAuthProof: statusRes.uploadAuthToken,
             verifiedAt: verifiedIso,
@@ -136,6 +141,11 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         }
 
         if (statusRes.status === 'insufficient_funds') {
+          const reason =
+            statusRes.failureReason ||
+            statusRes.message ||
+            statusRes.error ||
+            'Your mobile-money account has insufficient funds to complete this payment.';
           void createOrUpdateUploadPayment({
             uploadId,
             uploadType,
@@ -143,11 +153,15 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             paymentMethod: network,
             phoneNumber: phoneNumber.trim(),
             paymentReference: refToCheck,
+            providerTransactionId: statusRes.providerTransactionId,
             status: 'insufficient_funds',
-            statusMessage: statusRes.message || statusRes.error || 'Insufficient mobile-money balance.',
+            workflowStatus: 'PAYMENT_FAILED',
+            failureReason: reason,
+            statusMessage: reason,
           }).catch(() => {});
+          setFailedStatusKind('insufficient_funds');
           setPhase('insufficient_funds');
-          setErrorDetail(statusRes.message || statusRes.error || 'Insufficient funds.');
+          setErrorDetail(reason);
           return;
         }
 
@@ -157,6 +171,15 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           statusRes.status === 'cancelled' ||
           statusRes.status === 'timeout'
         ) {
+          const reason =
+            statusRes.failureReason ||
+            statusRes.message ||
+            statusRes.error ||
+            (statusRes.status === 'cancelled'
+              ? 'Payment was cancelled by the user.'
+              : statusRes.status === 'timeout'
+                ? 'Payment prompt expired or timed out.'
+                : 'Payment was declined or rejected by the payment provider.');
           void createOrUpdateUploadPayment({
             uploadId,
             uploadType,
@@ -164,12 +187,20 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             paymentMethod: network,
             phoneNumber: phoneNumber.trim(),
             paymentReference: refToCheck,
+            providerTransactionId: statusRes.providerTransactionId,
             status: statusRes.status,
-            statusMessage: statusRes.message || statusRes.error || 'Payment was declined or cancelled.',
+            workflowStatus: 'PAYMENT_FAILED',
+            failureReason: reason,
+            statusMessage: reason,
           }).catch(() => {});
+          setFailedStatusKind(statusRes.status);
           setPhase('failed');
-          setErrorDetail(statusRes.message || statusRes.error || 'The payment could not be completed.');
+          setErrorDetail(reason);
           return;
+        }
+
+        if (statusRes.expiredPrompt) {
+          setPollTimedOut(true);
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Unable to reach payment verification server.';
@@ -184,15 +215,51 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     [uploadId, uploadType, title, network, phoneNumber, createOrUpdateUploadPayment, notifyVerifiedOnce]
   );
 
-  // Automatic fast polling while awaiting Mobile Money PIN approval
+  // Real-time SSE sync listener so webhook updates appear instantly across tabs/devices
+  useEffect(() => {
+    if (!paymentReference) return;
+    const onPaymentSync = (ev: Event) => {
+      const rec = (ev as CustomEvent<Record<string, unknown>>).detail;
+      if (!rec || rec.paymentReference !== paymentReference) return;
+      const incomingStatus = String(rec.status || '');
+      if (incomingStatus === 'paid') {
+        void checkStatusOnce(paymentReference);
+      } else if (
+        ['insufficient_funds', 'failed', 'declined', 'cancelled', 'timeout'].includes(incomingStatus)
+      ) {
+        const reason = String(
+          rec.failureReason || rec.statusMessage || 'Payment could not be completed.'
+        );
+        setFailedStatusKind(
+          incomingStatus as 'insufficient_funds' | 'declined' | 'cancelled' | 'timeout' | 'failed'
+        );
+        setErrorDetail(reason);
+        setPhase(incomingStatus === 'insufficient_funds' ? 'insufficient_funds' : 'failed');
+      }
+    };
+    window.addEventListener('zedvevo:payment-sync', onPaymentSync);
+    return () => window.removeEventListener('zedvevo:payment-sync', onPaymentSync);
+  }, [paymentReference, checkStatusOnce]);
+
+  // Automatic fast polling while awaiting Mobile Money PIN approval (with 3-min timeout guard)
   useEffect(() => {
     if (phase !== 'awaiting_approval' || !paymentReference) return;
+    pollStartRef.current = Date.now();
+    setPollElapsedSec(0);
+    setPollTimedOut(false);
     const immediateTimer = window.setTimeout(() => {
       void checkStatusOnce(paymentReference);
-    }, 700);
+    }, 900);
     const interval = window.setInterval(() => {
+      const elapsed = Math.floor((Date.now() - pollStartRef.current) / 1000);
+      setPollElapsedSec(elapsed);
+      if (elapsed >= 180) {
+        setPollTimedOut(true);
+        window.clearInterval(interval);
+        return;
+      }
       void checkStatusOnce(paymentReference);
-    }, 1200);
+    }, 2000);
     return () => {
       window.clearTimeout(immediateTimer);
       window.clearInterval(interval);
@@ -226,6 +293,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
       const res = await initiateLipilaUploadPaymentApi({
         uploadId,
         uploadType,
+        title: title || (uploadType === 'song' ? 'Untitled Song' : 'Untitled Video'),
         method: network,
         phoneNumber: cleanPhone || 'Admin',
         narration: `Zedvevo ${uploadType === 'song' ? 'Song' : 'Video'}: ${title || 'Upload'} (K12)`,
@@ -236,6 +304,11 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
       setMerchantInstructions(res.merchantInstructions || '');
 
       if (res.status === 'insufficient_funds') {
+        const reason =
+          res.failureReason ||
+          res.error ||
+          res.message ||
+          'Your mobile-money account has insufficient funds to complete this payment.';
         await createOrUpdateUploadPayment({
           uploadId,
           uploadType,
@@ -245,10 +318,43 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           paymentReference: res.paymentReference,
           providerTransactionId: res.providerTransactionId,
           status: 'insufficient_funds',
-          statusMessage: res.error || res.message || 'Insufficient mobile-money balance.',
+          workflowStatus: 'PAYMENT_FAILED',
+          failureReason: reason,
+          statusMessage: reason,
         }).catch(() => {});
+        setFailedStatusKind('insufficient_funds');
         setPhase('insufficient_funds');
-        setErrorDetail(res.error || res.message || 'Insufficient funds.');
+        setErrorDetail(reason);
+        return;
+      }
+
+      if (
+        res.status === 'failed' ||
+        res.status === 'declined' ||
+        res.status === 'cancelled' ||
+        res.status === 'timeout'
+      ) {
+        const reason =
+          res.failureReason ||
+          res.error ||
+          res.message ||
+          'The payment was declined or could not be completed.';
+        await createOrUpdateUploadPayment({
+          uploadId,
+          uploadType,
+          title,
+          paymentMethod: network,
+          phoneNumber: cleanPhone,
+          paymentReference: res.paymentReference,
+          providerTransactionId: res.providerTransactionId,
+          status: res.status,
+          workflowStatus: 'PAYMENT_FAILED',
+          failureReason: reason,
+          statusMessage: reason,
+        }).catch(() => {});
+        setFailedStatusKind(res.status);
+        setPhase('failed');
+        setErrorDetail(reason);
         return;
       }
 
@@ -265,6 +371,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           paymentReference: res.paymentReference,
           providerTransactionId: txId,
           status: 'paid',
+          workflowStatus: 'PAYMENT_SUCCESSFUL',
           statusMessage: 'K12 payment verified.',
           uploadAuthProof: res.uploadAuthToken,
           verifiedAt: verifiedIso,
@@ -290,6 +397,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         paymentReference: res.paymentReference,
         providerTransactionId: res.providerTransactionId,
         status: 'pending',
+        workflowStatus: 'PENDING_PAYMENT',
         statusMessage: res.merchantInstructions || 'Awaiting Mobile Money PIN confirmation.',
       }).catch(() => {});
 
@@ -303,12 +411,15 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
       const anyErr = err as Error & { code?: string; paymentReference?: string };
       const msg = anyErr?.message || 'Unable to initiate Mobile Money checkout.';
       if (anyErr?.code === 'INSUFFICIENT_FUNDS' || /insufficient|low balance|not enough funds/i.test(msg)) {
+        setFailedStatusKind('insufficient_funds');
         setPhase('insufficient_funds');
         setErrorDetail(msg);
       } else if (/fetch|network|timeout/i.test(msg)) {
+        setFailedStatusKind('failed');
         setPhase('network_error');
         setErrorDetail(msg);
       } else {
+        setFailedStatusKind('failed');
         setPhase('failed');
         setErrorDetail(msg);
       }
@@ -323,6 +434,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           phoneNumber: cleanPhone,
           paymentReference: anyErr.paymentReference,
           status: anyErr.code === 'INSUFFICIENT_FUNDS' ? 'insufficient_funds' : 'failed',
+          workflowStatus: 'PAYMENT_FAILED',
+          failureReason: msg,
           statusMessage: msg,
         }).catch(() => {});
       }
@@ -480,10 +593,20 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
               )}
             </div>
 
-            <div className="flex items-center gap-2 text-xs text-[#5A6B82] justify-center">
-              <RefreshCw className={`w-3.5 h-3.5 text-[#236BCE] ${checkingStatus ? 'animate-spin' : ''}`} />
-              <span>Verifying payment confirmation with Lipila...</span>
+            <div className="flex items-center justify-between gap-2 text-xs text-[#5A6B82]">
+              <span className="inline-flex items-center gap-1.5 font-bold text-[#236BCE]">
+                <RefreshCw className={`w-3.5 h-3.5 ${checkingStatus ? 'animate-spin' : ''}`} />
+                {pollTimedOut ? 'Confirmation taking longer than expected' : 'Verifying payment confirmation with Lipila...'}
+              </span>
+              <span className="font-mono text-[11px] tabular-nums">{pollElapsedSec}s</span>
             </div>
+
+            {pollTimedOut && (
+              <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-[11px] text-amber-900 space-y-1">
+                <p className="font-bold">Still waiting for Lipila confirmation</p>
+                <p>If you approved the prompt, tap Check Status below. If it was cancelled or timed out, tap Retry Payment.</p>
+              </div>
+            )}
 
             <button
               type="button"
@@ -492,7 +615,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
               className="w-full bg-[#236BCE] hover:bg-[#1D5BB3] disabled:opacity-60 text-white font-bold py-3 rounded-2xl text-xs flex items-center justify-center gap-1.5"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${checkingStatus ? 'animate-spin' : ''}`} />
-              Refresh Status
+              {checkingStatus ? 'Checking with Lipila...' : 'Check Status'}
             </button>
 
             <button
@@ -500,30 +623,39 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
               onClick={() => {
                 setPhase('select');
                 setErrorDetail('');
+                setPollTimedOut(false);
               }}
               className="w-full text-center text-xs text-[#5A6B82] hover:text-[#071B3A] font-semibold"
             >
-              Try Another Number or Cancel
+              {pollTimedOut ? 'Retry Payment with Same or Another Number' : 'Try Another Number or Cancel'}
             </button>
           </div>
         )}
 
-        {/* Phase: Insufficient Funds (Exact Required Copy) */}
+        {/* Phase: Insufficient Funds (Clear Red FAILED Badge + Exact Reason + Retry Payment) */}
         {phase === 'insufficient_funds' && (
           <div className="space-y-4 text-center">
             <div className="w-12 h-12 rounded-2xl bg-red-50 border border-red-200 text-red-600 flex items-center justify-center mx-auto">
               <XCircle className="w-7 h-7" />
             </div>
+            <div className="flex justify-center">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-red-600 text-white text-[11px] font-extrabold uppercase tracking-wider">
+                <XCircle className="w-3.5 h-3.5" /> FAILED
+              </span>
+            </div>
             <div className="space-y-2">
-              <h4 className="font-display text-lg font-extrabold text-[#071B3A] tracking-wide">
+              <h4 className="font-display text-lg font-extrabold text-red-700 tracking-wide">
                 PAYMENT FAILED
               </h4>
               <p className="text-xs font-semibold text-[#142238]">
-                Your mobile-money account has insufficient funds to complete this payment.
+                {errorDetail || 'Your mobile-money account has insufficient funds to complete this payment.'}
               </p>
-              <p className="text-xs font-extrabold text-[#071B3A]">Upload fee: K12</p>
+              <p className="text-xs font-extrabold text-[#071B3A]">Upload fee: K12 ZMW</p>
+              {paymentReference && (
+                <p className="text-[11px] font-mono text-[#5A6B82]">Ref: {paymentReference}</p>
+              )}
               <p className="text-xs text-[#5A6B82]">
-                Please top up your mobile-money account and try again.
+                Please top up your mobile-money account and tap Retry Payment. Your upload details are preserved.
               </p>
             </div>
             <div className="grid grid-cols-2 gap-2.5 pt-2">
@@ -533,9 +665,9 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                   setPhase('select');
                   setErrorDetail('');
                 }}
-                className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold py-3 rounded-2xl text-xs"
+                className="bg-red-600 hover:bg-red-700 text-white font-bold py-3 rounded-2xl text-xs"
               >
-                Try Again
+                Retry Payment
               </button>
               <button
                 type="button"
@@ -548,22 +680,36 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           </div>
         )}
 
-        {/* Phase: Generic Failed / Declined / Cancelled */}
+        {/* Phase: Failed / Declined / Cancelled / Timeout */}
         {(phase === 'failed' || phase === 'network_error') && (
           <div className="space-y-4 text-center">
-            <div className="w-12 h-12 rounded-2xl bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center mx-auto">
-              {phase === 'network_error' ? <WifiOff className="w-6 h-6" /> : <AlertCircle className="w-6 h-6" />}
+            <div className="w-12 h-12 rounded-2xl bg-red-50 border border-red-200 text-red-600 flex items-center justify-center mx-auto">
+              {phase === 'network_error' ? <WifiOff className="w-6 h-6" /> : <XCircle className="w-7 h-7" />}
+            </div>
+            <div className="flex justify-center">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-red-600 text-white text-[11px] font-extrabold uppercase tracking-wider">
+                <XCircle className="w-3.5 h-3.5" /> FAILED
+              </span>
             </div>
             <div className="space-y-1.5">
-              <h4 className="font-display text-base font-extrabold text-[#071B3A]">
-                {phase === 'network_error' ? 'NETWORK CONNECTION ISSUE' : 'PAYMENT FAILED'}
+              <h4 className="font-display text-base font-extrabold text-red-700 tracking-wide">
+                {phase === 'network_error'
+                  ? 'NETWORK CONNECTION ISSUE'
+                  : failedStatusKind === 'cancelled'
+                    ? 'PAYMENT CANCELLED'
+                    : failedStatusKind === 'timeout'
+                      ? 'PAYMENT EXPIRED'
+                      : 'PAYMENT FAILED'}
               </h4>
-              <p className="text-xs text-[#5A6B82]">
+              <p className="text-xs font-semibold text-[#142238] leading-relaxed">
                 {errorDetail || 'Payment could not be verified. Your upload was not published.'}
               </p>
               {paymentReference && (
                 <p className="text-[11px] font-mono text-[#5A6B82]">Ref: {paymentReference}</p>
               )}
+              <p className="text-[11px] text-[#5A6B82]">
+                Your upload details remain saved — tap Retry Payment to try again.
+              </p>
             </div>
             <div className="space-y-2 pt-1">
               {paymentReference && (
@@ -571,9 +717,9 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                   type="button"
                   disabled={checkingStatus}
                   onClick={() => void checkStatusOnce(paymentReference)}
-                  className="w-full bg-[#236BCE] hover:bg-[#1D5BB3] text-white font-bold py-2.5 rounded-2xl text-xs"
+                  className="w-full bg-[#236BCE] hover:bg-[#1D5BB3] disabled:opacity-60 text-white font-bold py-2.5 rounded-2xl text-xs"
                 >
-                  {checkingStatus ? 'Checking...' : 'Refresh Status'}
+                  {checkingStatus ? 'Checking with Lipila...' : 'Re-Check Payment Status'}
                 </button>
               )}
               <div className="grid grid-cols-2 gap-2.5">
@@ -583,9 +729,9 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                     setPhase('select');
                     setErrorDetail('');
                   }}
-                  className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold py-2.5 rounded-2xl text-xs"
+                  className="bg-red-600 hover:bg-red-700 text-white font-bold py-2.5 rounded-2xl text-xs"
                 >
-                  Try Again
+                  Retry Payment
                 </button>
                 <button
                   type="button"

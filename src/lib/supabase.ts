@@ -563,7 +563,45 @@ export async function supabaseDirectUpsert(
   if (!session) return { ok: false, error: 'Not signed into Supabase Auth.' };
   const id = String(record.id || record.uid || '').trim();
   if (!id) return { ok: false, error: 'Record id missing.' };
-  const row = mapClientRecordToRow(table, record, id);
+  const explicitClears = new Set<string>(
+    Array.isArray(record._explicitClearFields)
+      ? record._explicitClearFields.map((f) => String(f || '').trim())
+      : []
+  );
+  let safeRecord: Record<string, unknown> = { ...record };
+  delete safeRecord._explicitClearFields;
+
+  // Protect existing uploaded branding & artist images from accidental blank overwrites
+  const protectedImageFields: string[] | null =
+    table === 'app_settings' && id === 'admin_settings'
+      ? ['logoUrl', 'faviconUrl', 'heroBannerUrl', 'backgroundImageUrl', 'playerLogoUrl']
+      : table === 'public_profiles' || table === 'artist_profiles'
+        ? ['avatarUrl', 'coverUrl']
+        : null;
+
+  if (protectedImageFields) {
+    const { data: existingMedia } = await client
+      .from(table)
+      .select('id,payload')
+      .eq('id', id)
+      .maybeSingle();
+    const exPayload =
+      existingMedia && typeof (existingMedia as { payload?: unknown }).payload === 'object'
+        ? ((existingMedia as { payload?: Record<string, unknown> }).payload || {})
+        : null;
+    if (exPayload) {
+      for (const field of protectedImageFields) {
+        if (explicitClears.has(field)) continue;
+        const exVal = typeof exPayload[field] === 'string' ? (exPayload[field] as string).trim() : '';
+        const inVal = typeof safeRecord[field] === 'string' ? (safeRecord[field] as string).trim() : '';
+        if (exVal && !inVal) {
+          safeRecord[field] = exVal;
+        }
+      }
+    }
+  }
+
+  const row = mapClientRecordToRow(table, safeRecord, id);
   // Protect server-authoritative award vote totals from stale browser overwrites
   if (table === 'award_nominees' || table === 'award_categories' || table === 'awards_campaigns') {
     const { data: existing } = await client
@@ -578,7 +616,7 @@ export async function supabaseDirectUpsert(
         exPayload.updatedAt ? Date.parse(asIso(exPayload.updatedAt)) || 0 : 0,
         exRow.updated_at ? Date.parse(String(exRow.updated_at)) || 0 : 0
       );
-      const inTs = record.updatedAt || record.updated_at ? Date.parse(asIso(record.updatedAt || record.updated_at)) || 0 : 0;
+      const inTs = safeRecord.updatedAt || safeRecord.updated_at ? Date.parse(asIso(safeRecord.updatedAt || safeRecord.updated_at)) || 0 : 0;
       if (exTs > inTs) {
         return { ok: true };
       }

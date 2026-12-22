@@ -1409,9 +1409,13 @@ interface ZedvevoContextType {
     paymentReference: string;
     providerTransactionId?: string;
     status: 'pending' | 'paid' | 'insufficient_funds' | 'declined' | 'cancelled' | 'timeout' | 'failed';
+    workflowStatus?: 'PENDING_PAYMENT' | 'PAYMENT_FAILED' | 'PAYMENT_SUCCESSFUL' | 'UPLOAD_PROCESSING' | 'UPLOAD_COMPLETED' | 'UPLOAD_FAILED';
+    failureReason?: string;
     statusMessage?: string;
     uploadAuthProof?: string;
     verifiedAt?: string;
+    contentId?: string;
+    uploadProgress?: number;
   }) => Promise<void>;
   saveUploadProcessingJob: (params: {
     id: string;
@@ -1607,7 +1611,7 @@ interface ZedvevoContextType {
   adminDeletePodcastEpisode: (episodeId: string) => Promise<void>;
   adminPublishPodcastAnnouncement: (announcementText: string, podcastTitle?: string) => Promise<void>;
   adminSaveWeeklyTop5: (entries: WeeklyTopSongEntry[]) => Promise<void>;
-  adminSaveSettings: (settings: Partial<AdminSettings>) => Promise<void>;
+  adminSaveSettings: (settings: Partial<AdminSettings> & { _explicitClearFields?: string[] }) => Promise<void>;
   adminUpdatePaymentStatus: (
     paymentId: string,
     status: 'verified' | 'failed' | 'refunded',
@@ -9034,14 +9038,26 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     paymentReference: string;
     providerTransactionId?: string;
     status: 'pending' | 'paid' | 'insufficient_funds' | 'declined' | 'cancelled' | 'timeout' | 'failed';
+    workflowStatus?: 'PENDING_PAYMENT' | 'PAYMENT_FAILED' | 'PAYMENT_SUCCESSFUL' | 'UPLOAD_PROCESSING' | 'UPLOAD_COMPLETED' | 'UPLOAD_FAILED';
+    failureReason?: string;
     statusMessage?: string;
     uploadAuthProof?: string;
     verifiedAt?: string;
+    contentId?: string;
+    uploadProgress?: number;
   }) => {
     if (!firebaseUser) throw new Error('Sign in required.');
     const cleanPayId = params.paymentReference.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 120);
     const nowIso = new Date().toISOString();
     const hadLocal = uploadPayments.some((p) => p.id === cleanPayId);
+    const effectiveStatus = params.status === 'paid' && !params.uploadAuthProof ? 'pending' : params.status;
+    const derivedWorkflowStatus =
+      params.workflowStatus ||
+      (effectiveStatus === 'paid'
+        ? 'PAYMENT_SUCCESSFUL'
+        : effectiveStatus === 'pending'
+          ? 'PENDING_PAYMENT'
+          : 'PAYMENT_FAILED');
     const payObj: UploadPayment = {
       id: cleanPayId,
       paymentReference: params.paymentReference,
@@ -9055,9 +9071,13 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       currency: 'ZMW',
       paymentMethod: params.paymentMethod,
       phoneNumber: params.phoneNumber.trim(),
-      status: params.status === 'paid' && !params.uploadAuthProof ? 'pending' : params.status,
+      status: effectiveStatus,
+      workflowStatus: derivedWorkflowStatus,
+      failureReason: params.failureReason?.slice(0, 480),
       statusMessage: params.statusMessage?.slice(0, 480),
       uploadAuthProof: params.uploadAuthProof,
+      contentId: params.contentId,
+      uploadProgress: params.uploadProgress,
       verifiedAt: params.verifiedAt,
       createdAt: nowIso,
       updatedAt: nowIso,
@@ -12172,8 +12192,34 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     logAdminAction('Published Top 5 Songs of the Week', 'weekly_top_songs', periodId);
   };
 
-  const adminSaveSettings = async (settings: Partial<AdminSettings>) => {
+  const adminSaveSettings = async (settings: Partial<AdminSettings> & { _explicitClearFields?: string[] }) => {
     if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
+    const explicitClears = new Set<string>(
+      Array.isArray(settings._explicitClearFields)
+        ? settings._explicitClearFields.map((f) => String(f || '').trim())
+        : []
+    );
+    const { _explicitClearFields: _ignoredClears, ...cleanSettingsInput } = settings;
+    const preserveBrandingImages = (baseObj: AdminSettings, incomingObj: Partial<AdminSettings>) => {
+      const protectedKeys: Array<'logoUrl' | 'faviconUrl' | 'heroBannerUrl' | 'backgroundImageUrl' | 'playerLogoUrl'> = [
+        'logoUrl',
+        'faviconUrl',
+        'heroBannerUrl',
+        'backgroundImageUrl',
+        'playerLogoUrl',
+      ];
+      const preserved: Partial<AdminSettings> = {};
+      for (const key of protectedKeys) {
+        if (explicitClears.has(key)) continue;
+        const baseVal = typeof baseObj[key] === 'string' ? baseObj[key]!.trim() : '';
+        const incVal = typeof incomingObj[key] === 'string' ? incomingObj[key]!.trim() : '';
+        if (baseVal && !incVal) {
+          preserved[key] = baseVal;
+        }
+      }
+      return preserved;
+    };
+
     if (FIRESTORE_CATALOG_DISCONNECTED) {
       const runSave = async () => {
         const base: AdminSettings = applyFallbackAdSettings(
@@ -12184,10 +12230,11 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const nowMs = Date.parse(nowIso) || Date.now();
         const nextSettings: AdminSettings = {
           ...base,
-          ...settings,
-          socialLinks: { ...(base.socialLinks || {}), ...(settings.socialLinks || {}) },
-          adsterraConfig: settings.adsterraConfig
-            ? mergeAdsterraConfigs(base.adsterraConfig, settings.adsterraConfig)
+          ...cleanSettingsInput,
+          ...preserveBrandingImages(base, cleanSettingsInput),
+          socialLinks: { ...(base.socialLinks || {}), ...(cleanSettingsInput.socialLinks || {}) },
+          adsterraConfig: cleanSettingsInput.adsterraConfig
+            ? mergeAdsterraConfigs(base.adsterraConfig, cleanSettingsInput.adsterraConfig)
             : base.adsterraConfig,
         };
         const res = await pushCollectionsToSupabase({
@@ -12195,6 +12242,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             {
               id: 'admin_settings',
               ...(nextSettings as unknown as Record<string, unknown>),
+              ...(explicitClears.size > 0 ? { _explicitClearFields: Array.from(explicitClears) } : {}),
               updatedAt: nowIso,
             },
           ],
@@ -13830,7 +13878,23 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           return;
         }
         setAdminSettings((prev) => {
-          const next = { ...prev, ...(record as Partial<AdminSettings>) };
+          const incoming = record as Partial<AdminSettings>;
+          const protectedKeys: Array<'logoUrl' | 'faviconUrl' | 'heroBannerUrl' | 'backgroundImageUrl' | 'playerLogoUrl'> = [
+            'logoUrl',
+            'faviconUrl',
+            'heroBannerUrl',
+            'backgroundImageUrl',
+            'playerLogoUrl',
+          ];
+          const keepImages: Partial<AdminSettings> = {};
+          for (const key of protectedKeys) {
+            const prevVal = typeof prev[key] === 'string' ? prev[key]!.trim() : '';
+            const incVal = typeof incoming[key] === 'string' ? incoming[key]!.trim() : '';
+            if (prevVal && !incVal) {
+              keepImages[key] = prevVal;
+            }
+          }
+          const next = { ...prev, ...incoming, ...keepImages };
           adminSettingsRef.current = next;
           if (incomingTs > adminSettingsUpdatedAtMsRef.current) {
             adminSettingsUpdatedAtMsRef.current = incomingTs;
@@ -14479,12 +14543,52 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         eventSource.addEventListener('update', (ev) => {
           try {
             const data = JSON.parse((ev as MessageEvent).data) as {
-              table?: SupabaseTableName | 'engagement';
+              table?: SupabaseTableName | 'engagement' | 'payment_sync';
               eventType?: 'INSERT' | 'UPDATE' | 'DELETE' | 'REFRESH';
               id?: string;
               record?: Record<string, unknown> | null;
             };
             if (!data.table || !data.eventType || !data.id) return;
+            if (data.table === 'payment_sync') {
+              const rec = data.record;
+              if (rec && typeof rec.paymentReference === 'string') {
+                const ref = String(rec.paymentReference);
+                const cleanPayId = ref.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 120);
+                setUploadPayments((prev) => {
+                  const idx = prev.findIndex((p) => p.paymentReference === ref || p.id === cleanPayId);
+                  if (idx === -1) return prev;
+                  const existing = prev[idx];
+                  const next = [...prev];
+                  const incomingStatus = String(rec.status || existing.status) as UploadPayment['status'];
+                  next[idx] = {
+                    ...existing,
+                    status: existing.status === 'paid' ? 'paid' : incomingStatus,
+                    workflowStatus: (rec.workflowStatus as UploadPayment['workflowStatus']) || existing.workflowStatus,
+                    failureReason: typeof rec.failureReason === 'string' ? rec.failureReason : existing.failureReason,
+                    statusMessage: typeof rec.statusMessage === 'string' ? rec.statusMessage : existing.statusMessage,
+                    providerTransactionId:
+                      typeof rec.providerTransactionId === 'string'
+                        ? rec.providerTransactionId
+                        : existing.providerTransactionId,
+                    contentId: typeof rec.contentId === 'string' ? rec.contentId : existing.contentId,
+                    uploadProgress:
+                      typeof rec.uploadProgress === 'number' ? rec.uploadProgress : existing.uploadProgress,
+                    verifiedAt: typeof rec.verifiedAt === 'string' ? rec.verifiedAt : existing.verifiedAt,
+                    consumedByMedia:
+                      typeof rec.consumedByMedia === 'boolean' ? rec.consumedByMedia : existing.consumedByMedia,
+                    mediaProcessingFailed:
+                      typeof rec.mediaProcessingFailed === 'boolean'
+                        ? rec.mediaProcessingFailed
+                        : existing.mediaProcessingFailed,
+                    mediaError: typeof rec.mediaError === 'string' ? rec.mediaError : existing.mediaError,
+                    updatedAt: typeof rec.updatedAt === 'string' ? rec.updatedAt : new Date().toISOString(),
+                  };
+                  return next;
+                });
+                window.dispatchEvent(new CustomEvent('zedvevo:payment-sync', { detail: rec }));
+              }
+              return;
+            }
             applyRealtimeMutation(data.table, data.eventType, data.id, data.record ?? null);
           } catch {
             // Ignore malformed frame
@@ -14537,12 +14641,15 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const snapshot = buildSupabaseSnapshot();
       const nextHashes = new Map<SupabaseTableName, string>();
       const changed: Partial<Record<SupabaseTableName, Record<string, unknown>[]>> = {};
-      // Award campaigns/categories/nominees are updated explicitly on admin edit and atomically on server vote;
+      // Award tables, app_settings (logo/favicon/branding), and artist/public profiles are updated explicitly on save;
       // never blindly overwrite them from stale browser memory during background auto-sync.
       const SKIP_AUTO_PUSH_TABLES = new Set<SupabaseTableName>([
         'awards_campaigns',
         'award_categories',
         'award_nominees',
+        'app_settings',
+        'public_profiles',
+        'artist_profiles',
       ]);
       for (const [tbl, rows] of Object.entries(snapshot) as Array<[SupabaseTableName, Record<string, unknown>[] | undefined]>) {
         if (!Array.isArray(rows)) continue;

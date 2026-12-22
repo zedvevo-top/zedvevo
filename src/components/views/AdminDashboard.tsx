@@ -479,14 +479,20 @@ export const AdminDashboard: React.FC = () => {
       userEmail: string;
       uploadId: string;
       uploadType: 'song' | 'video';
+      title?: string;
       amount: number;
       currency: string;
       paymentMethod: string;
       phoneNumber: string;
       status: string;
+      workflowStatus?: string;
+      failureReason?: string;
       statusMessage?: string;
+      contentId?: string;
+      uploadProgress?: number;
       consumedByMedia?: boolean;
       mediaProcessingFailed?: boolean;
+      mediaError?: string;
       createdAt: string;
       updatedAt: string;
       verifiedAt?: string;
@@ -503,6 +509,15 @@ export const AdminDashboard: React.FC = () => {
       receivedAt: string;
     }>
   >([]);
+  const [lipilaSummary, setLipilaSummary] = useState<{
+    successful: number;
+    failed: number;
+    cancelled: number;
+    pending: number;
+    awaitingProcessing: number;
+    completedUploads: number;
+    failedUploads: number;
+  } | null>(null);
   const [ledgerLoading, setLedgerLoading] = useState(false);
   const [reconcilingRef, setReconcilingRef] = useState<string | null>(null);
   const [paymentSearch, setPaymentSearch] = useState('');
@@ -689,6 +704,7 @@ export const AdminDashboard: React.FC = () => {
       const ledger = await fetchAdminLipilaLedger();
       setLipilaTransactions(ledger.transactions || []);
       setLipilaWebhooks(ledger.webhooks || []);
+      setLipilaSummary(ledger.summary || null);
     } catch (err) {
       showError(err, 'Unable to fetch Lipila ledger.');
     } finally {
@@ -777,6 +793,16 @@ export const AdminDashboard: React.FC = () => {
       void refreshAdminDashboardData();
     }
   }, [tab, isAdmin]);
+
+  // Real-time SSE sync so admins see payment & upload status updates immediately
+  useEffect(() => {
+    if (!isAdmin || tab !== 'finance') return;
+    const onPaymentSync = () => {
+      void loadLipilaLedger();
+    };
+    window.addEventListener('zedvevo:payment-sync', onPaymentSync);
+    return () => window.removeEventListener('zedvevo:payment-sync', onPaymentSync);
+  }, [isAdmin, tab]);
 
   const loadMediaMigrationAudit = async () => {
     if (!isAdmin) return;
@@ -1578,7 +1604,7 @@ export const AdminDashboard: React.FC = () => {
     setUploadingBrandingAsset(field);
     try {
       setter('');
-      await adminSaveSettings({ [field]: '' });
+      await adminSaveSettings({ [field]: '', _explicitClearFields: [field] });
       brandingDirtyAssetsRef.current.delete(field);
       showSuccess(`${label} cleared.`);
     } catch (err) {
@@ -1599,10 +1625,10 @@ export const AdminDashboard: React.FC = () => {
         primaryColor,
         secondaryColor,
         accentColor,
-        logoUrl,
-        faviconUrl,
-        heroBannerUrl,
-        backgroundImageUrl,
+        ...(logoUrl.trim() ? { logoUrl: logoUrl.trim() } : {}),
+        ...(faviconUrl.trim() ? { faviconUrl: faviconUrl.trim() } : {}),
+        ...(heroBannerUrl.trim() ? { heroBannerUrl: heroBannerUrl.trim() } : {}),
+        ...(backgroundImageUrl.trim() ? { backgroundImageUrl: backgroundImageUrl.trim() } : {}),
         navLabels,
         seoMetaTitle: seoMetaTitle.trim(),
         seoMetaDescription: seoMetaDescription.trim(),
@@ -5869,13 +5895,15 @@ export const AdminDashboard: React.FC = () => {
             <div className="ios-card p-5">
               <span className="text-xs text-[#5A6B82] font-semibold">Verified Upload Revenue</span>
               <h4 className="text-2xl font-extrabold text-[#071B3A] mt-1 tabular-nums">
-                K{(uploadPayments.filter((p) => p.status === 'paid').length * 12).toLocaleString()} ZMW
+                K{((lipilaSummary ? lipilaSummary.successful : uploadPayments.filter((p) => p.status === 'paid').length) * 12).toLocaleString()} ZMW
               </h4>
             </div>
             <div className="ios-card p-5">
               <span className="text-xs text-[#5A6B82] font-semibold">Pending / Failed</span>
-              <h4 className="text-2xl font-extrabold text-amber-700 mt-1 tabular-nums">
-                {uploadPayments.filter((p) => p.status !== 'paid').length}
+              <h4 className="text-2xl font-extrabold text-red-600 mt-1 tabular-nums">
+                {lipilaSummary
+                  ? lipilaSummary.pending + lipilaSummary.failed + lipilaSummary.cancelled
+                  : uploadPayments.filter((p) => p.status !== 'paid').length}
               </h4>
             </div>
             <div className="ios-card p-5">
@@ -5886,6 +5914,44 @@ export const AdminDashboard: React.FC = () => {
             </div>
           </div>
 
+          {/* Payment & Upload Workflow Status Buckets */}
+          {(() => {
+            const counts = lipilaSummary || {
+              successful: lipilaTransactions.filter((t) => t.status === 'paid').length,
+              failed: lipilaTransactions.filter((t) => ['failed', 'insufficient_funds', 'declined', 'timeout'].includes(t.status)).length,
+              cancelled: lipilaTransactions.filter((t) => t.status === 'cancelled').length,
+              pending: lipilaTransactions.filter((t) => t.status === 'pending').length,
+              awaitingProcessing: lipilaTransactions.filter((t) => t.status === 'paid' && !t.consumedByMedia && !t.mediaProcessingFailed && t.workflowStatus !== 'UPLOAD_COMPLETED').length,
+              completedUploads: lipilaTransactions.filter((t) => t.workflowStatus === 'UPLOAD_COMPLETED').length,
+              failedUploads: lipilaTransactions.filter((t) => t.status === 'paid' && (t.mediaProcessingFailed || t.workflowStatus === 'UPLOAD_FAILED')).length,
+            };
+            return (
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
+                {[
+                  { id: 'paid', label: 'Successful Payments', val: counts.successful, cls: 'text-emerald-700 border-emerald-200 bg-emerald-50/70' },
+                  { id: 'failed_any', label: 'Failed Payments', val: counts.failed, cls: 'text-red-700 border-red-200 bg-red-50/70' },
+                  { id: 'cancelled', label: 'Cancelled Payments', val: counts.cancelled, cls: 'text-red-700 border-red-200 bg-red-50/50' },
+                  { id: 'pending', label: 'Pending Payments', val: counts.pending, cls: 'text-[#236BCE] border-[#236BCE]/25 bg-[#EDF3FC]/70' },
+                  { id: 'awaiting_processing', label: 'Paid Awaiting Upload', val: counts.awaitingProcessing, cls: 'text-amber-800 border-amber-200 bg-amber-50/70' },
+                  { id: 'upload_completed', label: 'Completed Uploads', val: counts.completedUploads, cls: 'text-emerald-800 border-emerald-200 bg-emerald-50/70' },
+                  { id: 'upload_failed', label: 'Failed Uploads', val: counts.failedUploads, cls: 'text-orange-800 border-orange-200 bg-orange-50/80' },
+                ].map((card) => (
+                  <button
+                    key={card.id}
+                    type="button"
+                    onClick={() => setPaymentStatusFilter(card.id)}
+                    className={`rounded-2xl border p-3 text-left transition-all hover:shadow-sm ${card.cls} ${
+                      paymentStatusFilter === card.id ? 'ring-2 ring-[#071B3A]' : ''
+                    }`}
+                  >
+                    <p className="text-[10px] font-bold leading-tight">{card.label}</p>
+                    <p className="text-xl font-extrabold mt-1 tabular-nums">{card.val}</p>
+                  </button>
+                ))}
+              </div>
+            );
+          })()}
+
           {/* Filter & Search Bar */}
           <div className="ios-card p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -5894,7 +5960,7 @@ export const AdminDashboard: React.FC = () => {
                   <DollarSign className="w-4 h-4 text-[#236BCE]" /> K12 Mobile Money Payments &amp; Lipila Ledger
                 </h3>
                 <p className="text-xs text-[#5A6B82]">
-                  Monitor real Lipila Mobile Money payments (MTN, Airtel, Zamtel) and reconcile pending transactions live.
+                  Monitor real Lipila Mobile Money payments (MTN, Airtel, Zamtel), upload workflows, and reconcile live.
                 </p>
               </div>
               <button
@@ -5922,11 +5988,13 @@ export const AdminDashboard: React.FC = () => {
               <div className="flex flex-wrap gap-1.5">
                 {[
                   { id: 'all', label: 'All' },
-                  { id: 'paid', label: 'Paid' },
+                  { id: 'paid', label: 'Successful' },
                   { id: 'pending', label: 'Pending' },
-                  { id: 'declined', label: 'Declined / Cancelled' },
-                  { id: 'insufficient_funds', label: 'Insufficient Funds' },
-                  { id: 'failed', label: 'Failed' },
+                  { id: 'failed_any', label: 'Failed' },
+                  { id: 'cancelled', label: 'Cancelled' },
+                  { id: 'awaiting_processing', label: 'Awaiting Processing' },
+                  { id: 'upload_completed', label: 'Completed Uploads' },
+                  { id: 'upload_failed', label: 'Failed Uploads' },
                 ].map((f) => (
                   <button
                     key={f.id}
@@ -5953,9 +6021,28 @@ export const AdminDashboard: React.FC = () => {
                 <div className="divide-y divide-[#DCE6F2] max-h-96 overflow-y-auto border border-[#DCE6F2] rounded-2xl px-3">
                   {lipilaTransactions
                     .filter((tx) => {
+                      const wf =
+                        tx.workflowStatus ||
+                        (tx.status === 'paid'
+                          ? tx.consumedByMedia && !tx.mediaProcessingFailed
+                            ? 'UPLOAD_COMPLETED'
+                            : tx.mediaProcessingFailed
+                              ? 'UPLOAD_FAILED'
+                              : 'PAYMENT_SUCCESSFUL'
+                          : tx.status === 'pending'
+                            ? 'PENDING_PAYMENT'
+                            : 'PAYMENT_FAILED');
                       if (paymentStatusFilter !== 'all') {
-                        if (paymentStatusFilter === 'declined') {
-                          if (!['declined', 'cancelled', 'timeout'].includes(tx.status)) return false;
+                        if (paymentStatusFilter === 'failed_any') {
+                          if (!['failed', 'insufficient_funds', 'declined', 'timeout'].includes(tx.status)) return false;
+                        } else if (paymentStatusFilter === 'cancelled') {
+                          if (tx.status !== 'cancelled') return false;
+                        } else if (paymentStatusFilter === 'awaiting_processing') {
+                          if (!(tx.status === 'paid' && !tx.consumedByMedia && !tx.mediaProcessingFailed && wf !== 'UPLOAD_COMPLETED')) return false;
+                        } else if (paymentStatusFilter === 'upload_completed') {
+                          if (wf !== 'UPLOAD_COMPLETED') return false;
+                        } else if (paymentStatusFilter === 'upload_failed') {
+                          if (!(tx.status === 'paid' && (tx.mediaProcessingFailed || wf === 'UPLOAD_FAILED'))) return false;
                         } else if (tx.status !== paymentStatusFilter) {
                           return false;
                         }
@@ -5965,58 +6052,88 @@ export const AdminDashboard: React.FC = () => {
                       return (
                         tx.paymentReference.toLowerCase().includes(q) ||
                         (tx.phoneNumber || '').toLowerCase().includes(q) ||
-                        (tx.userEmail || '').toLowerCase().includes(q)
+                        (tx.userEmail || '').toLowerCase().includes(q) ||
+                        (tx.title || '').toLowerCase().includes(q) ||
+                        (tx.providerTransactionId || '').toLowerCase().includes(q)
                       );
                     })
-                    .map((tx) => (
-                      <div key={tx.paymentReference} className="py-3 flex items-center justify-between gap-3 text-xs">
-                        <div className="min-w-0">
-                          <p className="font-bold text-[#071B3A] truncate">
-                            K{tx.amount} {tx.currency} · {tx.paymentMethod} ({tx.phoneNumber})
-                          </p>
-                          <p className="text-[11px] text-[#5A6B82] truncate">
-                            Ref: <span className="font-mono">{tx.paymentReference}</span> · {tx.userEmail || tx.userId}
-                          </p>
-                          <p className="text-[11px] text-[#5A6B82]">
-                            {tx.uploadType.toUpperCase()} · {tx.statusMessage || tx.status}
-                          </p>
-                        </div>
-                        <div className="flex flex-col items-end gap-1.5 shrink-0">
-                          <span
-                            className={`px-2.5 py-0.5 rounded-lg text-[11px] font-bold capitalize ${
-                              tx.status === 'paid'
-                                ? 'bg-emerald-50 text-emerald-700'
-                                : tx.status === 'pending'
-                                  ? 'bg-[#EDF3FC] text-[#236BCE]'
-                                  : 'bg-red-50 text-red-700'
-                            }`}
-                          >
-                            {tx.status.replace('_', ' ')}
-                          </span>
-                          {tx.status !== 'paid' && (
-                            <button
-                              type="button"
-                              disabled={reconcilingRef === tx.paymentReference}
-                              onClick={async () => {
-                                setReconcilingRef(tx.paymentReference);
-                                try {
-                                  await adminReconcileLipilaReference(tx.paymentReference);
-                                  await loadLipilaLedger();
-                                  showSuccess(`Reconciled ${tx.paymentReference} against Lipila.`);
-                                } catch (err) {
-                                  showError(err, 'Reconciliation failed.');
-                                } finally {
-                                  setReconcilingRef(null);
-                                }
-                              }}
-                              className="px-2.5 py-1 rounded-lg bg-[#071B3A] text-white text-[11px] font-bold"
+                    .map((tx) => {
+                      const isFailed = ['failed', 'insufficient_funds', 'declined', 'cancelled', 'timeout'].includes(tx.status);
+                      const wf =
+                        tx.workflowStatus ||
+                        (tx.status === 'paid'
+                          ? tx.consumedByMedia && !tx.mediaProcessingFailed
+                            ? 'UPLOAD_COMPLETED'
+                            : tx.mediaProcessingFailed
+                              ? 'UPLOAD_FAILED'
+                              : 'PAYMENT_SUCCESSFUL'
+                          : tx.status === 'pending'
+                            ? 'PENDING_PAYMENT'
+                            : 'PAYMENT_FAILED');
+                      return (
+                        <div key={tx.paymentReference} className="py-3 flex items-center justify-between gap-3 text-xs">
+                          <div className="min-w-0">
+                            <p className="font-bold text-[#071B3A] truncate">
+                              {tx.title ? `"${tx.title}" · ` : ''}K{tx.amount} {tx.currency} · {tx.paymentMethod} ({tx.phoneNumber})
+                            </p>
+                            <p className="text-[11px] text-[#5A6B82] truncate">
+                              Ref: <span className="font-mono">{tx.paymentReference}</span>
+                              {tx.providerTransactionId ? ` · Tx: ${tx.providerTransactionId}` : ''} · {tx.userEmail || tx.userId}
+                            </p>
+                            <p className={`text-[11px] ${isFailed || tx.mediaError ? 'text-red-600 font-semibold' : 'text-[#5A6B82]'}`}>
+                              {tx.uploadType.toUpperCase()} · {tx.failureReason || tx.mediaError || tx.statusMessage || tx.status}
+                            </p>
+                          </div>
+                          <div className="flex flex-col items-end gap-1 shrink-0">
+                            <span
+                              className={`px-2.5 py-0.5 rounded-lg text-[10px] font-extrabold uppercase tracking-wider ${
+                                tx.status === 'paid'
+                                  ? 'bg-emerald-600 text-white'
+                                  : tx.status === 'pending'
+                                    ? 'bg-[#EDF3FC] text-[#236BCE]'
+                                    : 'bg-red-600 text-white'
+                              }`}
                             >
-                              {reconcilingRef === tx.paymentReference ? 'Checking...' : 'Reconcile'}
-                            </button>
-                          )}
+                              {tx.status === 'paid' ? 'SUCCESSFUL' : isFailed ? (tx.status === 'cancelled' ? 'CANCELLED' : 'FAILED') : 'PENDING'}
+                            </span>
+                            <span
+                              className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded ${
+                                wf === 'UPLOAD_COMPLETED'
+                                  ? 'bg-emerald-50 text-emerald-700'
+                                  : wf === 'UPLOAD_FAILED'
+                                    ? 'bg-orange-100 text-orange-800'
+                                    : wf === 'UPLOAD_PROCESSING'
+                                      ? 'bg-blue-50 text-blue-700'
+                                      : 'bg-[#F5F7FA] text-[#5A6B82]'
+                              }`}
+                            >
+                              {wf}
+                            </span>
+                            {tx.status !== 'paid' && (
+                              <button
+                                type="button"
+                                disabled={reconcilingRef === tx.paymentReference}
+                                onClick={async () => {
+                                  setReconcilingRef(tx.paymentReference);
+                                  try {
+                                    await adminReconcileLipilaReference(tx.paymentReference);
+                                    await loadLipilaLedger();
+                                    showSuccess(`Reconciled ${tx.paymentReference} against Lipila.`);
+                                  } catch (err) {
+                                    showError(err, 'Reconciliation failed.');
+                                  } finally {
+                                    setReconcilingRef(null);
+                                  }
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-[#071B3A] text-white text-[11px] font-bold"
+                              >
+                                {reconcilingRef === tx.paymentReference ? 'Checking...' : 'Reconcile'}
+                              </button>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   {lipilaTransactions.length === 0 && (
                     <p className="py-6 text-center text-xs text-[#5A6B82]">No server Lipila transactions yet.</p>
                   )}

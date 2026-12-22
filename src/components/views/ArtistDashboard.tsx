@@ -45,6 +45,9 @@ import {
   isRetryableUploadError,
   formatFriendlyUploadError,
   materializePickedFile,
+  updateLipilaUploadStageApi,
+  fetchMyLipilaTransactionsApi,
+  MyLipilaTransactionItem,
 } from '../../services/uploadService';
 import { AccountRole, MusicTrack, PublicProfile, VideoItem, YouTubeChannelVideo } from '../../types';
 import { extractVideoThumbnailFile } from '../../utils/mediaMetadata';
@@ -279,7 +282,9 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
 
   // Live draft snapshots + duplicate guard for instant post-payment publishing
   const inFlightProofRef = useRef<Set<string>>(new Set());
+  const publishedProofRef = useRef<Set<string>>(new Set());
   const musicUploadAbortRef = useRef<AbortController | null>(null);
+  const [serverMyPayments, setServerMyPayments] = useState<MyLipilaTransactionItem[]>([]);
   const songDraftRef = useRef({
     songUploadId,
     songTitle,
@@ -377,6 +382,28 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
     };
   }, [studioTab, currentProfile?.uid]);
 
+  // Recover verified paid uploads and real failure statuses from server/Supabase on mount and live SSE sync
+  useEffect(() => {
+    if (!firebaseUser) {
+      setServerMyPayments([]);
+      return;
+    }
+    let active = true;
+    const loadMine = () => {
+      void fetchMyLipilaTransactionsApi().then((list) => {
+        if (!active) return;
+        setServerMyPayments(list);
+      });
+    };
+    loadMine();
+    const onPaymentSync = () => loadMine();
+    window.addEventListener('zedvevo:payment-sync', onPaymentSync);
+    return () => {
+      active = false;
+      window.removeEventListener('zedvevo:payment-sync', onPaymentSync);
+    };
+  }, [firebaseUser?.uid]);
+
   if (!firebaseUser) {
     return (
       <div className="max-w-xl mx-auto px-4 py-16 text-center space-y-5">
@@ -459,7 +486,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
     }
     const uploadIdToUse = proof?.uploadId || draft.songUploadId;
     const lockKey = proof?.paymentReference || `admin_free_song_${uploadIdToUse}`;
-    if (inFlightProofRef.current.has(lockKey)) {
+    if (inFlightProofRef.current.has(lockKey) || publishedProofRef.current.has(lockKey)) {
       return;
     }
     inFlightProofRef.current.add(lockKey);
@@ -477,6 +504,15 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
     );
 
     try {
+      if (proof?.paymentReference && !adminFree) {
+        void updateLipilaUploadStageApi({
+          paymentReference: proof.paymentReference,
+          uploadAuthToken: proof.uploadAuthToken,
+          stage: 'UPLOAD_PROCESSING',
+          progress: 10,
+          title: titleSnap,
+        });
+      }
       void createUploadRecord({
         id: uploadIdToUse,
         uploadType: 'song',
@@ -497,18 +533,43 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
         throw new Error('Cover artwork must be 15 MB or smaller.');
       }
 
+      const uploadWithSafeRetry = async <T,>(
+        label: string,
+        fn: () => Promise<T>,
+        maxRetries = 2
+      ): Promise<T> => {
+        let lastErr: unknown;
+        for (let attempt = 0; attempt <= maxRetries; attempt++) {
+          try {
+            return await fn();
+          } catch (err) {
+            lastErr = err;
+            if (err instanceof Error && err.name === 'AbortError') throw err;
+            if (!isRetryableUploadError(err) || attempt === maxRetries) throw err;
+            const waitMs = 1500 * (attempt + 1);
+            setMusicStepLabel(
+              `Connection interrupted while ${label}. Retrying automatically (${attempt + 1}/${maxRetries}) — your payment stays verified...`
+            );
+            await new Promise((resolve) => window.setTimeout(resolve, waitMs));
+          }
+        }
+        throw lastErr;
+      };
+
       setMusicStepLabel('Uploading original cover artwork to cloud storage...');
       let uploadedCover: { url: string; supabaseUrl?: string };
       try {
-        uploadedCover = await uploadDeviceFile(
-          coverToUpload,
-          (p) => setMusicProgress(8 + Math.round(p * 0.14)),
-          {
-            signal: uploadAbort.signal,
-            onStatus: (st) => {
-              if (st.message) setMusicStepLabel(st.message);
-            },
-          }
+        uploadedCover = await uploadWithSafeRetry('uploading artwork', () =>
+          uploadDeviceFile(
+            coverToUpload,
+            (p) => setMusicProgress(8 + Math.round(p * 0.14)),
+            {
+              signal: uploadAbort.signal,
+              onStatus: (st) => {
+                if (st.message) setMusicStepLabel(st.message);
+              },
+            }
+          )
         );
       } catch (coverErr) {
         if (coverErr instanceof Error && coverErr.name === 'AbortError') {
@@ -524,6 +585,15 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
 
       setMusicProgress(24);
       setMusicStepLabel('Cover artwork stored! Generating sharing thumbnails while preserving original...');
+      if (proof?.paymentReference && !adminFree) {
+        void updateLipilaUploadStageApi({
+          paymentReference: proof.paymentReference,
+          uploadAuthToken: proof.uploadAuthToken,
+          stage: 'UPLOAD_PROCESSING',
+          progress: 25,
+          title: titleSnap,
+        });
+      }
       const resolvedSongArtistName = draft.songArtistName.trim() || currentProfile.displayName;
       const processedArtwork = await processMediaThumbnailApi({
         mediaType: 'song',
@@ -554,21 +624,32 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
         : undefined;
 
       setMusicStepLabel('Uploading original audio from device...');
-      const uploadedAudio = await uploadDeviceFile(
-        draft.audioFile,
-        (p) => setMusicProgress(25 + Math.round(p * 0.45)),
-        {
-          signal: uploadAbort.signal,
-          persistentRetry: true,
-          onStatus: (st) => {
-            if (st.message) setMusicStepLabel(st.message);
-          },
-        }
+      const uploadedAudio = await uploadWithSafeRetry('uploading audio', () =>
+        uploadDeviceFile(
+          draft.audioFile!,
+          (p) => setMusicProgress(25 + Math.round(p * 0.45)),
+          {
+            signal: uploadAbort.signal,
+            persistentRetry: true,
+            onStatus: (st) => {
+              if (st.message) setMusicStepLabel(st.message);
+            },
+          }
+        )
       );
       const durableAudioUrl = (uploadedAudio.supabaseUrl || uploadedAudio.url || '').trim();
 
       setMusicStepLabel('Applying automatic Zedvevo audio jingle & publishing MP3...');
       setMusicProgress(75);
+      if (proof?.paymentReference && !adminFree) {
+        void updateLipilaUploadStageApi({
+          paymentReference: proof.paymentReference,
+          uploadAuthToken: proof.uploadAuthToken,
+          stage: 'UPLOAD_PROCESSING',
+          progress: 75,
+          title: titleSnap,
+        });
+      }
 
       const selectedAlbumObj = myAlbums.find((a) => a.id === draft.songAlbumId);
       const resolvedAlbumName = selectedAlbumObj?.title || draft.songAlbumName.trim();
@@ -642,6 +723,18 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
         description: draft.songDescription,
         isPublished: draft.publishNow,
       });
+
+      publishedProofRef.current.add(lockKey);
+      if (proof?.paymentReference && !adminFree) {
+        void updateLipilaUploadStageApi({
+          paymentReference: proof.paymentReference,
+          uploadAuthToken: proof.uploadAuthToken,
+          stage: 'UPLOAD_COMPLETED',
+          progress: 100,
+          contentId: createdTrackId,
+          title: titleSnap,
+        });
+      }
 
       void saveUploadProcessingJob({
         id: `job_${uploadIdToUse}`,
@@ -729,6 +822,15 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       const retryable = isRetryableUploadError(err);
       const rawMsg = err instanceof Error ? err.message : 'Song processing failed.';
       const friendlyMsg = formatFriendlyUploadError(err, 'Song upload was interrupted. Tap Retry to try again.');
+      if (proof?.paymentReference && !adminFree) {
+        void updateLipilaUploadStageApi({
+          paymentReference: proof.paymentReference,
+          uploadAuthToken: proof.uploadAuthToken,
+          stage: 'UPLOAD_FAILED',
+          errorMessage: friendlyMsg,
+          title: titleSnap,
+        });
+      }
       void createUploadRecord({
         id: uploadIdToUse,
         uploadType: 'song',
@@ -749,11 +851,9 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       setMusicStatusMsg({
         type: 'warning',
         canRetry: retryable || adminFree || Boolean(proof),
-        text: retryable
-          ? friendlyMsg
-          : adminFree
-            ? friendlyMsg
-            : `Payment verified (Ref: ${proof?.paymentReference}). ${friendlyMsg}`,
+        text: proof?.paymentReference && !adminFree
+          ? `Payment verified (Ref: ${proof.paymentReference} — you will NOT be charged again). ${friendlyMsg}`
+          : friendlyMsg,
       });
     } finally {
       if (musicUploadAbortRef.current === uploadAbort) {
@@ -836,7 +936,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
     }
     const uploadIdToUse = proof?.uploadId || draft.videoUploadId;
     const lockKey = proof?.paymentReference || `admin_free_video_${uploadIdToUse}`;
-    if (inFlightProofRef.current.has(lockKey)) {
+    if (inFlightProofRef.current.has(lockKey) || publishedProofRef.current.has(lockKey)) {
       return;
     }
     inFlightProofRef.current.add(lockKey);
@@ -850,6 +950,15 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
     let savedVideoIdForShare = '';
     let savedVideoThumbForShare = '/assets/zedvevo-og.png';
     try {
+      if (proof?.paymentReference && !adminFree) {
+        void updateLipilaUploadStageApi({
+          paymentReference: proof.paymentReference,
+          uploadAuthToken: proof.uploadAuthToken,
+          stage: 'UPLOAD_PROCESSING',
+          progress: 10,
+          title: titleSnap,
+        });
+      }
       void createUploadRecord({
         id: uploadIdToUse,
         uploadType: 'video',
@@ -968,8 +1077,9 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
           description: draft.videoDescription,
         });
         if (!adminFree && proof?.uploadAuthToken) {
-          await consumeVideoPaymentProof(proof.uploadAuthToken);
+          await consumeVideoPaymentProof(proof.uploadAuthToken, createdVidId);
         }
+        publishedProofRef.current.add(lockKey);
 
         void saveUploadProcessingJob({
           id: `job_${uploadIdToUse}`,
@@ -1033,6 +1143,15 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       const retryable = isRetryableUploadError(err);
       const rawMsg = err instanceof Error ? err.message : 'Video upload failed.';
       const friendlyMsg = formatFriendlyUploadError(err, 'Video upload was interrupted. Tap Retry to try again.');
+      if (proof?.paymentReference && !adminFree) {
+        void updateLipilaUploadStageApi({
+          paymentReference: proof.paymentReference,
+          uploadAuthToken: proof.uploadAuthToken,
+          stage: 'UPLOAD_FAILED',
+          errorMessage: friendlyMsg,
+          title: titleSnap,
+        });
+      }
       void createUploadRecord({
         id: uploadIdToUse,
         uploadType: 'video',
@@ -1053,11 +1172,9 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       setVideoStatusMsg({
         type: 'warning',
         canRetry: retryable || adminFree || Boolean(proof),
-        text: retryable
-          ? friendlyMsg
-          : adminFree
-            ? friendlyMsg
-            : `Payment verified (Ref: ${proof?.paymentReference}). ${friendlyMsg}`,
+        text: proof?.paymentReference && !adminFree
+          ? `Payment verified (Ref: ${proof.paymentReference} — you will NOT be charged again). ${friendlyMsg}`
+          : friendlyMsg,
       });
     } finally {
       setVideoSubmitting(false);
@@ -1833,10 +1950,58 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                 onClick={() => void executeSongProcessingAndPublish(verifiedSongProof)}
                 className="bg-[#071B3A] text-white font-bold px-4 py-2 rounded-xl text-xs"
               >
-                {musicSubmitting ? 'Processing...' : 'Retry Upload (K12 Already Paid)'}
+                {musicSubmitting ? 'Processing...' : 'Resume Upload (K12 Already Paid)'}
               </button>
             </div>
           )}
+
+          {!verifiedSongProof &&
+            serverMyPayments
+              .filter(
+                (t) =>
+                  t.uploadType === 'song' &&
+                  t.status === 'paid' &&
+                  t.uploadAuthToken &&
+                  (!t.consumedByMedia || t.mediaProcessingFailed) &&
+                  t.workflowStatus !== 'UPLOAD_COMPLETED'
+              )
+              .slice(0, 1)
+              .map((pendingPaid) => (
+                <div
+                  key={pendingPaid.paymentReference}
+                  className="rounded-2xl p-4 bg-emerald-50 border border-emerald-300 flex flex-wrap items-center justify-between gap-3 text-xs text-emerald-900"
+                >
+                  <div>
+                    <p className="font-extrabold">
+                      Saved Paid Song Upload Ready to Resume ({pendingPaid.paymentReference})
+                    </p>
+                    <p className="text-[11px] mt-0.5">
+                      {pendingPaid.title ? `"${pendingPaid.title}" — ` : ''}
+                      Your K12 payment is already verified in the database. Re-select your audio &amp; cover artwork if cleared by refresh, then tap Resume to publish without paying again.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const restored: VerifiedUploadPaymentProof = {
+                        uploadAuthToken: pendingPaid.uploadAuthToken!,
+                        paymentReference: pendingPaid.paymentReference,
+                        providerTransactionId: pendingPaid.providerTransactionId || pendingPaid.paymentReference,
+                        uploadId: pendingPaid.uploadId,
+                        network: pendingPaid.paymentMethod,
+                        phoneNumber: pendingPaid.phoneNumber,
+                        amount: 12,
+                      };
+                      setSongUploadId(pendingPaid.uploadId);
+                      if (pendingPaid.title && !songTitle) setSongTitle(pendingPaid.title);
+                      setVerifiedSongProof(restored);
+                    }}
+                    className="bg-emerald-700 hover:bg-emerald-800 text-white font-bold px-4 py-2 rounded-xl text-xs"
+                  >
+                    Attach Paid Receipt (No Extra Charge)
+                  </button>
+                </div>
+              ))}
 
           <div className="rounded-2xl p-4 bg-[#EDF3FC] border border-[#236BCE]/25 flex items-start gap-3">
             {jingleSettings.enabled && jingleSettings.jingleUrl ? (
@@ -2179,10 +2344,58 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                   onClick={() => void executeVideoUploadAndPublish(verifiedVideoProof)}
                   className="bg-[#071B3A] text-white font-bold px-4 py-2 rounded-xl text-xs"
                 >
-                  {videoSubmitting ? 'Publishing...' : 'Retry Upload (K12 Already Paid)'}
+                  {videoSubmitting ? 'Publishing...' : 'Resume Upload (K12 Already Paid)'}
                 </button>
               </div>
             )}
+
+            {!verifiedVideoProof &&
+              serverMyPayments
+                .filter(
+                  (t) =>
+                    t.uploadType === 'video' &&
+                    t.status === 'paid' &&
+                    t.uploadAuthToken &&
+                    (!t.consumedByMedia || t.mediaProcessingFailed) &&
+                    t.workflowStatus !== 'UPLOAD_COMPLETED'
+                )
+                .slice(0, 1)
+                .map((pendingPaid) => (
+                  <div
+                    key={pendingPaid.paymentReference}
+                    className="rounded-2xl p-4 bg-emerald-50 border border-emerald-300 flex flex-wrap items-center justify-between gap-3 text-xs text-emerald-900"
+                  >
+                    <div>
+                      <p className="font-extrabold">
+                        Saved Paid Video Upload Ready to Resume ({pendingPaid.paymentReference})
+                      </p>
+                      <p className="text-[11px] mt-0.5">
+                        {pendingPaid.title ? `"${pendingPaid.title}" — ` : ''}
+                        Your K12 payment is already verified in the database. Re-select your video if cleared by refresh, then resume without paying again.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const restored: VerifiedUploadPaymentProof = {
+                          uploadAuthToken: pendingPaid.uploadAuthToken!,
+                          paymentReference: pendingPaid.paymentReference,
+                          providerTransactionId: pendingPaid.providerTransactionId || pendingPaid.paymentReference,
+                          uploadId: pendingPaid.uploadId,
+                          network: pendingPaid.paymentMethod,
+                          phoneNumber: pendingPaid.phoneNumber,
+                          amount: 12,
+                        };
+                        setVideoUploadId(pendingPaid.uploadId);
+                        if (pendingPaid.title && !videoTitle) setVideoTitle(pendingPaid.title);
+                        setVerifiedVideoProof(restored);
+                      }}
+                      className="bg-emerald-700 hover:bg-emerald-800 text-white font-bold px-4 py-2 rounded-xl text-xs"
+                    >
+                      Attach Paid Receipt (No Extra Charge)
+                    </button>
+                  </div>
+                ))}
 
             <div className="flex flex-wrap gap-2">
               <button
@@ -3469,53 +3682,120 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       )}
 
       {/* PAYMENT HISTORY (K12 MOBILE MONEY RECEIPTS) */}
-      {studioTab === 'payment_history' && (
-        <div className="ios-card p-6 space-y-5">
-          <div>
-            <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
-              <Receipt className="w-5 h-5 text-[#236BCE]" /> K12 Mobile Money Payment History ({myUploadPayments.length})
-            </h3>
-            <p className="text-xs text-[#5A6B82] mt-0.5">
-              Verified Lipila Mobile Money upload fee receipts (K12 ZMW per song or video release).
-            </p>
-          </div>
+      {studioTab === 'payment_history' && (() => {
+        const mergedPaymentsMap = new Map<string, {
+          id: string;
+          paymentReference: string;
+          uploadType: 'song' | 'video';
+          title?: string;
+          amount: number;
+          currency: string;
+          paymentMethod: string;
+          phoneNumber: string;
+          status: string;
+          workflowStatus: string;
+          failureReason?: string;
+          statusMessage?: string;
+          mediaError?: string;
+          ts: number;
+        }>();
+        for (const p of myUploadPayments) {
+          mergedPaymentsMap.set(p.paymentReference, {
+            id: p.id,
+            paymentReference: p.paymentReference,
+            uploadType: p.uploadType,
+            title: p.title,
+            amount: p.amount,
+            currency: p.currency,
+            paymentMethod: p.paymentMethod,
+            phoneNumber: p.phoneNumber,
+            status: p.status,
+            workflowStatus:
+              p.workflowStatus ||
+              (p.status === 'paid' ? 'PAYMENT_SUCCESSFUL' : p.status === 'pending' ? 'PENDING_PAYMENT' : 'PAYMENT_FAILED'),
+            failureReason: p.failureReason,
+            statusMessage: p.statusMessage,
+            mediaError: p.mediaError,
+            ts: toMillis(p.verifiedAt || p.updatedAt || p.createdAt),
+          });
+        }
+        for (const sp of serverMyPayments) {
+          mergedPaymentsMap.set(sp.paymentReference, {
+            id: sp.id,
+            paymentReference: sp.paymentReference,
+            uploadType: sp.uploadType,
+            title: sp.title,
+            amount: sp.amount,
+            currency: sp.currency,
+            paymentMethod: sp.paymentMethod,
+            phoneNumber: sp.phoneNumber,
+            status: sp.status,
+            workflowStatus: sp.workflowStatus,
+            failureReason: sp.failureReason,
+            statusMessage: sp.statusMessage,
+            mediaError: sp.mediaError,
+            ts: toMillis(sp.verifiedAt || sp.updatedAt || sp.createdAt),
+          });
+        }
+        const mergedPayments = Array.from(mergedPaymentsMap.values()).sort((a, b) => b.ts - a.ts);
 
-          {myUploadPayments.length === 0 ? (
-            <p className="text-xs text-[#5A6B82]">No Mobile Money upload payments recorded yet.</p>
-          ) : (
-            <div className="divide-y divide-[#DCE6F2]">
-              {myUploadPayments.map((pay) => {
-                const ts = toMillis(pay.verifiedAt || pay.updatedAt || pay.createdAt);
-                return (
-                  <div key={pay.id} className="py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
-                    <div className="min-w-0">
-                      <p className="font-bold text-[#071B3A] truncate">
-                        {pay.title || `${pay.uploadType} upload`} · K{pay.amount} {pay.currency}
-                      </p>
-                      <p className="text-[11px] text-[#5A6B82]">
-                        {pay.paymentMethod} ({pay.phoneNumber}) · Ref: <span className="font-mono">{pay.paymentReference}</span>
-                        {ts > 0 ? ` · ${new Date(ts).toLocaleString()}` : ''}
-                      </p>
-                      {pay.statusMessage && <p className="text-[11px] text-[#5A6B82] mt-0.5">{pay.statusMessage}</p>}
-                    </div>
-                    <span
-                      className={`px-2.5 py-1 rounded-lg font-bold text-[11px] capitalize ${
-                        pay.status === 'paid'
-                          ? 'bg-emerald-50 text-emerald-700'
-                          : pay.status === 'insufficient_funds' || pay.status === 'failed' || pay.status === 'declined'
-                            ? 'bg-red-50 text-red-700'
-                            : 'bg-[#EDF3FC] text-[#236BCE]'
-                      }`}
-                    >
-                      {pay.status.replace('_', ' ')}
-                    </span>
-                  </div>
-                );
-              })}
+        return (
+          <div className="ios-card p-6 space-y-5">
+            <div>
+              <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
+                <Receipt className="w-5 h-5 text-[#236BCE]" /> K12 Mobile Money Payment History ({mergedPayments.length})
+              </h3>
+              <p className="text-xs text-[#5A6B82] mt-0.5">
+                Live Lipila Mobile Money upload fee receipts synced directly with the database.
+              </p>
             </div>
-          )}
-        </div>
-      )}
+
+            {mergedPayments.length === 0 ? (
+              <p className="text-xs text-[#5A6B82]">No Mobile Money upload payments recorded yet.</p>
+            ) : (
+              <div className="divide-y divide-[#DCE6F2]">
+                {mergedPayments.map((pay) => {
+                  const isFailed = ['insufficient_funds', 'failed', 'declined', 'cancelled', 'timeout'].includes(pay.status);
+                  return (
+                    <div key={pay.paymentReference} className="py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                      <div className="min-w-0">
+                        <p className="font-bold text-[#071B3A] truncate">
+                          {pay.title || `${pay.uploadType} upload`} · K{pay.amount} {pay.currency}
+                        </p>
+                        <p className="text-[11px] text-[#5A6B82]">
+                          {pay.paymentMethod} ({pay.phoneNumber}) · Ref: <span className="font-mono">{pay.paymentReference}</span>
+                          {pay.ts > 0 ? ` · ${new Date(pay.ts).toLocaleString()}` : ''}
+                        </p>
+                        {(pay.failureReason || pay.mediaError || pay.statusMessage) && (
+                          <p className={`text-[11px] mt-0.5 ${isFailed || pay.mediaError ? 'text-red-600 font-semibold' : 'text-[#5A6B82]'}`}>
+                            {pay.failureReason || pay.mediaError || pay.statusMessage}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex flex-col items-end gap-1 shrink-0">
+                        <span
+                          className={`px-2.5 py-1 rounded-lg font-extrabold text-[10px] uppercase tracking-wider ${
+                            pay.status === 'paid'
+                              ? 'bg-emerald-600 text-white'
+                              : isFailed
+                                ? 'bg-red-600 text-white'
+                                : 'bg-[#EDF3FC] text-[#236BCE]'
+                          }`}
+                        >
+                          {pay.status === 'paid' ? 'SUCCESSFUL' : isFailed ? 'FAILED' : pay.status.replace('_', ' ')}
+                        </span>
+                        <span className="text-[10px] font-mono font-bold text-[#5A6B82]">
+                          {pay.workflowStatus}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* MONETIZATION – COMING SOON */}
       {studioTab === 'monetization' && (

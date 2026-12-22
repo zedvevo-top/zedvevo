@@ -2234,16 +2234,27 @@ export function getAuthorizedVideoDownloadUrl(
   return `/api/video/download?file=${encodeURIComponent(fileUrl)}&format=${encodeURIComponent(format)}&name=${encodeURIComponent(name)}`;
 }
 
+export type LipilaWorkflowStatus =
+  | 'PENDING_PAYMENT'
+  | 'PAYMENT_FAILED'
+  | 'PAYMENT_SUCCESSFUL'
+  | 'UPLOAD_PROCESSING'
+  | 'UPLOAD_COMPLETED'
+  | 'UPLOAD_FAILED';
+
 export interface LipilaInitiateResponse {
   configured: boolean;
   alreadyPaid?: boolean;
   status: 'pending' | 'paid' | 'insufficient_funds' | 'declined' | 'cancelled' | 'timeout' | 'failed';
+  workflowStatus?: LipilaWorkflowStatus;
+  failureReason?: string;
   paymentReference: string;
   providerTransactionId?: string;
   amount: number;
   currency: 'ZMW';
   method: 'MTN Mobile Money' | 'Airtel Money' | 'Zamtel Money';
   phoneNumber?: string;
+  title?: string;
   merchantAccount?: string;
   merchantInstructions?: string;
   uploadAuthToken?: string;
@@ -2254,21 +2265,55 @@ export interface LipilaInitiateResponse {
 
 export interface LipilaStatusResponse {
   status: 'pending' | 'paid' | 'insufficient_funds' | 'declined' | 'cancelled' | 'timeout' | 'failed';
+  workflowStatus?: LipilaWorkflowStatus;
+  failureReason?: string;
   verified: boolean;
+  expiredPrompt?: boolean;
   paymentReference: string;
   providerTransactionId?: string;
   amount: number;
   currency: 'ZMW';
   method: string;
+  title?: string;
+  contentId?: string;
+  uploadProgress?: number;
+  mediaError?: string;
   verifiedAt?: string;
   uploadAuthToken?: string;
   message?: string;
   error?: string;
 }
 
+export interface MyLipilaTransactionItem {
+  id: string;
+  paymentReference: string;
+  providerTransactionId?: string;
+  uploadId: string;
+  uploadType: 'song' | 'video';
+  title?: string;
+  amount: number;
+  currency: string;
+  paymentMethod: 'MTN Mobile Money' | 'Airtel Money' | 'Zamtel Money';
+  phoneNumber: string;
+  status: 'pending' | 'paid' | 'insufficient_funds' | 'declined' | 'cancelled' | 'timeout' | 'failed';
+  workflowStatus: LipilaWorkflowStatus;
+  failureReason?: string;
+  statusMessage?: string;
+  contentId?: string;
+  uploadProgress?: number;
+  consumedByMedia?: boolean;
+  mediaProcessingFailed?: boolean;
+  mediaError?: string;
+  uploadAuthToken?: string;
+  verifiedAt?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export async function initiateLipilaUploadPaymentApi(params: {
   uploadType: 'song' | 'video';
   uploadId: string;
+  title?: string;
   method: 'MTN Mobile Money' | 'Airtel Money' | 'Zamtel Money';
   phoneNumber: string;
   narration?: string;
@@ -2286,10 +2331,24 @@ export async function initiateLipilaUploadPaymentApi(params: {
   });
   const data = (await res.json().catch(() => ({}))) as LipilaInitiateResponse;
   if (!res.ok) {
-    if (data.status === 'insufficient_funds') {
-      return data;
+    if (
+      data.paymentReference &&
+      data.status &&
+      ['insufficient_funds', 'declined', 'cancelled', 'timeout', 'failed'].includes(data.status)
+    ) {
+      return {
+        ...data,
+        workflowStatus: data.workflowStatus || 'PAYMENT_FAILED',
+        failureReason: data.failureReason || data.error || data.message || 'Payment could not be completed.',
+      };
     }
-    throw new Error(data.error || 'Unable to start Lipila Mobile Money checkout.');
+    const err = new Error(data.error || 'Unable to start Lipila Mobile Money checkout.') as Error & {
+      code?: string;
+      paymentReference?: string;
+    };
+    if (data.status === 'insufficient_funds') err.code = 'INSUFFICIENT_FUNDS';
+    if (data.paymentReference) err.paymentReference = data.paymentReference;
+    throw err;
   }
   return data;
 }
@@ -2323,7 +2382,7 @@ export async function pollLipilaPaymentStatusApi(
   return data;
 }
 
-export async function consumeVideoPaymentProof(uploadAuthToken: string): Promise<void> {
+export async function consumeVideoPaymentProof(uploadAuthToken: string, contentId?: string): Promise<void> {
   const user = auth.currentUser;
   if (!user) throw new Error('Authentication required.');
   const token = await user.getIdToken();
@@ -2333,7 +2392,7 @@ export async function consumeVideoPaymentProof(uploadAuthToken: string): Promise
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify({ uploadAuthToken }),
+    body: JSON.stringify({ uploadAuthToken, contentId }),
   });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
@@ -2341,9 +2400,47 @@ export async function consumeVideoPaymentProof(uploadAuthToken: string): Promise
   }
 }
 
+export async function updateLipilaUploadStageApi(params: {
+  paymentReference: string;
+  uploadAuthToken?: string;
+  stage: 'UPLOAD_PROCESSING' | 'UPLOAD_COMPLETED' | 'UPLOAD_FAILED';
+  progress?: number;
+  contentId?: string;
+  errorMessage?: string;
+  title?: string;
+}): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !params.paymentReference || params.paymentReference.startsWith('ZED-ADMIN-FREE-')) return;
+  const token = await user.getIdToken().catch(() => '');
+  if (!token) return;
+  await fetch('/api/payments/lipila/upload-stage', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(params),
+  }).catch(() => {});
+}
+
+export async function fetchMyLipilaTransactionsApi(): Promise<MyLipilaTransactionItem[]> {
+  const user = auth.currentUser;
+  if (!user) return [];
+  const token = await user.getIdToken().catch(() => '');
+  if (!token) return [];
+  const res = await fetch('/api/payments/lipila/my-transactions', {
+    headers: { Authorization: `Bearer ${token}` },
+    cache: 'no-store',
+  });
+  if (!res.ok) return [];
+  const data = (await res.json().catch(() => ({}))) as { transactions?: MyLipilaTransactionItem[] };
+  return Array.isArray(data.transactions) ? data.transactions : [];
+}
+
 export async function fetchAdminLipilaLedger() {
   const res = await fetchWithAdminTokenRetry('/api/payments/lipila/ledger', (token) => ({
     headers: { Authorization: `Bearer ${token}` },
+    cache: 'no-store',
   }));
   return parseAdminApiResponse<{
     transactions: Array<{
@@ -2354,14 +2451,20 @@ export async function fetchAdminLipilaLedger() {
       userEmail: string;
       uploadId: string;
       uploadType: 'song' | 'video';
+      title?: string;
       amount: number;
       currency: string;
       paymentMethod: string;
       phoneNumber: string;
       status: string;
+      workflowStatus?: LipilaWorkflowStatus;
+      failureReason?: string;
       statusMessage?: string;
+      contentId?: string;
+      uploadProgress?: number;
       consumedByMedia?: boolean;
       mediaProcessingFailed?: boolean;
+      mediaError?: string;
       createdAt: string;
       updatedAt: string;
       verifiedAt?: string;
@@ -2375,6 +2478,15 @@ export async function fetchAdminLipilaLedger() {
       verified: boolean;
       receivedAt: string;
     }>;
+    summary?: {
+      successful: number;
+      failed: number;
+      cancelled: number;
+      pending: number;
+      awaitingProcessing: number;
+      completedUploads: number;
+      failedUploads: number;
+    };
   }>(res, 'Failed to load Lipila transaction ledger');
 }
 
