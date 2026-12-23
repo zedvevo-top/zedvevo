@@ -2608,11 +2608,20 @@ async function fetchWithAdminTokenRetry(
   const user = auth.currentUser;
   if (!user) throw new Error('Administrator authentication required.');
   const token = await user.getIdToken();
-  let res = await fetch(url, initFactory(token));
+  const sbToken = await getSupabaseAccessToken().catch(() => null);
+  const withSupabaseHeader = (baseInit: RequestInit): RequestInit => {
+    if (!sbToken) return baseInit;
+    const headers = new Headers(baseInit.headers || {});
+    if (!headers.has('X-Supabase-Access-Token')) {
+      headers.set('X-Supabase-Access-Token', sbToken);
+    }
+    return { ...baseInit, headers };
+  };
+  let res = await fetch(url, withSupabaseHeader(initFactory(token)));
   if (res.status === 401) {
     const freshToken = await user.getIdToken(true).catch(() => '');
     if (freshToken && freshToken !== token) {
-      res = await fetch(url, initFactory(freshToken));
+      res = await fetch(url, withSupabaseHeader(initFactory(freshToken)));
     }
   }
   return res;

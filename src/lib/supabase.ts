@@ -107,6 +107,16 @@ export async function fetchSupabaseTableRows(
       if (row.payload && typeof row.payload === 'object') {
         const merged = { ...row.payload };
         if (!merged.id && row.id) merged.id = row.id;
+        const rowId = String(merged.id || row.id || '').trim();
+        if (
+          table === 'app_settings' &&
+          (rowId.startsWith('server_config_') ||
+            rowId === 'award_vote_txs' ||
+            rowId === 'lipila_upload_txs' ||
+            rowId.startsWith('award_tx_'))
+        ) {
+          return null;
+        }
         return merged;
       }
       return null;

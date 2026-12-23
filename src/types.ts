@@ -36,6 +36,8 @@ export interface PublicProfile {
   contactEmail?: string;
   contactPhone?: string;
   socialLinks?: SocialLinks;
+  youtubeChannelUrl?: string;
+  youtubeChannelId?: string;
   verified: boolean;
   featured?: boolean;
   followersCount: number;
@@ -56,6 +58,9 @@ export interface ArtistProfile {
   city: string;
   bio?: string;
   avatarUrl?: string;
+  youtubeChannelUrl?: string;
+  youtubeChannelId?: string;
+  socialLinks?: SocialLinks;
   verified: boolean;
   followersCount: number;
   followingCount: number;

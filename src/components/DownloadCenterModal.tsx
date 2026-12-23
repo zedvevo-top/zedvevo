@@ -34,12 +34,10 @@ import {
 } from '../utils/adsterraPopunder';
 import { getAudioFromVault } from '../utils/audioVault';
 import {
-  getBrandedDownloadUrl,
   processTrackJingle,
   rehydrateMissingAudioFromVault,
   uploadDeviceFile,
 } from '../services/uploadService';
-import { isZedvevoHostedMediaUrl } from '../utils/mediaMetadata';
 import type {
   DownloadFormatOption,
   DownloadJobInfo,
@@ -132,18 +130,57 @@ export const DownloadCenterModal: React.FC = () => {
       disarmDownloadPopunderScripts();
     }
 
-    const isCandidateMediaUrl = (u: string) =>
-      isZedvevoHostedMediaUrl(u) ||
-      (downloadCenterTarget.mediaType === 'song' && /^https?:\/\//i.test(u) && !/youtu\.?be/i.test(u));
+    const catalogTrack =
+      downloadCenterTarget.mediaType !== 'video'
+        ? [...tracks, ...allTracksAdmin].find((t) => t.id === downloadCenterTarget.mediaId) || null
+        : null;
+    const isPermittedByTrack = catalogTrack ? catalogTrack.downloadPermitted !== false : true;
+    const isAuthorizedUrlCandidate = (raw: string): boolean => {
+      if (!raw) return false;
+      if (raw.startsWith('/uploads/') || raw.startsWith('/api/uploads/')) return true;
+      if (/^https?:\/\//i.test(raw)) {
+        try {
+          const parsed = new URL(raw);
+          const host = parsed.hostname.toLowerCase();
+          if (host.includes('youtube.com') || host.includes('youtu.be')) return false;
+          if (
+            parsed.pathname.startsWith('/uploads/') ||
+            parsed.pathname.startsWith('/api/uploads/') ||
+            /\/storage\/v1\/object\/(public|sign|authenticated)\//i.test(parsed.pathname)
+          ) {
+            return true;
+          }
+          return downloadCenterTarget.isYouTube !== true && parsed.protocol === 'https:';
+        } catch {
+          return false;
+        }
+      }
+      return false;
+    };
 
     const candidates = Array.from(
       new Set(
-        [downloadCenterTarget.fileUrl, ...(downloadCenterTarget.fallbackFileUrls || [])]
+        [
+          downloadCenterTarget.fileUrl,
+          ...(downloadCenterTarget.fallbackFileUrls || []),
+          catalogTrack?.originalAudioUrl,
+          catalogTrack?.audioUrl,
+          catalogTrack?.brandedAudioUrl,
+        ]
           .map((u) => (typeof u === 'string' ? u.trim() : ''))
-          .filter(isCandidateMediaUrl)
+          .filter(isAuthorizedUrlCandidate)
       )
     );
-    const isPermitted = downloadCenterTarget.downloadPermitted !== false && candidates.length > 0;
+    const probeTargets =
+      candidates.length > 0
+        ? candidates
+        : downloadCenterTarget.mediaId && !downloadCenterTarget.isYouTube
+          ? ['']
+          : [];
+    const isPermitted =
+      downloadCenterTarget.downloadPermitted !== false &&
+      isPermittedByTrack &&
+      probeTargets.length > 0;
 
     if (!isPermitted) {
       setProbing(false);
@@ -151,19 +188,17 @@ export const DownloadCenterModal: React.FC = () => {
         ok: false,
         authorized: false,
         qualities: [],
-        error: downloadCenterTarget.downloadPermitted === false
-          ? 'Downloads have been disabled by the rights holder for this release.'
-          : downloadCenterTarget.isYouTube
-            ? 'Streaming available inside Zedvevo. YouTube downloads are only permitted when the rights holder directly uploads the source file to Zedvevo.'
-            : 'No downloadable audio file is attached to this release yet.',
+        error: downloadCenterTarget.isYouTube
+          ? 'Streaming available inside Zedvevo. YouTube downloads are only permitted when the rights holder directly uploads the source file to Zedvevo.'
+          : 'Downloads are disabled for this release or the file is not hosted on Zedvevo storage.',
       });
       return;
     }
 
     void (async () => {
       let lastRes: MediaProbeResponse | null = null;
-      let winningUrl = candidates[0];
-      for (const candidateUrl of candidates) {
+      let winningUrl = candidates[0] || '';
+      for (const candidateUrl of probeTargets) {
         try {
           const res = await probeDownloadMedia({
             fileUrl: candidateUrl,
@@ -175,7 +210,7 @@ export const DownloadCenterModal: React.FC = () => {
             winningUrl = res.resolvedFileUrl || candidateUrl;
             break;
           }
-          if (res && !res.missingFile && !res.authorized && res.error && downloadCenterTarget.downloadPermitted === false) {
+          if (res && !res.missingFile && !res.authorized && res.error) {
             break;
           }
         } catch (err) {
@@ -195,38 +230,6 @@ export const DownloadCenterModal: React.FC = () => {
         qualities: [],
         error: 'The source media file is missing from Zedvevo storage. Please ask the artist or admin to re-upload it.',
       };
-
-      // Guarantee direct song downloads remain available whenever the song is permitted and has a valid hosted audio URL
-      if (
-        downloadCenterTarget.mediaType === 'song' &&
-        downloadCenterTarget.downloadPermitted !== false &&
-        candidates.length > 0 &&
-        (!finalRes.ok || !finalRes.authorized || !Array.isArray(finalRes.qualities) || finalRes.qualities.length === 0) &&
-        !finalRes.missingFile
-      ) {
-        winningUrl = candidates[0];
-        finalRes = {
-          ok: true,
-          authorized: true,
-          mediaKind: 'audio',
-          resolvedFileUrl: winningUrl,
-          durationFormatted: downloadCenterTarget.duration,
-          qualities: [
-            {
-              id: 'mp3-320',
-              format: 'mp3',
-              label: 'MP3 Audio (High Quality 320 kbps)',
-              bitrateKbps: 320,
-              recommended: true,
-            },
-            {
-              id: 'original',
-              format: 'original',
-              label: 'Original Quality Audio',
-            },
-          ],
-        };
-      }
 
       // If the server is missing the file, check this browser's IndexedDB Audio Vault
       if (finalRes.missingFile && downloadCenterTarget.mediaType !== 'video') {
@@ -453,21 +456,20 @@ export const DownloadCenterModal: React.FC = () => {
     setSavedBlob(null);
     setDownloadPct(0);
 
-    const firePopunder = () => {
-      triggerAdsterraPopunderOnDownload({
-        mediaType: downloadCenterTarget.mediaType || 'download',
-        adsterraConfig: adminSettings.adsterraConfig,
-        adNetworksConfig: adminSettings.adNetworksConfig,
-        legacyPopunderUrl: adminSettings.adsterraPopunderUrl,
-        advertisements,
-        mediaId: downloadCenterTarget.mediaId,
-        mediaTitle: downloadCenterTarget.title,
-        format: activeQuality.format,
-        logFn: (evt) => {
-          void logDownloadEvent(evt);
-        },
-      });
-    };
+    // Trigger pop-under strictly from genuine user clicks on any Download button.
+    triggerAdsterraPopunderOnDownload({
+      mediaType: downloadCenterTarget.mediaType || 'download',
+      adsterraConfig: adminSettings.adsterraConfig,
+      adNetworksConfig: adminSettings.adNetworksConfig,
+      legacyPopunderUrl: adminSettings.adsterraPopunderUrl,
+      advertisements,
+      mediaId: downloadCenterTarget.mediaId,
+      mediaTitle: downloadCenterTarget.title,
+      format: activeQuality.format,
+      logFn: (evt) => {
+        void logDownloadEvent(evt);
+      },
+    });
 
     if (vaultRecovery && activeQuality.id === 'vault-original') {
       setSavingToDevice(true);
@@ -485,8 +487,6 @@ export const DownloadCenterModal: React.FC = () => {
         a.click();
         document.body.removeChild(a);
         window.setTimeout(() => URL.revokeObjectURL(objectUrl), 15_000);
-        // Fire pop-under strictly AFTER device download has been initiated
-        firePopunder();
         void rehydrateMissingAudioFromVault(sourceUrl);
         setDoneMessage(
           `Recovered from browser Audio Vault & downloaded "${filename}" (${formatBytes(blob.size)}). Re-syncing copy to Zedvevo storage.`
@@ -496,72 +496,6 @@ export const DownloadCenterModal: React.FC = () => {
       } finally {
         setSavingToDevice(false);
       }
-      return;
-    }
-
-    // For songs in standard MP3/original quality, start the native device download IMMEDIATELY
-    // before firing the pop-under redirect so the browser begins saving the file right away.
-    const isDirectSongDownload =
-      downloadCenterTarget.mediaType === 'song' &&
-      (activeQuality.format === 'mp3' ||
-        activeQuality.format === 'original' ||
-        activeQuality.id === 'original');
-    if (isDirectSongDownload) {
-      const cleanBaseName = `${downloadCenterTarget.artistName || matchedTrack?.artistName || 'Zedvevo Artist'} - ${downloadCenterTarget.title || matchedTrack?.title || 'Zedvevo Track'}`
-        .replace(/[\\/:*?"<>|]+/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
-      const filename = `${cleanBaseName}.mp3`;
-      const directSongUrl = getBrandedDownloadUrl(
-        targetUrl,
-        downloadCenterTarget.title || matchedTrack?.title || 'Zedvevo Track',
-        downloadCenterTarget.artistName || matchedTrack?.artistName || 'Zedvevo Artist',
-        {
-          trackId: downloadCenterTarget.mediaId,
-          jingleUrl: downloadCenterTarget.jingleUrl,
-          coverUrl:
-            downloadCenterTarget.coverUrl ||
-            downloadCenterTarget.thumbnailUrl ||
-            matchedTrack?.coverUrl ||
-            '',
-          album: downloadCenterTarget.album || matchedTrack?.album || 'Zedvevo Release',
-        }
-      );
-      const a = document.createElement('a');
-      a.href = directSongUrl;
-      a.download = filename;
-      a.rel = 'noopener';
-      a.style.display = 'none';
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-
-      // Fire pop-under right after starting the download, still inside the user click gesture
-      firePopunder();
-
-      setDownloadPct(100);
-      setDoneMessage(
-        ios
-          ? `Download started for "${filename}". Check Safari downloads if prompted.`
-          : `Download started — "${filename}" is saving to your device Downloads folder.`
-      );
-      void recordCompletedDownloadMetadata({
-        mediaId: downloadCenterTarget.mediaId,
-        mediaType: downloadCenterTarget.mediaType,
-        title: downloadCenterTarget.title,
-        artistName: downloadCenterTarget.artistName,
-        audioUrl: targetUrl,
-        format: activeQuality.format,
-        fileSize: activeQuality.estimatedBytes || 0,
-        quality: activeQuality.label,
-      });
-      void logDownloadEvent({
-        eventType: 'download_completed',
-        mediaId: downloadCenterTarget.mediaId,
-        mediaTitle: downloadCenterTarget.title,
-        format: activeQuality.format,
-        detail: `${activeQuality.label} · Direct device download`,
-      });
       return;
     }
 
@@ -589,8 +523,6 @@ export const DownloadCenterModal: React.FC = () => {
         bitrateKbps: activeQuality.bitrateKbps,
         height: activeQuality.height,
       });
-      // Fire pop-under right after starting the download job
-      firePopunder();
       watchJobUntilDone(created);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to start conversion.';
@@ -808,19 +740,13 @@ export const DownloadCenterModal: React.FC = () => {
                       ? 'Audio File Unavailable'
                       : probe?.authorized && probe.qualities.length === 0
                         ? 'No Download Formats Available'
-                        : downloadCenterTarget.downloadPermitted === false
-                          ? 'Downloads Disabled'
-                          : downloadCenterTarget.isYouTube
-                            ? 'YouTube Streaming Only'
-                            : 'Download Unavailable'}
+                        : 'Download Not Authorized'}
                   </p>
                   <p className="text-xs text-blue-100/80 leading-relaxed">
                     {probe?.error ||
                       (probe?.authorized && probe.qualities.length === 0
                         ? 'No download formats are currently enabled for this file.'
-                        : downloadCenterTarget.downloadPermitted === false
-                          ? 'Downloads have been disabled by the rights holder for this release.'
-                          : 'Please ask the artist or admin to re-upload the media file.')}
+                        : 'Streaming is available inside Zedvevo, but downloading requires rights-holder authorization.')}
                   </p>
                 </div>
               </div>

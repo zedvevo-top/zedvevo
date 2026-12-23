@@ -1495,20 +1495,36 @@ export async function syncAdminUserToSupabaseAuth(
 }
 
 export async function readEncryptedServerConfigFromSupabase(
-  configId: string
+  configId: string,
+  options?: { userAccessToken?: string }
 ): Promise<string | null> {
   const cleanId = configId.trim().toLowerCase();
   if (!/^[a-z0-9_\-]{1,64}$/.test(cleanId)) return null;
+
   const writer = getSupabaseWriteClient();
-  if (!writer) return null;
+  if (writer) {
+    try {
+      const { data, error } = await writer
+        .from('server_config')
+        .select('encrypted_payload')
+        .eq('id', cleanId)
+        .maybeSingle();
+      if (!error && data) {
+        const encrypted = (data as { encrypted_payload?: unknown }).encrypted_payload;
+        if (typeof encrypted === 'string' && encrypted.trim()) return encrypted.trim();
+      }
+    } catch {
+      // Fall through to app_settings encrypted slot
+    }
+  }
+
   try {
-    const { data, error } = await writer
-      .from('server_config')
-      .select('encrypted_payload')
-      .eq('id', cleanId)
-      .maybeSingle();
-    if (error || !data) return null;
-    const encrypted = (data as { encrypted_payload?: unknown }).encrypted_payload;
+    const appRow = await fetchExistingSupabasePayload(
+      'app_settings',
+      `server_config_${cleanId}`,
+      options
+    );
+    const encrypted = appRow?.encryptedPayload;
     return typeof encrypted === 'string' && encrypted.trim() ? encrypted.trim() : null;
   } catch {
     return null;
@@ -1518,8 +1534,9 @@ export async function readEncryptedServerConfigFromSupabase(
 export async function writeEncryptedServerConfigToSupabase(
   configId: string,
   encryptedPayload: string,
-  updatedBy: string
-): Promise<{ ok: boolean; error?: string }> {
+  updatedBy: string,
+  options?: { userAccessToken?: string }
+): Promise<{ ok: boolean; backend?: string; error?: string }> {
   const cleanId = configId.trim().toLowerCase();
   if (!/^[a-z0-9_\-]{1,64}$/.test(cleanId)) {
     return { ok: false, error: 'Invalid server config identifier.' };
@@ -1527,24 +1544,75 @@ export async function writeEncryptedServerConfigToSupabase(
   if (!encryptedPayload || encryptedPayload.length > 24_000) {
     return { ok: false, error: 'Encrypted config payload is empty or too large.' };
   }
-  const writer = getSupabaseWriteClient();
-  if (!writer) {
-    return { ok: false, error: 'Supabase write key is not configured.' };
+
+  const writeCtx = resolveWriteClient(options?.userAccessToken);
+  if (!writeCtx) {
+    return {
+      ok: false,
+      error:
+        'Supabase write access is not configured. Save SUPABASE_SECRET_KEY or sign into Supabase in Admin -> Supabase Sync.',
+    };
   }
+
+  const nowIso = new Date().toISOString();
+  const safeUpdatedBy = (updatedBy || 'admin').slice(0, 128);
+
+  // 1. Prefer dedicated server_config table when server secret key is configured
+  if (writeCtx.mode === 'secret') {
+    try {
+      const { error } = await writeCtx.client.from('server_config').upsert(
+        [
+          {
+            id: cleanId,
+            encrypted_payload: encryptedPayload,
+            updated_by: safeUpdatedBy,
+            updated_at: nowIso,
+          },
+        ],
+        { onConflict: 'id' }
+      );
+      if (!error) {
+        return { ok: true, backend: 'supabase_server_config' };
+      }
+      const errTxt = `${error.code || ''} ${error.message || ''}`.toLowerCase();
+      const missingServerConfigTable =
+        errTxt.includes('42p01') ||
+        errTxt.includes('pgrst205') ||
+        errTxt.includes('does not exist') ||
+        errTxt.includes('schema cache') ||
+        errTxt.includes('relation');
+      if (!missingServerConfigTable) {
+        // Still attempt encrypted app_settings fallback below so settings persist
+        console.warn(`[supabase/server_config] ${error.message}`);
+      }
+    } catch {
+      // Fall through to encrypted app_settings storage
+    }
+  }
+
+  // 2. Fallback to AES-256-GCM encrypted slot inside Supabase app_settings
   try {
-    const { error } = await writer.from('server_config').upsert(
+    const slotId = `server_config_${cleanId}`;
+    const payload = {
+      id: slotId,
+      encryptedPayload,
+      updatedBy: safeUpdatedBy,
+      updatedAt: nowIso,
+    };
+    const { error } = await writeCtx.client.from('app_settings').upsert(
       [
         {
-          id: cleanId,
-          encrypted_payload: encryptedPayload,
-          updated_by: (updatedBy || 'admin').slice(0, 128),
-          updated_at: new Date().toISOString(),
+          id: slotId,
+          payload,
+          updated_at: nowIso,
         },
       ],
       { onConflict: 'id' }
     );
-    if (error) return { ok: false, error: error.message };
-    return { ok: true };
+    if (!error) {
+      return { ok: true, backend: 'supabase_encrypted' };
+    }
+    return { ok: false, error: formatSupabaseError(error) };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }

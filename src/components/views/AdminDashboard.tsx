@@ -47,7 +47,10 @@ import {
   Globe,
   Database,
   MessageCircle,
+  ExternalLink,
+  Youtube,
 } from 'lucide-react';
+import { getSupabaseSyncAuthHeaders } from '../../services/supabaseSyncService';
 import { useZedvevo, DEFAULT_HOMEPAGE_SECTIONS, SUPER_ADMIN_EMAILS, toMillis } from '../../context/ZedvevoContext';
 import type { AdProvider } from '../../types';
 import { SmartImage } from '../SmartImage';
@@ -148,6 +151,7 @@ export const AdminDashboard: React.FC = () => {
     activityLogs,
     adminsList,
     payments,
+    refreshSiteMetrics,
     refreshAdminDashboardData,
     adminUpdateUserAccount,
     adminUpdateSongFull,
@@ -359,11 +363,29 @@ export const AdminDashboard: React.FC = () => {
     isSubscribed: boolean;
     suspended: boolean;
     propagateArtistName: boolean;
+    youtubeChannelUrl: string;
+    youtubeChannelId?: string;
   } | null>(null);
   const [editingUserSaving, setEditingUserSaving] = useState(false);
+  const [ytPreviewLoading, setYtPreviewLoading] = useState(false);
+  const [ytPreviewError, setYtPreviewError] = useState('');
+  const [ytPreviewResult, setYtPreviewResult] = useState<{
+    channel: { id: string; title: string; url: string };
+    videos: Array<{ youtubeId: string; title: string; thumbnailUrl: string; viewCount?: number; duration?: string }>;
+  } | null>(null);
+  const [refreshingSiteViews, setRefreshingSiteViews] = useState(false);
   const [logsSearch, setLogsSearch] = useState('');
   const [logsActionFilter, setLogsActionFilter] = useState('all');
   const [syncingAdminDb, setSyncingAdminDb] = useState(false);
+
+  useEffect(() => {
+    if (!isAdmin || tab !== 'overview') return;
+    void refreshSiteMetrics(true);
+    const timer = window.setInterval(() => {
+      void refreshSiteMetrics(true);
+    }, 15000);
+    return () => window.clearInterval(timer);
+  }, [isAdmin, tab, refreshSiteMetrics]);
 
   // System Operations Control state
   const [sysMaintenanceMode, setSysMaintenanceMode] = useState(Boolean(adminSettings.maintenanceMode));
@@ -1098,17 +1120,25 @@ export const AdminDashboard: React.FC = () => {
 
       const warning = saved.persistenceWarning;
       if (warning) {
-        setYtTestResult({
-          ok: false,
-          message: `${warning}${testRes?.message ? ` · Check: ${testRes.message}` : ''}`,
-        });
-        showSuccess('YouTube settings saved to adminSettings/global with a serverConfig persistence warning (see banner below).');
+        if (testRes?.ok) {
+          setYtTestResult({
+            ok: true,
+            message: `${testRes.message} · Note: ${warning}`,
+          });
+          showSuccess(`YouTube saved to Supabase and verified: ${testRes.message}`);
+        } else {
+          setYtTestResult({
+            ok: false,
+            message: `${warning}${testRes?.message ? ` · Check: ${testRes.message}` : ''}`,
+          });
+          showSuccess('YouTube settings saved to Supabase app_settings (see storage note below).');
+        }
       } else {
         setYtTestResult(testRes);
         showSuccess(
           testRes.ok
             ? `YouTube API & OAuth saved and active in real time: ${testRes.message}`
-            : `YouTube configuration saved to persistent storage (${testRes.message})`
+            : `YouTube configuration saved to Supabase persistent storage (${testRes.message})`
         );
       }
     } catch (err) {
@@ -1156,7 +1186,7 @@ export const AdminDashboard: React.FC = () => {
       });
       adminSettingsOk = true;
     } catch (err) {
-      adminSettingsError = extractErrorMessage(err, 'Failed to write YouTube metadata to adminSettings/global.');
+      adminSettingsError = extractErrorMessage(err, 'Failed to write YouTube metadata to Supabase app_settings.');
     }
 
     try {
@@ -1176,7 +1206,7 @@ export const AdminDashboard: React.FC = () => {
       }
 
       if (!backendSaved && !adminSettingsOk) {
-        const combined = backendError || adminSettingsError || 'Force configure failed for both server and Firestore.';
+        const combined = backendError || adminSettingsError || 'Force configure failed for both server and Supabase.';
         setYtTestResult({ ok: false, message: combined });
         showError(combined, 'Force configure YouTube failed.');
         return;
@@ -1191,16 +1221,24 @@ export const AdminDashboard: React.FC = () => {
       ]);
 
       if (!backendSaved && adminSettingsOk) {
-        const msg = `Forced public YouTube config (${targetHandle} & OAuth Client ID) into Firestore adminSettings/global, but server API returned: ${backendError}`;
+        const msg = `Forced public YouTube config (${targetHandle} & OAuth Client ID) into Supabase app_settings, but server API returned: ${backendError}`;
         setYtTestResult({ ok: false, message: msg });
         showError(msg, 'YouTube backend force configure incomplete.');
         return;
       }
 
       if (backendSaved?.persistenceWarning) {
-        const msg = `${backendSaved.persistenceWarning} (${testRes.message})`;
-        setYtTestResult({ ok: false, message: msg });
-        showSuccess(`YouTube configuration forced to ${targetHandle} (${backendSaved.adminSettingsPersisted || adminSettingsOk ? 'adminSettings/global saved' : 'memory updated'}). Check warning below for Firestore rules.`);
+        if (testRes.ok) {
+          setYtTestResult({
+            ok: true,
+            message: `${testRes.message} · Note: ${backendSaved.persistenceWarning}`,
+          });
+          showSuccess(`YouTube force configured & verified for ${targetHandle}: ${testRes.message}`);
+        } else {
+          const msg = `${backendSaved.persistenceWarning}${testRes.message ? ` (${testRes.message})` : ''}`;
+          setYtTestResult({ ok: false, message: msg });
+          showSuccess(`YouTube configuration saved to ${targetHandle} (${backendSaved.adminSettingsPersisted || adminSettingsOk ? 'Supabase app_settings saved' : 'memory updated'}). Check storage note below.`);
+        }
         return;
       }
 
@@ -1208,7 +1246,7 @@ export const AdminDashboard: React.FC = () => {
       showSuccess(
         testRes.ok
           ? `YouTube force configured & verified in real time for ${targetHandle}: ${testRes.message}`
-          : `YouTube configuration forced & persisted for ${targetHandle}. (${testRes.message})`
+          : `YouTube configuration forced & persisted in Supabase for ${targetHandle}. (${testRes.message})`
       );
     } finally {
       setYtConfigSaving(false);
@@ -1868,15 +1906,28 @@ export const AdminDashboard: React.FC = () => {
 
       {/* OVERVIEW */}
       {tab === 'overview' && (() => {
+        const youtubeStatsMap = new Map<string, { views: number; likes: number }>();
+        [...officialZedvevoVideos, ...youtubeDiscoverVideos].forEach((yt) => {
+          if (!yt.youtubeId) return;
+          const prev = youtubeStatsMap.get(yt.youtubeId);
+          youtubeStatsMap.set(yt.youtubeId, {
+            views: Math.max(prev?.views || 0, yt.viewCount || 0),
+            likes: Math.max(prev?.likes || 0, yt.likeCount || 0),
+          });
+        });
+
         const mergedMostViewedVideos = [
-          ...videos.map((v) => ({
-            id: v.id,
-            title: v.title,
-            creator: v.artistName,
-            views: v.views || 0,
-            likes: v.likes || 0,
-            source: v.sourceType === 'youtube' ? 'Zedvevo · YT' : 'Zedvevo Video',
-          })),
+          ...videos.map((v) => {
+            const ytStats = v.youtubeId ? youtubeStatsMap.get(v.youtubeId) : undefined;
+            return {
+              id: v.id,
+              title: v.title,
+              creator: v.artistName,
+              views: Math.max(v.views || 0, ytStats?.views || 0),
+              likes: Math.max(v.likes || 0, ytStats?.likes || 0),
+              source: v.sourceType === 'youtube' ? 'Zedvevo · YT' : 'Zedvevo Video',
+            };
+          }),
           ...officialZedvevoVideos
             .filter((yt) => !videos.some((v) => v.youtubeId === yt.youtubeId))
             .map((yt) => ({
@@ -1901,14 +1952,17 @@ export const AdminDashboard: React.FC = () => {
 
         const mostPlayedTracks = [...masterTracks].sort((a, b) => (b.plays || 0) - (a.plays || 0));
         const totalSongPlays = masterTracks.reduce((acc, t) => acc + (t.plays || 0), 0);
-        const totalCatalogVideoViews = videos.reduce((acc, v) => acc + (v.views || 0), 0);
+        const totalCatalogVideoViews = mergedMostViewedVideos.reduce((acc, v) => acc + (v.views || 0), 0);
         const topArtistsByImpact = profiles
           .filter((p) => p.role === 'artist' || p.role === 'creator' || p.role === 'label')
           .map((p) => {
             const artistSongs = masterTracks.filter((t) => t.artistId === p.uid);
             const artistVideos = videos.filter((v) => v.artistId === p.uid);
             const playsSum = artistSongs.reduce((s, t) => s + (t.plays || 0), 0);
-            const viewsSum = artistVideos.reduce((s, v) => s + (v.views || 0), 0);
+            const viewsSum = artistVideos.reduce((s, v) => {
+              const ytStats = v.youtubeId ? youtubeStatsMap.get(v.youtubeId) : undefined;
+              return s + Math.max(v.views || 0, ytStats?.views || 0);
+            }, 0);
             return {
               profile: p,
               songsCount: artistSongs.length,
@@ -1936,11 +1990,32 @@ export const AdminDashboard: React.FC = () => {
                   Cumulative database-backed traffic across all browsers and devices (never resets).
                 </p>
               </div>
-              <div className="bg-white/10 border border-white/15 rounded-2xl px-4 py-3 shrink-0 min-w-[140px]">
-                <p className="text-[10px] font-bold uppercase text-blue-200">Live Active Now</p>
-                <p className="text-2xl font-extrabold text-emerald-300 tabular-nums mt-0.5">
-                  {(siteMetrics.activeVisitors || 1).toLocaleString()}
-                </p>
+              <div className="flex items-center gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={refreshingSiteViews}
+                  onClick={async () => {
+                    setRefreshingSiteViews(true);
+                    try {
+                      await refreshSiteMetrics(true);
+                      showSuccess('Refreshed live permanent site views from database.');
+                    } catch (err) {
+                      showError(err, 'Could not refresh site views.');
+                    } finally {
+                      setRefreshingSiteViews(false);
+                    }
+                  }}
+                  className="bg-white/15 hover:bg-white/25 border border-white/20 rounded-2xl px-3.5 py-2.5 text-xs font-bold text-white inline-flex items-center gap-1.5"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${refreshingSiteViews ? 'animate-spin' : ''}`} />
+                  {refreshingSiteViews ? 'Refreshing...' : 'Refresh Views'}
+                </button>
+                <div className="bg-white/10 border border-white/15 rounded-2xl px-4 py-3 min-w-[140px]">
+                  <p className="text-[10px] font-bold uppercase text-blue-200">Live Active Now</p>
+                  <p className="text-2xl font-extrabold text-emerald-300 tabular-nums mt-0.5">
+                    {(siteMetrics.activeVisitors || 1).toLocaleString()}
+                  </p>
+                </div>
               </div>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2.5">
@@ -1963,7 +2038,7 @@ export const AdminDashboard: React.FC = () => {
               <div className="bg-white/10 border border-white/15 rounded-2xl px-3.5 py-2.5">
                 <p className="text-[10px] font-bold uppercase text-blue-200">Visitors</p>
                 <p className="text-lg font-extrabold tabular-nums mt-0.5">
-                  {Math.max(profiles.length, siteMetrics.registeredVisitors || 0).toLocaleString()}
+                  {siteMetrics.totalViews.toLocaleString()}
                 </p>
               </div>
               <div className="bg-white/10 border border-white/15 rounded-2xl px-3.5 py-2.5">
@@ -5460,6 +5535,8 @@ export const AdminDashboard: React.FC = () => {
             avatarUrl?: string;
             genre?: string;
             city?: string;
+            youtubeChannelUrl?: string;
+            youtubeChannelId?: string;
             hasPublicProfile: boolean;
             hasUserDoc: boolean;
           }
@@ -5478,6 +5555,8 @@ export const AdminDashboard: React.FC = () => {
             avatarUrl: p.avatarUrl,
             genre: p.genre,
             city: p.city,
+            youtubeChannelUrl: p.youtubeChannelUrl || p.socialLinks?.youtube || '',
+            youtubeChannelId: p.youtubeChannelId || '',
             hasPublicProfile: true,
             hasUserDoc: false,
           });
@@ -5521,6 +5600,8 @@ export const AdminDashboard: React.FC = () => {
               avatarUrl: existing.avatarUrl || a.avatarUrl,
               genre: existing.genre || a.genre,
               city: existing.city || a.city,
+              youtubeChannelUrl: existing.youtubeChannelUrl || a.youtubeChannelUrl || a.socialLinks?.youtube || '',
+              youtubeChannelId: existing.youtubeChannelId || a.youtubeChannelId || '',
             });
           } else {
             mergedMap.set(a.uid, {
@@ -5535,6 +5616,8 @@ export const AdminDashboard: React.FC = () => {
               avatarUrl: a.avatarUrl,
               genre: a.genre,
               city: a.city,
+              youtubeChannelUrl: a.youtubeChannelUrl || a.socialLinks?.youtube || '',
+              youtubeChannelId: a.youtubeChannelId || '',
               hasPublicProfile: false,
               hasUserDoc: false,
             });
@@ -5676,6 +5759,11 @@ export const AdminDashboard: React.FC = () => {
                               Profile Incomplete
                             </span>
                           )}
+                          {p.youtubeChannelUrl && (
+                            <span className="px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold inline-flex items-center gap-1">
+                              <Youtube className="w-3 h-3" /> YT Linked
+                            </span>
+                          )}
                         </p>
                         <p className="text-xs text-[#5A6B82] truncate">
                           {p.email || `UID: ${p.uid}`}
@@ -5694,6 +5782,8 @@ export const AdminDashboard: React.FC = () => {
                         onClick={() => {
                           const fullPub = profiles.find((pr) => pr.uid === p.uid);
                           const fullUser = allUsers.find((u) => u.uid === p.uid);
+                          setYtPreviewError('');
+                          setYtPreviewResult(null);
                           setEditingUserModal({
                             uid: p.uid,
                             displayName: p.displayName,
@@ -5709,11 +5799,17 @@ export const AdminDashboard: React.FC = () => {
                             isSubscribed: Boolean(fullUser?.isSubscribed),
                             suspended: p.suspended,
                             propagateArtistName: p.role !== 'listener',
+                            youtubeChannelUrl:
+                              fullPub?.youtubeChannelUrl ||
+                              fullPub?.socialLinks?.youtube ||
+                              p.youtubeChannelUrl ||
+                              '',
+                            youtubeChannelId: fullPub?.youtubeChannelId || p.youtubeChannelId || '',
                           });
                         }}
                         className="px-3 py-1 rounded-xl text-xs font-bold bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] inline-flex items-center gap-1"
                       >
-                        <Edit3 className="w-3.5 h-3.5 text-[#236BCE]" /> Edit Account
+                        <Edit3 className="w-3.5 h-3.5 text-[#236BCE]" /> {p.youtubeChannelUrl ? 'Edit / YT Link' : 'Edit Account'}
                       </button>
                       <select
                         value={p.role}
@@ -7088,6 +7184,8 @@ export const AdminDashboard: React.FC = () => {
                   isSubscribed: editingUserModal.isSubscribed,
                   suspended: editingUserModal.suspended,
                   propagateArtistName: editingUserModal.propagateArtistName,
+                  youtubeChannelUrl: (ytPreviewResult?.channel?.url || editingUserModal.youtubeChannelUrl).trim(),
+                  youtubeChannelId: (ytPreviewResult?.channel?.id || editingUserModal.youtubeChannelId || '').trim(),
                 });
                 showSuccess(`Updated account "${editingUserModal.displayName}" in production database.`);
                 setEditingUserModal(null);
@@ -7188,6 +7286,128 @@ export const AdminDashboard: React.FC = () => {
                 onChange={(e) => setEditingUserModal({ ...editingUserModal, bio: e.target.value })}
                 className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238] resize-none"
               />
+            </div>
+
+            <div className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-2xl p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[11px] font-bold text-[#071B3A] flex items-center gap-1.5">
+                  <Youtube className="w-3.5 h-3.5 text-rose-600" />
+                  Real-Time YouTube Channel Link
+                </label>
+                {editingUserModal.youtubeChannelUrl && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingUserModal({
+                        ...editingUserModal,
+                        youtubeChannelUrl: '',
+                        youtubeChannelId: '',
+                      });
+                      setYtPreviewResult(null);
+                      setYtPreviewError('');
+                    }}
+                    className="text-[11px] font-bold text-rose-600 hover:underline"
+                  >
+                    Clear Link
+                  </button>
+                )}
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  value={editingUserModal.youtubeChannelUrl}
+                  onChange={(e) => {
+                    setEditingUserModal({ ...editingUserModal, youtubeChannelUrl: e.target.value });
+                    setYtPreviewError('');
+                    setYtPreviewResult(null);
+                  }}
+                  placeholder="https://www.youtube.com/@artist or channel/UC..."
+                  className="flex-1 bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                />
+                <button
+                  type="button"
+                  disabled={ytPreviewLoading || !editingUserModal.youtubeChannelUrl.trim()}
+                  onClick={async () => {
+                    setYtPreviewLoading(true);
+                    setYtPreviewError('');
+                    setYtPreviewResult(null);
+                    try {
+                      const headers = await getSupabaseSyncAuthHeaders({ 'Content-Type': 'application/json' });
+                      const res = await fetch('/api/admin/youtube/preview-channel', {
+                        method: 'POST',
+                        headers,
+                        body: JSON.stringify({ channelUrl: editingUserModal.youtubeChannelUrl.trim() }),
+                      });
+                      const json = await res.json().catch(() => ({}));
+                      if (!res.ok || !json?.ok) {
+                        setYtPreviewError(json?.error || 'Could not load videos from that YouTube channel.');
+                      } else {
+                        setYtPreviewResult({
+                          channel: json.channel,
+                          videos: Array.isArray(json.videos) ? json.videos : [],
+                        });
+                        setEditingUserModal((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                youtubeChannelUrl: json.channel?.url || prev.youtubeChannelUrl,
+                                youtubeChannelId: json.channel?.id || prev.youtubeChannelId,
+                              }
+                            : prev
+                        );
+                      }
+                    } catch (err) {
+                      setYtPreviewError(err instanceof Error ? err.message : 'Unable to reach channel preview endpoint.');
+                    } finally {
+                      setYtPreviewLoading(false);
+                    }
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-[#236BCE] hover:bg-[#1D5BB3] disabled:opacity-60 text-white text-xs font-bold whitespace-nowrap"
+                >
+                  {ytPreviewLoading ? 'Checking...' : 'Verify & Preview'}
+                </button>
+              </div>
+              <p className="text-[11px] text-[#5A6B82]">
+                Videos from this linked YouTube channel appear live on the artist&apos;s public and profile video sections.
+              </p>
+              {ytPreviewError && (
+                <p className="text-[11px] font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-2.5 py-1.5">
+                  {ytPreviewError}
+                </p>
+              )}
+              {ytPreviewResult && (
+                <div className="bg-white border border-[#DCE6F2] rounded-xl p-2.5 space-y-2">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-bold text-[#071B3A] truncate">
+                      {ytPreviewResult.channel.title} ({ytPreviewResult.videos.length} live videos found)
+                    </span>
+                    <a
+                      href={ytPreviewResult.channel.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[#236BCE] font-bold inline-flex items-center gap-1 shrink-0"
+                    >
+                      Open <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </div>
+                  {ytPreviewResult.videos.slice(0, 3).map((vid) => (
+                    <div key={vid.youtubeId} className="flex items-center gap-2 text-[11px]">
+                      <img
+                        src={vid.thumbnailUrl}
+                        alt={vid.title}
+                        className="w-12 h-7 rounded object-cover bg-[#071B3A] shrink-0"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="font-semibold text-[#071B3A] truncate">{vid.title}</p>
+                        <p className="text-[10px] text-[#5A6B82] tabular-nums">
+                          {formatViewsMetric(vid.viewCount || 0)}
+                          {vid.duration ? ` · ${vid.duration}` : ''}
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-2 text-xs">

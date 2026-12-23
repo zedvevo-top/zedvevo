@@ -23,12 +23,14 @@ import {
   Play,
   Share2,
   Check,
+  ExternalLink,
+  Youtube,
 } from 'lucide-react';
 import { useZedvevo, SUPER_ADMIN_EMAILS, makeContentSlug } from '../../context/ZedvevoContext';
 import { uploadDeviceFile } from '../../services/uploadService';
-import { PublicProfile } from '../../types';
+import { PublicProfile, YouTubeChannelVideo } from '../../types';
 import { SmartImage } from '../SmartImage';
-import { formatCompactMetric, formatFollowersMetric } from '../../utils/formatMetrics';
+import { formatCompactMetric, formatFollowersMetric, formatViewsMetric } from '../../utils/formatMetrics';
 import heroStudioImg from '../../assets/images/hero_zedvevo_studio_1797167435758.jpg';
 
 interface ProfileViewProps {
@@ -106,6 +108,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
   const [followModalList, setFollowModalList] = useState<PublicProfile[]>([]);
   const [loadingFollowList, setLoadingFollowList] = useState(false);
   const [followersList, setFollowersList] = useState<PublicProfile[]>([]);
+  const [myChannelVideos, setMyChannelVideos] = useState<YouTubeChannelVideo[]>([]);
+  const [myChannelLoading, setMyChannelLoading] = useState(false);
+  const [myChannelMeta, setMyChannelMeta] = useState<{ title: string; url: string } | null>(null);
 
   useEffect(() => {
     const uid = currentProfile?.uid;
@@ -142,6 +147,58 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
     setPreviewAvatarUrl(currentProfile.avatarUrl || '');
     setPreviewCoverUrl(currentProfile.coverUrl || '');
   }, [currentProfile]);
+
+  const linkedYouTubeUrl =
+    currentProfile?.youtubeChannelUrl || currentProfile?.socialLinks?.youtube || '';
+
+  const refreshMyChannelVideos = async (forceRefresh = false) => {
+    if (!currentProfile?.uid || !linkedYouTubeUrl) return;
+    setMyChannelLoading(true);
+    try {
+      const res = await fetch(
+        `/api/youtube/channel-videos?channel=${encodeURIComponent(linkedYouTubeUrl)}&uid=${encodeURIComponent(
+          currentProfile.uid
+        )}${forceRefresh ? '&refresh=1' : ''}`
+      );
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json?.ok) {
+        setMyChannelMeta(json.channel ? { title: json.channel.title, url: json.channel.url } : null);
+        setMyChannelVideos(Array.isArray(json.videos) ? json.videos : []);
+      }
+    } catch {
+      // ignore transient network error
+    } finally {
+      setMyChannelLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!currentProfile?.uid || !linkedYouTubeUrl) {
+      setMyChannelVideos([]);
+      setMyChannelMeta(null);
+      return;
+    }
+    let cancelled = false;
+    setMyChannelLoading(true);
+    fetch(
+      `/api/youtube/channel-videos?channel=${encodeURIComponent(linkedYouTubeUrl)}&uid=${encodeURIComponent(
+        currentProfile.uid
+      )}`
+    )
+      .then((res) => res.json().catch(() => ({})).then((json) => ({ ok: res.ok, json })))
+      .then(({ ok, json }) => {
+        if (cancelled || !ok || !json?.ok) return;
+        setMyChannelMeta(json.channel ? { title: json.channel.title, url: json.channel.url } : null);
+        setMyChannelVideos(Array.isArray(json.videos) ? json.videos : []);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setMyChannelLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentProfile?.uid, linkedYouTubeUrl]);
 
   if (!firebaseUser) {
     return (
@@ -304,7 +361,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
           instagram: instagram.trim(),
           tiktok: tiktok.trim(),
           facebook: facebook.trim(),
+          youtube: currentProfile.socialLinks?.youtube || currentProfile.youtubeChannelUrl || '',
         },
+        youtubeChannelUrl: currentProfile.youtubeChannelUrl || '',
+        youtubeChannelId: currentProfile.youtubeChannelId || '',
         avatarUrl: previewAvatarUrl,
         coverUrl: previewCoverUrl,
       });
@@ -452,6 +512,20 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
               {firebaseUser.email} · <span className="capitalize font-semibold text-[#071B3A]">{currentProfile.role}</span>
               {isAdmin ? ' · Administrator' : ''}
             </p>
+            {linkedYouTubeUrl && (
+              <div className="mt-2 flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                <a
+                  href={myChannelMeta?.url || linkedYouTubeUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold border border-rose-200"
+                >
+                  <Youtube className="w-3.5 h-3.5" />
+                  {myChannelMeta?.title ? `YouTube · ${myChannelMeta.title}` : 'Linked YouTube Channel'}
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
+            )}
             <div className="mt-2 flex flex-wrap items-center justify-center sm:justify-start gap-3 text-xs">
               <button
                 type="button"
@@ -589,7 +663,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
       {(() => {
         const myPosts = feedPosts.filter((p) => p.userId === currentProfile.uid);
         const totalUploads =
-          myTracks.length + myVideos.length + myAlbums.length + myPlaylists.length + myPosts.length;
+          myTracks.length + myVideos.length + myChannelVideos.length + myAlbums.length + myPlaylists.length + myPosts.length;
         return (
           <div className="ios-card p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E8EEF6] pb-3">
@@ -614,7 +688,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
               {(
                 [
                   { id: 'songs', label: `Songs (${myTracks.length})`, icon: <Music className="w-3.5 h-3.5" /> },
-                  { id: 'videos', label: `Videos (${myVideos.length})`, icon: <Video className="w-3.5 h-3.5" /> },
+                  { id: 'videos', label: `Videos (${myVideos.length + myChannelVideos.length})`, icon: <Video className="w-3.5 h-3.5" /> },
                   { id: 'albums', label: `Albums (${myAlbums.length})`, icon: <Disc className="w-3.5 h-3.5" /> },
                   { id: 'playlists', label: `Playlists (${myPlaylists.length})`, icon: <ListMusic className="w-3.5 h-3.5" /> },
                   { id: 'posts', label: `Posts (${myPosts.length})`, icon: <MessageSquare className="w-3.5 h-3.5" /> },
@@ -676,46 +750,113 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
             )}
 
             {contentTab === 'videos' && (
-              myVideos.length === 0 ? (
-                <p className="text-xs text-[#5A6B82]">No videos uploaded yet.</p>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {myVideos.map((vid) => (
-                    <div
-                      key={vid.id}
-                      className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#F5F7FA]"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <SmartImage
-                          src={vid.thumbnailUrl}
-                          mobileSrc={vid.mobileThumbnailUrl}
-                          variant="thumb"
-                          youtubeId={vid.youtubeId}
-                          alt={vid.imageAlt || vid.title}
-                          fallbackType="video"
-                          className="w-16 h-10 rounded-xl object-cover shrink-0 bg-[#071B3A]"
-                        />
-                        <div className="min-w-0">
-                          <p className="text-xs font-bold text-[#071B3A] truncate">{vid.title}</p>
-                          <p className="text-[11px] text-[#5A6B82] truncate tabular-nums">
-                            {vid.category} · {vid.views.toLocaleString()} views
-                          </p>
+              <div className="space-y-4">
+                {myVideos.length === 0 && myChannelVideos.length === 0 && !linkedYouTubeUrl && (
+                  <p className="text-xs text-[#5A6B82]">No videos uploaded yet.</p>
+                )}
+
+                {myVideos.length > 0 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {myVideos.map((vid) => (
+                      <div
+                        key={vid.id}
+                        className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#F5F7FA]"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <SmartImage
+                            src={vid.thumbnailUrl}
+                            mobileSrc={vid.mobileThumbnailUrl}
+                            variant="thumb"
+                            youtubeId={vid.youtubeId}
+                            alt={vid.imageAlt || vid.title}
+                            fallbackType="video"
+                            className="w-16 h-10 rounded-xl object-cover shrink-0 bg-[#071B3A]"
+                          />
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-[#071B3A] truncate">{vid.title}</p>
+                            <p className="text-[11px] text-[#5A6B82] truncate tabular-nums">
+                              {vid.category} · {vid.views.toLocaleString()} views
+                            </p>
+                          </div>
                         </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            openVideoInPlayer({ kind: 'zedvevo', id: vid.id });
+                            setActiveTab('videos');
+                          }}
+                          className="px-3 py-1.5 rounded-xl bg-[#236BCE] hover:bg-[#1D5BB3] text-white text-xs font-bold inline-flex items-center gap-1 shrink-0"
+                        >
+                          <Play className="w-3 h-3 fill-current" /> Watch
+                        </button>
                       </div>
+                    ))}
+                  </div>
+                )}
+
+                {linkedYouTubeUrl && (
+                  <div className="space-y-2.5 pt-2 border-t border-[#E8EEF6]">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-extrabold text-[#071B3A] flex items-center gap-1.5">
+                        <Youtube className="w-4 h-4 text-rose-600" />
+                        {myChannelMeta?.title ? `${myChannelMeta.title} (YouTube)` : 'YouTube Channel Videos'} (
+                        {myChannelVideos.length})
+                      </p>
                       <button
                         type="button"
-                        onClick={() => {
-                          openVideoInPlayer({ kind: 'zedvevo', id: vid.id });
-                          setActiveTab('videos');
-                        }}
-                        className="px-3 py-1.5 rounded-xl bg-[#236BCE] hover:bg-[#1D5BB3] text-white text-xs font-bold inline-flex items-center gap-1 shrink-0"
+                        disabled={myChannelLoading}
+                        onClick={() => void refreshMyChannelVideos(true)}
+                        className="px-2.5 py-1 rounded-xl bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] text-[11px] font-bold inline-flex items-center gap-1"
                       >
-                        <Play className="w-3 h-3 fill-current" /> Watch
+                        <RefreshCw className={`w-3 h-3 ${myChannelLoading ? 'animate-spin' : ''}`} />
+                        {myChannelLoading ? 'Syncing...' : 'Refresh'}
                       </button>
                     </div>
-                  ))}
-                </div>
-              )
+                    {myChannelLoading && myChannelVideos.length === 0 ? (
+                      <p className="text-xs text-[#5A6B82]">Loading YouTube channel videos...</p>
+                    ) : myChannelVideos.length === 0 ? (
+                      <p className="text-xs text-[#5A6B82]">No public videos returned yet from your linked YouTube channel.</p>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {myChannelVideos.map((yt) => (
+                          <div
+                            key={yt.youtubeId}
+                            className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#F5F7FA]"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <SmartImage
+                                src={yt.thumbnailUrl}
+                                variant="thumb"
+                                youtubeId={yt.youtubeId}
+                                alt={yt.title}
+                                fallbackType="video"
+                                className="w-16 h-10 rounded-xl object-cover shrink-0 bg-[#071B3A]"
+                              />
+                              <div className="min-w-0">
+                                <p className="text-xs font-bold text-[#071B3A] truncate">{yt.title}</p>
+                                <p className="text-[11px] text-[#5A6B82] truncate tabular-nums">
+                                  {formatViewsMetric(yt.viewCount || 0)}
+                                  {yt.duration ? ` · ${yt.duration}` : ''}
+                                </p>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                openVideoInPlayer({ kind: 'youtube', video: yt });
+                                setActiveTab('videos');
+                              }}
+                              className="px-3 py-1.5 rounded-xl bg-[#236BCE] hover:bg-[#1D5BB3] text-white text-xs font-bold inline-flex items-center gap-1 shrink-0"
+                            >
+                              <Play className="w-3 h-3 fill-current" /> Watch
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
             )}
 
             {contentTab === 'albums' && (

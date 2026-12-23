@@ -92,7 +92,6 @@ import {
   getSupabaseWriteClient,
   isServerlessRuntime,
   isValidSupabaseTable,
-  listLipilaTransactionRowsFromSupabase,
   listSupabaseRows,
   migrateLocalUploadsToSupabaseStorage,
   pushBatchToSupabase,
@@ -105,7 +104,6 @@ import {
   SUPABASE_MEDIA_BUCKET,
   SUPABASE_TABLES,
   syncAdminUserToSupabaseAuth,
-  upsertLipilaTransactionRowInSupabase,
   verifySupabaseWriteKey,
   writeEncryptedServerConfigToSupabase,
   type SupabaseTableName,
@@ -1339,38 +1337,24 @@ function mapMethodToLipilaType(method: MobileMoneyMethod): string {
   return 'ZAMTEL';
 }
 
-function classifyLipilaGatewayStatus(
-  rawStatus: unknown,
-  rawMessage: unknown,
-  opts?: { explicitSuccess?: unknown; code?: unknown }
-): LipilaPaymentStatus {
-  const statusStr = rawStatus === false ? 'false' : String(rawStatus ?? '').trim().toLowerCase();
-  const msgStr = String(rawMessage ?? '').trim().toLowerCase();
-  const codeStr = String(opts?.code ?? '').trim().toLowerCase();
-  const explicitFailed = opts?.explicitSuccess === false || opts?.explicitSuccess === 'false';
-  const combined = `${statusStr} ${msgStr} ${codeStr}`;
+function classifyLipilaGatewayStatus(rawStatus: unknown, rawMessage: unknown): LipilaPaymentStatus {
+  const statusStr = String(rawStatus || '').trim().toLowerCase();
+  const msgStr = String(rawMessage || '').trim().toLowerCase();
+  const combined = `${statusStr} ${msgStr}`;
 
   if (
     combined.includes('insufficient') ||
     combined.includes('low balance') ||
     combined.includes('not enough funds') ||
     combined.includes('not enough balance') ||
-    combined.includes('not enough') ||
-    combined.includes('balance too low') ||
-    combined.includes('exceeded limit')
+    combined.includes('balance too low')
   ) {
     return 'insufficient_funds';
   }
-  if (combined.includes('cancel') || combined.includes('aborted') || combined.includes('terminated by user')) {
+  if (combined.includes('cancel') || combined.includes('aborted')) {
     return 'cancelled';
   }
-  if (
-    combined.includes('timeout') ||
-    combined.includes('timed out') ||
-    combined.includes('time out') ||
-    combined.includes('expired') ||
-    combined.includes('expiry')
-  ) {
+  if (combined.includes('timeout') || combined.includes('timed out') || combined.includes('expired')) {
     return 'timeout';
   }
   if (
@@ -1379,62 +1363,34 @@ function classifyLipilaGatewayStatus(
     combined.includes('invalid pin') ||
     combined.includes('pin error') ||
     combined.includes('pin failed') ||
-    combined.includes('pin blocked') ||
-    combined.includes('pin locked') ||
-    combined.includes('wrong secret') ||
-    combined.includes('declin') ||
-    combined.includes('reject') ||
-    combined.includes('denied') ||
-    combined.includes('barred') ||
-    combined.includes('not registered') ||
-    combined.includes('unregistered') ||
-    combined.includes('subscriber not found')
+    combined.includes('wrong secret')
   ) {
     return 'declined';
   }
+  if (combined.includes('declin') || combined.includes('reject') || combined.includes('denied')) {
+    return 'declined';
+  }
   if (
-    !explicitFailed &&
-    (statusStr === 'paid' ||
-      statusStr === 'success' ||
-      statusStr === 'successful' ||
-      statusStr === 'completed' ||
-      statusStr === 'complete' ||
-      statusStr === 'settled' ||
-      statusStr === 'approved' ||
-      statusStr === 'confirmed') &&
-    !msgStr.includes('pending') &&
-    !msgStr.includes('awaiting') &&
-    !msgStr.includes('initiated')
+    statusStr === 'paid' ||
+    statusStr === 'success' ||
+    statusStr === 'successful' ||
+    statusStr === 'completed' ||
+    statusStr === 'complete' ||
+    statusStr === 'settled' ||
+    statusStr === 'approved'
   ) {
     return 'paid';
   }
   if (
-    !explicitFailed &&
-    (statusStr === 'pending' ||
-      statusStr === 'processing' ||
-      statusStr === 'initiated' ||
-      statusStr === 'created' ||
-      statusStr === 'queued' ||
-      statusStr === 'in_progress' ||
-      statusStr === 'awaiting' ||
-      statusStr === 'awaiting_confirmation')
+    statusStr === 'pending' ||
+    statusStr === 'processing' ||
+    statusStr === 'initiated' ||
+    statusStr === 'created' ||
+    statusStr === 'queued'
   ) {
     return 'pending';
   }
-  if (
-    explicitFailed ||
-    statusStr === 'failed' ||
-    statusStr === 'fail' ||
-    statusStr === 'error' ||
-    statusStr === 'unsuccessful' ||
-    statusStr === 'reversed' ||
-    statusStr === 'voided' ||
-    statusStr === 'false' ||
-    combined.includes('fail') ||
-    combined.includes('unsuccessful') ||
-    combined.includes('error') ||
-    combined.includes('invalid')
-  ) {
+  if (statusStr === 'failed' || statusStr === 'error' || combined.includes('fail')) {
     return 'failed';
   }
   return 'pending';
@@ -1489,10 +1445,14 @@ function extractFirestoreBoolField(fields: Record<string, unknown> | undefined, 
 
 async function readServerConfigFromFirestore<T>(
   configId: 'youtube' | 'lipila' | 'youtube_session' | 'jingles' | 'meta' | 'downloads' | 'adsterra' | 'supabase',
-  authToken?: string
+  authToken?: string,
+  sbToken?: string
 ): Promise<T | null> {
   if (configId !== 'supabase') {
-    const encrypted = await readEncryptedServerConfigFromSupabase(configId);
+    const encrypted = await readEncryptedServerConfigFromSupabase(
+      configId,
+      sbToken ? { userAccessToken: sbToken } : undefined
+    );
     if (encrypted) {
       const decoded = decryptConfigJson<T>(encrypted);
       if (decoded) return decoded;
@@ -1553,16 +1513,22 @@ async function writeServerConfigToFirestoreDetailed(
   configId: 'youtube' | 'lipila' | 'youtube_session' | 'jingles' | 'meta' | 'downloads' | 'adsterra' | 'supabase',
   payload: unknown,
   updatedBy: string,
-  authToken?: string
-): Promise<{ ok: boolean; status?: number; backend?: 'admin_sdk' | 'firestore_rest' | 'supabase_encrypted'; error?: string }> {
+  authToken?: string,
+  sbToken?: string
+): Promise<{ ok: boolean; status?: number; backend?: string; error?: string }> {
   const encryptedPayload = encryptConfigJson(payload);
   if (encryptedPayload.length > 16_000) {
     return { ok: false, status: 400, error: 'Encrypted configuration payload exceeds 16KB limit.' };
   }
 
-  let supabaseRes: { ok: boolean; error?: string } | null = null;
+  let supabaseRes: { ok: boolean; backend?: string; error?: string } | null = null;
   if (configId !== 'supabase') {
-    supabaseRes = await writeEncryptedServerConfigToSupabase(configId, encryptedPayload, updatedBy);
+    supabaseRes = await writeEncryptedServerConfigToSupabase(
+      configId,
+      encryptedPayload,
+      updatedBy,
+      sbToken ? { userAccessToken: sbToken } : undefined
+    );
   }
 
   const preferAdminSdk = getAdminSdkStatus().credentialSource === 'service_account_env';
@@ -1657,7 +1623,7 @@ async function writeServerConfigToFirestoreDetailed(
     if (!DISABLE_FIRESTORE_DB) {
       void (preferAdminSdk || !authToken ? writeViaAdminSdk() : writeViaRest()).catch(() => {});
     }
-    return { ok: true, status: 200, backend: 'supabase_encrypted' };
+    return { ok: true, status: 200, backend: supabaseRes.backend || 'supabase_encrypted' };
   }
 
   if (DISABLE_FIRESTORE_DB) {
@@ -1667,7 +1633,9 @@ async function writeServerConfigToFirestoreDetailed(
     return {
       ok: false,
       status: 503,
-      error: supabaseRes?.error || 'Supabase server write key is not configured for encrypted config storage.',
+      error:
+        supabaseRes?.error ||
+        'Supabase write access is not configured. Save SUPABASE_SECRET_KEY or sign into Supabase in Admin -> Supabase Sync.',
     };
   }
 
@@ -1687,14 +1655,16 @@ async function writeServerConfigToFirestore(
   configId: 'youtube' | 'lipila' | 'youtube_session' | 'jingles' | 'meta' | 'downloads' | 'adsterra',
   payload: unknown,
   updatedBy: string,
-  authToken?: string
+  authToken?: string,
+  sbToken?: string
 ): Promise<boolean> {
-  const result = await writeServerConfigToFirestoreDetailed(configId, payload, updatedBy, authToken);
+  const result = await writeServerConfigToFirestoreDetailed(configId, payload, updatedBy, authToken, sbToken);
   return result.ok;
 }
 
 async function writeAdminSettingsLipilaPublicToFirestore(params: {
   authToken?: string;
+  sbToken?: string;
   lipilaEnabled: boolean;
   apiUrl: string;
   merchantId: string;
@@ -1705,7 +1675,7 @@ async function writeAdminSettingsLipilaPublicToFirestore(params: {
   hasApiKey: boolean;
   hasWebhookSecret: boolean;
 }): Promise<boolean> {
-  // Never store API keys or secrets in adminSettings/global — only non-secret operational flags/metadata
+  // Never store API keys or secrets in app_settings admin_settings — only non-secret operational flags/metadata
   const publicLipilaMeta = {
     enabled: params.lipilaEnabled,
     apiUrl: params.apiUrl,
@@ -1720,18 +1690,22 @@ async function writeAdminSettingsLipilaPublicToFirestore(params: {
   };
 
   if (DISABLE_FIRESTORE_DB) {
-    const existing = (await fetchExistingSupabasePayload('app_settings', 'admin_settings')) || {};
-    const res = await pushBatchToSupabase({
-      app_settings: [
-        {
-          ...existing,
-          id: 'admin_settings',
-          lipilaEnabled: params.lipilaEnabled,
-          lipilaPublicConfig: publicLipilaMeta,
-          updatedAt: new Date().toISOString(),
-        },
-      ],
-    });
+    const sbOpts = params.sbToken ? { userAccessToken: params.sbToken } : undefined;
+    const existing = (await fetchExistingSupabasePayload('app_settings', 'admin_settings', sbOpts)) || {};
+    const res = await pushBatchToSupabase(
+      {
+        app_settings: [
+          {
+            ...existing,
+            id: 'admin_settings',
+            lipilaEnabled: params.lipilaEnabled,
+            lipilaPublicConfig: publicLipilaMeta,
+            updatedAt: new Date().toISOString(),
+          },
+        ],
+      },
+      sbOpts
+    );
     return res.ok;
   }
 
@@ -1817,9 +1791,16 @@ async function writeAdminSettingsLipilaPublicToFirestore(params: {
   }
 }
 
-async function readAdminSettingsLipilaPublicFromFirestore(authToken?: string): Promise<Partial<StoredLipilaAdminConfig> | null> {
+async function readAdminSettingsLipilaPublicFromFirestore(
+  authToken?: string,
+  sbToken?: string
+): Promise<Partial<StoredLipilaAdminConfig> | null> {
   if (DISABLE_FIRESTORE_DB) {
-    const settings = await fetchExistingSupabasePayload('app_settings', 'admin_settings');
+    const settings = await fetchExistingSupabasePayload(
+      'app_settings',
+      'admin_settings',
+      sbToken ? { userAccessToken: sbToken } : undefined
+    );
     if (!settings) return null;
     const pub = settings.lipilaPublicConfig as Record<string, unknown> | undefined;
     const enabled = settings.lipilaEnabled;
@@ -1925,9 +1906,17 @@ async function writeAdminAuditLog(params: {
 
 async function deleteServerConfigFromFirestore(
   configId: 'youtube' | 'lipila' | 'youtube_session',
-  authToken?: string
+  authToken?: string,
+  sbToken?: string
 ): Promise<boolean> {
-  if (DISABLE_FIRESTORE_DB) return true;
+  if (DISABLE_FIRESTORE_DB) {
+    await deleteRowFromSupabase(
+      'app_settings',
+      `server_config_${configId}`,
+      sbToken ? { userAccessToken: sbToken } : undefined
+    ).catch(() => {});
+    return true;
+  }
   if (!firebaseProjectId || !firestoreDatabaseId || !authToken) return false;
   try {
     const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/serverConfig/${encodeURIComponent(configId)}`;
@@ -1959,13 +1948,20 @@ async function readPublicAutoPublishYouTubeFlag(): Promise<boolean | undefined> 
   }
 }
 
-async function readAdminSettingsYouTubeFromFirestore(authToken?: string): Promise<{
+async function readAdminSettingsYouTubeFromFirestore(
+  authToken?: string,
+  sbToken?: string
+): Promise<{
   officialHandle?: string;
   oauthClientId?: string;
   autoPublishYouTube?: boolean;
 } | null> {
   if (DISABLE_FIRESTORE_DB) {
-    const settings = await fetchExistingSupabasePayload('app_settings', 'admin_settings');
+    const settings = await fetchExistingSupabasePayload(
+      'app_settings',
+      'admin_settings',
+      sbToken ? { userAccessToken: sbToken } : undefined
+    );
     if (!settings) return null;
     const yt = (settings.officialYouTubeStatus || {}) as Record<string, unknown>;
     const officialHandle = typeof yt.channelHandle === 'string' ? yt.channelHandle : undefined;
@@ -2008,32 +2004,37 @@ async function readAdminSettingsYouTubeFromFirestore(authToken?: string): Promis
 
 async function writeAdminSettingsYouTubeToFirestore(params: {
   authToken?: string;
+  sbToken?: string;
   officialHandle: string;
   oauthClientId: string;
   autoPublishYouTube: boolean;
 }): Promise<boolean> {
   if (DISABLE_FIRESTORE_DB) {
-    const existing = (await fetchExistingSupabasePayload('app_settings', 'admin_settings')) || {};
+    const sbOpts = params.sbToken ? { userAccessToken: params.sbToken } : undefined;
+    const existing = (await fetchExistingSupabasePayload('app_settings', 'admin_settings', sbOpts)) || {};
     const prevYt = (existing.officialYouTubeStatus || {}) as Record<string, unknown>;
-    const res = await pushBatchToSupabase({
-      app_settings: [
-        {
-          ...existing,
-          id: 'admin_settings',
-          autoPublishYouTube: params.autoPublishYouTube,
-          officialYouTubeStatus: {
-            connected: false,
-            channelVerified: false,
-            channelTitle: 'Zedvevo Videos',
-            ...prevYt,
-            channelHandle: (params.officialHandle || '@ZedvevoVideos').slice(0, 80),
-            oauthClientId: (params.oauthClientId || '').slice(0, 200),
+    const res = await pushBatchToSupabase(
+      {
+        app_settings: [
+          {
+            ...existing,
+            id: 'admin_settings',
+            autoPublishYouTube: params.autoPublishYouTube,
+            officialYouTubeStatus: {
+              connected: false,
+              channelVerified: false,
+              channelTitle: 'Zedvevo Videos',
+              ...prevYt,
+              channelHandle: (params.officialHandle || '@ZedvevoVideos').slice(0, 80),
+              oauthClientId: (params.oauthClientId || '').slice(0, 200),
+            },
+            youtubeSyncVersion: Date.now(),
+            updatedAt: new Date().toISOString(),
           },
-          youtubeSyncVersion: Date.now(),
-          updatedAt: new Date().toISOString(),
-        },
-      ],
-    });
+        ],
+      },
+      sbOpts
+    );
     return res.ok;
   }
   if (!firebaseProjectId || !firestoreDatabaseId || !params.authToken) return false;
@@ -2119,11 +2120,11 @@ async function writeAdminSettingsYouTubeToFirestore(params: {
   }
 }
 
-async function hydrateYouTubeConfigFromFirestore(authToken?: string): Promise<void> {
-  if (!authToken) return;
+async function hydrateYouTubeConfigFromFirestore(authToken?: string, sbToken?: string): Promise<void> {
+  if (!DISABLE_FIRESTORE_DB && !authToken) return;
   const [remote, adminYt] = await Promise.all([
-    readServerConfigFromFirestore<StoredYouTubeAdminConfig & { autoPublishYouTube?: boolean }>('youtube', authToken),
-    readAdminSettingsYouTubeFromFirestore(authToken),
+    readServerConfigFromFirestore<StoredYouTubeAdminConfig & { autoPublishYouTube?: boolean }>('youtube', authToken, sbToken),
+    readAdminSettingsYouTubeFromFirestore(authToken, sbToken),
   ]);
   if (!remote && !adminYt) return;
 
@@ -2162,10 +2163,10 @@ async function hydrateYouTubeConfigFromFirestore(authToken?: string): Promise<vo
   }
 }
 
-async function hydrateLipilaConfigFromFirestore(authToken?: string): Promise<void> {
+async function hydrateLipilaConfigFromFirestore(authToken?: string, sbToken?: string): Promise<void> {
   const [remote, publicMeta] = await Promise.all([
-    readServerConfigFromFirestore<StoredLipilaAdminConfig>('lipila', authToken),
-    readAdminSettingsLipilaPublicFromFirestore(authToken),
+    readServerConfigFromFirestore<StoredLipilaAdminConfig>('lipila', authToken, sbToken),
+    readAdminSettingsLipilaPublicFromFirestore(authToken, sbToken),
   ]);
   if (!remote && !publicMeta) return;
   const current = readStoredLipilaConfig();
@@ -2180,8 +2181,8 @@ async function hydrateLipilaConfigFromFirestore(authToken?: string): Promise<voi
   writeStoredLipilaConfig(merged);
 }
 
-async function hydrateAdsterraConfigFromFirestore(authToken?: string): Promise<void> {
-  const remote = await readServerConfigFromFirestore<StoredAdsterraAdminConfig>('adsterra', authToken);
+async function hydrateAdsterraConfigFromFirestore(authToken?: string, sbToken?: string): Promise<void> {
+  const remote = await readServerConfigFromFirestore<StoredAdsterraAdminConfig>('adsterra', authToken, sbToken);
   if (!remote || typeof remote !== 'object') return;
   const current = readStoredAdsterraConfig();
   const currentTs = current.updatedAt ? Date.parse(current.updatedAt) : 0;
@@ -2905,9 +2906,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   let officialYouTubeSession: OfficialYouTubeSession | null = null;
   const seenUploadFileHashes = new Set<string>();
 
-  async function hydrateYouTubeSessionFromFirestore(authToken?: string): Promise<void> {
-    if (!authToken) return;
-    const remote = await readServerConfigFromFirestore<OfficialYouTubeSession>('youtube_session', authToken);
+  async function hydrateYouTubeSessionFromFirestore(authToken?: string, sbToken?: string): Promise<void> {
+    if (!DISABLE_FIRESTORE_DB && !authToken) return;
+    const remote = await readServerConfigFromFirestore<OfficialYouTubeSession>('youtube_session', authToken, sbToken);
     if (remote && typeof remote === 'object' && remote.channelId) {
       officialYouTubeSession = remote;
     }
@@ -2992,7 +2993,11 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     };
   }
 
-  async function refreshOfficialTokenIfNeeded(authTokenForSync?: string, updatedByEmail?: string): Promise<string> {
+  async function refreshOfficialTokenIfNeeded(
+    authTokenForSync?: string,
+    updatedByEmail?: string,
+    sbTokenForSync?: string
+  ): Promise<string> {
     if (
       officialYouTubeSession?.accessToken &&
       officialYouTubeSession.expiresAt > Date.now() + 60_000
@@ -3033,8 +3038,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
               };
             }
           }
-          if (authTokenForSync && officialYouTubeSession) {
-            void writeServerConfigToFirestore('youtube_session', officialYouTubeSession, updatedByEmail || 'admin', authTokenForSync);
+          if ((authTokenForSync || sbTokenForSync || DISABLE_FIRESTORE_DB) && officialYouTubeSession) {
+            void writeServerConfigToFirestore(
+              'youtube_session',
+              officialYouTubeSession,
+              updatedByEmail || 'admin',
+              authTokenForSync,
+              sbTokenForSync
+            );
           }
           return tokenData.access_token as string;
         }
@@ -3048,12 +3059,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
   app.get('/api/integrations/status', safeAsync(async (req: AuthenticatedRequest, res: Response) => {
     await extractOptionalAuth(req);
+    const sbToken = extractSupabaseToken(req);
     const isAdminCaller = isVerifiedAdminRequest(req);
-    if (isAdminCaller && req.authToken) {
+    if (isAdminCaller && (req.authToken || sbToken)) {
+      await hydrateSupabaseSecretConfig(req.authToken).catch(() => {});
       await Promise.all([
-        hydrateLipilaConfigFromFirestore(req.authToken),
-        hydrateYouTubeConfigFromFirestore(req.authToken),
-        hydrateYouTubeSessionFromFirestore(req.authToken),
+        hydrateLipilaConfigFromFirestore(req.authToken, sbToken),
+        hydrateYouTubeConfigFromFirestore(req.authToken, sbToken),
+        hydrateYouTubeSessionFromFirestore(req.authToken, sbToken),
       ]);
     } else {
       const pubFlag = await readPublicAutoPublishYouTubeFlag();
@@ -3896,30 +3909,98 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
   function extractCleanUploadFilename(mediaUrl: unknown): string | null {
     if (typeof mediaUrl !== 'string') return null;
-    const raw = mediaUrl.trim();
-    if (!raw) return null;
-    if (raw.startsWith('/uploads/')) {
-      const withoutQuery = raw.slice('/uploads/'.length).split('?')[0].split('#')[0];
-      const filename = path.basename(decodeURIComponent(withoutQuery.trim()));
-      if (!filename || filename === '.' || filename === '..' || filename.includes('..')) return null;
+    const trimmed = mediaUrl.trim();
+    if (!trimmed) return null;
+    const extractFromSubpath = (subpath: string): string | null => {
+      const cleanPath = subpath.split('?')[0].split('#')[0].trim();
+      if (!cleanPath) return null;
+      let decoded = cleanPath;
+      try {
+        decoded = decodeURIComponent(cleanPath);
+      } catch {
+        // Keep raw cleanPath if percent-encoding is malformed
+      }
+      const filename = path.basename(decoded);
+      if (!filename || filename === '.' || filename === '..' || filename.includes('..') || decoded.includes('..')) {
+        return null;
+      }
       return filename;
+    };
+
+    if (trimmed.startsWith('/uploads/')) {
+      return extractFromSubpath(trimmed.slice('/uploads/'.length));
     }
-    const objMatch = raw.match(/\/storage\/v1\/object\/(?:public|sign)\/[^/?#]+\/(.+)$/i);
-    if (objMatch?.[1]) {
-      const after = objMatch[1].split('?')[0].split('#')[0];
-      const filename = path.basename(decodeURIComponent(after.trim()));
-      if (!filename || filename === '.' || filename === '..' || filename.includes('..')) return null;
-      return filename;
+    if (trimmed.startsWith('/api/uploads/')) {
+      return extractFromSubpath(trimmed.slice('/api/uploads/'.length));
+    }
+
+    const storageMarkers = [
+      `/storage/v1/object/public/${SUPABASE_MEDIA_BUCKET}/`,
+      `/storage/v1/object/sign/${SUPABASE_MEDIA_BUCKET}/`,
+      `/storage/v1/object/authenticated/${SUPABASE_MEDIA_BUCKET}/`,
+    ];
+    for (const marker of storageMarkers) {
+      const markerIdx = trimmed.indexOf(marker);
+      if (markerIdx !== -1) {
+        return extractFromSubpath(trimmed.slice(markerIdx + marker.length));
+      }
+    }
+
+    if (/^https?:\/\//i.test(trimmed)) {
+      try {
+        const parsed = new URL(trimmed);
+        if (parsed.pathname.startsWith('/uploads/')) {
+          return extractFromSubpath(parsed.pathname.slice('/uploads/'.length));
+        }
+        if (parsed.pathname.startsWith('/api/uploads/')) {
+          return extractFromSubpath(parsed.pathname.slice('/api/uploads/'.length));
+        }
+      } catch {
+        // Ignore malformed URL
+      }
     }
     return null;
   }
 
-  function isAuthorizedZedvevoMediaUrl(mediaUrl: unknown): boolean {
-    if (typeof mediaUrl !== 'string') return false;
-    const raw = mediaUrl.trim();
-    if (!raw) return false;
-    if (extractCleanUploadFilename(raw)) return true;
-    if (/^https?:\/\//i.test(raw) && /\/storage\/v1\/object\//i.test(raw)) return true;
+  function isSafeExternalMediaUrl(rawUrl: unknown): boolean {
+    if (typeof rawUrl !== 'string') return false;
+    const trimmed = rawUrl.trim();
+    if (!/^https:\/\//i.test(trimmed)) return false;
+    try {
+      const parsed = new URL(trimmed);
+      const host = parsed.hostname.toLowerCase();
+      if (
+        !host ||
+        host === 'localhost' ||
+        host === '127.0.0.1' ||
+        host === '::1' ||
+        host.endsWith('.local') ||
+        host.endsWith('.internal') ||
+        /^10\./.test(host) ||
+        /^192\.168\./.test(host) ||
+        /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+        /^169\.254\./.test(host)
+      ) {
+        return false;
+      }
+      if (
+        host.includes('youtube.com') ||
+        host.includes('youtu.be') ||
+        host.includes('tiktok.com') ||
+        host.includes('facebook.com') ||
+        host.includes('instagram.com')
+      ) {
+        return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function isAuthorizedZedvevoMediaUrl(mediaUrl: unknown, allowAuthorizedRemote = false): boolean {
+    if (extractCleanUploadFilename(mediaUrl)) return true;
+    if (allowAuthorizedRemote && isSafeExternalMediaUrl(mediaUrl)) return true;
     return false;
   }
 
@@ -3937,14 +4018,17 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     return resolved;
   }
 
-  async function ensureUploadFileOnDisk(mediaUrl: unknown): Promise<string | null> {
+  async function ensureUploadFileOnDisk(
+    mediaUrl: unknown,
+    opts?: { allowAuthorizedRemote?: boolean }
+  ): Promise<string | null> {
     const existing = resolveUploadUrlPath(mediaUrl);
     if (existing) return existing;
     const filename = extractCleanUploadFilename(mediaUrl);
     if (filename) {
       const resolved = path.resolve(UPLOADS_DIR, filename);
       if (!resolved.startsWith(UPLOADS_DIR + path.sep)) return null;
-      const stored = await readUploadFromMediaStore(filename);
+      const stored = await readUploadFromMediaStore(filename).catch(() => null);
       if (stored && stored.buffer.length > 0) {
         fs.mkdirSync(UPLOADS_DIR, { recursive: true });
         const tmpPath = `${resolved}.${process.pid}.${Date.now()}.tmp`;
@@ -3952,22 +4036,44 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         await fs.promises.rename(tmpPath, resolved);
         return resolved;
       }
-      if (typeof mediaUrl === 'string' && /^https?:\/\//i.test(mediaUrl.trim())) {
-        try {
-          const remoteRes = await fetch(mediaUrl.trim(), { signal: AbortSignal.timeout(15_000) });
-          if (remoteRes.ok) {
-            const arr = await remoteRes.arrayBuffer();
-            if (arr.byteLength > 128 && arr.byteLength <= 150 * 1024 * 1024) {
-              fs.mkdirSync(UPLOADS_DIR, { recursive: true });
-              const tmpPath = `${resolved}.${process.pid}.${Date.now()}.tmp`;
-              await fs.promises.writeFile(tmpPath, Buffer.from(arr));
-              await fs.promises.rename(tmpPath, resolved);
-              return resolved;
-            }
+    }
+
+    const rawUrl = typeof mediaUrl === 'string' ? mediaUrl.trim() : '';
+    const isSupabaseHttpsUrl = /^https:\/\/[a-z0-9-]+\.supabase\.co\/storage\/v1\/object\//i.test(rawUrl);
+    if ((isSupabaseHttpsUrl || (opts?.allowAuthorizedRemote && isSafeExternalMediaUrl(rawUrl))) && rawUrl) {
+      try {
+        const res = await fetch(rawUrl, { signal: AbortSignal.timeout(45_000) });
+        if (res.ok) {
+          const ct = (res.headers.get('content-type') || '').toLowerCase();
+          if (ct.includes('text/html') || ct.includes('application/json')) return null;
+          const contentLen = Number(res.headers.get('content-length') || 0);
+          if (contentLen > 190 * 1024 * 1024) return null;
+          const buf = Buffer.from(await res.arrayBuffer());
+          if (buf.length > 0 && buf.length <= 190 * 1024 * 1024) {
+            const extMatch = rawUrl.split('?')[0].match(/\.(mp3|wav|m4a|aac|ogg|flac|mp4|webm|mov)$/i);
+            const fallbackExt = ct.includes('wav')
+              ? '.wav'
+              : ct.includes('mp4')
+              ? '.mp4'
+              : ct.includes('webm')
+              ? '.webm'
+              : ct.includes('aac') || ct.includes('m4a')
+              ? '.m4a'
+              : '.mp3';
+            const cacheName =
+              filename ||
+              `remote_${crypto.createHash('sha1').update(rawUrl).digest('hex').slice(0, 16)}${extMatch ? extMatch[0].toLowerCase() : fallbackExt}`;
+            const resolved = path.resolve(UPLOADS_DIR, cacheName);
+            if (!resolved.startsWith(UPLOADS_DIR + path.sep)) return null;
+            fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+            const tmpPath = `${resolved}.${process.pid}.${Date.now()}.tmp`;
+            await fs.promises.writeFile(tmpPath, buf);
+            await fs.promises.rename(tmpPath, resolved);
+            return resolved;
           }
-        } catch {
-          // Non-fatal
         }
+      } catch {
+        // Non-fatal fallback
       }
     }
     return null;
@@ -4941,11 +5047,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       verifiedPaymentRef = proofCheck.payload.paymentReference;
     }
 
-    const sbJingleToken = extractSupabaseToken(req);
-    await hydrateSupabaseSecretConfig(req.authToken);
-    const markPaymentConsumed = async () => {
+    const markPaymentConsumed = () => {
       if (!verifiedPaymentRef) return;
-      await ensureLedgerHydratedFromSupabase(req.authToken, sbJingleToken);
       const ledger = readLedger();
       const tx = ledger.transactions[verifiedPaymentRef];
       if (tx) {
@@ -4955,13 +5058,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         tx.workflowStatus = 'UPLOAD_COMPLETED';
         tx.uploadProgress = 100;
         tx.updatedAt = new Date().toISOString();
-        ledger.transactions[verifiedPaymentRef] = tx;
         writeLedger(ledger);
-        await saveLipilaTxToSupabase(tx, undefined, req.authToken, sbJingleToken).catch(() => {});
+        void saveLipilaTxToSupabase(tx, undefined, req.authToken).catch(() => {});
         broadcastPaymentSync(tx);
       }
     };
 
+    await hydrateSupabaseSecretConfig(req.authToken);
+    const sbJingleToken = extractSupabaseToken(req);
     const jingleCfg = await getHydratedJingleConfig(req.authToken);
     const assignedJingle = enabled
       ? pickAssignedJingle(
@@ -4989,7 +5093,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     );
     // Avoid exceeding serverless execution timeouts when mixing and re-uploading very large audio files
     if (isServerlessHost && !jingleCfg.workerUrl && originalStat && originalStat.size > 7 * 1024 * 1024) {
-      await markPaymentConsumed();
+      markPaymentConsumed();
       res.status(200).json({
         status: 'completed',
         jingleApplied: Boolean(assignedJingle),
@@ -5122,7 +5226,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         ? (brandedPersistRes.publicUrl || `/uploads/${outFilename}`)
         : '';
       const actuallyMixedJingle = Boolean(assignedJingle && jinglePath && brandedPersistRes.persisted);
-      await markPaymentConsumed();
+      markPaymentConsumed();
       res.json({
         status: 'completed',
         jingleApplied: actuallyMixedJingle || Boolean(assignedJingle),
@@ -5151,7 +5255,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
 
     // 4. Graceful serverless non-MP3 publish fallback (never block release; sequential runtime jingle still plays cleanly)
-    await markPaymentConsumed();
+    markPaymentConsumed();
     res.status(200).json({
       status: 'completed',
       jingleApplied: Boolean(assignedJingle),
@@ -5179,9 +5283,11 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const coverParam = typeof req.query.cover === 'string' ? req.query.cover.trim() : '';
 
     let resolvedTrackMeta: ShareMetaRecord | null = null;
+    let fsDocForAudio: Record<string, unknown> | null = null;
     if (trackIdParam) {
       resolvedTrackMeta = await resolvePublicShareMeta('song', trackIdParam);
       const fsDoc = await readFirestoreDocByKeyOrSlug('musicTracks', trackIdParam).catch(() => null);
+      fsDocForAudio = fsDoc;
       if (fsDoc && fsDoc.downloadPermitted === false) {
         res.status(403).json({ error: 'Downloads have been disabled for this release.' });
         return;
@@ -5205,17 +5311,39 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
     }
 
+    const allowRemoteAuthorizedAudio = Boolean(fsDocForAudio && fsDocForAudio.downloadPermitted !== false);
     const cachedBrandedUrl =
-      (fileParam && path.basename(fileParam).startsWith('branded_') ? fileParam : '') ||
-      (resolvedTrackMeta?.brandedAudioUrl && path.basename(resolvedTrackMeta.brandedAudioUrl).startsWith('branded_')
+      (fileParam && path.basename(fileParam.split('?')[0]).startsWith('branded_') ? fileParam : '') ||
+      (resolvedTrackMeta?.brandedAudioUrl && path.basename(resolvedTrackMeta.brandedAudioUrl.split('?')[0]).startsWith('branded_')
         ? resolvedTrackMeta.brandedAudioUrl
         : '');
-    const cachedBrandedPath = cachedBrandedUrl ? await ensureUploadFileOnDisk(cachedBrandedUrl) : null;
+    const cachedBrandedPath = cachedBrandedUrl
+      ? await ensureUploadFileOnDisk(cachedBrandedUrl, { allowAuthorizedRemote: allowRemoteAuthorizedAudio })
+      : null;
 
-    const songFilePath =
-      cachedBrandedPath ||
-      (await ensureUploadFileOnDisk(resolvedTrackMeta?.originalAudioUrl || fileParam || resolvedTrackMeta?.brandedAudioUrl || '')) ||
-      (await ensureUploadFileOnDisk(fileParam || resolvedTrackMeta?.originalAudioUrl || ''));
+    let songFilePath: string | null = cachedBrandedPath;
+    if (!songFilePath) {
+      const audioCandidates = Array.from(
+        new Set(
+          [
+            typeof fsDocForAudio?.originalAudioUrl === 'string' ? fsDocForAudio.originalAudioUrl.trim() : '',
+            resolvedTrackMeta?.originalAudioUrl || '',
+            fileParam,
+            typeof fsDocForAudio?.audioUrl === 'string' ? fsDocForAudio.audioUrl.trim() : '',
+            typeof fsDocForAudio?.brandedAudioUrl === 'string' ? fsDocForAudio.brandedAudioUrl.trim() : '',
+            resolvedTrackMeta?.brandedAudioUrl || '',
+          ].filter(Boolean)
+        )
+      );
+      for (const candidate of audioCandidates) {
+        if (!isAuthorizedZedvevoMediaUrl(candidate, allowRemoteAuthorizedAudio)) continue;
+        const found = await ensureUploadFileOnDisk(candidate, { allowAuthorizedRemote: allowRemoteAuthorizedAudio });
+        if (found) {
+          songFilePath = found;
+          break;
+        }
+      }
+    }
     if (!songFilePath) {
       res.status(404).json({ error: 'Audio file not found in Zedvevo media storage.' });
       return;
@@ -5455,9 +5583,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
   const downloadJobRateLimiter = createRateLimiter({ windowMs: 60_000, max: 25, label: 'download job' });
 
-  async function hydrateDownloadSettings(authToken?: string): Promise<DownloadSettingsConfig> {
+  async function hydrateDownloadSettings(authToken?: string, sbToken?: string): Promise<DownloadSettingsConfig> {
     const local = downloadManager.readSettings();
-    const remote = await readServerConfigFromFirestore<DownloadSettingsConfig>('downloads', authToken).catch(() => null);
+    const remote = await readServerConfigFromFirestore<DownloadSettingsConfig>('downloads', authToken, sbToken).catch(() => null);
     if (remote && typeof remote === 'object') {
       const merged: DownloadSettingsConfig = {
         ...DEFAULT_DOWNLOAD_SETTINGS,
@@ -5470,8 +5598,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     return local;
   }
 
-  async function hydrateMetaConfig(authToken?: string): Promise<ReturnType<typeof metaManager.getEffectiveConfig>> {
-    const remote = await readServerConfigFromFirestore<StoredMetaConfig>('meta', authToken).catch(() => null);
+  async function hydrateMetaConfig(authToken?: string, sbToken?: string): Promise<ReturnType<typeof metaManager.getEffectiveConfig>> {
+    const remote = await readServerConfigFromFirestore<StoredMetaConfig>('meta', authToken, sbToken).catch(() => null);
     if (remote && typeof remote === 'object') {
       const local = metaManager.readStoredConfig();
       metaManager.writeStoredConfig({ ...local, ...remote });
@@ -5499,7 +5627,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.status(403).json({ error: 'Only verified administrators can view download configuration.' });
       return;
     }
-    const cfg = await hydrateDownloadSettings(req.authToken);
+    const sbToken = extractSupabaseToken(req);
+    await hydrateSupabaseSecretConfig(req.authToken).catch(() => {});
+    const cfg = await hydrateDownloadSettings(req.authToken, sbToken);
     const ffmpegAvailable = await downloadManager.isFfmpegAvailable();
     res.json({ ...cfg, ffmpegAvailable });
   }));
@@ -5509,7 +5639,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.status(403).json({ error: 'Only verified administrators can update download configuration.' });
       return;
     }
-    const current = await hydrateDownloadSettings(req.authToken);
+    const sbToken = extractSupabaseToken(req);
+    await hydrateSupabaseSecretConfig(req.authToken).catch(() => {});
+    const current = await hydrateDownloadSettings(req.authToken, sbToken);
     const body = (req.body || {}) as Partial<DownloadSettingsConfig>;
     const updated: DownloadSettingsConfig = {
       mp3Enabled: typeof body.mp3Enabled === 'boolean' ? body.mp3Enabled : current.mp3Enabled,
@@ -5541,14 +5673,19 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       'downloads',
       updated,
       req.userEmail || req.uid || 'admin',
-      req.authToken
+      req.authToken,
+      sbToken
     );
     const ffmpegAvailable = await downloadManager.isFfmpegAvailable();
     res.json({
       ok: true,
       config: { ...updated, ffmpegAvailable },
       persistedDurably: persistResult.ok,
-      persistenceWarning: persistResult.ok ? undefined : 'Saved locally; deploy updated firestore.rules to sync across cold starts.',
+      persistenceWarning: persistResult.ok
+        ? undefined
+        : DISABLE_FIRESTORE_DB
+          ? 'Saved locally; set SUPABASE_SECRET_KEY or sign into Supabase in Admin -> Supabase Sync to sync across restarts.'
+          : 'Saved locally; deploy updated firestore.rules to sync across cold starts.',
     });
   }));
 
@@ -5987,13 +6124,13 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
 
     let zedKeyOrSlug = rawId.replace(/^yt_/, '').trim();
-    let directUploadPath = isAuthorizedZedvevoMediaUrl(rawUrl) ? rawUrl : '';
+    let directUploadPath = rawUrl.startsWith('/uploads/') ? rawUrl : '';
 
     if (!directUploadPath && rawUrl) {
       try {
         const parsed = new URL(rawUrl, 'https://zedvevo.xyz');
-        if (isAuthorizedZedvevoMediaUrl(rawUrl) || parsed.pathname.startsWith('/uploads/')) {
-          directUploadPath = rawUrl.startsWith('http') ? rawUrl : parsed.pathname;
+        if (parsed.pathname.startsWith('/uploads/')) {
+          directUploadPath = parsed.pathname;
         }
         const shareVid = parsed.searchParams.get('shareVideo');
         if (shareVid && !zedKeyOrSlug) {
@@ -6036,22 +6173,24 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         ? matchedDoc.youtubeId
         : null);
 
+    const downloadPermitted = matchedDoc ? matchedDoc.downloadPermitted !== false : Boolean(directUploadPath);
     const candidateUrls = Array.from(
       new Set(
         [
           typeof matchedDoc?.allowedDownloadUrl === 'string' ? matchedDoc.allowedDownloadUrl.trim() : '',
           typeof matchedDoc?.videoUrl === 'string' ? matchedDoc.videoUrl.trim() : '',
           directUploadPath,
-        ].filter((u) => isAuthorizedZedvevoMediaUrl(u))
+        ].filter((u) => u && isAuthorizedZedvevoMediaUrl(u, Boolean(matchedDoc && downloadPermitted)))
       )
     );
 
-    const downloadPermitted = matchedDoc ? matchedDoc.downloadPermitted !== false : Boolean(directUploadPath);
     let resolvedFileUrl = '';
     let diskPath: string | null = null;
     if (downloadPermitted) {
       for (const candidate of candidateUrls) {
-        const found = await ensureUploadFileOnDisk(candidate);
+        const found = await ensureUploadFileOnDisk(candidate, {
+          allowAuthorizedRemote: Boolean(matchedDoc),
+        });
         if (found) {
           diskPath = found;
           resolvedFileUrl = candidate;
@@ -6066,6 +6205,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       thumbnailUrl?: string;
       duration?: string;
       description?: string;
+      viewCount?: number;
+      likeCount?: number;
     } | null = null;
 
     if (ytId && (!matchedDoc || !matchedDoc.title)) {
@@ -6074,7 +6215,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       if (officialToken || ytApiKey) {
         try {
           const lookupUrl = new URL('https://www.googleapis.com/youtube/v3/videos');
-          lookupUrl.searchParams.set('part', 'snippet,contentDetails');
+          lookupUrl.searchParams.set('part', 'snippet,contentDetails,statistics');
           lookupUrl.searchParams.set('id', ytId);
           if (!officialToken && ytApiKey) lookupUrl.searchParams.set('key', ytApiKey);
           const apiRes = await fetch(lookupUrl.toString(), {
@@ -6090,6 +6231,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
                 thumbnails?: { maxres?: { url?: string }; high?: { url?: string }; medium?: { url?: string } };
               };
               contentDetails?: { duration?: string };
+              statistics?: { viewCount?: string; likeCount?: string };
             }>;
           } | null;
           const item = Array.isArray(apiData?.items) ? apiData.items[0] : null;
@@ -6104,34 +6246,26 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
                 item.snippet?.thumbnails?.medium?.url ||
                 `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`,
               duration: formatIsoDuration(item.contentDetails?.duration),
+              viewCount: Number(item.statistics?.viewCount || 0) || undefined,
+              likeCount: Number(item.statistics?.likeCount || 0) || undefined,
             };
           }
         } catch {
-          // Fallback to oEmbed below
+          // Fallback to real watch-page + oEmbed resolver below
         }
       }
       if (!ytMeta) {
-        try {
-          const oembedUrl = new URL('https://www.youtube.com/oembed');
-          oembedUrl.searchParams.set('url', `https://www.youtube.com/watch?v=${ytId}`);
-          oembedUrl.searchParams.set('format', 'json');
-          const oRes = await fetch(oembedUrl.toString(), { signal: AbortSignal.timeout(5_000) });
-          if (oRes.ok) {
-            const oJson = (await oRes.json().catch(() => null)) as {
-              title?: string;
-              author_name?: string;
-              thumbnail_url?: string;
-            } | null;
-            if (oJson) {
-              ytMeta = {
-                title: oJson.title,
-                channelTitle: oJson.author_name,
-                thumbnailUrl: oJson.thumbnail_url || `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`,
-              };
-            }
-          }
-        } catch {
-          // Final fallback still provides deterministic YouTube thumbnail
+        const realMeta = await fetchRealYouTubeShareMetadata(ytId).catch(() => null);
+        if (realMeta) {
+          ytMeta = {
+            title: realMeta.title,
+            channelTitle: realMeta.channelTitle,
+            description: realMeta.description,
+            thumbnailUrl: realMeta.thumbnailUrl,
+            duration: realMeta.duration,
+            viewCount: realMeta.viewCount,
+            likeCount: realMeta.likeCount,
+          };
         }
       }
     }
@@ -6220,6 +6354,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           ytMeta?.description ||
           '',
         youtubeId: ytId || undefined,
+        viewCount: ytMeta?.viewCount ?? (typeof matchedDoc?.views === 'number' ? matchedDoc.views : undefined),
         sourceType: diskPath ? 'device' : 'youtube',
         videoUrl:
           (typeof matchedDoc?.videoUrl === 'string' && matchedDoc.videoUrl) ||
@@ -6250,86 +6385,57 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         });
         return;
       }
-      if ((!fileUrl || (!isAuthorizedZedvevoMediaUrl(fileUrl) && !(mediaType === 'song' && /^https?:\/\//i.test(fileUrl)))) && fsDoc) {
-        const candidate =
-          mediaType === 'video'
-            ? (typeof fsDoc.allowedDownloadUrl === 'string' && fsDoc.allowedDownloadUrl) ||
-              (typeof fsDoc.videoUrl === 'string' && fsDoc.videoUrl) ||
-              ''
-            : (typeof fsDoc.originalAudioUrl === 'string' && fsDoc.originalAudioUrl) ||
-              (typeof fsDoc.audioUrl === 'string' && fsDoc.audioUrl) ||
-              (typeof fsDoc.brandedAudioUrl === 'string' && fsDoc.brandedAudioUrl) ||
-              '';
-        if (isAuthorizedZedvevoMediaUrl(candidate) || (mediaType === 'song' && /^https?:\/\//i.test(candidate))) {
-          fileUrl = candidate;
+    }
+
+    const allowRemoteAuthorized = Boolean(fsDoc && fsDoc.downloadPermitted !== false);
+    if (fsDoc && !isAuthorizedZedvevoMediaUrl(fileUrl, allowRemoteAuthorized)) {
+      const candidates =
+        mediaType === 'video'
+          ? [fsDoc.allowedDownloadUrl, fsDoc.videoUrl]
+          : [fsDoc.originalAudioUrl, fsDoc.audioUrl, fsDoc.brandedAudioUrl];
+      for (const c of candidates) {
+        if (typeof c === 'string' && isAuthorizedZedvevoMediaUrl(c.trim(), true)) {
+          fileUrl = c.trim();
+          break;
         }
       }
     }
 
-    const isSongDirectHttp = mediaType === 'song' && /^https?:\/\//i.test(fileUrl) && !extractYouTubeId(fileUrl);
-    if (!fileUrl || (!isAuthorizedZedvevoMediaUrl(fileUrl) && !isSongDirectHttp)) {
+    if (!fileUrl || !isAuthorizedZedvevoMediaUrl(fileUrl, allowRemoteAuthorized)) {
       res.json({
         ok: false,
         authorized: false,
-        error: 'Streaming available — Download is only available for files uploaded directly to Zedvevo.',
+        error: 'Streaming available — Download is only authorized for files uploaded directly to Zedvevo or explicitly cleared by the rights holder.',
         qualities: [],
       });
       return;
     }
 
     let resolvedFileUrl = fileUrl;
-
-    let diskPath = await ensureUploadFileOnDisk(resolvedFileUrl);
+    let diskPath = await ensureUploadFileOnDisk(resolvedFileUrl, {
+      allowAuthorizedRemote: allowRemoteAuthorized,
+    });
     if (!diskPath && fsDoc) {
       const altUrls =
         mediaType === 'song'
           ? [fsDoc.originalAudioUrl, fsDoc.audioUrl, fsDoc.brandedAudioUrl]
           : [fsDoc.allowedDownloadUrl, fsDoc.videoUrl];
       for (const alt of altUrls) {
-        if (typeof alt === 'string' && isAuthorizedZedvevoMediaUrl(alt) && alt !== resolvedFileUrl) {
-          const found = await ensureUploadFileOnDisk(alt);
+        if (
+          typeof alt === 'string' &&
+          alt.trim() !== resolvedFileUrl &&
+          isAuthorizedZedvevoMediaUrl(alt.trim(), allowRemoteAuthorized)
+        ) {
+          const found = await ensureUploadFileOnDisk(alt.trim(), {
+            allowAuthorizedRemote: allowRemoteAuthorized,
+          });
           if (found) {
             diskPath = found;
-            resolvedFileUrl = alt;
+            resolvedFileUrl = alt.trim();
             break;
           }
         }
       }
-    }
-    const cfg = await hydrateDownloadSettings();
-    if (!diskPath && isSongDirectHttp) {
-      res.json({
-        ok: true,
-        authorized: true,
-        mediaKind: 'audio',
-        resolvedFileUrl,
-        qualities: [
-          ...(cfg.mp3Enabled
-            ? [
-                {
-                  id: 'mp3-320',
-                  format: 'mp3',
-                  label: 'MP3 Audio (High Quality 320 kbps)',
-                  bitrateKbps: 320,
-                  recommended: true,
-                },
-              ]
-            : []),
-          {
-            id: 'original',
-            format: 'original',
-            label: 'Original Quality Audio',
-            recommended: !cfg.mp3Enabled,
-          },
-        ],
-        settings: {
-          mp3Enabled: cfg.mp3Enabled,
-          mp4Enabled: cfg.mp4Enabled,
-          originalEnabled: cfg.originalEnabled,
-          requireAuth: cfg.requireAuth,
-        },
-      });
-      return;
     }
     if (!diskPath) {
       res.status(404).json({
@@ -6342,6 +6448,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
 
+    const cfg = await hydrateDownloadSettings();
     const probe = await downloadManager.probeMediaFile(diskPath, cfg);
     res.json({
       ...probe,
@@ -6411,12 +6518,6 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
 
     const mediaType: 'song' | 'video' = body.mediaType === 'video' ? 'video' : 'song';
-    const fileUrl = typeof body.fileUrl === 'string' ? body.fileUrl.trim() : '';
-    const isSongDirectHttp = mediaType === 'song' && /^https?:\/\//i.test(fileUrl) && !extractYouTubeId(fileUrl);
-    if (!fileUrl || (!isAuthorizedZedvevoMediaUrl(fileUrl) && !isSongDirectHttp)) {
-      res.status(403).json({ error: 'Only Zedvevo uploads can be converted and downloaded.' });
-      return;
-    }
     const mediaId = typeof body.mediaId === 'string' ? body.mediaId.trim().slice(0, 128) : '';
     let fsDocForJob: Record<string, unknown> | null = null;
     if (mediaId) {
@@ -6426,6 +6527,26 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         res.status(403).json({ error: 'Downloads are disabled for this release by the rights holder.' });
         return;
       }
+    }
+
+    const allowRemoteAuthorized = Boolean(fsDocForJob && fsDocForJob.downloadPermitted !== false);
+    let fileUrl = typeof body.fileUrl === 'string' ? body.fileUrl.trim() : '';
+    if ((!fileUrl || !isAuthorizedZedvevoMediaUrl(fileUrl, allowRemoteAuthorized)) && fsDocForJob) {
+      const docCandidates =
+        mediaType === 'video'
+          ? [fsDocForJob.allowedDownloadUrl, fsDocForJob.videoUrl]
+          : [fsDocForJob.originalAudioUrl, fsDocForJob.audioUrl, fsDocForJob.brandedAudioUrl];
+      for (const c of docCandidates) {
+        if (typeof c === 'string' && isAuthorizedZedvevoMediaUrl(c.trim(), true)) {
+          fileUrl = c.trim();
+          break;
+        }
+      }
+    }
+
+    if (!fileUrl || !isAuthorizedZedvevoMediaUrl(fileUrl, allowRemoteAuthorized)) {
+      res.status(403).json({ error: 'Only authorized Zedvevo uploads can be converted and downloaded.' });
+      return;
     }
 
     const userKey = req.uid || `ip:${req.ip || 'anon'}`;
@@ -6438,18 +6559,26 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
 
     let resolvedJobFileUrl = fileUrl;
-    let sourceFilePath = await ensureUploadFileOnDisk(resolvedJobFileUrl);
+    let sourceFilePath = await ensureUploadFileOnDisk(resolvedJobFileUrl, {
+      allowAuthorizedRemote: allowRemoteAuthorized,
+    });
     if (!sourceFilePath && fsDocForJob) {
       const altUrls =
         mediaType === 'song'
           ? [fsDocForJob.originalAudioUrl, fsDocForJob.audioUrl, fsDocForJob.brandedAudioUrl]
           : [fsDocForJob.allowedDownloadUrl, fsDocForJob.videoUrl];
       for (const alt of altUrls) {
-        if (typeof alt === 'string' && isAuthorizedZedvevoMediaUrl(alt) && alt !== resolvedJobFileUrl) {
-          const found = await ensureUploadFileOnDisk(alt);
+        if (
+          typeof alt === 'string' &&
+          alt.trim() !== resolvedJobFileUrl &&
+          isAuthorizedZedvevoMediaUrl(alt.trim(), allowRemoteAuthorized)
+        ) {
+          const found = await ensureUploadFileOnDisk(alt.trim(), {
+            allowAuthorizedRemote: allowRemoteAuthorized,
+          });
           if (found) {
             sourceFilePath = found;
-            resolvedJobFileUrl = alt;
+            resolvedJobFileUrl = alt.trim();
             break;
           }
         }
@@ -6480,7 +6609,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const resolveCoverPathForJob = async (rawCover: unknown): Promise<string | null> => {
       const candidate = typeof rawCover === 'string' ? rawCover.trim() : '';
       if (!candidate) return null;
-      if (isAuthorizedZedvevoMediaUrl(candidate)) {
+      if (candidate.startsWith('/uploads/')) {
         return ensureUploadFileOnDisk(candidate);
       }
       if (candidate.startsWith('/assets/')) {
@@ -6701,7 +6830,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.status(403).json({ error: 'Only verified administrators can view Meta integration settings.' });
       return;
     }
-    const cfg = await hydrateMetaConfig(req.authToken);
+    const sbToken = extractSupabaseToken(req);
+    await hydrateSupabaseSecretConfig(req.authToken).catch(() => {});
+    const cfg = await hydrateMetaConfig(req.authToken, sbToken);
     res.json(metaManager.toAdminResponse(cfg));
   }));
 
@@ -6710,7 +6841,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.status(403).json({ error: 'Only verified administrators can configure Meta integration.' });
       return;
     }
-    await hydrateMetaConfig(req.authToken);
+    const sbToken = extractSupabaseToken(req);
+    await hydrateSupabaseSecretConfig(req.authToken).catch(() => {});
+    await hydrateMetaConfig(req.authToken, sbToken);
     const existing = metaManager.readStoredConfig();
     const body = (req.body || {}) as Partial<StoredMetaConfig> & {
       clearAppSecret?: boolean;
@@ -6768,14 +6901,19 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       'meta',
       next,
       req.userEmail || req.uid || 'admin',
-      req.authToken
+      req.authToken,
+      sbToken
     );
     const effective = metaManager.getEffectiveConfig();
     res.json({
       ok: true,
       config: metaManager.toAdminResponse(effective),
       persistedDurably: persistResult.ok,
-      persistenceWarning: persistResult.ok ? undefined : 'Saved locally; deploy updated firestore.rules for encrypted Firestore persistence across cold starts.',
+      persistenceWarning: persistResult.ok
+        ? undefined
+        : DISABLE_FIRESTORE_DB
+          ? 'Saved locally; set SUPABASE_SECRET_KEY or sign into Supabase in Admin -> Supabase Sync for encrypted persistence across restarts.'
+          : 'Saved locally; deploy updated firestore.rules for encrypted Firestore persistence across cold starts.',
     });
   }));
 
@@ -7707,85 +7845,29 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         lastHttpStatus = res.status;
         const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
         lastData = data;
-        if (data && typeof data === 'object') {
+        if (res.ok && data && typeof data === 'object') {
           const payloadObj =
-            (data.data && typeof data.data === 'object' ? (data.data as Record<string, unknown>) : null) ||
-            (data.result && typeof data.result === 'object' ? (data.result as Record<string, unknown>) : null) ||
-            (data.transaction && typeof data.transaction === 'object' ? (data.transaction as Record<string, unknown>) : null) ||
-            (data.payment && typeof data.payment === 'object' ? (data.payment as Record<string, unknown>) : null) ||
-            data;
-          const explicitSuccess =
-            typeof payloadObj.isSuccessful === 'boolean'
-              ? payloadObj.isSuccessful
-              : typeof payloadObj.success === 'boolean'
-                ? payloadObj.success
-                : typeof data.isSuccessful === 'boolean'
-                  ? data.isSuccessful
-                  : typeof data.success === 'boolean'
-                    ? data.success
-                    : undefined;
-          const rawStatus =
-            payloadObj.status ??
-            payloadObj.transactionStatus ??
-            payloadObj.paymentStatus ??
-            payloadObj.state ??
-            payloadObj.result ??
-            data.status ??
-            data.transactionStatus ??
-            data.paymentStatus ??
-            '';
+            data.data && typeof data.data === 'object' ? (data.data as Record<string, unknown>) : data;
+          const rawStatus = payloadObj.status || payloadObj.transactionStatus || data.status || '';
           const rawMsg =
-            payloadObj.responseMessage ||
-            payloadObj.statusDescription ||
-            payloadObj.statusMessage ||
-            payloadObj.failureReason ||
-            payloadObj.message ||
-            payloadObj.reason ||
-            payloadObj.statusReason ||
-            payloadObj.description ||
-            payloadObj.errorMessage ||
-            payloadObj.error ||
-            data.responseMessage ||
-            data.statusDescription ||
-            data.message ||
-            data.error ||
-            '';
-          const rawCode =
-            payloadObj.responseCode ?? payloadObj.statusCode ?? payloadObj.errorCode ?? data.responseCode ?? data.statusCode ?? '';
-          const mapped = classifyLipilaGatewayStatus(rawStatus, rawMsg, { explicitSuccess, code: rawCode });
+            payloadObj.message || payloadObj.reason || payloadObj.statusReason || data.message || '';
+          const mapped = classifyLipilaGatewayStatus(rawStatus, rawMsg);
           const providerTransactionId = String(
-            payloadObj.transactionId ||
-              payloadObj.externalId ||
-              payloadObj.providerTransactionId ||
-              payloadObj.id ||
-              payloadObj.referenceId ||
-              ''
+            payloadObj.transactionId || payloadObj.externalId || payloadObj.id || payloadObj.referenceId || ''
           );
           const parsedAmount = Number(payloadObj.amount ?? payloadObj.totalAmount ?? expectedFallbackAmount ?? 0);
           const verifiedAmount = Number.isFinite(parsedAmount) ? parsedAmount : 0;
           const verifiedCurrency = String(payloadObj.currency || lipilaCfg.currency || 'ZMW').toUpperCase();
-          const isTerminalErrorStatus =
-            mapped === 'insufficient_funds' ||
-            mapped === 'declined' ||
-            mapped === 'cancelled' ||
-            mapped === 'timeout' ||
-            mapped === 'failed';
-          const isDefinitiveHttpRejection =
-            res.status === 400 || res.status === 402 || res.status === 409 || res.status === 422;
-          if (res.ok || isDefinitiveHttpRejection) {
-            const effectiveStatus: LipilaPaymentStatus =
-              isDefinitiveHttpRejection && !isTerminalErrorStatus ? 'failed' : mapped;
-            return {
-              ok: true,
-              httpStatus: res.status,
-              status: effectiveStatus,
-              providerTransactionId,
-              amount: verifiedAmount,
-              currency: verifiedCurrency,
-              message: String(rawMsg || rawStatus || (isDefinitiveHttpRejection ? 'Payment rejected by Lipila.' : 'Status retrieved from Lipila.')),
-              raw: data,
-            };
-          }
+          return {
+            ok: true,
+            httpStatus: res.status,
+            status: mapped,
+            providerTransactionId,
+            amount: verifiedAmount,
+            currency: verifiedCurrency,
+            message: String(rawMsg || rawStatus || 'Status retrieved from Lipila.'),
+            raw: data,
+          };
         }
         if (res.status === 404 || res.status === 405) {
           continue;
@@ -7802,7 +7884,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       providerTransactionId: '',
       amount: 0,
       currency: lipilaCfg.currency || 'ZMW',
-      message: String(lastData?.message || lastData?.error || 'Unable to verify payment status with Lipila at this moment.'),
+      message: String(lastData?.message || 'Unable to verify payment status with Lipila at this moment.'),
       raw: lastData,
     };
   }
@@ -7879,7 +7961,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
 
     await hydrateSupabaseSecretConfig(req.authToken);
-    const mergedLedger = await mergeLedgerWithSupabase(req.authToken, extractSupabaseToken(req));
+    const mergedLedger = await mergeLedgerWithSupabase(req.authToken);
     const existingPaid = Object.values(mergedLedger.transactions).find(
       (t) =>
         t.userId === req.uid &&
@@ -7963,28 +8045,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       });
       const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
       const inner = data.data && typeof data.data === 'object' ? (data.data as Record<string, unknown>) : data;
-      const explicitInitSuccess =
-        typeof inner?.isSuccessful === 'boolean'
-          ? inner.isSuccessful
-          : typeof inner?.success === 'boolean'
-            ? inner.success
-            : typeof data?.isSuccessful === 'boolean'
-              ? data.isSuccessful
-              : typeof data?.success === 'boolean'
-                ? data.success
-                : undefined;
-      const gatewayMsg = String(
-        inner?.responseMessage ||
-          inner?.statusDescription ||
-          inner?.statusMessage ||
-          inner?.failureReason ||
-          inner?.message ||
-          inner?.error ||
-          data?.responseMessage ||
-          data?.message ||
-          data?.error ||
-          ''
-      );
+      const gatewayMsg = String(inner?.message || data?.message || '');
       const providerTxId = String(inner?.transactionId || inner?.externalId || inner?.id || '');
       const merchantAccount = String(
         inner?.merchantAccount || inner?.tillNumber || inner?.merchantCode || lipilaCfg.merchantId || ''
@@ -7994,10 +8055,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       );
 
       if (!response.ok) {
-        const classifiedFailure = classifyLipilaGatewayStatus(inner?.status ?? data?.status ?? 'failed', gatewayMsg, {
-          explicitSuccess: explicitInitSuccess ?? false,
-          code: inner?.responseCode ?? data?.responseCode,
-        });
+        const classifiedFailure = classifyLipilaGatewayStatus('failed', gatewayMsg);
         const finalStatus: LipilaPaymentStatus =
           classifiedFailure === 'insufficient_funds' ||
           classifiedFailure === 'declined' ||
@@ -8031,7 +8089,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         const ledger = readLedger();
         ledger.transactions[paymentReference] = txRecord;
         writeLedger(ledger);
-        await saveLipilaTxToSupabase(txRecord, undefined, req.authToken, extractSupabaseToken(req));
+        await saveLipilaTxToSupabase(txRecord, undefined, req.authToken);
         await persistLipilaTxToFirestore(txRecord, req.authToken);
         broadcastPaymentSync(txRecord);
 
@@ -8050,11 +8108,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         return;
       }
 
-      const rawInitStatus = inner?.status ?? data?.status ?? (explicitInitSuccess === false ? 'failed' : 'pending');
-      const initialStatus = classifyLipilaGatewayStatus(rawInitStatus, gatewayMsg, {
-        explicitSuccess: explicitInitSuccess,
-        code: inner?.responseCode ?? data?.responseCode,
-      });
+      const initialStatus = classifyLipilaGatewayStatus(inner?.status || data?.status || 'pending', gatewayMsg);
       let resolvedStatus: LipilaPaymentStatus = initialStatus === 'paid' ? 'pending' : initialStatus;
       let resolvedProviderTxId = providerTxId || '';
       let resolvedVerifiedAt: string | undefined;
@@ -8142,12 +8196,10 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         createdAt: nowIso,
         updatedAt: nowIso,
       };
-      const sbInitToken = extractSupabaseToken(req);
-      await ensureLedgerHydratedFromSupabase(req.authToken, sbInitToken);
       const ledger = readLedger();
       ledger.transactions[paymentReference] = txRecord;
       writeLedger(ledger);
-      await saveLipilaTxToSupabase(txRecord, undefined, req.authToken, sbInitToken);
+      await saveLipilaTxToSupabase(txRecord, undefined, req.authToken);
       await persistLipilaTxToFirestore(txRecord, req.authToken);
       broadcastPaymentSync(txRecord);
 
@@ -8191,12 +8243,10 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         createdAt: nowIso,
         updatedAt: nowIso,
       };
-      const sbCatchToken = extractSupabaseToken(req);
-      await ensureLedgerHydratedFromSupabase(req.authToken, sbCatchToken).catch(() => {});
       const ledger = readLedger();
       ledger.transactions[paymentReference] = txRecord;
       writeLedger(ledger);
-      await saveLipilaTxToSupabase(txRecord, undefined, req.authToken, sbCatchToken).catch(() => {});
+      await saveLipilaTxToSupabase(txRecord, undefined, req.authToken).catch(() => {});
       broadcastPaymentSync(txRecord);
 
       res.status(502).json({
@@ -8221,13 +8271,11 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
 
-    const sbToken = extractSupabaseToken(req);
     await hydrateSupabaseSecretConfig(req.authToken);
-    await ensureLedgerHydratedFromSupabase(req.authToken, sbToken);
     const ledger = readLedger();
     let tx: LipilaLedgerTransaction | undefined = ledger.transactions[referenceId];
     if (!tx) {
-      const sbStore = await readLipilaTxStoreFromSupabase(req.authToken, sbToken);
+      const sbStore = await readLipilaTxStoreFromSupabase(req.authToken);
       if (sbStore.transactions[referenceId]) {
         tx = {
           ...sbStore.transactions[referenceId],
@@ -8321,64 +8369,21 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
     const lipilaCfg = getEffectiveLipilaConfig();
     if (!lipilaCfg.apiKey) {
-      const errMsg = 'Lipila.io live credentials are not configured on the server.';
-      res.status(503).json({
-        status: 'failed',
-        workflowStatus: 'PAYMENT_FAILED',
-        failureReason: errMsg,
-        verified: false,
-        paymentReference: tx.paymentReference,
-        error: errMsg,
-      });
+      res.status(503).json({ error: 'Lipila.io live credentials are not configured on the server.' });
       return;
     }
 
     const ageMs = Date.now() - (Date.parse(tx.createdAt || '') || Date.now());
-    const expiredPrompt = tx.status === 'pending' && ageMs >= 180_000;
-    const nowIso = new Date().toISOString();
-
-    const persistTimeoutFailure = async (rawGw?: unknown, gwProviderTxId?: string) => {
-      const timeoutMsg = 'Payment prompt expired or timed out before Mobile Money confirmation.';
-      tx.status = 'timeout';
-      tx.workflowStatus = 'PAYMENT_FAILED';
-      tx.failureReason = timeoutMsg;
-      tx.statusMessage = timeoutMsg;
-      tx.providerTransactionId = gwProviderTxId || tx.providerTransactionId;
-      if (rawGw !== undefined) tx.gatewayResponse = rawGw;
-      tx.updatedAt = nowIso;
-      ledger.transactions[tx.paymentReference] = tx;
-      writeLedger(ledger);
-      await saveLipilaTxToSupabase(tx, undefined, req.authToken, sbToken).catch(() => {});
-      await persistLipilaTxToFirestore(tx, req.authToken).catch(() => {});
-      broadcastPaymentSync(tx);
-      res.json({
-        status: 'timeout',
-        workflowStatus: 'PAYMENT_FAILED',
-        failureReason: timeoutMsg,
-        verified: false,
-        expiredPrompt: true,
-        paymentReference: tx.paymentReference,
-        providerTransactionId: tx.providerTransactionId,
-        amount: tx.amount,
-        currency: tx.currency,
-        method: tx.paymentMethod,
-        message: timeoutMsg,
-        error: timeoutMsg,
-      });
-    };
+    const expiredPrompt = tx.status === 'pending' && ageMs > 180_000;
 
     if (lipilaCfg.verificationMode === 'strict_webhook') {
-      if (expiredPrompt) {
-        await persistTimeoutFailure();
-        return;
-      }
       const wf = derivePaymentWorkflowStatus(tx);
       res.json({
         status: tx.status,
         workflowStatus: wf,
         failureReason: tx.failureReason,
         verified: false,
-        expiredPrompt: false,
+        expiredPrompt,
         paymentReference: tx.paymentReference,
         amount: tx.amount,
         currency: tx.currency,
@@ -8388,25 +8393,34 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
 
-    const gw = await queryLipilaGatewayTransaction(referenceId, tx.amount);
+    const gw = await queryLipilaGatewayTransaction(referenceId);
+    const nowIso = new Date().toISOString();
 
     if (!gw.ok) {
-      if (expiredPrompt) {
-        await persistTimeoutFailure(gw.raw, gw.providerTransactionId);
-        return;
-      }
       const wf = derivePaymentWorkflowStatus(tx);
+      const isTxFailed =
+        tx.status === 'insufficient_funds' ||
+        tx.status === 'declined' ||
+        tx.status === 'cancelled' ||
+        tx.status === 'timeout' ||
+        tx.status === 'failed';
+      const fallbackMsg = isTxFailed
+        ? tx.failureReason || tx.statusMessage || 'Payment failed.'
+        : expiredPrompt
+          ? 'Payment prompt timed out before PIN approval. Upload cancelled — please try again.'
+          : gw.message || 'Waiting for Mobile Money confirmation from Lipila.';
       res.json({
         status: tx.status,
         workflowStatus: wf,
-        failureReason: tx.failureReason,
+        failureReason: isTxFailed ? fallbackMsg : tx.failureReason,
         verified: false,
-        expiredPrompt: false,
+        expiredPrompt: !isTxFailed && expiredPrompt,
         paymentReference: tx.paymentReference,
         amount: tx.amount,
         currency: tx.currency,
         method: tx.paymentMethod,
-        message: gw.message || 'Waiting for Mobile Money confirmation from Lipila.',
+        message: fallbackMsg,
+        error: isTxFailed ? fallbackMsg : undefined,
       });
       return;
     }
@@ -8421,7 +8435,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         tx.gatewayResponse = gw.raw;
         tx.updatedAt = nowIso;
         writeLedger(ledger);
-        await saveLipilaTxToSupabase(tx, undefined, req.authToken, sbToken);
+        await saveLipilaTxToSupabase(tx, undefined, req.authToken);
         await persistLipilaTxToFirestore(tx, req.authToken);
         broadcastPaymentSync(tx);
         res.status(400).json({
@@ -8456,7 +8470,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       tx.uploadAuthProof = proofToken;
       tx.gatewayResponse = gw.raw;
       writeLedger(ledger);
-      await saveLipilaTxToSupabase(tx, undefined, req.authToken, sbToken);
+      await saveLipilaTxToSupabase(tx, undefined, req.authToken);
       await persistLipilaTxToFirestore(tx, req.authToken);
       broadcastPaymentSync(tx);
 
@@ -8477,39 +8491,47 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
 
-    if (gw.status === 'pending' && expiredPrompt) {
-      await persistTimeoutFailure(gw.raw, gw.providerTransactionId);
-      return;
-    }
-
     const prevStatus = tx.status;
+    const prevWasTerminalFail =
+      prevStatus === 'insufficient_funds' ||
+      prevStatus === 'declined' ||
+      prevStatus === 'cancelled' ||
+      prevStatus === 'timeout' ||
+      prevStatus === 'failed';
     const isTerminalFail =
       gw.status === 'insufficient_funds' ||
       gw.status === 'declined' ||
       gw.status === 'cancelled' ||
       gw.status === 'timeout' ||
       gw.status === 'failed';
-    const failMsg = isTerminalFail
-      ? gw.message ||
-        (gw.status === 'insufficient_funds'
-          ? 'Your mobile-money account has insufficient funds to complete this payment.'
-          : gw.status === 'cancelled'
-            ? 'Payment was cancelled on the handset.'
-            : gw.status === 'timeout'
-              ? 'Payment prompt expired or timed out before confirmation.'
-              : 'Payment was declined by the mobile-money provider.')
-      : gw.message;
+    const keepPrevFailure = prevWasTerminalFail && !isTerminalFail && gw.status === 'pending';
+    const effectiveStatus: LipilaPaymentStatus = keepPrevFailure ? prevStatus : gw.status;
+    const effectiveTerminalFail = isTerminalFail || keepPrevFailure;
+    const failMsg = keepPrevFailure
+      ? tx.failureReason || tx.statusMessage || 'Payment failed.'
+      : isTerminalFail
+        ? gw.message ||
+          (gw.status === 'insufficient_funds'
+            ? 'Your mobile-money account has insufficient funds to complete this payment.'
+            : gw.status === 'cancelled'
+              ? 'Payment was cancelled on the handset.'
+              : gw.status === 'timeout'
+                ? 'Payment prompt expired or timed out before confirmation.'
+                : 'Payment was declined by the mobile-money provider.')
+        : expiredPrompt
+          ? 'Payment prompt timed out before PIN approval. Upload cancelled — please try again.'
+          : gw.message;
 
-    tx.status = gw.status;
-    tx.workflowStatus = isTerminalFail ? 'PAYMENT_FAILED' : 'PENDING_PAYMENT';
-    tx.failureReason = isTerminalFail ? failMsg : undefined;
+    tx.status = effectiveStatus;
+    tx.workflowStatus = effectiveTerminalFail ? 'PAYMENT_FAILED' : 'PENDING_PAYMENT';
+    tx.failureReason = effectiveTerminalFail ? failMsg : undefined;
     tx.providerTransactionId = gw.providerTransactionId || tx.providerTransactionId;
     tx.statusMessage = failMsg;
     tx.gatewayResponse = gw.raw;
     tx.updatedAt = nowIso;
     writeLedger(ledger);
-    if (isTerminalFail || prevStatus !== gw.status) {
-      await saveLipilaTxToSupabase(tx, undefined, req.authToken, sbToken);
+    if ((isTerminalFail && prevStatus !== effectiveStatus) || (!keepPrevFailure && prevStatus !== effectiveStatus)) {
+      await saveLipilaTxToSupabase(tx, undefined, req.authToken);
       await persistLipilaTxToFirestore(tx, req.authToken);
       broadcastPaymentSync(tx);
     }
@@ -8519,14 +8541,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       workflowStatus: tx.workflowStatus,
       failureReason: tx.failureReason,
       verified: false,
-      expiredPrompt: !isTerminalFail && expiredPrompt,
+      expiredPrompt: !effectiveTerminalFail && expiredPrompt,
       paymentReference: tx.paymentReference,
       providerTransactionId: tx.providerTransactionId,
       amount: tx.amount,
       currency: tx.currency,
       method: tx.paymentMethod,
       message: failMsg,
-      error: isTerminalFail ? failMsg : undefined,
+      error: effectiveTerminalFail ? failMsg : undefined,
     });
   }));
 
@@ -8541,13 +8563,11 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.status(402).json({ error: check.error || 'Verified K12 payment receipt required.' });
       return;
     }
-    const sbToken = extractSupabaseToken(req);
     await hydrateSupabaseSecretConfig(req.authToken);
-    await ensureLedgerHydratedFromSupabase(req.authToken, sbToken);
     const ledger = readLedger();
     let tx = ledger.transactions[check.payload.paymentReference];
     if (!tx) {
-      const sbStore = await readLipilaTxStoreFromSupabase(req.authToken, sbToken);
+      const sbStore = await readLipilaTxStoreFromSupabase(req.authToken);
       tx = sbStore.transactions[check.payload.paymentReference];
     }
     if (tx) {
@@ -8562,7 +8582,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       tx.updatedAt = new Date().toISOString();
       ledger.transactions[tx.paymentReference] = tx;
       writeLedger(ledger);
-      await saveLipilaTxToSupabase(tx, undefined, req.authToken, sbToken).catch(() => {});
+      await saveLipilaTxToSupabase(tx, undefined, req.authToken).catch(() => {});
       broadcastPaymentSync(tx);
     }
     res.json({ ok: true, paymentReference: check.payload.paymentReference, workflowStatus: 'UPLOAD_COMPLETED' });
@@ -8581,13 +8601,11 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.status(400).json({ error: 'Invalid upload workflow stage.' });
       return;
     }
-    const sbToken = extractSupabaseToken(req);
     await hydrateSupabaseSecretConfig(req.authToken);
-    await ensureLedgerHydratedFromSupabase(req.authToken, sbToken);
     const ledger = readLedger();
     let tx = ledger.transactions[cleanRef];
     if (!tx) {
-      const sbStore = await readLipilaTxStoreFromSupabase(req.authToken, sbToken);
+      const sbStore = await readLipilaTxStoreFromSupabase(req.authToken);
       tx = sbStore.transactions[cleanRef];
     }
     if (!tx) {
@@ -8650,164 +8668,16 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     tx.updatedAt = nowIso;
     ledger.transactions[cleanRef] = tx;
     writeLedger(ledger);
-    await saveLipilaTxToSupabase(tx, undefined, req.authToken, sbToken).catch(() => {});
+    await saveLipilaTxToSupabase(tx, undefined, req.authToken).catch(() => {});
     broadcastPaymentSync(tx);
     res.json({ ok: true, transaction: { ...tx, gatewayResponse: undefined } });
   }));
 
-  async function syncPendingLipilaTransactions(
-    transactionsMap: Record<string, LipilaLedgerTransaction>,
-    authToken?: string,
-    sbToken?: string
-  ): Promise<void> {
-    const lipilaCfg = getEffectiveLipilaConfig();
-    const pendingList = Object.values(transactionsMap)
-      .filter((t) => t.status === 'pending')
-      .sort((a, b) => Date.parse(b.createdAt || b.updatedAt || '') - Date.parse(a.createdAt || a.updatedAt || ''))
-      .slice(0, 15);
-    if (pendingList.length === 0) return;
-
-    const ledger = readLedger();
-    let anyChanged = false;
-    const nowMs = Date.now();
-    const nowIso = new Date(nowMs).toISOString();
-
-    for (let i = 0; i < pendingList.length; i += 4) {
-      const batch = pendingList.slice(i, i + 4);
-      await Promise.all(
-        batch.map(async (tx) => {
-          const ageMs = nowMs - (Date.parse(tx.createdAt || '') || nowMs);
-          if (!lipilaCfg.apiKey || lipilaCfg.verificationMode === 'strict_webhook') {
-            if (ageMs >= 180_000) {
-              const timeoutMsg = 'Payment prompt expired or timed out before Mobile Money confirmation.';
-              tx.status = 'timeout';
-              tx.workflowStatus = 'PAYMENT_FAILED';
-              tx.failureReason = timeoutMsg;
-              tx.statusMessage = timeoutMsg;
-              tx.updatedAt = nowIso;
-              transactionsMap[tx.paymentReference] = tx;
-              ledger.transactions[tx.paymentReference] = tx;
-              anyChanged = true;
-              await saveLipilaTxToSupabase(tx, undefined, authToken, sbToken).catch(() => {});
-              await persistLipilaTxToFirestore(tx, authToken).catch(() => {});
-              broadcastPaymentSync(tx);
-            }
-            return;
-          }
-
-          const gw = await queryLipilaGatewayTransaction(tx.paymentReference, tx.amount);
-          if (
-            gw.ok &&
-            gw.status === 'paid' &&
-            gw.currency === 'ZMW' &&
-            gw.amount >= tx.amount &&
-            gw.providerTransactionId
-          ) {
-            const proofToken = mintUploadAuthToken({
-              paymentReference: tx.paymentReference,
-              uploadId: tx.uploadId,
-              uploadType: tx.uploadType,
-              userId: tx.userId,
-              providerTransactionId: gw.providerTransactionId,
-              amount: UPLOAD_FEE_ZMW,
-              currency: 'ZMW',
-              verifiedAt: nowIso,
-            });
-            tx.status = 'paid';
-            tx.workflowStatus = 'PAYMENT_SUCCESSFUL';
-            tx.failureReason = undefined;
-            tx.providerTransactionId = gw.providerTransactionId;
-            tx.verifiedAt = nowIso;
-            tx.updatedAt = nowIso;
-            tx.statusMessage = 'Payment confirmed by Lipila.';
-            tx.uploadAuthProof = proofToken;
-            tx.gatewayResponse = gw.raw;
-            transactionsMap[tx.paymentReference] = tx;
-            ledger.transactions[tx.paymentReference] = tx;
-            anyChanged = true;
-            await saveLipilaTxToSupabase(tx, undefined, authToken, sbToken).catch(() => {});
-            await persistLipilaTxToFirestore(tx, authToken).catch(() => {});
-            broadcastPaymentSync(tx);
-            return;
-          }
-
-          const isTerminalFail =
-            gw.ok &&
-            (gw.status === 'insufficient_funds' ||
-              gw.status === 'declined' ||
-              gw.status === 'cancelled' ||
-              gw.status === 'timeout' ||
-              gw.status === 'failed');
-
-          if (isTerminalFail) {
-            const failMsg =
-              gw.message ||
-              (gw.status === 'insufficient_funds'
-                ? 'Your mobile-money account has insufficient funds to complete this payment.'
-                : gw.status === 'cancelled'
-                  ? 'Payment was cancelled on the handset.'
-                  : gw.status === 'timeout'
-                    ? 'Payment prompt expired or timed out before confirmation.'
-                    : 'Payment was declined by the mobile-money provider.');
-            tx.status = gw.status;
-            tx.workflowStatus = 'PAYMENT_FAILED';
-            tx.failureReason = failMsg;
-            tx.providerTransactionId = gw.providerTransactionId || tx.providerTransactionId;
-            tx.statusMessage = failMsg;
-            tx.gatewayResponse = gw.raw;
-            tx.updatedAt = nowIso;
-            transactionsMap[tx.paymentReference] = tx;
-            ledger.transactions[tx.paymentReference] = tx;
-            anyChanged = true;
-            await saveLipilaTxToSupabase(tx, undefined, authToken, sbToken).catch(() => {});
-            await persistLipilaTxToFirestore(tx, authToken).catch(() => {});
-            broadcastPaymentSync(tx);
-            return;
-          }
-
-          if (ageMs >= 180_000) {
-            const timeoutMsg = 'Payment prompt expired or timed out before Mobile Money confirmation.';
-            tx.status = 'timeout';
-            tx.workflowStatus = 'PAYMENT_FAILED';
-            tx.failureReason = timeoutMsg;
-            tx.statusMessage = timeoutMsg;
-            tx.providerTransactionId = gw.providerTransactionId || tx.providerTransactionId;
-            if (gw.raw) tx.gatewayResponse = gw.raw;
-            tx.updatedAt = nowIso;
-            transactionsMap[tx.paymentReference] = tx;
-            ledger.transactions[tx.paymentReference] = tx;
-            anyChanged = true;
-            await saveLipilaTxToSupabase(tx, undefined, authToken, sbToken).catch(() => {});
-            await persistLipilaTxToFirestore(tx, authToken).catch(() => {});
-            broadcastPaymentSync(tx);
-          }
-        })
-      );
-    }
-
-    if (anyChanged) {
-      writeLedger(ledger);
-    }
-  }
-
   // Fetch authenticated user's own payment transactions (for recovery after browser refresh/reopen)
   app.get('/api/payments/lipila/my-transactions', requireFirebaseAuth, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
-    const sbToken = extractSupabaseToken(req);
     await hydrateSupabaseSecretConfig(req.authToken);
-    const merged = await mergeLedgerWithSupabase(req.authToken, sbToken);
-    const minePending: Record<string, LipilaLedgerTransaction> = {};
-    for (const [ref, tx] of Object.entries(merged.transactions)) {
-      if (tx.userId === req.uid && tx.status === 'pending') {
-        minePending[ref] = tx;
-      }
-    }
-    if (Object.keys(minePending).length > 0) {
-      await syncPendingLipilaTransactions(minePending, req.authToken, sbToken);
-      for (const [ref, tx] of Object.entries(minePending)) {
-        merged.transactions[ref] = tx;
-      }
-    }
+    const merged = await mergeLedgerWithSupabase(req.authToken);
     const mine = Object.values(merged.transactions)
       .filter((t) => t.userId === req.uid)
       .sort((a, b) => Date.parse(b.updatedAt || b.createdAt || '') - Date.parse(a.updatedAt || a.createdAt || ''))
@@ -8937,45 +8807,10 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const payload = body.data && typeof body.data === 'object' ? (body.data as Record<string, unknown>) : body;
     const referenceId = String(payload.referenceId || payload.reference || body.referenceId || '').trim();
     const providerTxId = String(payload.transactionId || payload.externalId || payload.id || '').trim();
-    const rawStatusValue = payload.status ?? payload.transactionStatus ?? payload.paymentStatus ?? body.status ?? '';
-    const rawStatus = rawStatusValue === false ? 'false' : String(rawStatusValue);
-    const webhookMsg = String(
-      payload.responseMessage ||
-        payload.statusDescription ||
-        payload.statusMessage ||
-        payload.failureReason ||
-        payload.message ||
-        payload.reason ||
-        payload.error ||
-        body.responseMessage ||
-        body.message ||
-        body.error ||
-        ''
-    );
-    const webhookExplicitSuccess =
-      typeof payload.isSuccessful === 'boolean'
-        ? payload.isSuccessful
-        : typeof payload.success === 'boolean'
-          ? payload.success
-          : typeof body.isSuccessful === 'boolean'
-            ? body.isSuccessful
-            : typeof body.success === 'boolean'
-              ? body.success
-              : undefined;
-    const webhookClassified = classifyLipilaGatewayStatus(rawStatusValue, webhookMsg, {
-      explicitSuccess: webhookExplicitSuccess,
-      code: payload.responseCode ?? body.responseCode,
-    });
-    const webhookIsTerminalFail =
-      webhookClassified === 'insufficient_funds' ||
-      webhookClassified === 'declined' ||
-      webhookClassified === 'cancelled' ||
-      webhookClassified === 'timeout' ||
-      webhookClassified === 'failed';
+    const rawStatus = String(payload.status || payload.transactionStatus || body.status || '');
     const eventType = String(body.event || body.eventType || 'payment.update');
 
     await hydrateSupabaseSecretConfig();
-    await ensureLedgerHydratedFromSupabase();
     const ledger = readLedger();
     const sbStore = await readLipilaTxStoreFromSupabase();
     const dedupeKey = `${referenceId}:${providerTxId}:${rawStatus}:${eventType}`;
@@ -9049,20 +8884,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     // 1. Upload payment fulfillment (never downgrade an already-paid transaction)
     if (referenceId && ledger.transactions[referenceId]) {
       const tx = ledger.transactions[referenceId];
-      if (tx.status !== 'paid') {
-        const gw = lipilaCfg.apiKey
-          ? await queryLipilaGatewayTransaction(referenceId, tx.amount)
-          : {
-              ok: false,
-              httpStatus: 0,
-              status: 'pending' as LipilaPaymentStatus,
-              providerTransactionId: '',
-              amount: 0,
-              currency: 'ZMW',
-              message: '',
-              raw: body,
-            };
-
+      if (tx.status !== 'paid' && lipilaCfg.apiKey) {
+        const gw = await queryLipilaGatewayTransaction(referenceId, tx.amount);
         if (gw.ok && gw.status === 'paid' && gw.currency === 'ZMW' && gw.amount >= tx.amount && gw.providerTransactionId) {
           tx.status = 'paid';
           tx.workflowStatus = 'PAYMENT_SUCCESSFUL';
@@ -9083,81 +8906,40 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           });
           tx.gatewayResponse = gw.raw;
           updatedUploadTx = tx;
-        } else if (
-          gw.ok &&
-          (gw.status === 'insufficient_funds' ||
+        } else if (gw.ok) {
+          const prevWasFail =
+            tx.status === 'insufficient_funds' ||
+            tx.status === 'declined' ||
+            tx.status === 'cancelled' ||
+            tx.status === 'timeout' ||
+            tx.status === 'failed';
+          const isTerminalFail =
+            gw.status === 'insufficient_funds' ||
             gw.status === 'declined' ||
             gw.status === 'cancelled' ||
             gw.status === 'timeout' ||
-            gw.status === 'failed')
-        ) {
-          tx.status = gw.status;
-          tx.workflowStatus = 'PAYMENT_FAILED';
-          tx.failureReason = gw.message || webhookMsg || 'Payment failed at Lipila gateway.';
-          tx.providerTransactionId = gw.providerTransactionId || providerTxId || tx.providerTransactionId;
-          tx.statusMessage = tx.failureReason;
-          tx.updatedAt = nowIso;
-          tx.gatewayResponse = gw.raw;
-          updatedUploadTx = tx;
-        } else if (webhookIsTerminalFail) {
-          // Trust authentic verified webhook terminal failure even when gateway status polling lags
-          const failMsg =
-            webhookMsg ||
-            (webhookClassified === 'insufficient_funds'
-              ? 'Your mobile-money account has insufficient funds to complete this payment.'
-              : webhookClassified === 'cancelled'
-                ? 'Payment was cancelled on the handset.'
-                : webhookClassified === 'timeout'
-                  ? 'Payment prompt expired or timed out before confirmation.'
-                  : 'Payment failed or was declined by the mobile-money provider.');
-          tx.status = webhookClassified;
-          tx.workflowStatus = 'PAYMENT_FAILED';
-          tx.failureReason = failMsg;
-          tx.providerTransactionId = providerTxId || gw.providerTransactionId || tx.providerTransactionId;
-          tx.statusMessage = failMsg;
-          tx.updatedAt = nowIso;
-          tx.gatewayResponse = body;
-          updatedUploadTx = tx;
-        } else if (gw.ok) {
-          tx.status = gw.status;
-          tx.workflowStatus = 'PENDING_PAYMENT';
-          tx.failureReason = undefined;
-          tx.providerTransactionId = gw.providerTransactionId || providerTxId || tx.providerTransactionId;
-          tx.statusMessage = gw.message || webhookMsg || tx.statusMessage;
-          tx.updatedAt = nowIso;
-          tx.gatewayResponse = gw.raw;
-          updatedUploadTx = tx;
+            gw.status === 'failed';
+          if (!(prevWasFail && gw.status === 'pending')) {
+            tx.status = gw.status;
+            tx.workflowStatus = isTerminalFail ? 'PAYMENT_FAILED' : 'PENDING_PAYMENT';
+            tx.failureReason = isTerminalFail ? gw.message : undefined;
+            tx.providerTransactionId = gw.providerTransactionId || tx.providerTransactionId;
+            tx.statusMessage = gw.message;
+            tx.updatedAt = nowIso;
+            tx.gatewayResponse = gw.raw;
+            updatedUploadTx = tx;
+          }
         }
       }
     }
 
-    // 2. Local Awards nomination / vote fulfillment (always re-verify via Lipila API for paid; allow terminal fail sync)
-    if (referenceId && isAwardRef) {
+    // 2. Local Awards nomination / vote fulfillment (always re-verify via Lipila API)
+    if (referenceId && isAwardRef && lipilaCfg.apiKey) {
       try {
-        let awardResultStatus: LipilaPaymentStatus = 'pending';
-        if (lipilaCfg.apiKey) {
-          const resAward = referenceId.startsWith('ZED-NOM-')
-            ? await verifyAndFulfillNomineeRegistration(referenceId)
-            : await verifyAndFulfillPublicVote(referenceId);
-          awardResultStatus = resAward.status;
-        }
-        if (webhookIsTerminalFail && awardResultStatus === 'pending') {
-          const failMsg = webhookMsg || `Lipila webhook reported status: ${rawStatus || webhookClassified}`;
-          if (referenceId.startsWith('ZED-NOM-')) {
-            updateLedgerRegistrationStatus(referenceId, webhookClassified, providerTxId, failMsg);
-          } else if (referenceId.startsWith('ZED-VOTE-')) {
-            updateLedgerTransactionStatus(referenceId, webhookClassified, providerTxId, failMsg);
-            const existingAwardTx = await readAwardTxFromSupabase(referenceId).catch(() => null);
-            if (existingAwardTx && existingAwardTx.status !== 'paid') {
-              await saveAwardTxInSupabase(referenceId, {
-                ...existingAwardTx,
-                status: webhookClassified,
-                providerTransactionId: providerTxId || existingAwardTx.providerTransactionId || '',
-                statusMessage: failMsg,
-                updatedAt: nowIso,
-              });
-            }
-          }
+        if (referenceId.startsWith('ZED-NOM-')) {
+          await verifyAndFulfillNomineeRegistration(referenceId);
+        } else if (referenceId.startsWith('ZED-VOTE-')) {
+          await verifyAndFulfillPublicVote(referenceId);
         }
       } catch (err) {
         console.warn('[lipila-webhook] Award fulfillment check failed:', err);
@@ -9216,7 +8998,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.status(403).json({ error: 'Only verified administrators can inspect Lipila gateway settings.' });
       return;
     }
-    await hydrateLipilaConfigFromFirestore(req.authToken);
+    const sbToken = extractSupabaseToken(req);
+    await hydrateSupabaseSecretConfig(req.authToken).catch(() => {});
+    await hydrateLipilaConfigFromFirestore(req.authToken, sbToken);
     const cfg = getEffectiveLipilaConfig();
     res.json(buildLipilaConfigResponse(req, cfg));
   }));
@@ -9226,7 +9010,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.status(403).json({ error: 'Only verified administrators can update Lipila gateway settings.' });
       return;
     }
-    await hydrateLipilaConfigFromFirestore(req.authToken);
+    const sbToken = extractSupabaseToken(req);
+    await hydrateSupabaseSecretConfig(req.authToken).catch(() => {});
+    await hydrateLipilaConfigFromFirestore(req.authToken, sbToken);
     const existing = readStoredLipilaConfig();
     const body = (req.body || {}) as Record<string, unknown>;
 
@@ -9302,9 +9088,10 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const effective = getEffectiveLipilaConfig();
 
     const [serverWriteResult, publicMirrorSaved] = await Promise.all([
-      writeServerConfigToFirestoreDetailed('lipila', nextCfg, req.userEmail || 'admin', req.authToken),
+      writeServerConfigToFirestoreDetailed('lipila', nextCfg, req.userEmail || 'admin', req.authToken, sbToken),
       writeAdminSettingsLipilaPublicToFirestore({
         authToken: req.authToken,
+        sbToken,
         lipilaEnabled: effective.enabled,
         apiUrl: effective.apiUrl,
         merchantId: effective.merchantId,
@@ -9322,7 +9109,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
     if (!firestoreSaved && process.env.VERCEL && hasSecretsSubmitted && !process.env.LIPILA_API_KEY) {
       res.status(500).json({
-        error: `Could not persist Lipila secrets to Firestore (${serverWriteResult.error || 'permission denied'}). Add FIREBASE_SERVICE_ACCOUNT_JSON or LIPILA_API_KEY / LIPILA_WEBHOOK_SECRET in Vercel Environment Variables, or deploy updated firestore.rules.`,
+        error: DISABLE_FIRESTORE_DB
+          ? `Could not persist Lipila secrets to Supabase (${serverWriteResult.error || 'write permission required'}). Configure SUPABASE_SECRET_KEY or LIPILA_API_KEY / LIPILA_WEBHOOK_SECRET in Vercel Environment Variables.`
+          : `Could not persist Lipila secrets to Firestore (${serverWriteResult.error || 'permission denied'}). Add FIREBASE_SERVICE_ACCOUNT_JSON or LIPILA_API_KEY / LIPILA_WEBHOOK_SECRET in Vercel Environment Variables, or deploy updated firestore.rules.`,
       });
       return;
     }
@@ -9337,16 +9126,22 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     });
 
     const persistenceWarning = !firestoreSaved
-      ? publicMirrorSaved
-        ? `Public gateway metadata saved to Firestore, but encrypted secret storage requires deployed firestore.rules or FIREBASE_SERVICE_ACCOUNT_JSON (${serverWriteResult.error || 'permission check'}).`
-        : `Saved in active server runtime${process.env.LIPILA_API_KEY ? ' (environment variable fallback active)' : ''}; configure FIREBASE_SERVICE_ACCOUNT_JSON or deploy firestore.rules for multi-instance persistence.`
+      ? DISABLE_FIRESTORE_DB
+        ? publicMirrorSaved
+          ? `Public gateway metadata saved to Supabase app_settings, but encrypted secret storage requires SUPABASE_SECRET_KEY or Admin Supabase sign-in (${serverWriteResult.error || 'write key missing'}).`
+          : `Saved in active server runtime${process.env.LIPILA_API_KEY ? ' (environment variable fallback active)' : ''}; configure SUPABASE_SECRET_KEY (or sign into Supabase in Admin -> Supabase Sync) for multi-instance persistence.`
+        : publicMirrorSaved
+          ? `Public gateway metadata saved to Firestore, but encrypted secret storage requires deployed firestore.rules or FIREBASE_SERVICE_ACCOUNT_JSON (${serverWriteResult.error || 'permission check'}).`
+          : `Saved in active server runtime${process.env.LIPILA_API_KEY ? ' (environment variable fallback active)' : ''}; configure FIREBASE_SERVICE_ACCOUNT_JSON or deploy firestore.rules for multi-instance persistence.`
       : undefined;
 
     res.json(
       buildLipilaConfigResponse(req, effective, {
         saved: true,
         persistedDurably: firestoreSaved || publicMirrorSaved,
-        storageBackend: serverWriteResult.backend || (publicMirrorSaved ? 'adminSettings' : 'runtime_only'),
+        storageBackend:
+          serverWriteResult.backend ||
+          (publicMirrorSaved ? (DISABLE_FIRESTORE_DB ? 'supabase_app_settings' : 'adminSettings') : 'runtime_only'),
         persistenceWarning,
       })
     );
@@ -9357,7 +9152,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.status(403).json({ error: 'Only verified administrators can run Lipila connection tests.' });
       return;
     }
-    await hydrateLipilaConfigFromFirestore(req.authToken);
+    const sbToken = extractSupabaseToken(req);
+    await hydrateSupabaseSecretConfig(req.authToken).catch(() => {});
+    await hydrateLipilaConfigFromFirestore(req.authToken, sbToken);
     const cfg = getEffectiveLipilaConfig();
     if (!cfg.apiKey) {
       res.status(400).json({
@@ -9490,10 +9287,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.status(403).json({ error: 'Only verified administrators can inspect payment ledger data.' });
       return;
     }
-    const sbToken = extractSupabaseToken(req);
     await hydrateSupabaseSecretConfig(req.authToken);
-    const merged = await mergeLedgerWithSupabase(req.authToken, sbToken);
-    await syncPendingLipilaTransactions(merged.transactions, req.authToken, sbToken);
+    const merged = await mergeLedgerWithSupabase(req.authToken);
     const transactions = Object.values(merged.transactions)
       .map((t) => ({
         ...t,
@@ -9535,13 +9330,11 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
     const referenceId = String(req.params.referenceId || '').trim();
-    const sbToken = extractSupabaseToken(req);
     await hydrateSupabaseSecretConfig(req.authToken);
-    await ensureLedgerHydratedFromSupabase(req.authToken, sbToken);
     const ledger = readLedger();
     let tx = ledger.transactions[referenceId];
     if (!tx) {
-      const sbStore = await readLipilaTxStoreFromSupabase(req.authToken, sbToken);
+      const sbStore = await readLipilaTxStoreFromSupabase(req.authToken);
       tx = sbStore.transactions[referenceId];
     }
     if (!tx) {
@@ -9641,9 +9434,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const clean = text.replace(/views?/gi, '').trim().toUpperCase();
     const numeric = parseFloat(clean.replace(/,/g, ''));
     if (!Number.isFinite(numeric)) return 0;
-    if (clean.includes('B')) return Math.round(numeric * 1_000_000_000);
-    if (clean.includes('M')) return Math.round(numeric * 1_000_000);
-    if (clean.includes('K')) return Math.round(numeric * 1_000);
+    if (clean.includes('BILLION') || /\bB\b|[\d.]B/.test(clean)) return Math.round(numeric * 1_000_000_000);
+    if (clean.includes('MILLION') || /\bM\b|[\d.]M/.test(clean)) return Math.round(numeric * 1_000_000);
+    if (clean.includes('THOUSAND') || /\bK\b|[\d.]K/.test(clean)) return Math.round(numeric * 1_000);
     return Math.round(numeric);
   }
 
@@ -9712,8 +9505,98 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
 
     const record = node as Record<string, unknown>;
-    if (record.videoRenderer && typeof record.videoRenderer === 'object') {
-      const vr = record.videoRenderer as {
+    const lockup = record.lockupViewModel;
+    if (lockup && typeof lockup === 'object') {
+      const lm = lockup as {
+        contentId?: string;
+        contentType?: string;
+        contentImage?: {
+          thumbnailViewModel?: {
+            image?: { sources?: Array<{ url?: string }> };
+            overlays?: Array<{
+              thumbnailBottomOverlayViewModel?: {
+                badges?: Array<{
+                  thumbnailBadgeViewModel?: { text?: string };
+                }>;
+              };
+            }>;
+          };
+        };
+        metadata?: {
+          lockupMetadataViewModel?: {
+            title?: { content?: string };
+            metadata?: {
+              contentMetadataViewModel?: {
+                metadataRows?: Array<{
+                  metadataParts?: Array<{
+                    text?: { content?: string };
+                    accessibilityLabel?: string;
+                    leadingIcon?: { name?: string };
+                  }>;
+                }>;
+              };
+            };
+          };
+        };
+      };
+      const id = lm.contentId;
+      const isVideoType = !lm.contentType || lm.contentType === 'LOCKUP_CONTENT_TYPE_VIDEO';
+      if (isVideoType && typeof id === 'string' && /^[a-zA-Z0-9_-]{11}$/.test(id) && !seen.has(id)) {
+        seen.add(id);
+        const title = lm.metadata?.lockupMetadataViewModel?.title?.content?.trim() || '';
+        const sources = lm.contentImage?.thumbnailViewModel?.image?.sources || [];
+        const rawThumb = sources[sources.length - 1]?.url || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
+        const thumbnailUrl = rawThumb.startsWith('//') ? `https:${rawThumb}` : rawThumb;
+        let duration = '';
+        for (const ov of lm.contentImage?.thumbnailViewModel?.overlays || []) {
+          const badges = ov?.thumbnailBottomOverlayViewModel?.badges || [];
+          for (const b of badges) {
+            const txt = b?.thumbnailBadgeViewModel?.text?.trim();
+            if (txt && /\d:\d/.test(txt)) {
+              duration = txt;
+              break;
+            }
+          }
+          if (duration) break;
+        }
+        let viewCount = 0;
+        let publishedAt = '';
+        for (const row of lm.metadata?.lockupMetadataViewModel?.metadata?.contentMetadataViewModel?.metadataRows || []) {
+          for (const part of row?.metadataParts || []) {
+            const textContent = part?.text?.content?.trim() || '';
+            const a11y = part?.accessibilityLabel?.trim() || '';
+            if (
+              part?.leadingIcon?.name === 'PLAY_ARROW_OUTLINED' ||
+              /views?/i.test(a11y) ||
+              /views?/i.test(textContent)
+            ) {
+              viewCount = Math.max(viewCount, parseViewCountText(a11y || textContent));
+            } else if (/ago/i.test(textContent) || /ago/i.test(a11y)) {
+              if (!publishedAt) publishedAt = textContent;
+            }
+          }
+        }
+        if (title) {
+          out.push({
+            youtubeId: id,
+            title,
+            description: '',
+            thumbnailUrl,
+            channelTitle: 'YouTube',
+            publishedAt,
+            duration,
+            viewCount,
+            likeCount: 0,
+            privacyStatus: 'public',
+          });
+        }
+      }
+      return;
+    }
+
+    const rawRenderer = record.videoRenderer || record.gridVideoRenderer;
+    if (rawRenderer && typeof rawRenderer === 'object') {
+      const vr = rawRenderer as {
         videoId?: string;
         title?: { runs?: Array<{ text?: string }>; simpleText?: string };
         descriptionSnippet?: { runs?: Array<{ text?: string }> };
@@ -9721,6 +9604,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         thumbnail?: { thumbnails?: Array<{ url?: string }> };
         ownerText?: { runs?: Array<{ text?: string }> };
         longBylineText?: { runs?: Array<{ text?: string }> };
+        shortBylineText?: { runs?: Array<{ text?: string }> };
         publishedTimeText?: { simpleText?: string };
         lengthText?: { simpleText?: string };
         viewCountText?: { simpleText?: string };
@@ -9742,6 +9626,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         const channelTitle =
           vr.ownerText?.runs?.[0]?.text ||
           vr.longBylineText?.runs?.[0]?.text ||
+          vr.shortBylineText?.runs?.[0]?.text ||
           'YouTube';
 
         if (title) {
@@ -9992,11 +9877,13 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
   app.get('/api/youtube/official/status', safeAsync(async (req: AuthenticatedRequest, res: Response) => {
     await extractOptionalAuth(req);
+    const sbToken = extractSupabaseToken(req);
     const isAdminCaller = isVerifiedAdminRequest(req);
-    if (isAdminCaller && req.authToken) {
+    if (isAdminCaller && (req.authToken || sbToken)) {
+      await hydrateSupabaseSecretConfig(req.authToken).catch(() => {});
       await Promise.all([
-        hydrateYouTubeConfigFromFirestore(req.authToken),
-        hydrateYouTubeSessionFromFirestore(req.authToken),
+        hydrateYouTubeConfigFromFirestore(req.authToken, sbToken),
+        hydrateYouTubeSessionFromFirestore(req.authToken, sbToken),
       ]);
     } else {
       const pubFlag = await readPublicAutoPublishYouTubeFlag();
@@ -10005,7 +9892,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
     }
 
-    const token = await refreshOfficialTokenIfNeeded(req.authToken, req.userEmail);
+    const token = await refreshOfficialTokenIfNeeded(req.authToken, req.userEmail, sbToken);
     const ytCfg = getEffectiveYouTubeConfig();
     const handleBare = getOfficialYtHandle().bare;
 
@@ -10059,7 +9946,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         res.status(403).json({ error: 'Only verified administrators can read YouTube publishing settings.' });
         return;
       }
-      await hydrateYouTubeConfigFromFirestore(req.authToken).catch(() => {});
+      const sbToken = extractSupabaseToken(req);
+      await hydrateSupabaseSecretConfig(req.authToken).catch(() => {});
+      await hydrateYouTubeConfigFromFirestore(req.authToken, sbToken).catch(() => {});
       const cfg = getEffectiveYouTubeConfig();
       res.json({
         autoPublishYouTube: cfg.autoPublishYouTube,
@@ -10107,7 +9996,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         res.status(403).json({ error: 'Only verified administrators can update YouTube publishing settings.' });
         return;
       }
-      await hydrateYouTubeConfigFromFirestore(req.authToken).catch(() => {});
+      const sbToken = extractSupabaseToken(req);
+      await hydrateSupabaseSecretConfig(req.authToken).catch(() => {});
+      await hydrateYouTubeConfigFromFirestore(req.authToken, sbToken).catch(() => {});
       let rawBody: unknown = req.body;
       if (Buffer.isBuffer(rawBody)) {
         rawBody = rawBody.toString('utf8');
@@ -10175,10 +10066,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           'youtube',
           { ...nextCfg, autoPublishYouTube: nextAutoPublish },
           req.userEmail || 'admin',
-          req.authToken
+          req.authToken,
+          sbToken
         ),
         writeAdminSettingsYouTubeToFirestore({
           authToken: req.authToken,
+          sbToken,
           officialHandle: effectivePreSave.officialHandle,
           oauthClientId: effectivePreSave.oauthClientId,
           autoPublishYouTube: nextAutoPublish,
@@ -10189,7 +10082,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       if (!fsResult.ok && !adminSettingsSaved && process.env.VERCEL && !forceConfigure) {
         res.status(fsResult.status === 403 ? 403 : 500).json({
           error: fsResult.error
-            ? `Unable to persist YouTube publishing configuration to Firestore (${fsResult.error}).`
+            ? `Unable to persist YouTube publishing configuration to ${DISABLE_FIRESTORE_DB ? 'Supabase' : 'Firestore'} (${fsResult.error}).`
             : 'Unable to persist YouTube publishing configuration to durable database storage.',
         });
         return;
@@ -10201,7 +10094,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         nextCfg.officialHandle.toLowerCase() !== existing.officialHandle.toLowerCase()
       ) {
         officialYouTubeSession = null;
-        await deleteServerConfigFromFirestore('youtube_session', req.authToken);
+        await deleteServerConfigFromFirestore('youtube_session', req.authToken, sbToken);
       }
       officialVideosCache.expiresAt = 0;
       officialVideosCache.videos = [];
@@ -10209,9 +10102,13 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
       const effective = getEffectiveYouTubeConfig();
       const persistenceWarning = !fsResult.ok
-        ? secretsSubmitted
-          ? 'Public YouTube settings forced to adminSettings/global, but encrypted serverConfig/youtube write was rejected by Firestore rules. Deploy firestore.rules (`firebase deploy --only firestore:rules`) or set YOUTUBE_* env vars in Vercel to persist secrets across cold starts.'
-          : 'YouTube channel handle, OAuth Client ID, and auto-publish forced to adminSettings/global. Deploy updated firestore.rules (`serverConfig`) for encrypted server-secret storage.'
+        ? DISABLE_FIRESTORE_DB
+          ? secretsSubmitted
+            ? 'Public YouTube settings saved to Supabase app_settings, but encrypted server secret storage requires SUPABASE_SECRET_KEY (or Admin Supabase sign-in in Supabase Sync), or YOUTUBE_* env vars in Vercel.'
+            : 'YouTube channel handle, OAuth Client ID, and auto-publish saved to Supabase app_settings. Set SUPABASE_SECRET_KEY (or sign into Supabase in Admin -> Supabase Sync) for encrypted server-secret storage.'
+          : secretsSubmitted
+            ? 'Public YouTube settings forced to adminSettings/global, but encrypted serverConfig/youtube write was rejected by Firestore rules. Deploy firestore.rules (`firebase deploy --only firestore:rules`) or set YOUTUBE_* env vars in Vercel to persist secrets across cold starts.'
+            : 'YouTube channel handle, OAuth Client ID, and auto-publish forced to adminSettings/global. Deploy updated firestore.rules (`serverConfig`) for encrypted server-secret storage.'
         : undefined;
 
       res.json({
@@ -10220,6 +10117,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         persistedToDisk: Boolean(flagsPersisted && cfgPersisted),
         persistedDurably: fsResult.ok,
         adminSettingsPersisted: adminSettingsSaved,
+        storageBackend: fsResult.backend || (adminSettingsSaved ? (DISABLE_FIRESTORE_DB ? 'supabase_app_settings' : 'adminSettings') : 'runtime_only'),
         ...(persistenceWarning ? { persistenceWarning } : {}),
         autoPublishYouTube: effective.autoPublishYouTube,
         autoPublishEnabled: effective.autoPublishYouTube,
@@ -10249,7 +10147,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.status(403).json({ error: 'Only verified administrators can test YouTube API connectivity.' });
       return;
     }
-    await hydrateYouTubeConfigFromFirestore(req.authToken);
+    const sbToken = extractSupabaseToken(req);
+    await hydrateSupabaseSecretConfig(req.authToken).catch(() => {});
+    await hydrateYouTubeConfigFromFirestore(req.authToken, sbToken);
     const cfg = getEffectiveYouTubeConfig();
     if (!cfg.apiKey) {
       res.status(400).json({
@@ -10330,15 +10230,17 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.status(400).json({ error: 'Google OAuth YouTube access token is required.' });
       return;
     }
+    const sbToken = extractSupabaseToken(req);
     try {
-      await hydrateYouTubeConfigFromFirestore(req.authToken);
+      await hydrateSupabaseSecretConfig(req.authToken).catch(() => {});
+      await hydrateYouTubeConfigFromFirestore(req.authToken, sbToken);
       const result = await verifyAccountOwnsOfficialChannel(ytToken, req.userEmail || 'admin');
       if (!result.ok || !result.session) {
         res.status(result.status || 403).json({ error: result.error || 'Channel ownership verification failed.' });
         return;
       }
       officialYouTubeSession = result.session;
-      await writeServerConfigToFirestore('youtube_session', result.session, req.userEmail || 'admin', req.authToken);
+      await writeServerConfigToFirestore('youtube_session', result.session, req.userEmail || 'admin', req.authToken, sbToken);
       officialVideosCache.expiresAt = 0;
       officialVideosCache.videos = [];
       ytDiscoverCache.clear();
@@ -10364,8 +10266,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.status(403).json({ error: 'Only verified administrators can disconnect the official YouTube channel.' });
       return;
     }
+    const sbToken = extractSupabaseToken(req);
     officialYouTubeSession = null;
-    await deleteServerConfigFromFirestore('youtube_session', req.authToken);
+    await deleteServerConfigFromFirestore('youtube_session', req.authToken, sbToken);
     res.json({ connected: false, channelVerified: false });
   }));
 
@@ -10566,6 +10469,21 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         }
       }
 
+      const realMeta = await fetchRealYouTubeShareMetadata(videoId).catch(() => null);
+      if (realMeta) {
+        res.json({
+          youtubeId: videoId,
+          title: realMeta.title || '',
+          description: realMeta.description || '',
+          channelTitle: realMeta.channelTitle || '',
+          thumbnailUrl: realMeta.thumbnailUrl || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+          duration: realMeta.duration || '',
+          viewCount: Number(realMeta.viewCount || 0),
+          likeCount: Number(realMeta.likeCount || 0),
+        });
+        return;
+      }
+
       const oembedUrl = new URL('https://www.youtube.com/oembed');
       oembedUrl.searchParams.set('url', `https://www.youtube.com/watch?v=${videoId}`);
       oembedUrl.searchParams.set('format', 'json');
@@ -10586,6 +10504,435 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       });
     } catch {
       res.status(502).json({ error: 'Failed to look up video metadata.' });
+    }
+  }));
+
+  function normalizeYouTubeChannelInput(rawInput: unknown): {
+    channelUrl: string;
+    channelPath: string;
+    channelId?: string;
+    handle?: string;
+    username?: string;
+  } | null {
+    if (typeof rawInput !== 'string') return null;
+    const raw = rawInput.trim();
+    if (!raw) return null;
+
+    if (/^@[a-zA-Z0-9._-]{2,80}$/.test(raw)) {
+      const handle = raw;
+      return {
+        channelUrl: `https://www.youtube.com/${handle}`,
+        channelPath: `/${handle}`,
+        handle,
+      };
+    }
+
+    if (/^UC[a-zA-Z0-9_-]{16,36}$/.test(raw)) {
+      return {
+        channelUrl: `https://www.youtube.com/channel/${raw}`,
+        channelPath: `/channel/${raw}`,
+        channelId: raw,
+      };
+    }
+
+    let candidate = raw;
+    if (!/^https?:\/\//i.test(candidate)) {
+      if (/^(?:www\.|m\.)?(?:youtube\.com|youtu\.be)\//i.test(candidate)) {
+        candidate = `https://${candidate}`;
+      } else {
+        return null;
+      }
+    }
+
+    try {
+      const parsed = new URL(candidate);
+      const host = parsed.hostname.toLowerCase();
+      if (host !== 'youtube.com' && host !== 'www.youtube.com' && host !== 'm.youtube.com') {
+        return null;
+      }
+      const segments = parsed.pathname.split('/').filter(Boolean);
+      if (segments.length === 0) return null;
+
+      if (segments[0].startsWith('@') && /^@[a-zA-Z0-9._-]{2,80}$/.test(segments[0])) {
+        const handle = segments[0];
+        return {
+          channelUrl: `https://www.youtube.com/${handle}`,
+          channelPath: `/${handle}`,
+          handle,
+        };
+      }
+      if (segments[0] === 'channel' && segments[1] && /^UC[a-zA-Z0-9_-]{16,36}$/.test(segments[1])) {
+        const channelId = segments[1];
+        return {
+          channelUrl: `https://www.youtube.com/channel/${channelId}`,
+          channelPath: `/channel/${channelId}`,
+          channelId,
+        };
+      }
+      if (segments[0] === 'c' && segments[1] && /^[a-zA-Z0-9._-]{2,80}$/.test(segments[1])) {
+        return {
+          channelUrl: `https://www.youtube.com/c/${segments[1]}`,
+          channelPath: `/c/${segments[1]}`,
+        };
+      }
+      if (segments[0] === 'user' && segments[1] && /^[a-zA-Z0-9._-]{2,80}$/.test(segments[1])) {
+        return {
+          channelUrl: `https://www.youtube.com/user/${segments[1]}`,
+          channelPath: `/user/${segments[1]}`,
+          username: segments[1],
+        };
+      }
+      if (/^[a-zA-Z0-9._-]{3,80}$/.test(segments[0]) && !['watch', 'shorts', 'playlist', 'feed', 'results'].includes(segments[0])) {
+        return {
+          channelUrl: `https://www.youtube.com/@${segments[0]}`,
+          channelPath: `/@${segments[0]}`,
+          handle: `@${segments[0]}`,
+        };
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  interface ArtistChannelVideosResult {
+    channel: {
+      id: string;
+      title: string;
+      url: string;
+      avatarUrl?: string;
+    };
+    videos: DiscoveredYouTubeVideo[];
+    source: string;
+    fetchedAt: string;
+  }
+
+  const artistChannelVideosCache = new Map<
+    string,
+    { expiresAt: number; result: ArtistChannelVideosResult }
+  >();
+
+  async function fetchYouTubeChannelVideos(
+    rawChannelInput: string,
+    opts?: { bypassCache?: boolean; maxResults?: number; fallbackTitle?: string }
+  ): Promise<ArtistChannelVideosResult> {
+    const normalized = normalizeYouTubeChannelInput(rawChannelInput);
+    if (!normalized) {
+      throw Object.assign(
+        new Error('Please enter a valid YouTube channel link (e.g. https://www.youtube.com/@artist or channel URL).'),
+        { status: 400 }
+      );
+    }
+
+    const cacheKey = normalized.channelUrl.toLowerCase();
+    const cached = artistChannelVideosCache.get(cacheKey);
+    if (!opts?.bypassCache && cached && cached.expiresAt > Date.now()) {
+      return cached.result;
+    }
+
+    const maxResults = Math.min(40, Math.max(4, Number(opts?.maxResults || 24)));
+    let resolvedChannelId = normalized.channelId || '';
+    let resolvedTitle = opts?.fallbackTitle || normalized.handle || 'YouTube Channel';
+    let resolvedAvatar = '';
+    let videos: DiscoveredYouTubeVideo[] = [];
+    let source = 'youtube_public';
+
+    // 1. Try YouTube Data API v3 when key/token is configured
+    try {
+      const officialToken = await refreshOfficialTokenIfNeeded().catch(() => null);
+      const apiKey = getEffectiveYouTubeConfig().apiKey || '';
+      if (officialToken || apiKey) {
+        const chUrl = new URL('https://www.googleapis.com/youtube/v3/channels');
+        chUrl.searchParams.set('part', 'snippet,contentDetails');
+        if (normalized.channelId) {
+          chUrl.searchParams.set('id', normalized.channelId);
+        } else if (normalized.handle) {
+          chUrl.searchParams.set('forHandle', normalized.handle.replace(/^@/, ''));
+        } else if (normalized.username) {
+          chUrl.searchParams.set('forUsername', normalized.username);
+        }
+        if (!officialToken && apiKey) chUrl.searchParams.set('key', apiKey);
+        if (chUrl.searchParams.has('id') || chUrl.searchParams.has('forHandle') || chUrl.searchParams.has('forUsername')) {
+          const chRes = await fetch(chUrl.toString(), {
+            headers: officialToken ? { Authorization: `Bearer ${officialToken}` } : {},
+            signal: AbortSignal.timeout(5_000),
+          });
+          if (chRes.ok) {
+            const chJson = (await chRes.json()) as {
+              items?: Array<{
+                id?: string;
+                snippet?: {
+                  title?: string;
+                  thumbnails?: { high?: { url?: string }; medium?: { url?: string }; default?: { url?: string } };
+                };
+                contentDetails?: { relatedPlaylists?: { uploads?: string } };
+              }>;
+            };
+            const chItem = Array.isArray(chJson.items) ? chJson.items[0] : null;
+            if (chItem?.id) {
+              resolvedChannelId = chItem.id;
+              resolvedTitle = chItem.snippet?.title?.trim() || resolvedTitle;
+              resolvedAvatar =
+                chItem.snippet?.thumbnails?.high?.url ||
+                chItem.snippet?.thumbnails?.medium?.url ||
+                chItem.snippet?.thumbnails?.default?.url ||
+                '';
+              const uploadsId = chItem.contentDetails?.relatedPlaylists?.uploads;
+              if (uploadsId) {
+                const plUrl = new URL('https://www.googleapis.com/youtube/v3/playlistItems');
+                plUrl.searchParams.set('part', 'snippet,contentDetails');
+                plUrl.searchParams.set('playlistId', uploadsId);
+                plUrl.searchParams.set('maxResults', String(maxResults));
+                if (!officialToken && apiKey) plUrl.searchParams.set('key', apiKey);
+                const plRes = await fetch(plUrl.toString(), {
+                  headers: officialToken ? { Authorization: `Bearer ${officialToken}` } : {},
+                  signal: AbortSignal.timeout(6_000),
+                });
+                if (plRes.ok) {
+                  const plJson = await plRes.json();
+                  const ids = (Array.isArray(plJson?.items) ? plJson.items : [])
+                    .map((it: { contentDetails?: { videoId?: string }; snippet?: { resourceId?: { videoId?: string } } }) =>
+                      it.contentDetails?.videoId || it.snippet?.resourceId?.videoId
+                    )
+                    .filter((id: unknown): id is string => typeof id === 'string' && /^[a-zA-Z0-9_-]{11}$/.test(id));
+                  if (ids.length > 0) {
+                    const vidsUrl = new URL('https://www.googleapis.com/youtube/v3/videos');
+                    vidsUrl.searchParams.set('part', 'snippet,contentDetails,statistics');
+                    vidsUrl.searchParams.set('id', ids.slice(0, 40).join(','));
+                    if (!officialToken && apiKey) vidsUrl.searchParams.set('key', apiKey);
+                    const vidsRes = await fetch(vidsUrl.toString(), {
+                      headers: officialToken ? { Authorization: `Bearer ${officialToken}` } : {},
+                      signal: AbortSignal.timeout(6_000),
+                    });
+                    if (vidsRes.ok) {
+                      const vidsData = await vidsRes.json();
+                      videos = (Array.isArray(vidsData?.items) ? vidsData.items : []).map(
+                        (v: {
+                          id: string;
+                          snippet?: {
+                            title?: string;
+                            description?: string;
+                            channelTitle?: string;
+                            publishedAt?: string;
+                            thumbnails?: { maxres?: { url?: string }; high?: { url?: string }; medium?: { url?: string } };
+                          };
+                          contentDetails?: { duration?: string };
+                          statistics?: { viewCount?: string; likeCount?: string };
+                        }) => ({
+                          youtubeId: v.id,
+                          title: v.snippet?.title || 'Zedvevo Video',
+                          description: (v.snippet?.description || '').slice(0, 220),
+                          thumbnailUrl:
+                            v.snippet?.thumbnails?.maxres?.url ||
+                            v.snippet?.thumbnails?.high?.url ||
+                            v.snippet?.thumbnails?.medium?.url ||
+                            `https://i.ytimg.com/vi/${v.id}/hqdefault.jpg`,
+                          channelTitle: v.snippet?.channelTitle || resolvedTitle,
+                          publishedAt: v.snippet?.publishedAt ? v.snippet.publishedAt.slice(0, 10) : '',
+                          duration: formatIsoDuration(v.contentDetails?.duration),
+                          viewCount: Number(v.statistics?.viewCount || 0),
+                          likeCount: Number(v.statistics?.likeCount || 0),
+                          privacyStatus: 'public',
+                        })
+                      );
+                      source = 'youtube_data_api';
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    } catch {
+      // Fallback to public channel videos page scrape below
+    }
+
+    // 2. Public YouTube channel /videos page (works with zero API keys required)
+    if (videos.length === 0) {
+      try {
+        const targetUrl = `https://www.youtube.com${normalized.channelPath}/videos?hl=en`;
+        const pageRes = await fetch(targetUrl, {
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+            'Accept-Language': 'en-US,en;q=0.9',
+            Cookie: 'CONSENT=YES+cb.20210328-17-p0.en+FX+471',
+          },
+          signal: AbortSignal.timeout(8_000),
+        });
+        if (pageRes.ok) {
+          const html = await pageRes.text();
+          const extIdMatch =
+            html.match(/"externalId"\s*:\s*"(UC[a-zA-Z0-9_-]{16,36})"/) ||
+            html.match(/"channelId"\s*:\s*"(UC[a-zA-Z0-9_-]{16,36})"/) ||
+            html.match(/itemprop=["']identifier["']\s+content=["'](UC[a-zA-Z0-9_-]{16,36})["']/i);
+          if (extIdMatch?.[1]) {
+            resolvedChannelId = extIdMatch[1];
+          }
+          const ogTitleMatch = html.match(/<meta\s+(?:property="og:title"|name="title")\s+content="([^"]+)"/i);
+          if (ogTitleMatch?.[1]) {
+            resolvedTitle = decodeBasicHtmlEntities(ogTitleMatch[1]);
+          }
+          const ogImgMatch = html.match(/<meta\s+property="og:image"\s+content="([^"]+)"/i);
+          if (ogImgMatch?.[1] && /^https?:\/\//i.test(ogImgMatch[1])) {
+            resolvedAvatar = decodeBasicHtmlEntities(ogImgMatch[1]);
+          }
+
+          const ytData = extractYtInitialData(html);
+          if (ytData) {
+            const seen = new Set<string>();
+            const collected: DiscoveredYouTubeVideo[] = [];
+            collectVideoRenderers(ytData, collected, seen, maxResults);
+            if (collected.length > 0) {
+              videos = collected.map((v) => ({
+                ...v,
+                channelTitle: v.channelTitle && v.channelTitle !== 'YouTube' ? v.channelTitle : resolvedTitle,
+              }));
+              source = 'youtube_channel_live';
+            }
+          }
+        }
+      } catch {
+        // Fallback to RSS feed below if channelId was extracted
+      }
+    }
+
+    // 3. Optional public Atom XML feed enrichment when channelId is known and videos are still empty
+    if (videos.length === 0 && /^UC[a-zA-Z0-9_-]{16,36}$/.test(resolvedChannelId)) {
+      try {
+        const feedRes = await fetch(
+          `https://www.youtube.com/feeds/videos.xml?channel_id=${encodeURIComponent(resolvedChannelId)}`,
+          { signal: AbortSignal.timeout(6_000) }
+        );
+        if (feedRes.ok) {
+          const xml = await feedRes.text();
+          const authorMatch = xml.match(/<title>([^<]+)<\/title>/i);
+          if (authorMatch?.[1]) resolvedTitle = decodeBasicHtmlEntities(authorMatch[1]);
+          const entries = xml.split('<entry>').slice(1, maxResults + 1);
+          const feedVideos: DiscoveredYouTubeVideo[] = [];
+          for (const entry of entries) {
+            const vidMatch = entry.match(/<yt:videoId>([a-zA-Z0-9_-]{11})<\/yt:videoId>/i);
+            const tMatch = entry.match(/<title>([\s\S]*?)<\/title>/i);
+            const pubMatch = entry.match(/<published>([^<]+)<\/published>/i);
+            const viewsMatch = entry.match(/statistics\s+views=["'](\d+)["']/i);
+            const ytId = vidMatch?.[1];
+            if (!ytId) continue;
+            feedVideos.push({
+              youtubeId: ytId,
+              title: tMatch?.[1] ? decodeBasicHtmlEntities(tMatch[1]) : 'YouTube Video',
+              description: '',
+              thumbnailUrl: `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`,
+              channelTitle: resolvedTitle,
+              publishedAt: pubMatch?.[1] ? pubMatch[1].slice(0, 10) : '',
+              duration: '',
+              viewCount: viewsMatch?.[1] ? Number(viewsMatch[1]) || 0 : 0,
+              likeCount: 0,
+              privacyStatus: 'public',
+            });
+          }
+          if (feedVideos.length > 0) {
+            videos = feedVideos;
+            source = 'youtube_rss_feed';
+          }
+        }
+      } catch {
+        // Non-fatal
+      }
+    }
+
+    const result: ArtistChannelVideosResult = {
+      channel: {
+        id: resolvedChannelId || normalized.channelPath,
+        title: resolvedTitle,
+        url: normalized.channelUrl,
+        ...(resolvedAvatar ? { avatarUrl: resolvedAvatar } : {}),
+      },
+      videos,
+      source,
+      fetchedAt: new Date().toISOString(),
+    };
+
+    if (artistChannelVideosCache.size > 200) {
+      const oldestKey = artistChannelVideosCache.keys().next().value;
+      if (oldestKey) artistChannelVideosCache.delete(oldestKey);
+    }
+    artistChannelVideosCache.set(cacheKey, {
+      expiresAt: Date.now() + 60 * 1000,
+      result,
+    });
+    return result;
+  }
+
+  app.get('/api/youtube/channel-videos', safeAsync(async (req: Request, res: Response) => {
+    const channelParam = typeof req.query.channel === 'string' ? req.query.channel.trim() : '';
+    const uidParam = typeof req.query.uid === 'string' ? req.query.uid.trim() : '';
+    const bypassCache = req.query.refresh === '1' || req.query.refresh === 'true';
+    const maxResults = req.query.limit ? Number(req.query.limit) : 24;
+
+    let resolvedChannelInput = channelParam;
+    let fallbackArtistName = '';
+    if (!resolvedChannelInput && uidParam) {
+      await hydrateSupabaseSecretConfig().catch(() => {});
+      const [pubDoc, artDoc] = await Promise.all([
+        fetchExistingSupabasePayload('public_profiles', uidParam).catch(() => null),
+        fetchExistingSupabasePayload('artist_profiles', uidParam).catch(() => null),
+      ]);
+      const pubSocial = (pubDoc?.socialLinks && typeof pubDoc.socialLinks === 'object' ? pubDoc.socialLinks : {}) as Record<string, unknown>;
+      const artSocial = (artDoc?.socialLinks && typeof artDoc.socialLinks === 'object' ? artDoc.socialLinks : {}) as Record<string, unknown>;
+      resolvedChannelInput = String(
+        pubDoc?.youtubeChannelUrl ||
+          artDoc?.youtubeChannelUrl ||
+          pubSocial.youtube ||
+          artSocial.youtube ||
+          ''
+      ).trim();
+      fallbackArtistName = String(pubDoc?.displayName || artDoc?.artistName || '').trim();
+    }
+
+    if (!resolvedChannelInput) {
+      res.status(400).json({ ok: false, error: 'A YouTube channel link or artist UID is required.', videos: [] });
+      return;
+    }
+
+    try {
+      const result = await fetchYouTubeChannelVideos(resolvedChannelInput, {
+        bypassCache,
+        maxResults,
+        fallbackTitle: fallbackArtistName || undefined,
+      });
+      res.setHeader('Cache-Control', 'no-store, max-age=0');
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      const status = typeof (err as { status?: unknown })?.status === 'number' ? (err as { status: number }).status : 502;
+      res.status(status).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Unable to fetch videos from YouTube channel.',
+        videos: [],
+      });
+    }
+  }));
+
+  app.post('/api/admin/youtube/preview-channel', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ ok: false, error: 'Only verified administrators can verify YouTube channel links.' });
+      return;
+    }
+    const rawChannel = typeof req.body?.channelUrl === 'string' ? req.body.channelUrl.trim() : '';
+    if (!rawChannel) {
+      res.status(400).json({ ok: false, error: 'Please enter a YouTube channel link.' });
+      return;
+    }
+    try {
+      const result = await fetchYouTubeChannelVideos(rawChannel, { bypassCache: true, maxResults: 12 });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      const status = typeof (err as { status?: unknown })?.status === 'number' ? (err as { status: number }).status : 400;
+      res.status(status).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Invalid or unreachable YouTube channel link.',
+        videos: [],
+      });
     }
   }));
 
@@ -10769,10 +11116,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       let preserveForRetry = false;
       let verifiedPaymentRef: string | null = null;
       try {
-        if (isVerifiedAdminRequest(req) && req.authToken) {
+        const sbToken = extractSupabaseToken(req);
+        if (isVerifiedAdminRequest(req) && (req.authToken || sbToken)) {
+          await hydrateSupabaseSecretConfig(req.authToken).catch(() => {});
           await Promise.all([
-            hydrateYouTubeConfigFromFirestore(req.authToken),
-            hydrateYouTubeSessionFromFirestore(req.authToken),
+            hydrateYouTubeConfigFromFirestore(req.authToken, sbToken),
+            hydrateYouTubeSessionFromFirestore(req.authToken, sbToken),
           ]);
         } else {
           const pubFlag = await readPublicAutoPublishYouTubeFlag();
@@ -10861,7 +11210,6 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           const retryName = await ensureRetryName();
           preserveForRetry = true;
           if (verifiedPaymentRef) {
-            await ensureLedgerHydratedFromSupabase(req.authToken, extractSupabaseToken(req)).catch(() => {});
             const ledger = readLedger();
             const tx = ledger.transactions[verifiedPaymentRef];
             if (tx) {
@@ -10870,9 +11218,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
               tx.workflowStatus = 'UPLOAD_FAILED';
               tx.mediaError = 'Official publishing channel is not authorized yet.';
               tx.updatedAt = new Date().toISOString();
-              ledger.transactions[verifiedPaymentRef] = tx;
               writeLedger(ledger);
-              await saveLipilaTxToSupabase(tx, undefined, req.authToken, extractSupabaseToken(req)).catch(() => {});
+              void saveLipilaTxToSupabase(tx, undefined, req.authToken).catch(() => {});
               broadcastPaymentSync(tx);
             }
           }
@@ -10913,7 +11260,6 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           const retryName = await ensureRetryName();
           preserveForRetry = true;
           if (verifiedPaymentRef) {
-            await ensureLedgerHydratedFromSupabase(req.authToken, extractSupabaseToken(req)).catch(() => {});
             const ledger = readLedger();
             const tx = ledger.transactions[verifiedPaymentRef];
             if (tx) {
@@ -10922,9 +11268,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
               tx.workflowStatus = 'UPLOAD_FAILED';
               tx.mediaError = result.error || 'Central publishing upload failed.';
               tx.updatedAt = new Date().toISOString();
-              ledger.transactions[verifiedPaymentRef] = tx;
               writeLedger(ledger);
-              await saveLipilaTxToSupabase(tx, undefined, req.authToken, extractSupabaseToken(req)).catch(() => {});
+              void saveLipilaTxToSupabase(tx, undefined, req.authToken).catch(() => {});
               broadcastPaymentSync(tx);
             }
           }
@@ -10946,7 +11291,6 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           authToken: req.authToken,
         }).catch(() => {});
         if (verifiedPaymentRef) {
-          await ensureLedgerHydratedFromSupabase(req.authToken, extractSupabaseToken(req)).catch(() => {});
           const ledger = readLedger();
           const tx = ledger.transactions[verifiedPaymentRef];
           if (tx) {
@@ -10956,9 +11300,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             tx.workflowStatus = 'UPLOAD_COMPLETED';
             tx.uploadProgress = 100;
             tx.updatedAt = new Date().toISOString();
-            ledger.transactions[verifiedPaymentRef] = tx;
             writeLedger(ledger);
-            await saveLipilaTxToSupabase(tx, undefined, req.authToken, extractSupabaseToken(req)).catch(() => {});
+            void saveLipilaTxToSupabase(tx, undefined, req.authToken).catch(() => {});
             broadcastPaymentSync(tx);
           }
         }
@@ -10969,7 +11312,6 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         });
       } catch {
         if (verifiedPaymentRef) {
-          await ensureLedgerHydratedFromSupabase(req.authToken, extractSupabaseToken(req)).catch(() => {});
           const ledger = readLedger();
           const tx = ledger.transactions[verifiedPaymentRef];
           if (tx) {
@@ -10978,9 +11320,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             tx.workflowStatus = 'UPLOAD_FAILED';
             tx.mediaError = 'Network error during centralized video publishing.';
             tx.updatedAt = new Date().toISOString();
-            ledger.transactions[verifiedPaymentRef] = tx;
             writeLedger(ledger);
-            await saveLipilaTxToSupabase(tx, undefined, req.authToken, extractSupabaseToken(req)).catch(() => {});
+            void saveLipilaTxToSupabase(tx, undefined, req.authToken).catch(() => {});
             broadcastPaymentSync(tx);
           }
         }
@@ -11081,9 +11422,11 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
 
+    const sbToken = extractSupabaseToken(req);
+    await hydrateSupabaseSecretConfig(req.authToken).catch(() => {});
     await Promise.all([
-      hydrateYouTubeConfigFromFirestore(req.authToken),
-      hydrateYouTubeSessionFromFirestore(req.authToken),
+      hydrateYouTubeConfigFromFirestore(req.authToken, sbToken),
+      hydrateYouTubeSessionFromFirestore(req.authToken, sbToken),
     ]);
 
     const { retryFileUrl, title, description, privacyStatus, fileHash, thumbnailUrl } = req.body || {};
@@ -11093,7 +11436,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
 
-    const ytToken = await refreshOfficialTokenIfNeeded(req.authToken, req.userEmail);
+    const ytToken = await refreshOfficialTokenIfNeeded(req.authToken, req.userEmail, sbToken);
     if (!ytToken || !officialYouTubeSession?.channelId) {
       res.status(503).json({ error: `Connect and verify ${getOfficialYtHandle().handle} in Admin Settings before retrying.` });
       return;
@@ -11837,48 +12180,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       const videos = rawVideos.filter((r) => r.isPublished !== false);
       const podcasts = rawPodcasts.filter((r) => r.isPublished !== false);
       const podcastEpisodes = rawPodcastEpisodes.filter((r) => r.isPublished !== false);
-      const awardsVoteCredits = getLedgerUnsyncedVoteCredits();
-      const awardsNomCounts = getLedgerUnsyncedNomineeCounts();
-      const ledgerAwardNominees = getPublicLedgerNominees();
-
-      const awardsCampaigns = rawAwardsCampaigns
-        .filter((r) => ['active', 'paused', 'closed'].includes(String(r.status || '')))
-        .map((c) => {
-          const id = String(c.id || '');
-          return {
-            ...c,
-            totalVotes: Number(c.totalVotes || 0) + (awardsVoteCredits.byCampaign[id] || 0),
-            totalNominees: Number(c.totalNominees || 0) + (awardsNomCounts.byCampaign[id] || 0),
-          };
-        });
-
-      const mergedAwardCategories = (awardCategories || []).map((cat) => {
-        const id = String(cat.id || '');
-        return {
-          ...cat,
-          totalVotes: Number(cat.totalVotes || 0) + (awardsVoteCredits.byCategory[id] || 0),
-          nomineeCount: Number(cat.nomineeCount || 0) + (awardsNomCounts.byCategory[id] || 0),
-        };
-      });
-
-      const mergedNomineesMap = new Map<string, Record<string, unknown>>();
-      for (const r of rawAwardNominees) {
-        if (r.status !== 'approved') continue;
-        const id = String(r.id || '');
-        const bonus = awardsVoteCredits.byNominee[id] || 0;
-        mergedNomineesMap.set(id, {
-          ...r,
-          ...(bonus > 0 ? { ledgerBonusVotes: bonus, voteCount: Number(r.voteCount || 0) + bonus } : {}),
-        });
-      }
-      for (const ln of ledgerAwardNominees) {
-        const id = String(ln.id || '');
-        if (id && !mergedNomineesMap.has(id)) {
-          mergedNomineesMap.set(id, ln);
-        }
-      }
-      const awardNominees = Array.from(mergedNomineesMap.values());
-
+      const awardsCampaigns = rawAwardsCampaigns.filter((r) => ['active', 'paused', 'closed'].includes(String(r.status || '')));
+      const awardNominees = rawAwardNominees.filter((r) => r.status === 'approved');
       basePayload = {
         ok: true,
         ts: realtimeVersionTs,
@@ -11891,7 +12194,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         podcasts: podcasts || [],
         podcastEpisodes: podcastEpisodes || [],
         awardsCampaigns: awardsCampaigns || [],
-        awardCategories: mergedAwardCategories,
+        awardCategories: awardCategories || [],
         awardNominees: awardNominees || [],
         heroBanners: heroBanners || [],
         advertisements: advertisements || [],
@@ -11902,9 +12205,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           (r) =>
             String(r.id || '') !== 'award_vote_txs' &&
             String(r.id || '') !== 'lipila_upload_txs' &&
-            String(r.id || '') !== 'site_metrics' &&
-            String(r.id || '') !== 'site_views_ledger' &&
-            !String(r.id || '').startsWith('award_tx_')
+            !String(r.id || '').startsWith('award_tx_') &&
+            !String(r.id || '').startsWith('server_config_')
         ),
       };
       publicCatalogCache = { ts: Date.now(), data: basePayload };
@@ -12640,18 +12942,57 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         ).slice(0, 280);
         badge = `${trackIds.length} songs`;
       } else if (type === 'video') {
+        const fsYtId =
+          typeof fsDoc.youtubeId === 'string' && /^[a-zA-Z0-9_-]{11}$/.test(fsDoc.youtubeId.trim())
+            ? fsDoc.youtubeId.trim()
+            : extractYouTubeId(String(fsDoc.videoUrl || fsDoc.youtubeUrl || fsDoc.sourceUrl || ''));
         title = String(fsDoc.title || 'Zedvevo Video').trim();
-        creatorName = String(fsDoc.artistName || fsDoc.channelName || 'Zedvevo Videos').trim();
+        creatorName = String(fsDoc.artistName || fsDoc.channelName || fsDoc.channelTitle || 'Zedvevo Videos').trim();
         const featSuffix = featuring ? ` ft. ${featuring}` : '';
-        const viewCount = Number(fsDoc.views ?? fsDoc.plays ?? 0);
-        const viewsText = `${(Number.isFinite(viewCount) ? viewCount : 0).toLocaleString()} views`;
         rawImage = String(
           fsDoc.thumbnailUrl ||
             fsDoc.coverUrl ||
             fsDoc.ogImageUrl ||
-            (fsDoc.youtubeId ? `https://i.ytimg.com/vi/${fsDoc.youtubeId}/hqdefault.jpg` : '')
+            (fsYtId ? `https://i.ytimg.com/vi/${fsYtId}/hqdefault.jpg` : '')
         );
-        description = `${creatorName}${featSuffix} • ${title} • ${viewsText}${fsDoc.description ? ` — ${String(fsDoc.description)}` : ''}`.slice(0, 280);
+        let resolvedViewCount = Number(fsDoc.views ?? fsDoc.plays ?? 0);
+        if (fsYtId) {
+          fsDoc.youtubeId = fsYtId;
+          const isGenericImage = !rawImage || /zedvevo-(og\.png|logo\.svg|icon)/i.test(rawImage);
+          const needsDesc = !fsDoc.description || !String(fsDoc.description).trim();
+          const needsMeta = !title || title === 'Zedvevo Video' || !creatorName || creatorName === 'Zedvevo Videos';
+          // Always retrieve real YouTube viewCount/likeCount so shared video previews display actual views
+          const ytMeta = await fetchRealYouTubeShareMetadata(fsYtId).catch(() => null);
+          if (ytMeta) {
+            if (needsMeta && ytMeta.title) title = ytMeta.title;
+            if ((!creatorName || creatorName === 'Zedvevo Videos') && ytMeta.channelTitle) {
+              creatorName = ytMeta.channelTitle;
+            }
+            if (isGenericImage && ytMeta.thumbnailUrl) rawImage = ytMeta.thumbnailUrl;
+            if (needsDesc && ytMeta.description) fsDoc.description = ytMeta.description;
+            if (typeof ytMeta.viewCount === 'number' && ytMeta.viewCount > 0) {
+              resolvedViewCount = ytMeta.viewCount;
+              fsDoc.views = ytMeta.viewCount;
+            }
+            if (typeof ytMeta.likeCount === 'number' && ytMeta.likeCount > 0) {
+              fsDoc.likes = ytMeta.likeCount;
+            }
+            if (!fsDoc.duration && ytMeta.duration) {
+              fsDoc.duration = ytMeta.duration;
+            }
+          }
+          if (!rawImage || /zedvevo-(og\.png|logo\.svg|icon)/i.test(rawImage)) {
+            rawImage = `https://i.ytimg.com/vi/${fsYtId}/hqdefault.jpg`;
+          }
+        }
+        const safeViewCount = Number.isFinite(resolvedViewCount) && resolvedViewCount > 0 ? resolvedViewCount : 0;
+        const viewsText = `${safeViewCount.toLocaleString()} views`;
+        const rawDesc = typeof fsDoc.description === 'string' ? fsDoc.description.trim() : '';
+        description = (
+          fsYtId && rawDesc
+            ? `${creatorName}${featSuffix} • ${viewsText} • ${rawDesc}`
+            : `${creatorName}${featSuffix} • ${title} • ${viewsText}${rawDesc ? ` — ${rawDesc}` : ''}`
+        ).slice(0, 280);
         badge = fsDoc.duration ? String(fsDoc.duration).trim() : '';
       } else if (type === 'post') {
         creatorName = String(fsDoc.userName || fsDoc.authorName || 'Zedvevo Creator').trim();
@@ -12778,57 +13119,352 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return rec;
     }
 
-    if (cached) return cached;
+    if (cached) {
+      if (type === 'video' && cached.youtubeId) {
+        const ytMeta = await fetchRealYouTubeShareMetadata(cached.youtubeId).catch(() => null);
+        if (ytMeta) {
+          return {
+            ...cached,
+            title: cached.title && cached.title !== 'Zedvevo Video' ? cached.title : ytMeta.title,
+            creatorName: cached.creatorName && cached.creatorName !== 'Zedvevo Videos' ? cached.creatorName : ytMeta.channelTitle,
+            description: cached.description || ytMeta.description || cached.title,
+            thumbnailUrl: cached.thumbnailUrl || ytMeta.thumbnailUrl,
+            ogImageUrl: cached.ogImageUrl || ytMeta.thumbnailUrl,
+            views: typeof ytMeta.viewCount === 'number' && ytMeta.viewCount > 0 ? ytMeta.viewCount : cached.views,
+            likes: typeof ytMeta.likeCount === 'number' && ytMeta.likeCount > 0 ? ytMeta.likeCount : cached.likes,
+            duration: cached.duration || ytMeta.duration,
+          };
+        }
+      }
+      return cached;
+    }
 
     if (type === 'video') {
-      const ytMatch = clean.match(/([a-zA-Z0-9_-]{11})$/);
-      const ytId = /^[a-zA-Z0-9_-]{11}$/.test(clean) ? clean : ytMatch?.[1];
+      const ytFromUrl = extractYouTubeId(clean);
+      const ytMatch = clean.match(/(?:^|[-_])([a-zA-Z0-9_-]{11})$/);
+      const ytId =
+        ytFromUrl ||
+        (/^[a-zA-Z0-9_-]{11}$/.test(clean) ? clean : ytMatch?.[1] || null);
       if (ytId) {
-        const cachedOfficial = officialVideosCache.videos.find((v) => v.youtubeId === ytId);
-        if (cachedOfficial) {
+        const ytMeta = await fetchRealYouTubeShareMetadata(ytId);
+        if (ytMeta) {
+          const viewsSuffix =
+            typeof ytMeta.viewCount === 'number' && ytMeta.viewCount > 0
+              ? ` • ${ytMeta.viewCount.toLocaleString()} views`
+              : '';
+          const baseDesc = ytMeta.description
+            ? `${ytMeta.channelTitle}${viewsSuffix} • ${ytMeta.description}`
+            : `Watch "${ytMeta.title}" by ${ytMeta.channelTitle}${viewsSuffix} on ${sharingCfg.siteName}.`;
           return {
             type: 'video',
             id: ytId,
             slug: clean,
-            title: cachedOfficial.title,
-            description: cachedOfficial.description || `Watch ${cachedOfficial.title} on Zedvevo Videos.`,
-            creatorName: cachedOfficial.channelTitle || 'Zedvevo Videos',
-            thumbnailUrl: cachedOfficial.thumbnailUrl,
-            ogImageUrl: cachedOfficial.thumbnailUrl,
-            category: 'OFFICIAL VIDEO',
-            views: cachedOfficial.viewCount,
-            likes: cachedOfficial.likeCount,
+            title: ytMeta.title,
+            description: baseDesc.slice(0, 280),
+            creatorName: ytMeta.channelTitle,
+            thumbnailUrl: ytMeta.thumbnailUrl,
+            ogImageUrl: ytMeta.thumbnailUrl,
+            imageAlt: `${ytMeta.title} — ${ytMeta.channelTitle}`,
+            category: 'YOUTUBE VIDEO',
+            duration: ytMeta.duration,
+            views: ytMeta.viewCount,
+            likes: ytMeta.likeCount,
             youtubeId: ytId,
             updatedAt: new Date().toISOString(),
           };
         }
-        try {
-          const oembedRes = await fetch(
-            `https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${ytId}`)}&format=json`,
-            { signal: AbortSignal.timeout(3500) }
-          );
-          if (oembedRes.ok) {
-            const oembed = (await oembedRes.json()) as { title?: string; author_name?: string; thumbnail_url?: string };
-            return {
-              type: 'video',
-              id: ytId,
-              slug: clean,
-              title: oembed.title || 'Zedvevo Video',
-              description: `Watch ${oembed.title || 'this release'} by ${oembed.author_name || 'Zedvevo'} on Zedvevo.`,
-              creatorName: oembed.author_name || 'Zedvevo Videos',
-              thumbnailUrl: oembed.thumbnail_url || `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`,
-              ogImageUrl: oembed.thumbnail_url || `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`,
-              category: 'OFFICIAL VIDEO',
-              youtubeId: ytId,
-              updatedAt: new Date().toISOString(),
-            };
-          }
-        } catch {
-          // Ignore timeout
-        }
       }
     }
     return null;
+  }
+
+  const youtubeShareMetaCache = new Map<
+    string,
+    {
+      data: {
+        youtubeId: string;
+        title: string;
+        channelTitle: string;
+        description: string;
+        thumbnailUrl: string;
+        duration?: string;
+        viewCount?: number;
+        likeCount?: number;
+      };
+      expiresAt: number;
+    }
+  >();
+
+  function decodeBasicHtmlEntities(raw: string): string {
+    return raw
+      .replace(/&amp;/g, '&')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/&apos;/g, "'")
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&#(\d+);/g, (_m, code) => String.fromCharCode(Number(code) || 32))
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function formatSecondsDuration(totalSecs: number): string {
+    if (!Number.isFinite(totalSecs) || totalSecs <= 0) return '';
+    const secs = Math.floor(totalSecs);
+    const hrs = Math.floor(secs / 3600);
+    const mins = Math.floor((secs % 3600) / 60);
+    const rem = secs % 60;
+    if (hrs > 0) {
+      return `${hrs}:${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+    }
+    return `${mins}:${String(rem).padStart(2, '0')}`;
+  }
+
+  async function resolveBestYouTubeThumbnail(ytId: string, preferred?: string): Promise<string> {
+    const cleanPref = (preferred || '').trim();
+    if (/^https:\/\/(i|img)\.ytimg\.com\/vi\/[a-zA-Z0-9_-]{11}\/maxresdefault\.jpg/i.test(cleanPref)) {
+      return cleanPref;
+    }
+    const maxRes = `https://i.ytimg.com/vi/${ytId}/maxresdefault.jpg`;
+    try {
+      const head = await fetch(maxRes, { method: 'HEAD', signal: AbortSignal.timeout(2200) });
+      if (head.ok) return maxRes;
+    } catch {
+      // Fallback below
+    }
+    if (cleanPref && /^https?:\/\//i.test(cleanPref)) return cleanPref;
+    return `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`;
+  }
+
+  async function fetchRealYouTubeShareMetadata(ytId: string): Promise<{
+    youtubeId: string;
+    title: string;
+    channelTitle: string;
+    description: string;
+    thumbnailUrl: string;
+    duration?: string;
+    viewCount?: number;
+    likeCount?: number;
+  } | null> {
+    if (!/^[a-zA-Z0-9_-]{11}$/.test(ytId)) return null;
+    const hit = youtubeShareMetaCache.get(ytId);
+    if (hit && hit.expiresAt > Date.now()) {
+      return hit.data;
+    }
+    const cacheAndReturn = (data: {
+      youtubeId: string;
+      title: string;
+      channelTitle: string;
+      description: string;
+      thumbnailUrl: string;
+      duration?: string;
+      viewCount?: number;
+      likeCount?: number;
+    }) => {
+      if (youtubeShareMetaCache.size > 400) {
+        const oldestKey = youtubeShareMetaCache.keys().next().value;
+        if (oldestKey) youtubeShareMetaCache.delete(oldestKey);
+      }
+      youtubeShareMetaCache.set(ytId, { data, expiresAt: Date.now() + 5 * 60 * 1000 });
+      return data;
+    };
+
+    const cachedOfficial = officialVideosCache.videos.find((v) => v.youtubeId === ytId);
+    if (cachedOfficial && cachedOfficial.title && cachedOfficial.viewCount > 0) {
+      const thumb = await resolveBestYouTubeThumbnail(ytId, cachedOfficial.thumbnailUrl);
+      return cacheAndReturn({
+        youtubeId: ytId,
+        title: cachedOfficial.title,
+        channelTitle: cachedOfficial.channelTitle || 'YouTube',
+        description: (cachedOfficial.description || '').trim(),
+        thumbnailUrl: thumb,
+        duration: cachedOfficial.duration || undefined,
+        viewCount: cachedOfficial.viewCount,
+        likeCount: cachedOfficial.likeCount || undefined,
+      });
+    }
+
+    // 1. Try YouTube Data API v3 when OAuth token or API key is configured
+    try {
+      const officialToken = await refreshOfficialTokenIfNeeded().catch(() => null);
+      const apiKey = getEffectiveYouTubeConfig().apiKey || '';
+      if (officialToken || apiKey) {
+        const lookupUrl = new URL('https://www.googleapis.com/youtube/v3/videos');
+        lookupUrl.searchParams.set('part', 'snippet,contentDetails,statistics');
+        lookupUrl.searchParams.set('id', ytId);
+        if (!officialToken && apiKey) lookupUrl.searchParams.set('key', apiKey);
+        const apiRes = await fetch(lookupUrl.toString(), {
+          headers: officialToken ? { Authorization: `Bearer ${officialToken}` } : {},
+          signal: AbortSignal.timeout(4000),
+        });
+        if (apiRes.ok) {
+          const apiData = (await apiRes.json()) as {
+            items?: Array<{
+              snippet?: {
+                title?: string;
+                description?: string;
+                channelTitle?: string;
+                thumbnails?: {
+                  maxres?: { url?: string };
+                  standard?: { url?: string };
+                  high?: { url?: string };
+                  medium?: { url?: string };
+                };
+              };
+              contentDetails?: { duration?: string };
+              statistics?: { viewCount?: string; likeCount?: string };
+            }>;
+          };
+          const item = Array.isArray(apiData.items) ? apiData.items[0] : null;
+          if (item?.snippet?.title) {
+            const thumb =
+              item.snippet.thumbnails?.maxres?.url ||
+              item.snippet.thumbnails?.standard?.url ||
+              item.snippet.thumbnails?.high?.url ||
+              item.snippet.thumbnails?.medium?.url ||
+              `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`;
+            return cacheAndReturn({
+              youtubeId: ytId,
+              title: item.snippet.title.trim(),
+              channelTitle: (item.snippet.channelTitle || 'YouTube').trim(),
+              description: (item.snippet.description || '').trim(),
+              thumbnailUrl: thumb,
+              duration: formatIsoDuration(item.contentDetails?.duration) || undefined,
+              viewCount: Number(item.statistics?.viewCount || 0) || undefined,
+              likeCount: Number(item.statistics?.likeCount || 0) || undefined,
+            });
+          }
+        }
+      }
+    } catch {
+      // Fall through to public oEmbed + watch-page metadata fallback
+    }
+
+    // 2. Public YouTube oEmbed (title, real channel/artist name, thumbnail)
+    let title = cachedOfficial?.title || '';
+    let channelTitle = cachedOfficial?.channelTitle || '';
+    let preferredThumb = cachedOfficial?.thumbnailUrl || `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`;
+    let description = (cachedOfficial?.description || '').trim();
+    let viewCount: number | undefined = cachedOfficial?.viewCount && cachedOfficial.viewCount > 0 ? cachedOfficial.viewCount : undefined;
+    let likeCount: number | undefined = cachedOfficial?.likeCount && cachedOfficial.likeCount > 0 ? cachedOfficial.likeCount : undefined;
+    let duration: string | undefined = cachedOfficial?.duration || undefined;
+
+    if (!title || !channelTitle) {
+      try {
+        const oembedRes = await fetch(
+          `https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${ytId}`)}&format=json`,
+          { signal: AbortSignal.timeout(3500) }
+        );
+        if (oembedRes.ok) {
+          const oembed = (await oembedRes.json()) as {
+            title?: string;
+            author_name?: string;
+            thumbnail_url?: string;
+          };
+          if (!title && oembed.title) title = oembed.title.trim();
+          if (!channelTitle && oembed.author_name) channelTitle = oembed.author_name.trim();
+          if (oembed.thumbnail_url) preferredThumb = oembed.thumbnail_url.trim();
+        }
+      } catch {
+        // Fall through to watch-page fallback
+      }
+    }
+
+    // 3. Always fetch public watch page when viewCount, description, duration, or title is missing
+    if (!title || !description || !viewCount || !duration) {
+      try {
+        const watchRes = await fetch(`https://www.youtube.com/watch?v=${ytId}&hl=en`, {
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+            'Accept-Language': 'en-US,en;q=0.9',
+            Cookie: 'CONSENT=YES+cb.20210328-17-p0.en+FX+471',
+          },
+          signal: AbortSignal.timeout(4500),
+        });
+        if (watchRes.ok) {
+          const html = await watchRes.text();
+          if (!title) {
+            const titleMatch = html.match(/<meta\s+(?:property="og:title"|name="title")\s+content="([^"]+)"/i);
+            if (titleMatch?.[1]) title = decodeBasicHtmlEntities(titleMatch[1]);
+          }
+          if (!description) {
+            const shortDescMatch = html.match(/"shortDescription"\s*:\s*"((?:\\.|[^"\\])*)"/);
+            if (shortDescMatch?.[1]) {
+              try {
+                description = String(JSON.parse(`"${shortDescMatch[1]}"`)).trim();
+              } catch {
+                description = decodeBasicHtmlEntities(shortDescMatch[1]);
+              }
+            }
+            if (!description) {
+              const descMatch = html.match(/<meta\s+(?:property="og:description"|name="description")\s+content="([^"]+)"/i);
+              if (descMatch?.[1]) description = decodeBasicHtmlEntities(descMatch[1]);
+            }
+          }
+          if (!channelTitle) {
+            const authorMatch =
+              html.match(/"ownerChannelName"\s*:\s*"([^"]+)"/) ||
+              html.match(/"author"\s*:\s*"([^"]+)"/);
+            if (authorMatch?.[1]) channelTitle = decodeBasicHtmlEntities(authorMatch[1]);
+          }
+          if (!viewCount) {
+            const interactionMatch =
+              html.match(/<meta\s+itemprop=["']interactionCount["']\s+content=["'](\d+)["']/i) ||
+              html.match(/"viewCount"\s*:\s*"(\d+)"/) ||
+              html.match(/"views"\s*:\s*\{\s*"simpleText"\s*:\s*"([^"]+)"/);
+            if (interactionMatch?.[1]) {
+              const parsedViews = /^\d+$/.test(interactionMatch[1])
+                ? Number(interactionMatch[1])
+                : parseViewCountText(interactionMatch[1]);
+              if (Number.isFinite(parsedViews) && parsedViews > 0) {
+                viewCount = parsedViews;
+              }
+            }
+            if (!viewCount) {
+              const viewTextMatch = html.match(/"viewCountText"\s*:\s*\{\s*"simpleText"\s*:\s*"([^"]+)"/);
+              if (viewTextMatch?.[1]) {
+                const parsedViews = parseViewCountText(viewTextMatch[1]);
+                if (parsedViews > 0) viewCount = parsedViews;
+              }
+            }
+          }
+          if (!likeCount) {
+            const likeMatch =
+              html.match(/"likeCount"\s*:\s*(\d+)/) ||
+              html.match(/along with ([\d,]+) other people/i);
+            if (likeMatch?.[1]) {
+              const parsedLikes = Number(likeMatch[1].replace(/,/g, ''));
+              if (Number.isFinite(parsedLikes) && parsedLikes > 0) {
+                likeCount = parsedLikes;
+              }
+            }
+          }
+          if (!duration) {
+            const lenMatch = html.match(/"lengthSeconds"\s*:\s*"(\d+)"/);
+            if (lenMatch?.[1]) {
+              const fmt = formatSecondsDuration(Number(lenMatch[1]));
+              if (fmt) duration = fmt;
+            }
+          }
+        }
+      } catch {
+        // Non-fatal fallback
+      }
+    }
+
+    if (!title) return null;
+    const thumbnailUrl = await resolveBestYouTubeThumbnail(ytId, preferredThumb);
+    return cacheAndReturn({
+      youtubeId: ytId,
+      title,
+      channelTitle: channelTitle || 'YouTube',
+      description,
+      thumbnailUrl,
+      duration,
+      viewCount,
+      likeCount,
+    });
   }
 
   async function loadImageBufferForOg(rawUrl?: string): Promise<Buffer | null> {
@@ -13199,352 +13835,172 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     dailyViews: number;
     dayKey: string;
     dailyCounts: Record<string, number>;
-    knownVisitors: string[];
-    registeredVisitorsCount: number;
+    recordedVisits: Record<string, number>;
+    knownVisitors: Record<string, number>;
     recentSessions: Record<string, number>;
     updatedAt: string;
   }
 
+  const SITE_VIEWS_DB_ID = 'site_views_ledger';
+  const SITE_METRICS_SUMMARY_DB_ID = 'site_metrics';
+  const SITE_VIEWS_SYNC_TTL_MS = 5_000;
   let inMemorySiteMetrics: SiteMetricsStore | null = null;
-  let hasHydratedSiteMetricsFromSb = false;
-  let siteMetricsHydratePromise: Promise<void> | null = null;
-  let lastSiteMetricsHydrateMs = 0;
-  let siteMetricsWriteChain: Promise<void> = Promise.resolve();
-  const SITE_METRICS_SETTINGS_ID = 'site_metrics';
-  const SITE_VIEWS_LEDGER_SETTINGS_ID = 'site_views_ledger';
+  let lastSiteViewsDbPullAt = 0;
+  let siteViewsWriteQueue: Promise<void> = Promise.resolve();
 
-  function isoDateOffsetDays(baseDayKey: string, deltaDays: number): string {
-    const baseMs = Date.parse(`${baseDayKey}T12:00:00.000Z`);
-    const dt = Number.isFinite(baseMs) ? new Date(baseMs) : new Date();
-    dt.setUTCDate(dt.getUTCDate() + deltaDays);
-    return dt.toISOString().split('T')[0];
+  function getDayKeyUtc(date = new Date()): string {
+    return date.toISOString().split('T')[0];
   }
 
-  function mergeDailyCountsMaps(
-    a?: Record<string, unknown> | null,
-    b?: Record<string, unknown> | null
-  ): Record<string, number> {
-    const merged: Record<string, number> = {};
-    for (const src of [a, b]) {
-      if (!src || typeof src !== 'object' || Array.isArray(src)) continue;
-      for (const [day, rawVal] of Object.entries(src)) {
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) continue;
-        const n = typeof rawVal === 'number' && Number.isFinite(rawVal) ? Math.max(0, Math.round(rawVal)) : 0;
-        merged[day] = Math.max(merged[day] || 0, n);
-      }
-    }
-    const sortedDays = Object.keys(merged).sort();
-    if (sortedDays.length > 400) {
-      const trimmed: Record<string, number> = {};
-      for (const k of sortedDays.slice(-400)) trimmed[k] = merged[k];
-      return trimmed;
-    }
-    return merged;
+  function getOffsetDayKeyUtc(offsetDays: number, from = new Date()): string {
+    const d = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate() + offsetDays));
+    return getDayKeyUtc(d);
   }
 
-  function mergeKnownVisitorsLists(a?: unknown, b?: unknown): string[] {
-    const set = new Set<string>();
-    for (const src of [a, b]) {
-      if (!Array.isArray(src)) continue;
-      for (const item of src) {
-        if (typeof item === 'string' && item.trim()) {
-          set.add(item.trim().slice(0, 80));
+  function normalizeSiteMetricsRaw(parsed: Partial<SiteMetricsStore> | null | undefined): SiteMetricsStore {
+    const today = getDayKeyUtc();
+    const rawDayKey = typeof parsed?.dayKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.dayKey) ? parsed.dayKey : today;
+    const rawDailyViews = typeof parsed?.dailyViews === 'number' && Number.isFinite(parsed.dailyViews) && parsed.dailyViews >= 0 ? Math.floor(parsed.dailyViews) : 0;
+    const rawTotalViews = typeof parsed?.totalViews === 'number' && Number.isFinite(parsed.totalViews) && parsed.totalViews >= 0 ? Math.floor(parsed.totalViews) : 0;
+
+    const dailyCounts: Record<string, number> = {};
+    if (parsed?.dailyCounts && typeof parsed.dailyCounts === 'object') {
+      for (const [k, v] of Object.entries(parsed.dailyCounts)) {
+        if (/^\d{4}-\d{2}-\d{2}$/.test(k) && typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+          dailyCounts[k] = Math.floor(v);
         }
       }
     }
-    const arr = Array.from(set);
-    return arr.length > 5000 ? arr.slice(-5000) : arr;
-  }
-
-  function mergeSiteRemotePayload(
-    local: SiteMetricsStore,
-    remote: Record<string, unknown> | null | undefined,
-    today: string
-  ): boolean {
-    if (!remote || typeof remote !== 'object') return false;
-    let changed = false;
-
-    const mergedDailyCounts = mergeDailyCountsMaps(
-      local.dailyCounts,
-      remote.dailyCounts as Record<string, unknown> | undefined
-    );
-    const remoteDayKey = typeof remote.dayKey === 'string' ? remote.dayKey : '';
-    const remoteDailyRaw =
-      typeof remote.dailyViews === 'number' && Number.isFinite(remote.dailyViews)
-        ? Math.max(0, Math.round(remote.dailyViews))
-        : 0;
-    if (/^\d{4}-\d{2}-\d{2}$/.test(remoteDayKey) && remoteDailyRaw > 0) {
-      mergedDailyCounts[remoteDayKey] = Math.max(mergedDailyCounts[remoteDayKey] || 0, remoteDailyRaw);
+    if (rawDailyViews > 0) {
+      dailyCounts[rawDayKey] = Math.max(dailyCounts[rawDayKey] || 0, rawDailyViews);
     }
 
-    const mergedVisitors = mergeKnownVisitorsLists(local.knownVisitors, remote.knownVisitors);
-    const remoteRegCount =
-      typeof remote.registeredVisitors === 'number' && Number.isFinite(remote.registeredVisitors)
-        ? Math.max(0, Math.round(remote.registeredVisitors))
-        : 0;
-    const remoteTotal =
-      typeof remote.totalViews === 'number' && Number.isFinite(remote.totalViews)
-        ? Math.max(0, Math.round(remote.totalViews))
-        : 0;
-    const dailySum = Object.values(mergedDailyCounts).reduce((acc, n) => acc + n, 0);
-    const nextTotal = Math.max(local.totalViews, remoteTotal, dailySum);
-    const remoteTodayViews =
-      remoteDayKey === today
-        ? Math.max(remoteDailyRaw, mergedDailyCounts[today] || 0)
-        : mergedDailyCounts[today] || 0;
-    const nextDaily = Math.max(local.dailyViews, remoteTodayViews);
-    const nextRegCount = Math.max(local.registeredVisitorsCount, remoteRegCount, mergedVisitors.length);
-
-    if (
-      nextTotal !== local.totalViews ||
-      nextDaily !== local.dailyViews ||
-      nextRegCount !== local.registeredVisitorsCount ||
-      mergedVisitors.length !== local.knownVisitors.length ||
-      Object.keys(mergedDailyCounts).length !== Object.keys(local.dailyCounts).length
-    ) {
-      changed = true;
-    }
-
-    local.totalViews = nextTotal;
-    local.dailyViews = nextDaily;
-    local.dayKey = today;
-    mergedDailyCounts[today] = Math.max(mergedDailyCounts[today] || 0, nextDaily);
-    local.dailyCounts = mergedDailyCounts;
-    local.knownVisitors = mergedVisitors;
-    local.registeredVisitorsCount = nextRegCount;
-    return changed;
-  }
-
-  async function hydrateSiteMetricsFromSupabase(authToken?: string, sbToken?: string): Promise<void> {
-    const now = Date.now();
-    if (hasHydratedSiteMetricsFromSb && now - lastSiteMetricsHydrateMs < 20_000) return;
-    if (siteMetricsHydratePromise) {
-      await siteMetricsHydratePromise;
-      return;
-    }
-    siteMetricsHydratePromise = (async () => {
-      try {
-        await hydrateSupabaseSecretConfig(authToken);
-        const [remoteMetrics, remoteLedger] = await Promise.all([
-          fetchExistingSupabasePayload('app_settings', SITE_METRICS_SETTINGS_ID, {
-            userAccessToken: sbToken,
-          }).catch(() => null),
-          fetchExistingSupabasePayload('app_settings', SITE_VIEWS_LEDGER_SETTINGS_ID, {
-            userAccessToken: sbToken,
-          }).catch(() => null),
-        ]);
-        const local = readSiteMetricsStore();
-        const today = new Date().toISOString().split('T')[0];
-        const c1 = mergeSiteRemotePayload(local, remoteMetrics, today);
-        const c2 = mergeSiteRemotePayload(local, remoteLedger, today);
-        hasHydratedSiteMetricsFromSb = true;
-        lastSiteMetricsHydrateMs = Date.now();
-        if (c1 || c2) {
-          writeSiteMetricsStore(local);
-        }
-      } catch {
-        // Non-fatal
-      } finally {
-        siteMetricsHydratePromise = null;
+    const recordedVisits: Record<string, number> = {};
+    if (parsed?.recordedVisits && typeof parsed.recordedVisits === 'object') {
+      for (const [k, v] of Object.entries(parsed.recordedVisits)) {
+        if (typeof v === 'number' && Number.isFinite(v)) recordedVisits[k] = v;
       }
-    })();
-    await siteMetricsHydratePromise;
-  }
+    }
+    const knownVisitors: Record<string, number> = {};
+    if (parsed?.knownVisitors && typeof parsed.knownVisitors === 'object') {
+      for (const [k, v] of Object.entries(parsed.knownVisitors)) {
+        if (typeof v === 'number' && Number.isFinite(v)) knownVisitors[k] = v;
+      }
+    }
+    const recentSessions: Record<string, number> = {};
+    if (parsed?.recentSessions && typeof parsed.recentSessions === 'object') {
+      for (const [k, v] of Object.entries(parsed.recentSessions)) {
+        if (typeof v === 'number' && Number.isFinite(v)) recentSessions[k] = v;
+      }
+    }
 
-  function persistSiteMetricsToSupabaseAsync(store: SiteMetricsStore, sbToken?: string): void {
-    const snapshot: SiteMetricsStore = {
-      ...store,
-      dailyCounts: { ...store.dailyCounts },
-      knownVisitors: [...store.knownVisitors],
-      recentSessions: { ...store.recentSessions },
+    const sumDaily = Object.values(dailyCounts).reduce((acc, n) => acc + n, 0);
+    const totalViews = Math.max(rawTotalViews, sumDaily);
+    const todayViews = dailyCounts[today] || 0;
+    return {
+      totalViews,
+      dailyViews: todayViews,
+      dayKey: today,
+      dailyCounts,
+      recordedVisits,
+      knownVisitors,
+      recentSessions,
+      updatedAt: typeof parsed?.updatedAt === 'string' && parsed.updatedAt ? parsed.updatedAt : new Date().toISOString(),
     };
-    siteMetricsWriteChain = siteMetricsWriteChain
-      .catch(() => undefined)
-      .then(async () => {
-        try {
-          await hydrateSupabaseSecretConfig();
-          const [remoteMetrics, remoteLedger] = await Promise.all([
-            fetchExistingSupabasePayload('app_settings', SITE_METRICS_SETTINGS_ID, {
-              userAccessToken: sbToken,
-            }).catch(() => null),
-            fetchExistingSupabasePayload('app_settings', SITE_VIEWS_LEDGER_SETTINGS_ID, {
-              userAccessToken: sbToken,
-            }).catch(() => null),
-          ]);
-          const today = new Date().toISOString().split('T')[0];
-          const merged = {
-            ...snapshot,
-            dailyCounts: { ...snapshot.dailyCounts },
-            knownVisitors: [...snapshot.knownVisitors],
-            recentSessions: { ...snapshot.recentSessions },
-          };
-          mergeSiteRemotePayload(merged, remoteMetrics, today);
-          mergeSiteRemotePayload(merged, remoteLedger, today);
-          merged.updatedAt = new Date().toISOString();
+  }
 
-          const live = readSiteMetricsStore();
-          if (merged.totalViews > live.totalViews || merged.dailyViews > live.dailyViews) {
-            live.totalViews = Math.max(live.totalViews, merged.totalViews);
-            live.dailyViews = Math.max(live.dailyViews, merged.dailyViews);
-            live.dailyCounts = mergeDailyCountsMaps(live.dailyCounts, merged.dailyCounts);
-            live.knownVisitors = mergeKnownVisitorsLists(live.knownVisitors, merged.knownVisitors);
-            live.registeredVisitorsCount = Math.max(live.registeredVisitorsCount, merged.registeredVisitorsCount);
-            writeSiteMetricsStore(live);
-          }
-
-          const formatted = pruneAndFormatSiteMetrics(merged);
-          await pushBatchToSupabase(
-            {
-              app_settings: [
-                {
-                  id: SITE_METRICS_SETTINGS_ID,
-                  totalViews: formatted.totalViews,
-                  dailyViews: formatted.dailyViews,
-                  yesterdayViews: formatted.yesterdayViews,
-                  weeklyViews: formatted.weeklyViews,
-                  monthlyViews: formatted.monthlyViews,
-                  registeredVisitors: formatted.registeredVisitors,
-                  dailyCounts: merged.dailyCounts,
-                  knownVisitors: merged.knownVisitors,
-                  dayKey: formatted.dayKey,
-                  updatedAt: merged.updatedAt,
-                },
-                {
-                  id: SITE_VIEWS_LEDGER_SETTINGS_ID,
-                  totalViews: formatted.totalViews,
-                  dailyCounts: merged.dailyCounts,
-                  knownVisitors: merged.knownVisitors,
-                  registeredVisitors: formatted.registeredVisitors,
-                  dayKey: formatted.dayKey,
-                  updatedAt: merged.updatedAt,
-                },
-              ],
-            },
-            { userAccessToken: sbToken }
-          );
-        } catch {
-          // Non-fatal
-        }
-      });
+  // Monotonic merge: NEVER lets an older/lower snapshot reduce lifetime or historical daily counts
+  function mergeSiteMetricsStores(base: SiteMetricsStore, incoming: SiteMetricsStore): SiteMetricsStore {
+    const today = getDayKeyUtc();
+    const dailyCounts: Record<string, number> = { ...base.dailyCounts };
+    for (const [k, v] of Object.entries(incoming.dailyCounts)) {
+      dailyCounts[k] = Math.max(dailyCounts[k] || 0, Math.floor(v));
+    }
+    const recordedVisits: Record<string, number> = { ...base.recordedVisits };
+    for (const [k, v] of Object.entries(incoming.recordedVisits)) {
+      recordedVisits[k] = Math.max(recordedVisits[k] || 0, v);
+    }
+    const knownVisitors: Record<string, number> = { ...base.knownVisitors };
+    for (const [k, v] of Object.entries(incoming.knownVisitors)) {
+      knownVisitors[k] = Math.max(knownVisitors[k] || 0, v);
+    }
+    const recentSessions: Record<string, number> = { ...base.recentSessions };
+    for (const [k, v] of Object.entries(incoming.recentSessions)) {
+      recentSessions[k] = Math.max(recentSessions[k] || 0, v);
+    }
+    const sumDaily = Object.values(dailyCounts).reduce((acc, n) => acc + n, 0);
+    const totalViews = Math.max(base.totalViews, incoming.totalViews, sumDaily);
+    const updatedAt =
+      Date.parse(incoming.updatedAt) >= Date.parse(base.updatedAt)
+        ? incoming.updatedAt
+        : base.updatedAt;
+    return {
+      totalViews,
+      dailyViews: dailyCounts[today] || 0,
+      dayKey: today,
+      dailyCounts,
+      recordedVisits,
+      knownVisitors,
+      recentSessions,
+      updatedAt,
+    };
   }
 
   function readSiteMetricsStore(): SiteMetricsStore {
-    const today = new Date().toISOString().split('T')[0];
-    let diskStore: SiteMetricsStore | null = null;
+    let store = normalizeSiteMetricsRaw(inMemorySiteMetrics);
     try {
       if (fs.existsSync(SITE_METRICS_FILE)) {
-        const parsed = JSON.parse(fs.readFileSync(SITE_METRICS_FILE, 'utf8')) as Partial<SiteMetricsStore> & {
-          dailyCounts?: Record<string, unknown>;
-          knownVisitors?: unknown;
-          registeredVisitorsCount?: unknown;
-        };
-        const dayMatch = parsed.dayKey === today;
-        const dailyCounts = mergeDailyCountsMaps(parsed.dailyCounts, null);
-        const dailyVal = Math.max(
-          dayMatch && typeof parsed.dailyViews === 'number' && Number.isFinite(parsed.dailyViews)
-            ? Math.max(0, Math.round(parsed.dailyViews))
-            : 0,
-          dailyCounts[today] || 0
-        );
-        if (typeof parsed.dayKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.dayKey) && typeof parsed.dailyViews === 'number') {
-          dailyCounts[parsed.dayKey] = Math.max(dailyCounts[parsed.dayKey] || 0, Math.max(0, Math.round(parsed.dailyViews)));
-        }
-        dailyCounts[today] = Math.max(dailyCounts[today] || 0, dailyVal);
-        const knownVisitors = mergeKnownVisitorsLists(parsed.knownVisitors, null);
-        const regCount =
-          typeof parsed.registeredVisitorsCount === 'number' && Number.isFinite(parsed.registeredVisitorsCount)
-            ? Math.max(knownVisitors.length, Math.round(parsed.registeredVisitorsCount))
-            : knownVisitors.length;
-        diskStore = {
-          totalViews: Math.max(
-            typeof parsed.totalViews === 'number' && Number.isFinite(parsed.totalViews)
-              ? Math.max(0, Math.round(parsed.totalViews))
-              : 0,
-            Object.values(dailyCounts).reduce((acc, n) => acc + n, 0)
-          ),
-          dailyViews: dailyVal,
-          dayKey: today,
-          dailyCounts,
-          knownVisitors,
-          registeredVisitorsCount: regCount,
-          recentSessions: parsed.recentSessions && typeof parsed.recentSessions === 'object' ? parsed.recentSessions : {},
-          updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
-        };
+        const parsed = JSON.parse(fs.readFileSync(SITE_METRICS_FILE, 'utf8')) as Partial<SiteMetricsStore>;
+        const diskStore = normalizeSiteMetricsRaw(parsed);
+        store = mergeSiteMetricsStores(store, diskStore);
       }
     } catch {
-      // Fallback
+      // Keep in-memory copy
     }
-    if (inMemorySiteMetrics && diskStore) {
-      const memDayMatch = inMemorySiteMetrics.dayKey === today;
-      const dailyCounts = mergeDailyCountsMaps(diskStore.dailyCounts, inMemorySiteMetrics.dailyCounts);
-      const knownVisitors = mergeKnownVisitorsLists(diskStore.knownVisitors, inMemorySiteMetrics.knownVisitors);
-      const dailyViews = Math.max(
-        memDayMatch ? inMemorySiteMetrics.dailyViews : 0,
-        diskStore.dailyViews,
-        dailyCounts[today] || 0
-      );
-      dailyCounts[today] = Math.max(dailyCounts[today] || 0, dailyViews);
-      const merged: SiteMetricsStore = {
-        totalViews: Math.max(
-          inMemorySiteMetrics.totalViews,
-          diskStore.totalViews,
-          Object.values(dailyCounts).reduce((acc, n) => acc + n, 0)
-        ),
-        dailyViews,
-        dayKey: today,
-        dailyCounts,
-        knownVisitors,
-        registeredVisitorsCount: Math.max(
-          inMemorySiteMetrics.registeredVisitorsCount || 0,
-          diskStore.registeredVisitorsCount || 0,
-          knownVisitors.length
-        ),
-        recentSessions: { ...diskStore.recentSessions, ...inMemorySiteMetrics.recentSessions },
-        updatedAt:
-          Date.parse(inMemorySiteMetrics.updatedAt) >= Date.parse(diskStore.updatedAt)
-            ? inMemorySiteMetrics.updatedAt
-            : diskStore.updatedAt,
-      };
-      inMemorySiteMetrics = merged;
-      return merged;
-    }
-    if (diskStore) {
-      inMemorySiteMetrics = diskStore;
-      return diskStore;
-    }
-    if (inMemorySiteMetrics) {
-      const dayMatch = inMemorySiteMetrics.dayKey === today;
-      const dailyCounts = mergeDailyCountsMaps(inMemorySiteMetrics.dailyCounts, null);
-      const dailyViews = Math.max(dayMatch ? inMemorySiteMetrics.dailyViews : 0, dailyCounts[today] || 0);
-      dailyCounts[today] = Math.max(dailyCounts[today] || 0, dailyViews);
-      return {
-        totalViews: Math.max(inMemorySiteMetrics.totalViews, Object.values(dailyCounts).reduce((acc, n) => acc + n, 0)),
-        dailyViews,
-        dayKey: today,
-        dailyCounts,
-        knownVisitors: [...inMemorySiteMetrics.knownVisitors],
-        registeredVisitorsCount: Math.max(inMemorySiteMetrics.registeredVisitorsCount || 0, inMemorySiteMetrics.knownVisitors.length),
-        recentSessions: { ...inMemorySiteMetrics.recentSessions },
-        updatedAt: inMemorySiteMetrics.updatedAt,
-      };
-    }
-    return {
-      totalViews: 0,
-      dailyViews: 0,
-      dayKey: today,
-      dailyCounts: {},
-      knownVisitors: [],
-      registeredVisitorsCount: 0,
-      recentSessions: {},
-      updatedAt: new Date().toISOString(),
-    };
+    inMemorySiteMetrics = store;
+    return store;
   }
 
-  function writeSiteMetricsStore(store: SiteMetricsStore) {
+  function pruneSiteMetricsMaps(store: SiteMetricsStore): void {
+    const now = Date.now();
+    const activeCutoff = now - 5 * 60 * 1000;
+    const prunedActive: Record<string, number> = {};
+    for (const [k, ts] of Object.entries(store.recentSessions)) {
+      if (typeof ts === 'number' && ts >= activeCutoff) prunedActive[k] = ts;
+    }
+    store.recentSessions = prunedActive;
+
+    const dedupeCutoff = now - 3 * 24 * 60 * 60 * 1000;
+    const prunedVisits: Record<string, number> = {};
+    for (const [k, ts] of Object.entries(store.recordedVisits)) {
+      if (typeof ts === 'number' && ts >= dedupeCutoff) prunedVisits[k] = ts;
+    }
+    store.recordedVisits = prunedVisits;
+
+    // Keep up to 420 days of daily history for accurate weekly/monthly analytics
+    const historyCutoffKey = getOffsetDayKeyUtc(-420);
+    const prunedDaily: Record<string, number> = {};
+    for (const [k, v] of Object.entries(store.dailyCounts)) {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(k) && k >= historyCutoffKey && v > 0) {
+        prunedDaily[k] = Math.floor(v);
+      }
+    }
+    store.dailyCounts = prunedDaily;
+
+    // Cap stored visitor map to newest 50,000 entries to prevent unbounded JSON growth
+    const visitorEntries = Object.entries(store.knownVisitors);
+    if (visitorEntries.length > 50_000) {
+      visitorEntries.sort((a, b) => b[1] - a[1]);
+      store.knownVisitors = Object.fromEntries(visitorEntries.slice(0, 50_000));
+    }
+  }
+
+  function writeSiteMetricsFileSync(store: SiteMetricsStore): void {
     inMemorySiteMetrics = {
       ...store,
       dailyCounts: { ...store.dailyCounts },
-      knownVisitors: [...store.knownVisitors],
+      recordedVisits: { ...store.recordedVisits },
+      knownVisitors: { ...store.knownVisitors },
       recentSessions: { ...store.recentSessions },
     };
     try {
@@ -13553,83 +14009,229 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       fs.writeFileSync(tmp, JSON.stringify(store, null, 2));
       fs.renameSync(tmp, SITE_METRICS_FILE);
     } catch {
-      // Non-fatal
+      // Non-fatal on read-only hosts
     }
   }
 
-  function pruneAndFormatSiteMetrics(store: SiteMetricsStore) {
-    const now = Date.now();
-    const cutoff = now - 15 * 60 * 1000;
-    const pruned: Record<string, number> = {};
-    for (const [k, ts] of Object.entries(store.recentSessions)) {
-      if (typeof ts === 'number' && ts >= cutoff) {
-        pruned[k] = ts;
-      }
+  async function pullSiteMetricsFromDatabase(force = false, sbToken?: string): Promise<SiteMetricsStore> {
+    const local = readSiteMetricsStore();
+    if (!force && Date.now() - lastSiteViewsDbPullAt < SITE_VIEWS_SYNC_TTL_MS) {
+      return local;
     }
-    store.recentSessions = pruned;
-    const today = store.dayKey || new Date().toISOString().split('T')[0];
-    const yesterdayKey = isoDateOffsetDays(today, -1);
-    const yesterdayViews = store.dailyCounts?.[yesterdayKey] || 0;
+    lastSiteViewsDbPullAt = Date.now();
+    try {
+      await hydrateSupabaseSecretConfig(sbToken).catch(() => {});
+      const readOpts = sbToken ? { userAccessToken: sbToken } : undefined;
+      const [remoteLedger, remoteSummary] = await Promise.all([
+        fetchExistingSupabasePayload('app_settings', SITE_VIEWS_DB_ID, readOpts).catch(() => null),
+        fetchExistingSupabasePayload('app_settings', SITE_METRICS_SUMMARY_DB_ID, readOpts).catch(() => null),
+      ]);
+      let merged = local;
+      if (remoteLedger) {
+        merged = mergeSiteMetricsStores(merged, normalizeSiteMetricsRaw(remoteLedger as Partial<SiteMetricsStore>));
+      }
+      if (remoteSummary) {
+        merged = mergeSiteMetricsStores(merged, normalizeSiteMetricsRaw(remoteSummary as Partial<SiteMetricsStore>));
+      }
+      if (remoteLedger || remoteSummary) {
+        pruneSiteMetricsMaps(merged);
+        writeSiteMetricsFileSync(merged);
+        return merged;
+      }
+    } catch {
+      // Non-fatal; keep local store
+    }
+    return local;
+  }
+
+  async function persistSiteMetricsToDatabase(
+    store: SiteMetricsStore,
+    sbToken?: string,
+    options?: { newVisitKey?: string; newVisitDayKey?: string; broadcast?: boolean }
+  ): Promise<SiteMetricsStore> {
+    const snapshot = normalizeSiteMetricsRaw(store);
+    let latestSaved = snapshot;
+    const job = siteViewsWriteQueue.then(async () => {
+      await hydrateSupabaseSecretConfig(sbToken).catch(() => {});
+      const hasWriter = Boolean(resolveWriteClient(sbToken));
+      if (!hasWriter) {
+        writeSiteMetricsFileSync(snapshot);
+        latestSaved = snapshot;
+        return;
+      }
+      const readOpts = sbToken ? { userAccessToken: sbToken } : undefined;
+      // Re-read remote first and monotonically merge to prevent lost updates across serverless instances
+      let toSave = snapshot;
+      try {
+        const [remoteLedger, remoteSummary] = await Promise.all([
+          fetchExistingSupabasePayload('app_settings', SITE_VIEWS_DB_ID, readOpts).catch(() => null),
+          fetchExistingSupabasePayload('app_settings', SITE_METRICS_SUMMARY_DB_ID, readOpts).catch(() => null),
+        ]);
+        let remoteCombined: SiteMetricsStore | null = null;
+        if (remoteLedger) {
+          remoteCombined = normalizeSiteMetricsRaw(remoteLedger as Partial<SiteMetricsStore>);
+        }
+        if (remoteSummary) {
+          const normSummary = normalizeSiteMetricsRaw(remoteSummary as Partial<SiteMetricsStore>);
+          remoteCombined = remoteCombined ? mergeSiteMetricsStores(remoteCombined, normSummary) : normSummary;
+        }
+        if (remoteCombined) {
+          const newKey = options?.newVisitKey;
+          const newDay = options?.newVisitDayKey || getDayKeyUtc();
+          const alreadyInRemote = Boolean(
+            newKey &&
+              remoteLedger &&
+              typeof (remoteLedger as Partial<SiteMetricsStore>).recordedVisits === 'object' &&
+              (remoteLedger as Partial<SiteMetricsStore>).recordedVisits?.[newKey]
+          );
+          toSave = mergeSiteMetricsStores(remoteCombined, snapshot);
+          if (newKey && !alreadyInRemote) {
+            toSave.totalViews = Math.max(toSave.totalViews, remoteCombined.totalViews + 1);
+            toSave.dailyCounts[newDay] = Math.max(
+              toSave.dailyCounts[newDay] || 0,
+              (remoteCombined.dailyCounts[newDay] || 0) + 1
+            );
+            toSave.dailyViews = toSave.dailyCounts[getDayKeyUtc()] || 0;
+          }
+        }
+      } catch {
+        // Proceed with snapshot
+      }
+      pruneSiteMetricsMaps(toSave);
+      const nowIso = new Date().toISOString();
+      toSave.updatedAt = nowIso;
+      const summaryFormatted = formatSiteMetricsResponse(toSave);
+      const dbPayload: Record<string, unknown> = {
+        id: SITE_VIEWS_DB_ID,
+        totalViews: toSave.totalViews,
+        dailyViews: toSave.dailyViews,
+        dayKey: toSave.dayKey,
+        dailyCounts: toSave.dailyCounts,
+        recordedVisits: toSave.recordedVisits,
+        knownVisitors: toSave.knownVisitors,
+        recentSessions: toSave.recentSessions,
+        updatedAt: nowIso,
+      };
+      const summaryPayload: Record<string, unknown> = {
+        id: SITE_METRICS_SUMMARY_DB_ID,
+        ...summaryFormatted,
+        dailyCounts: toSave.dailyCounts,
+        updatedAt: nowIso,
+      };
+      const res = await pushBatchToSupabase({ app_settings: [dbPayload, summaryPayload] }, readOpts);
+      if (res.ok) {
+        writeSiteMetricsFileSync(toSave);
+        lastSiteViewsDbPullAt = Date.now();
+        if (options?.broadcast) {
+          broadcastRealtimeEvent({
+            table: 'app_settings',
+            eventType: 'UPDATE',
+            id: SITE_METRICS_SUMMARY_DB_ID,
+            record: summaryPayload,
+          });
+        }
+      }
+      latestSaved = toSave;
+    });
+    siteViewsWriteQueue = job.catch(() => {
+      // Retry automatically on the next view/heartbeat event
+    });
+    await siteViewsWriteQueue;
+    return latestSaved;
+  }
+
+  function formatSiteMetricsResponse(store: SiteMetricsStore) {
+    pruneSiteMetricsMaps(store);
+    const now = new Date();
+    const todayKey = getDayKeyUtc(now);
+    const yesterdayKey = getOffsetDayKeyUtc(-1, now);
+    const todayViews = store.dailyCounts[todayKey] || 0;
+    const yesterdayViews = store.dailyCounts[yesterdayKey] || 0;
+
     let weeklyViews = 0;
     for (let i = 0; i < 7; i++) {
-      weeklyViews += store.dailyCounts?.[isoDateOffsetDays(today, -i)] || 0;
+      weeklyViews += store.dailyCounts[getOffsetDayKeyUtc(-i, now)] || 0;
     }
+
+    const monthPrefix = todayKey.slice(0, 7);
     let monthlyViews = 0;
-    for (let i = 0; i < 30; i++) {
-      monthlyViews += store.dailyCounts?.[isoDateOffsetDays(today, -i)] || 0;
+    for (const [k, v] of Object.entries(store.dailyCounts)) {
+      if (k.startsWith(monthPrefix)) {
+        monthlyViews += v;
+      }
     }
-    weeklyViews = Math.max(weeklyViews, store.dailyViews);
-    monthlyViews = Math.max(monthlyViews, weeklyViews);
+
     return {
       totalViews: store.totalViews,
-      dailyViews: store.dailyViews,
+      dailyViews: todayViews,
       yesterdayViews,
       weeklyViews,
       monthlyViews,
-      registeredVisitors: Math.max(store.registeredVisitorsCount || 0, store.knownVisitors?.length || 0),
-      persistence: 'supabase+disk',
-      dayKey: today,
-      activeVisitors: Math.max(1, Object.keys(pruned).length),
+      registeredVisitors: Object.keys(store.knownVisitors).length,
+      dayKey: todayKey,
+      activeVisitors: Math.max(1, Object.keys(store.recentSessions).length),
+      persistence: getServerSupabaseConfig().writeConfigured ? 'supabase' : 'server_disk',
       updatedAt: store.updatedAt,
     };
   }
 
+  // Hydrate lifetime site views from permanent database immediately at server startup
+  void pullSiteMetricsFromDatabase(true);
+
   app.get('/api/analytics/site-views', safeAsync(async (req: Request, res: Response) => {
-    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
-    await hydrateSiteMetricsFromSupabase(undefined, extractSupabaseToken(req));
-    const store = readSiteMetricsStore();
-    const formatted = pruneAndFormatSiteMetrics(store);
-    res.json(formatted);
+    const sbToken = extractSupabaseToken(req);
+    const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+    const store = await pullSiteMetricsFromDatabase(forceRefresh, sbToken);
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    res.json(formatSiteMetricsResponse(store));
   }));
 
   app.post('/api/analytics/site-views', safeAsync(async (req: Request, res: Response) => {
-    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
     const sbToken = extractSupabaseToken(req);
-    await hydrateSiteMetricsFromSupabase(undefined, sbToken);
-    const store = readSiteMetricsStore();
+    const store = await pullSiteMetricsFromDatabase(false, sbToken);
+    const now = Date.now();
+    const todayKey = getDayKeyUtc();
     const rawSessionId = typeof req.body?.sessionId === 'string' ? req.body.sessionId.trim().slice(0, 64) : '';
     const ipHint = (req.headers['x-forwarded-for'] || req.ip || 'anon').toString().split(',')[0].trim();
-    const sessionKey = rawSessionId || crypto.createHash('sha256').update(ipHint).digest('hex').slice(0, 16);
-    const incrementView = req.body?.increment !== false;
-    const isNewVisitor = Boolean(sessionKey && !store.knownVisitors.includes(sessionKey));
+    const safeSessionId = rawSessionId.replace(/[^a-zA-Z0-9_\-]/g, '');
+    const sessionKey = safeSessionId || crypto.createHash('sha256').update(ipHint).digest('hex').slice(0, 20);
+    const requestedIncrement = req.body?.increment !== false;
+    const visitDedupeKey = `${todayKey}:${sessionKey}`;
 
-    if (isNewVisitor) {
-      store.knownVisitors = mergeKnownVisitorsLists(store.knownVisitors, [sessionKey]);
-      store.registeredVisitorsCount = Math.max(store.registeredVisitorsCount || 0, store.knownVisitors.length);
-    }
-
-    if (incrementView) {
+    let changed = false;
+    let newVisitKey: string | undefined;
+    const isDuplicateToday = Boolean(store.recordedVisits[visitDedupeKey]);
+    if (requestedIncrement && !isDuplicateToday) {
       store.totalViews += 1;
-      store.dailyViews += 1;
-      store.dailyCounts[store.dayKey] = Math.max(store.dailyCounts[store.dayKey] || 0, store.dailyViews);
+      store.dailyCounts[todayKey] = (store.dailyCounts[todayKey] || 0) + 1;
+      store.dailyViews = store.dailyCounts[todayKey];
+      store.recordedVisits[visitDedupeKey] = now;
+      changed = true;
+      newVisitKey = visitDedupeKey;
     }
-    store.recentSessions[sessionKey] = Date.now();
-    store.updatedAt = new Date().toISOString();
-    const formatted = pruneAndFormatSiteMetrics(store);
-    writeSiteMetricsStore(store);
-    if (incrementView || isNewVisitor) {
-      persistSiteMetricsToSupabaseAsync(store, sbToken);
+    if (!store.knownVisitors[sessionKey]) {
+      store.knownVisitors[sessionKey] = now;
+      changed = true;
     }
+    const prevSessionTs = store.recentSessions[sessionKey] || 0;
+    const shouldSyncHeartbeat = !prevSessionTs || now - prevSessionTs >= 60_000;
+    store.recentSessions[sessionKey] = now;
+    store.dayKey = todayKey;
+    if (changed) {
+      store.updatedAt = new Date(now).toISOString();
+    }
+
+    writeSiteMetricsFileSync(store);
+    const finalStore =
+      changed || shouldSyncHeartbeat
+        ? await persistSiteMetricsToDatabase(store, sbToken, {
+            newVisitKey,
+            newVisitDayKey: todayKey,
+            broadcast: changed || !prevSessionTs,
+          })
+        : store;
+    const formatted = formatSiteMetricsResponse(finalStore);
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
     res.json(formatted);
   }));
 
@@ -13931,76 +14533,17 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     });
   }
 
-  let ledgerHydratedFromSupabase = false;
-  let ledgerHydratePromise: Promise<void> | null = null;
-
-  async function ensureLedgerHydratedFromSupabase(
-    authToken?: string,
-    supabaseAccessToken?: string
-  ): Promise<void> {
-    if (ledgerHydratedFromSupabase) return;
-    if (ledgerHydratePromise) {
-      await ledgerHydratePromise;
-      return;
-    }
-    ledgerHydratePromise = (async () => {
-      try {
-        await hydrateSupabaseSecretConfig(authToken);
-        const merged = await mergeLedgerWithSupabase(authToken, supabaseAccessToken);
-        if (Object.keys(merged.transactions).length > 0 || merged.webhooks.length > 0) {
-          writeLedger(merged);
-        }
-        ledgerHydratedFromSupabase = true;
-      } catch {
-        // Non-fatal
-      } finally {
-        ledgerHydratePromise = null;
-      }
-    })();
-    await ledgerHydratePromise;
-  }
-
-  async function readLipilaTxStoreFromSupabase(
-    authToken?: string,
-    supabaseAccessToken?: string
-  ): Promise<LipilaLedgerStore> {
+  async function readLipilaTxStoreFromSupabase(authToken?: string): Promise<LipilaLedgerStore> {
     try {
       await hydrateSupabaseSecretConfig(authToken);
-      const [payload, tableRes] = await Promise.all([
-        fetchExistingSupabasePayload('app_settings', LIPILA_TX_SETTINGS_ID, {
-          userAccessToken: supabaseAccessToken,
-        }),
-        listLipilaTransactionRowsFromSupabase(2000, {
-          userAccessToken: supabaseAccessToken,
-        }),
-      ]);
+      const payload = await fetchExistingSupabasePayload('app_settings', LIPILA_TX_SETTINGS_ID);
       const rawTxs = payload?.transactions;
       const rawHooks = payload?.webhooks;
-      const transactions: Record<string, LipilaLedgerTransaction> =
-        rawTxs && typeof rawTxs === 'object' && !Array.isArray(rawTxs)
-          ? { ...(rawTxs as Record<string, LipilaLedgerTransaction>) }
-          : {};
-      if (tableRes.ok && Array.isArray(tableRes.rows)) {
-        for (const row of tableRes.rows) {
-          const ref = String(row.paymentReference || row.id || '').trim();
-          if (!ref) continue;
-          const rowTx = row as unknown as LipilaLedgerTransaction;
-          const existing = transactions[ref];
-          if (!existing) {
-            transactions[ref] = rowTx;
-          } else if (existing.status === 'paid' && rowTx.status !== 'paid') {
-            // keep paid record
-          } else if (rowTx.status === 'paid' && existing.status !== 'paid') {
-            transactions[ref] = rowTx;
-          } else {
-            const eTs = Date.parse(existing.updatedAt || existing.createdAt || '') || 0;
-            const rTs = Date.parse(rowTx.updatedAt || rowTx.createdAt || '') || 0;
-            transactions[ref] = rTs >= eTs ? rowTx : existing;
-          }
-        }
-      }
       return {
-        transactions,
+        transactions:
+          rawTxs && typeof rawTxs === 'object' && !Array.isArray(rawTxs)
+            ? { ...(rawTxs as Record<string, LipilaLedgerTransaction>) }
+            : {},
         webhooks: Array.isArray(rawHooks) ? [...(rawHooks as LipilaWebhookLog[])] : [],
       };
     } catch {
@@ -14011,30 +14554,34 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   async function saveLipilaTxToSupabase(
     tx?: LipilaLedgerTransaction,
     webhook?: LipilaWebhookLog,
-    authToken?: string,
-    supabaseAccessToken?: string
+    authToken?: string
   ): Promise<boolean> {
     if (!tx && !webhook) return true;
     return runSerializedLipilaTxOp(async () => {
       try {
         await hydrateSupabaseSecretConfig(authToken);
-        const store = await readLipilaTxStoreFromSupabase(authToken, supabaseAccessToken);
-        let rowToPersist: LipilaLedgerTransaction | undefined;
+        const store = await readLipilaTxStoreFromSupabase(authToken);
         if (tx) {
           const existing = store.transactions[tx.paymentReference];
           const sanitizedTx: LipilaLedgerTransaction = { ...tx, gatewayResponse: undefined };
           if (existing && existing.status === 'paid' && sanitizedTx.status !== 'paid') {
             // Never downgrade an already-paid transaction in persistent storage
-            rowToPersist = { ...existing, updatedAt: new Date().toISOString() };
-            store.transactions[tx.paymentReference] = rowToPersist;
+            store.transactions[tx.paymentReference] = { ...existing, updatedAt: new Date().toISOString() };
           } else {
-            rowToPersist = {
+            store.transactions[tx.paymentReference] = {
               ...(existing || {}),
               ...sanitizedTx,
               workflowStatus: derivePaymentWorkflowStatus(sanitizedTx),
             };
-            store.transactions[tx.paymentReference] = rowToPersist;
           }
+          const entries = Object.entries(store.transactions).sort((a, b) => {
+            const ta = Date.parse(a[1]?.updatedAt || a[1]?.createdAt || '') || 0;
+            const tb = Date.parse(b[1]?.updatedAt || b[1]?.createdAt || '') || 0;
+            return tb - ta;
+          });
+          const capped: Record<string, LipilaLedgerTransaction> = {};
+          for (const [k, v] of entries.slice(0, 500)) capped[k] = v;
+          store.transactions = capped;
         }
         if (webhook) {
           if (!store.webhooks.some((w) => w.dedupeKey === webhook.dedupeKey)) {
@@ -14050,45 +14597,31 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
               receivedAt: webhook.receivedAt,
             };
             store.webhooks.unshift(compactHook);
-            if (store.webhooks.length > 500) {
-              store.webhooks = store.webhooks.slice(0, 500);
+            if (store.webhooks.length > 300) {
+              store.webhooks = store.webhooks.slice(0, 300);
             }
           }
         }
-        const [batchRes, rowRes] = await Promise.all([
-          pushBatchToSupabase(
+        const res = await pushBatchToSupabase({
+          app_settings: [
             {
-              app_settings: [
-                {
-                  id: LIPILA_TX_SETTINGS_ID,
-                  transactions: store.transactions,
-                  webhooks: store.webhooks,
-                  updatedAt: new Date().toISOString(),
-                },
-              ],
+              id: LIPILA_TX_SETTINGS_ID,
+              transactions: store.transactions,
+              webhooks: store.webhooks,
+              updatedAt: new Date().toISOString(),
             },
-            { userAccessToken: supabaseAccessToken }
-          ),
-          rowToPersist
-            ? upsertLipilaTransactionRowInSupabase(
-                rowToPersist as unknown as Record<string, unknown>,
-                { userAccessToken: supabaseAccessToken }
-              )
-            : Promise.resolve({ ok: true }),
-        ]);
-        return batchRes.ok || rowRes.ok;
+          ],
+        });
+        return res.ok;
       } catch {
         return false;
       }
     });
   }
 
-  async function mergeLedgerWithSupabase(
-    authToken?: string,
-    supabaseAccessToken?: string
-  ): Promise<LipilaLedgerStore> {
+  async function mergeLedgerWithSupabase(authToken?: string): Promise<LipilaLedgerStore> {
     const local = readLedger();
-    const sb = await readLipilaTxStoreFromSupabase(authToken, supabaseAccessToken);
+    const sb = await readLipilaTxStoreFromSupabase(authToken);
     const mergedTxs: Record<string, LipilaLedgerTransaction> = { ...sb.transactions };
     for (const [ref, localTx] of Object.entries(local.transactions)) {
       const sbTx = mergedTxs[ref];
@@ -14115,7 +14648,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     mergedHooks.sort((a, b) => Date.parse(b.receivedAt || '') - Date.parse(a.receivedAt || ''));
     return {
       transactions: mergedTxs,
-      webhooks: mergedHooks.slice(0, 500),
+      webhooks: mergedHooks.slice(0, 300),
     };
   }
 
@@ -14170,14 +14703,16 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     try {
       await hydrateSupabaseSecretConfig();
       const txs = await readAwardTxStoreFromSupabase();
-      const existing = txs[referenceId];
-      if (existing && existing.status === 'paid' && tx.status !== 'paid') {
-        txs[referenceId] = { ...existing, updatedAt: new Date().toISOString() };
-      } else {
-        txs[referenceId] = { ...(existing || {}), ...tx };
-      }
+      txs[referenceId] = tx;
+      const entries = Object.entries(txs).sort((a, b) => {
+        const ta = Date.parse(String(a[1]?.updatedAt || a[1]?.createdAt || '')) || 0;
+        const tb = Date.parse(String(b[1]?.updatedAt || b[1]?.createdAt || '')) || 0;
+        return tb - ta;
+      });
+      const capped: Record<string, Record<string, unknown>> = {};
+      for (const [k, v] of entries.slice(0, 500)) capped[k] = v;
       const res = await pushBatchToSupabase({
-        app_settings: [{ id: AWARD_TX_SETTINGS_ID, txs, updatedAt: new Date().toISOString() }],
+        app_settings: [{ id: AWARD_TX_SETTINGS_ID, txs: capped, updatedAt: new Date().toISOString() }],
       });
       return res.ok;
     } catch {
@@ -14206,7 +14741,6 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     paymentReference: string;
     nowIso: string;
     authToken?: string;
-    supabaseAccessToken?: string;
     txRecord?: Record<string, unknown>;
   }): Promise<{ ok: boolean; alreadyFulfilled?: boolean; nextVoteCount?: number; error?: string }> {
     return runSerializedAwardVoteOp(async () => {
@@ -14222,11 +14756,10 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         };
       }
 
-      const [nomPayload, catPayload, campPayload, allSbNominees] = await Promise.all([
+      const [nomPayload, catPayload, campPayload] = await Promise.all([
         fetchExistingSupabasePayload('award_nominees', params.nomineeId).catch(() => null),
         fetchExistingSupabasePayload('award_categories', params.categoryId).catch(() => null),
         fetchExistingSupabasePayload('awards_campaigns', params.campaignId).catch(() => null),
-        listSupabaseRows('award_nominees', 500).catch(() => []),
       ]);
 
       if (!nomPayload) {
@@ -14247,19 +14780,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         award_nominees: [updatedNominee],
       };
 
-      const categoryNomSumAfter = allSbNominees
-        .filter((n) => String(n.categoryId || '') === params.categoryId)
-        .reduce((sum, n) => sum + (String(n.id || '') === params.nomineeId ? nextVoteCount : Math.max(0, Number(n.voteCount || 0))), 0);
-      const campaignNomSumAfter = allSbNominees
-        .filter((n) => String(n.campaignId || '') === params.campaignId)
-        .reduce((sum, n) => sum + (String(n.id || '') === params.nomineeId ? nextVoteCount : Math.max(0, Number(n.voteCount || 0))), 0);
-
       if (catPayload) {
         batch.award_categories = [
           {
             ...catPayload,
             id: params.categoryId,
-            totalVotes: Math.max(0, Number(catPayload.totalVotes || 0) + qty, categoryNomSumAfter),
+            totalVotes: Math.max(0, Number(catPayload.totalVotes || 0) + qty),
             updatedAt: params.nowIso,
           },
         ];
@@ -14270,7 +14796,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           {
             ...campPayload,
             id: params.campaignId,
-            totalVotes: Math.max(0, Number(campPayload.totalVotes || 0) + qty, campaignNomSumAfter),
+            totalVotes: Math.max(0, Number(campPayload.totalVotes || 0) + qty),
             ...(amountZmw > 0
               ? {
                   votingRevenueZmw: Math.round((Number(campPayload.votingRevenueZmw || 0) + amountZmw) * 100) / 100,
@@ -14298,9 +14824,16 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         updatedAt: params.nowIso,
       };
       txs[params.paymentReference] = mergedTx;
-      batch.app_settings = [{ id: AWARD_TX_SETTINGS_ID, txs, updatedAt: params.nowIso }];
+      const entries = Object.entries(txs).sort((a, b) => {
+        const ta = Date.parse(String(a[1]?.updatedAt || a[1]?.createdAt || '')) || 0;
+        const tb = Date.parse(String(b[1]?.updatedAt || b[1]?.createdAt || '')) || 0;
+        return tb - ta;
+      });
+      const capped: Record<string, Record<string, unknown>> = {};
+      for (const [k, v] of entries.slice(0, 500)) capped[k] = v;
+      batch.app_settings = [{ id: AWARD_TX_SETTINGS_ID, txs: capped, updatedAt: params.nowIso }];
 
-      const writeRes = await pushBatchToSupabase(batch, { userAccessToken: params.supabaseAccessToken });
+      const writeRes = await pushBatchToSupabase(batch);
       if (!writeRes.ok) {
         return { ok: false, error: writeRes.error || 'Failed to save vote in Supabase.' };
       }
@@ -14535,62 +15068,6 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
     const gw = await queryLipilaGatewayTransaction(referenceId, amountZmw);
     const nowIso = new Date().toISOString();
-    const regAgeMs = Date.now() - (Date.parse(serializeTimestampMaybe(regData.createdAt) || String(regData.createdAt || '')) || Date.now());
-    const regExpired = (!gw.ok || gw.status === 'pending') && regAgeMs >= 180_000;
-
-    if (regExpired) {
-      const timeoutMsg = 'Nomination payment prompt expired or timed out before Mobile Money confirmation.';
-      if (useLedgerFallback || !regRef || !adminDb) {
-        updateLedgerRegistrationStatus(referenceId, 'timeout', gw.providerTransactionId || '', timeoutMsg);
-      } else {
-        await Promise.all([
-          regRef.set(
-            {
-              paymentStatus: 'timeout',
-              providerTransactionId: gw.providerTransactionId || regData.providerTransactionId || '',
-              statusMessage: timeoutMsg,
-              updatedAt: FieldValue.serverTimestamp(),
-            },
-            { merge: true }
-          ),
-          adminDb.collection('award_payments').doc(referenceId).set(
-            {
-              status: 'timeout',
-              providerTransactionId: gw.providerTransactionId || '',
-              statusMessage: timeoutMsg,
-              updatedAt: FieldValue.serverTimestamp(),
-            },
-            { merge: true }
-          ),
-          adminDb.collection('award_transactions').doc(referenceId).set(
-            {
-              status: 'timeout',
-              providerTransactionId: gw.providerTransactionId || '',
-              statusMessage: timeoutMsg,
-              updatedAt: FieldValue.serverTimestamp(),
-            },
-            { merge: true }
-          ),
-          adminDb.collection('lipila_transactions').doc(referenceId).set(
-            {
-              status: 'timeout',
-              providerTransactionId: gw.providerTransactionId || '',
-              statusMessage: timeoutMsg,
-              updatedAt: FieldValue.serverTimestamp(),
-            },
-            { merge: true }
-          ),
-        ]);
-      }
-      return {
-        ok: true,
-        status: 'timeout',
-        verified: false,
-        approved: false,
-        message: timeoutMsg,
-      };
-    }
-
     if (!gw.ok) {
       return {
         ok: true,
@@ -14673,7 +15150,6 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const nomineeId = String(regData.nomineeId || `nom_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`);
     if (useLedgerFallback || !regRef || !adminDb) {
       fulfillNominationInLedger(referenceId, gw.providerTransactionId, nowIso);
-      publicCatalogCache = null;
       return {
         ok: true,
         status: 'paid',
@@ -14690,126 +15166,115 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         message: 'Payment verified! Your nomination is live in its registered category.',
       };
     }
-    let fsFulfilled = false;
-    try {
-      await adminDb.runTransaction(async (txn) => {
-        const freshReg = await txn.get(regRef);
-        const freshData = freshReg.data() as Record<string, unknown> | undefined;
-        if (freshData?.fulfilled === true && freshData?.status === 'approved') return;
+    await adminDb.runTransaction(async (txn) => {
+      const freshReg = await txn.get(regRef);
+      const freshData = freshReg.data() as Record<string, unknown> | undefined;
+      if (freshData?.fulfilled === true && freshData?.status === 'approved') return;
 
-        const nomineeRef = adminDb.collection('award_nominees').doc(nomineeId);
-        const campaignRef = adminDb.collection('awards_campaigns').doc(String(regData.campaignId));
-        const categoryRef = adminDb.collection('award_categories').doc(String(regData.categoryId));
+      const nomineeRef = adminDb.collection('award_nominees').doc(nomineeId);
+      const campaignRef = adminDb.collection('awards_campaigns').doc(String(regData.campaignId));
+      const categoryRef = adminDb.collection('award_categories').doc(String(regData.categoryId));
 
-        txn.set(
-          nomineeRef,
-          {
-            id: nomineeId,
-            campaignId: String(regData.campaignId),
-            categoryId: String(regData.categoryId),
-            name: String(regData.fullName || ''),
-            bio: String(regData.bio || ''),
-            photoUrl: String(regData.photoUrl || ''),
-            promoImageUrl: String(regData.promoImageUrl || ''),
-            location: String(regData.location || ''),
-            phoneNumber: String(regData.phoneNumber || ''),
-            email: String(regData.email || ''),
-            socialLinks: regData.socialLinks && typeof regData.socialLinks === 'object' ? regData.socialLinks : {},
-            status: 'approved',
-            paymentStatus: 'paid',
-            registrationReference: referenceId,
-            amountPaidZmw: amountZmw,
-            voteCount: 0,
-            isWinner: false,
-            createdAt: FieldValue.serverTimestamp(),
-            updatedAt: FieldValue.serverTimestamp(),
-          },
-          { merge: true }
-        );
+      txn.set(
+        nomineeRef,
+        {
+          id: nomineeId,
+          campaignId: String(regData.campaignId),
+          categoryId: String(regData.categoryId),
+          name: String(regData.fullName || ''),
+          bio: String(regData.bio || ''),
+          photoUrl: String(regData.photoUrl || ''),
+          promoImageUrl: String(regData.promoImageUrl || ''),
+          location: String(regData.location || ''),
+          phoneNumber: String(regData.phoneNumber || ''),
+          email: String(regData.email || ''),
+          socialLinks: regData.socialLinks && typeof regData.socialLinks === 'object' ? regData.socialLinks : {},
+          status: 'approved',
+          paymentStatus: 'paid',
+          registrationReference: referenceId,
+          amountPaidZmw: amountZmw,
+          voteCount: 0,
+          isWinner: false,
+          createdAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
 
-        txn.set(
-          regRef,
-          {
-            nomineeId,
-            status: 'approved',
-            paymentStatus: 'paid',
-            fulfilled: true,
-            providerTransactionId: gw.providerTransactionId,
-            verifiedAt: nowIso,
-            statusMessage: 'Payment verified and nominee automatically approved.',
-            updatedAt: FieldValue.serverTimestamp(),
-          },
-          { merge: true }
-        );
+      txn.set(
+        regRef,
+        {
+          nomineeId,
+          status: 'approved',
+          paymentStatus: 'paid',
+          fulfilled: true,
+          providerTransactionId: gw.providerTransactionId,
+          verifiedAt: nowIso,
+          statusMessage: 'Payment verified and nominee automatically approved.',
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
 
-        txn.set(
-          adminDb.collection('award_payments').doc(referenceId),
-          {
-            status: 'paid',
-            fulfilled: true,
-            providerTransactionId: gw.providerTransactionId,
-            verifiedAt: nowIso,
-            statusMessage: 'Nomination fee confirmed by Lipila.',
-            updatedAt: FieldValue.serverTimestamp(),
-          },
-          { merge: true }
-        );
+      txn.set(
+        adminDb.collection('award_payments').doc(referenceId),
+        {
+          status: 'paid',
+          fulfilled: true,
+          providerTransactionId: gw.providerTransactionId,
+          verifiedAt: nowIso,
+          statusMessage: 'Nomination fee confirmed by Lipila.',
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
 
-        txn.set(
-          adminDb.collection('award_transactions').doc(referenceId),
-          {
-            status: 'paid',
-            fulfilled: true,
-            nomineeId,
-            providerTransactionId: gw.providerTransactionId,
-            verifiedAt: nowIso,
-            statusMessage: 'Nomination fee verified & published.',
-            updatedAt: FieldValue.serverTimestamp(),
-          },
-          { merge: true }
-        );
+      txn.set(
+        adminDb.collection('award_transactions').doc(referenceId),
+        {
+          status: 'paid',
+          fulfilled: true,
+          nomineeId,
+          providerTransactionId: gw.providerTransactionId,
+          verifiedAt: nowIso,
+          statusMessage: 'Nomination fee verified & published.',
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
 
-        txn.set(
-          adminDb.collection('lipila_transactions').doc(referenceId),
-          {
-            status: 'paid',
-            providerTransactionId: gw.providerTransactionId,
-            verifiedAt: nowIso,
-            statusMessage: 'Nomination fee confirmed.',
-            updatedAt: FieldValue.serverTimestamp(),
-          },
-          { merge: true }
-        );
+      txn.set(
+        adminDb.collection('lipila_transactions').doc(referenceId),
+        {
+          status: 'paid',
+          providerTransactionId: gw.providerTransactionId,
+          verifiedAt: nowIso,
+          statusMessage: 'Nomination fee confirmed.',
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
 
-        txn.set(
-          campaignRef,
-          {
-            totalNominees: FieldValue.increment(1),
-            nominationRevenueZmw: FieldValue.increment(amountZmw),
-            totalRevenueZmw: FieldValue.increment(amountZmw),
-            updatedAt: FieldValue.serverTimestamp(),
-          },
-          { merge: true }
-        );
+      txn.set(
+        campaignRef,
+        {
+          totalNominees: FieldValue.increment(1),
+          nominationRevenueZmw: FieldValue.increment(amountZmw),
+          totalRevenueZmw: FieldValue.increment(amountZmw),
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
 
-        txn.set(
-          categoryRef,
-          {
-            nomineeCount: FieldValue.increment(1),
-            updatedAt: FieldValue.serverTimestamp(),
-          },
-          { merge: true }
-        );
-      });
-      fsFulfilled = true;
-    } catch (err) {
-      recordAdminSdkFailure(err);
-      if (!isPermissionDeniedError(err)) throw err;
-    }
-    if (!fsFulfilled) {
-      fulfillNominationInLedger(referenceId, gw.providerTransactionId, nowIso);
-    }
-    publicCatalogCache = null;
+      txn.set(
+        categoryRef,
+        {
+          nomineeCount: FieldValue.increment(1),
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+    });
 
     return {
       ok: true,
@@ -14924,54 +15389,6 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
     const gw = await queryLipilaGatewayTransaction(referenceId, amountZmw);
     const nowIso = new Date().toISOString();
-    const voteAgeMs = Date.now() - (Date.parse(serializeTimestampMaybe(txData.createdAt) || String(txData.createdAt || '')) || Date.now());
-    const voteExpired = (!gw.ok || gw.status === 'pending') && voteAgeMs >= 180_000;
-
-    if (voteExpired) {
-      const timeoutMsg = 'Vote payment prompt expired or timed out before Mobile Money confirmation.';
-      await saveAwardTxInSupabase(referenceId, {
-        ...txData,
-        status: 'timeout',
-        providerTransactionId: gw.providerTransactionId || txData.providerTransactionId || '',
-        statusMessage: timeoutMsg,
-        updatedAt: nowIso,
-      }).catch(() => {});
-      if (useLedgerFallback || !txRef || !adminDb) {
-        updateLedgerTransactionStatus(referenceId, 'timeout', gw.providerTransactionId || '', timeoutMsg);
-      } else {
-        await Promise.all([
-          txRef.set(
-            {
-              status: 'timeout',
-              providerTransactionId: gw.providerTransactionId || txData.providerTransactionId || '',
-              statusMessage: timeoutMsg,
-              updatedAt: FieldValue.serverTimestamp(),
-            },
-            { merge: true }
-          ),
-          adminDb.collection('award_payments').doc(referenceId).set(
-            {
-              status: 'timeout',
-              providerTransactionId: gw.providerTransactionId || '',
-              statusMessage: timeoutMsg,
-              updatedAt: FieldValue.serverTimestamp(),
-            },
-            { merge: true }
-          ),
-          adminDb.collection('lipila_transactions').doc(referenceId).set(
-            {
-              status: 'timeout',
-              providerTransactionId: gw.providerTransactionId || '',
-              statusMessage: timeoutMsg,
-              updatedAt: FieldValue.serverTimestamp(),
-            },
-            { merge: true }
-          ),
-        ]);
-      }
-      return { ok: true, status: 'timeout', verified: false, message: timeoutMsg };
-    }
-
     if (!gw.ok) {
       return {
         ok: true,
@@ -14982,13 +15399,6 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
 
     if (gw.status !== 'paid') {
-      await saveAwardTxInSupabase(referenceId, {
-        ...txData,
-        status: gw.status,
-        providerTransactionId: gw.providerTransactionId || txData.providerTransactionId || '',
-        statusMessage: gw.message,
-        updatedAt: nowIso,
-      }).catch(() => {});
       if (useLedgerFallback || !txRef || !adminDb) {
         updateLedgerTransactionStatus(referenceId, gw.status, gw.providerTransactionId || '', gw.message);
       } else {
@@ -15069,136 +15479,113 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       };
     }
 
-    if (!useLedgerFallback && txRef && adminDb) {
-      let fsVoteSaved = false;
-      try {
-        await adminDb.runTransaction(async (txn) => {
-          const freshTx = await txn.get(txRef);
-          const freshData = freshTx.data() as Record<string, unknown> | undefined;
-          if (freshData?.fulfilled === true) return;
-
-          const nomineeRef = adminDb.collection('award_nominees').doc(String(txData.nomineeId));
-          const categoryRef = adminDb.collection('award_categories').doc(String(txData.categoryId));
-          const campaignRef = adminDb.collection('awards_campaigns').doc(String(txData.campaignId));
-          const voteRef = adminDb.collection('award_votes').doc(referenceId);
-
-          txn.set(voteRef, {
-            id: referenceId,
-            paymentReference: referenceId,
-            providerTransactionId: gw.providerTransactionId,
-            campaignId: String(txData.campaignId),
-            campaignTitle: String(txData.campaignTitle || ''),
-            categoryId: String(txData.categoryId),
-            categoryName: String(txData.categoryName || ''),
-            nomineeId: String(txData.nomineeId),
-            nomineeName: String(txData.nomineeName || ''),
-            voteQuantity,
-            unitPriceZmw: Number(txData.unitPriceZmw || 0),
-            amountPaidZmw: amountZmw,
-            currency: 'ZMW',
-            paymentMethod: String(txData.paymentMethod || 'Mobile Money'),
-            maskedPhone: formatMaskedPhone(String(txData.phoneNumber || '')),
-            status: 'confirmed',
-            verifiedAt: nowIso,
-            createdAt: FieldValue.serverTimestamp(),
-          });
-
-          txn.set(
-            txRef,
-            {
-              status: 'paid',
-              fulfilled: true,
-              providerTransactionId: gw.providerTransactionId,
-              verifiedAt: nowIso,
-              statusMessage: `${voteQuantity} votes confirmed and recorded.`,
-              updatedAt: FieldValue.serverTimestamp(),
-            },
-            { merge: true }
-          );
-
-          txn.set(
-            adminDb.collection('award_payments').doc(referenceId),
-            {
-              status: 'paid',
-              fulfilled: true,
-              providerTransactionId: gw.providerTransactionId,
-              verifiedAt: nowIso,
-              statusMessage: 'Vote payment confirmed by Lipila.',
-              updatedAt: FieldValue.serverTimestamp(),
-            },
-            { merge: true }
-          );
-
-          txn.set(
-            adminDb.collection('lipila_transactions').doc(referenceId),
-            {
-              status: 'paid',
-              providerTransactionId: gw.providerTransactionId,
-              verifiedAt: nowIso,
-              statusMessage: 'Vote payment confirmed.',
-              updatedAt: FieldValue.serverTimestamp(),
-            },
-            { merge: true }
-          );
-
-          txn.set(
-            nomineeRef,
-            { voteCount: FieldValue.increment(voteQuantity), updatedAt: FieldValue.serverTimestamp() },
-            { merge: true }
-          );
-          txn.set(
-            categoryRef,
-            { totalVotes: FieldValue.increment(voteQuantity), updatedAt: FieldValue.serverTimestamp() },
-            { merge: true }
-          );
-          txn.set(
-            campaignRef,
-            {
-              totalVotes: FieldValue.increment(voteQuantity),
-              voteRevenueZmw: FieldValue.increment(amountZmw),
-              totalRevenueZmw: FieldValue.increment(amountZmw),
-              updatedAt: FieldValue.serverTimestamp(),
-            },
-            { merge: true }
-          );
-        });
-        fsVoteSaved = true;
-      } catch (err) {
-        recordAdminSdkFailure(err);
-        if (!isPermissionDeniedError(err)) throw err;
-      }
-      if (fsVoteSaved) {
-        return {
-          ok: true,
-          status: 'paid',
-          verified: true,
-          receipt: {
-            ...receiptBase,
-            providerTransactionId: gw.providerTransactionId,
-            status: 'paid',
-            verifiedAt: nowIso,
-          },
-          message: `Thank you! ${voteQuantity} vote${voteQuantity > 1 ? 's' : ''} counted for ${String(txData.nomineeName || 'nominee')}.`,
-        };
-      }
+    if (useLedgerFallback || !txRef || !adminDb) {
+      return {
+        ok: false,
+        status: 'pending',
+        verified: false,
+        message: sbVoteRes.error || 'Payment verified, retrying vote save. Please tap "Check Status Now".',
+      };
     }
+    await adminDb.runTransaction(async (txn) => {
+      const freshTx = await txn.get(txRef);
+      const freshData = freshTx.data() as Record<string, unknown> | undefined;
+      if (freshData?.fulfilled === true) return;
 
-    // Fallback: record fulfilled vote durably in server awards ledger so public catalog & refreshes retain it cleanly
-    fulfillVoteInLedger(referenceId, gw.providerTransactionId, formatMaskedPhone(String(txData.phoneNumber || '')), nowIso);
-    publicCatalogCache = null;
-    broadcastBatchMutation(
-      {
-        award_nominees: [
-          {
-            id: String(txData.nomineeId || ''),
-            campaignId: String(txData.campaignId || ''),
-            categoryId: String(txData.categoryId || ''),
-            updatedAt: nowIso,
-          },
-        ],
-      },
-      'UPDATE'
-    );
+      const nomineeRef = adminDb.collection('award_nominees').doc(String(txData.nomineeId));
+      const categoryRef = adminDb.collection('award_categories').doc(String(txData.categoryId));
+      const campaignRef = adminDb.collection('awards_campaigns').doc(String(txData.campaignId));
+      const voteRef = adminDb.collection('award_votes').doc(referenceId);
+
+      txn.set(voteRef, {
+        id: referenceId,
+        paymentReference: referenceId,
+        providerTransactionId: gw.providerTransactionId,
+        campaignId: String(txData.campaignId),
+        campaignTitle: String(txData.campaignTitle || ''),
+        categoryId: String(txData.categoryId),
+        categoryName: String(txData.categoryName || ''),
+        nomineeId: String(txData.nomineeId),
+        nomineeName: String(txData.nomineeName || ''),
+        voteQuantity,
+        unitPriceZmw: Number(txData.unitPriceZmw || 0),
+        amountPaidZmw: amountZmw,
+        currency: 'ZMW',
+        paymentMethod: String(txData.paymentMethod || 'Mobile Money'),
+        maskedPhone: formatMaskedPhone(String(txData.phoneNumber || '')),
+        status: 'confirmed',
+        verifiedAt: nowIso,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+
+      txn.set(
+        txRef,
+        {
+          status: 'paid',
+          fulfilled: true,
+          providerTransactionId: gw.providerTransactionId,
+          verifiedAt: nowIso,
+          statusMessage: `${voteQuantity} votes confirmed and recorded.`,
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+
+      txn.set(
+        adminDb.collection('award_payments').doc(referenceId),
+        {
+          status: 'paid',
+          fulfilled: true,
+          providerTransactionId: gw.providerTransactionId,
+          verifiedAt: nowIso,
+          statusMessage: 'Vote payment confirmed by Lipila.',
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+
+      txn.set(
+        adminDb.collection('lipila_transactions').doc(referenceId),
+        {
+          status: 'paid',
+          providerTransactionId: gw.providerTransactionId,
+          verifiedAt: nowIso,
+          statusMessage: 'Vote payment confirmed.',
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+
+      txn.set(
+        nomineeRef,
+        {
+          voteCount: FieldValue.increment(voteQuantity),
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+
+      txn.set(
+        categoryRef,
+        {
+          totalVotes: FieldValue.increment(voteQuantity),
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+
+      txn.set(
+        campaignRef,
+        {
+          totalVotes: FieldValue.increment(voteQuantity),
+          votingRevenueZmw: FieldValue.increment(amountZmw),
+          totalRevenueZmw: FieldValue.increment(amountZmw),
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+    });
+
     return {
       ok: true,
       status: 'paid',
@@ -15209,7 +15596,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         status: 'paid',
         verifiedAt: nowIso,
       },
-      message: `Thank you! ${voteQuantity} vote${voteQuantity > 1 ? 's' : ''} counted for ${String(txData.nomineeName || 'nominee')}.`,
+      message: `Thank you! ${voteQuantity} vote${voteQuantity > 1 ? 's' : ''} recorded for ${String(txData.nomineeName || 'nominee')}.`,
     };
   }
 
@@ -15413,76 +15800,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         : 'Free nomination approved automatically.';
 
       let wroteDurably = false;
-      const sbNomToken = extractSupabaseToken(req);
-      const sbNomPayload: Record<string, unknown> = {
-        id: nomineeId,
-        campaignId,
-        categoryId,
-        name: fullName,
-        bio,
-        photoUrl,
-        promoImageUrl,
-        location,
-        phoneNumber: cleanPhone,
-        email,
-        socialLinks,
-        status: 'approved',
-        paymentStatus: 'free',
-        registrationReference: paymentReference,
-        amountPaidZmw: 0,
-        voteCount: 0,
-        isWinner: false,
-        submittedByUid: req.uid || '',
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      };
-      const sbNomBatch: Partial<Record<SupabaseTableName, Record<string, unknown>[]>> = {
-        award_nominees: [sbNomPayload],
-        award_categories: [
-          {
-            ...category,
-            id: categoryId,
-            nomineeCount: Math.max(0, Number(category.nomineeCount || 0) + 1),
-            updatedAt: nowIso,
-          },
-        ],
-        awards_campaigns: [
-          {
-            ...campaign,
-            id: campaignId,
-            totalNominees: Math.max(0, Number(campaign.totalNominees || 0) + 1),
-            updatedAt: nowIso,
-          },
-        ],
-      };
-      const sbNomRes = await pushBatchToSupabase(sbNomBatch, { userAccessToken: sbNomToken }).catch(() => ({ ok: false }));
-      if (sbNomRes.ok) {
-        wroteDurably = true;
-        publicCatalogCache = null;
-        broadcastBatchMutation(sbNomBatch, 'UPDATE');
-        await saveAwardTxInSupabase(paymentReference, {
-          id: paymentReference,
-          paymentReference,
-          kind: 'nomination',
-          campaignId,
-          campaignTitle: String(campaign.title || 'Zedvevo Local Awards'),
-          categoryId,
-          categoryName: String(category.name || 'Category'),
-          nomineeId,
-          nomineeName: fullName,
-          amount: 0,
-          currency: 'ZMW',
-          paymentMethod: freeMethodLabel,
-          maskedPhone: formatMaskedPhone(cleanPhone),
-          status: 'paid',
-          fulfilled: true,
-          verifiedAt: nowIso,
-          statusMessage: freeStatusMsg,
-          createdAt: nowIso,
-          updatedAt: nowIso,
-        }).catch(() => {});
-      }
-      if (!wroteDurably && adminDb) {
+      if (adminDb) {
         try {
           await adminDb.runTransaction(async (txn) => {
             txn.set(adminDb.collection('award_nominees').doc(nomineeId), {
@@ -15646,12 +15964,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           }),
           signal: AbortSignal.timeout(8_000),
         });
-        if (restRes.ok) {
-          wroteDurably = true;
-        } else {
-          // Fall through cleanly to the durable server awards ledger instead of returning HTTP 403
-          console.warn('[awards-nominee] Firestore REST fallback denied, using server awards ledger:', restRes.status);
+        if (!restRes.ok) {
+          const txt = await restRes.text().catch(() => '');
+          res.status(restRes.status).json({
+            error: `Could not publish admin nominee in Firestore (HTTP ${restRes.status}): ${txt.slice(0, 180)}`,
+          });
+          return;
         }
+        wroteDurably = true;
       }
 
       if (!wroteDurably) {
@@ -15816,48 +16136,15 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
     const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
     const inner = data.data && typeof data.data === 'object' ? (data.data as Record<string, unknown>) : data;
-    const explicitInitSuccess =
-      typeof inner?.isSuccessful === 'boolean'
-        ? inner.isSuccessful
-        : typeof inner?.success === 'boolean'
-          ? inner.success
-          : typeof data?.isSuccessful === 'boolean'
-            ? data.isSuccessful
-            : typeof data?.success === 'boolean'
-              ? data.success
-              : undefined;
-    const gatewayMsg = String(
-      inner?.responseMessage ||
-        inner?.statusDescription ||
-        inner?.statusMessage ||
-        inner?.failureReason ||
-        inner?.message ||
-        inner?.error ||
-        data?.responseMessage ||
-        data?.message ||
-        data?.error ||
-        ''
-    );
+    const gatewayMsg = String(inner?.message || data?.message || '');
     const providerTxId = String(inner?.transactionId || inner?.externalId || inner?.id || '');
     const merchantAccount = String(inner?.merchantAccount || inner?.tillNumber || lipilaCfg.merchantId || '');
     const merchantInstructions = String(
       inner?.instructions || inner?.ussdPrompt || inner?.message || 'Approve the Mobile Money PIN prompt on your phone to complete your nomination.'
     );
 
-    const classifiedInitStatus = classifyLipilaGatewayStatus(
-      inner?.status ?? data?.status ?? (!response.ok || explicitInitSuccess === false ? 'failed' : 'pending'),
-      gatewayMsg,
-      {
-        explicitSuccess: !response.ok ? false : explicitInitSuccess,
-        code: inner?.responseCode ?? data?.responseCode,
-      }
-    );
-    const initFailed =
-      !response.ok ||
-      explicitInitSuccess === false ||
-      ['failed', 'insufficient_funds', 'declined', 'cancelled', 'timeout'].includes(classifiedInitStatus);
-    const initialStatus: LipilaPaymentStatus = initFailed
-      ? (classifiedInitStatus === 'pending' || classifiedInitStatus === 'paid' ? 'failed' : classifiedInitStatus)
+    const initialStatus: LipilaPaymentStatus = !response.ok
+      ? classifyLipilaGatewayStatus('failed', gatewayMsg)
       : 'pending';
 
     let savedPendingInDb = false;
@@ -16012,8 +16299,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       );
     }
 
-    if (initFailed) {
-      res.status(!response.ok ? (response.status === 402 ? 402 : response.status) : 400).json({
+    if (!response.ok) {
+      res.status(response.status === 402 ? 402 : response.status).json({
         configured: true,
         free: false,
         approved: false,
@@ -16124,7 +16411,6 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       let nextVoteCountFromSb: number | undefined;
       let lastPersistError = '';
 
-      const sbVoteToken = extractSupabaseToken(req);
       const sbVoteRes = await incrementAwardVotesInSupabase({
         campaignId,
         categoryId,
@@ -16134,7 +16420,6 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         paymentReference,
         nowIso,
         authToken: req.authToken,
-        supabaseAccessToken: sbVoteToken,
         txRecord: {
           kind: 'vote',
           campaignTitle: String(campaign.title || 'Zedvevo Local Awards'),
@@ -16277,45 +16562,23 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             }),
             signal: AbortSignal.timeout(8_000),
           });
-          if (restRes.ok) {
-            voteWroteDurably = true;
-          } else {
-            // Do not fail admin/free votes with Firestore REST 403 — fall through to durable server ledger
-            console.warn('[awards-vote] Firestore REST fallback denied, recording vote in server awards ledger:', restRes.status);
+          if (!restRes.ok) {
+            const txt = await restRes.text().catch(() => '');
+            res.status(restRes.status).json({
+              error: `Could not record admin vote (HTTP ${restRes.status}): ${txt.slice(0, 180)}`,
+            });
+            return;
           }
+          voteWroteDurably = true;
         }
       }
 
       if (!voteWroteDurably) {
-        // Persist safely in the server awards ledger (unsynced credit is added by /api/awards/public across refreshes)
-        const existingCredits = getLedgerUnsyncedVoteCredits();
-        const prevBonus = existingCredits.byNominee[nomineeId] || 0;
-        const computedNextVotes = Math.max(0, Number(nominee.voteCount || 0) + prevBonus + voteQuantity);
-        nextVoteCountFromSb = computedNextVotes;
-        voteWroteDurably = true;
-        publicCatalogCache = null;
-        broadcastBatchMutation(
-          {
-            award_nominees: [{ ...nominee, id: nomineeId, voteCount: computedNextVotes, updatedAt: nowIso }],
-            award_categories: [
-              {
-                ...category,
-                id: categoryId,
-                totalVotes: Math.max(0, Number(category.totalVotes || 0) + (existingCredits.byCategory[categoryId] || 0) + voteQuantity),
-                updatedAt: nowIso,
-              },
-            ],
-            awards_campaigns: [
-              {
-                ...campaign,
-                id: campaignId,
-                totalVotes: Math.max(0, Number(campaign.totalVotes || 0) + (existingCredits.byCampaign[campaignId] || 0) + voteQuantity),
-                updatedAt: nowIso,
-              },
-            ],
-          },
-          'UPDATE'
-        );
+        res.status(503).json({
+          ok: false,
+          error: lastPersistError || 'Unable to save vote right now. Please try again.',
+        });
+        return;
       }
 
       // Mirror to local ledger marked synced when already stored in Supabase so admin views see it without double-counting
@@ -16455,47 +16718,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
     const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
     const inner = data.data && typeof data.data === 'object' ? (data.data as Record<string, unknown>) : data;
-    const explicitVoteSuccess =
-      typeof inner?.isSuccessful === 'boolean'
-        ? inner.isSuccessful
-        : typeof inner?.success === 'boolean'
-          ? inner.success
-          : typeof data?.isSuccessful === 'boolean'
-            ? data.isSuccessful
-            : typeof data?.success === 'boolean'
-              ? data.success
-              : undefined;
-    const gatewayMsg = String(
-      inner?.responseMessage ||
-        inner?.statusDescription ||
-        inner?.statusMessage ||
-        inner?.failureReason ||
-        inner?.message ||
-        inner?.error ||
-        data?.responseMessage ||
-        data?.message ||
-        data?.error ||
-        ''
-    );
+    const gatewayMsg = String(inner?.message || data?.message || '');
     const providerTxId = String(inner?.transactionId || inner?.externalId || inner?.id || '');
     const merchantAccount = String(inner?.merchantAccount || inner?.tillNumber || lipilaCfg.merchantId || '');
     const merchantInstructions = String(
       inner?.instructions || inner?.ussdPrompt || inner?.message || 'Approve the Mobile Money PIN prompt on your handset to count your votes.'
     );
-    const classifiedVoteInitStatus = classifyLipilaGatewayStatus(
-      inner?.status ?? data?.status ?? (!response.ok || explicitVoteSuccess === false ? 'failed' : 'pending'),
-      gatewayMsg,
-      {
-        explicitSuccess: !response.ok ? false : explicitVoteSuccess,
-        code: inner?.responseCode ?? data?.responseCode,
-      }
-    );
-    const voteInitFailed =
-      !response.ok ||
-      explicitVoteSuccess === false ||
-      ['failed', 'insufficient_funds', 'declined', 'cancelled', 'timeout'].includes(classifiedVoteInitStatus);
-    const initialStatus: LipilaPaymentStatus = voteInitFailed
-      ? (classifiedVoteInitStatus === 'pending' || classifiedVoteInitStatus === 'paid' ? 'failed' : classifiedVoteInitStatus)
+    const initialStatus: LipilaPaymentStatus = !response.ok
+      ? classifyLipilaGatewayStatus('failed', gatewayMsg)
       : 'pending';
 
     let savedPendingVoteInDb = false;
@@ -16625,8 +16855,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       });
     }
 
-    if (voteInitFailed) {
-      res.status(!response.ok ? (response.status === 402 ? 402 : response.status) : 400).json({
+    if (!response.ok) {
+      res.status(response.status === 402 ? 402 : response.status).json({
         configured: true,
         free: false,
         verified: false,
@@ -16707,179 +16937,127 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
   app.post('/api/admin/awards/sync-ledger', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
     if (!isVerifiedAdminRequest(req) || !req.authToken) {
-      res.status(403).json({ error: 'Only verified administrators can sync awards ledger records.' });
+      res.status(403).json({ error: 'Only verified administrators can sync awards ledger records to Firestore.' });
       return;
     }
-    const sbToken = extractSupabaseToken(req);
-    await hydrateSupabaseSecretConfig(req.authToken);
+    if (!firebaseProjectId || !firestoreDatabaseId) {
+      res.status(503).json({ error: 'Firebase project configuration is missing.' });
+      return;
+    }
     const pending = getLedgerSyncPendingItems();
+    const dbPath = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents`;
+    const commitUrl = `https://firestore.googleapis.com/v1/${dbPath}:commit`;
     let syncedNominees = 0;
     let syncedVotes = 0;
     const errors: string[] = [];
-    const nowIso = new Date().toISOString();
 
     for (const nom of pending.nominees) {
-      try {
-        const [camp, cat] = await Promise.all([
-          fetchExistingSupabasePayload('awards_campaigns', nom.campaignId, { userAccessToken: sbToken }).catch(() => null),
-          fetchExistingSupabasePayload('award_categories', nom.categoryId, { userAccessToken: sbToken }).catch(() => null),
-        ]);
-        const sbPayload: Record<string, unknown> = {
-          id: nom.id,
-          campaignId: nom.campaignId,
-          categoryId: nom.categoryId,
-          name: nom.name,
-          bio: nom.bio || '',
-          photoUrl: nom.photoUrl || '',
-          promoImageUrl: nom.promoImageUrl || '',
-          location: nom.location || '',
-          phoneNumber: nom.phoneNumber || '',
-          email: nom.email || '',
-          socialLinks: nom.socialLinks || {},
-          status: 'approved',
-          paymentStatus: nom.paymentStatus || 'free',
-          registrationReference: nom.registrationReference,
-          amountPaidZmw: Number(nom.amountPaidZmw || 0),
-          voteCount: Number(nom.voteCount || 0),
-          isWinner: Boolean(nom.isWinner),
-          submittedByUid: nom.submittedByUid || '',
-          createdAt: nom.createdAt || nowIso,
-          updatedAt: nowIso,
-        };
-        const batch: Partial<Record<SupabaseTableName, Record<string, unknown>[]>> = {
-          award_nominees: [sbPayload],
-        };
-        if (cat) {
-          batch.award_categories = [
-            { ...cat, id: nom.categoryId, nomineeCount: Math.max(0, Number(cat.nomineeCount || 0) + 1), updatedAt: nowIso },
-          ];
-        }
-        if (camp) {
-          batch.awards_campaigns = [
-            { ...camp, id: nom.campaignId, totalNominees: Math.max(0, Number(camp.totalNominees || 0) + 1), updatedAt: nowIso },
-          ];
-        }
-        const sbRes = await pushBatchToSupabase(batch, { userAccessToken: sbToken });
-        if (sbRes.ok) {
-          markLedgerNomineeSynced(nom.id);
-          syncedNominees += 1;
-          publicCatalogCache = null;
-          continue;
-        }
-      } catch {
-        // Fall through to optional Firestore check
-      }
-      if (firebaseProjectId && firestoreDatabaseId) {
-        try {
-          const dbPath = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents`;
-          const commitUrl = `https://firestore.googleapis.com/v1/${dbPath}:commit`;
-          const restRes = await fetch(commitUrl, {
-            method: 'POST',
-            headers: { Authorization: `Bearer ${req.authToken}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              writes: [
-                {
-                  update: {
-                    name: `${dbPath}/award_nominees/${nom.id}`,
-                    fields: {
-                      id: { stringValue: nom.id },
-                      campaignId: { stringValue: nom.campaignId },
-                      categoryId: { stringValue: nom.categoryId },
-                      name: { stringValue: nom.name },
-                      bio: { stringValue: nom.bio || '' },
-                      photoUrl: { stringValue: nom.photoUrl || '' },
-                      promoImageUrl: { stringValue: nom.promoImageUrl || '' },
-                      location: { stringValue: nom.location || '' },
-                      phoneNumber: { stringValue: nom.phoneNumber || '' },
-                      email: { stringValue: nom.email || '' },
-                      status: { stringValue: 'approved' },
-                      paymentStatus: { stringValue: nom.paymentStatus },
-                      registrationReference: { stringValue: nom.registrationReference },
-                      amountPaidZmw: { doubleValue: Number(nom.amountPaidZmw || 0) },
-                      voteCount: { integerValue: String(Math.max(0, Number(nom.voteCount || 0))) },
-                      isWinner: { booleanValue: Boolean(nom.isWinner) },
-                      submittedByUid: { stringValue: nom.submittedByUid || '' },
-                    },
-                  },
+      const restRes = await fetch(commitUrl, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${req.authToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          writes: [
+            {
+              update: {
+                name: `${dbPath}/award_nominees/${nom.id}`,
+                fields: {
+                  id: { stringValue: nom.id },
+                  campaignId: { stringValue: nom.campaignId },
+                  categoryId: { stringValue: nom.categoryId },
+                  name: { stringValue: nom.name },
+                  bio: { stringValue: nom.bio || '' },
+                  photoUrl: { stringValue: nom.photoUrl || '' },
+                  promoImageUrl: { stringValue: nom.promoImageUrl || '' },
+                  location: { stringValue: nom.location || '' },
+                  phoneNumber: { stringValue: nom.phoneNumber || '' },
+                  email: { stringValue: nom.email || '' },
+                  status: { stringValue: 'approved' },
+                  paymentStatus: { stringValue: nom.paymentStatus },
+                  registrationReference: { stringValue: nom.registrationReference },
+                  amountPaidZmw: { doubleValue: Number(nom.amountPaidZmw || 0) },
+                  voteCount: { integerValue: '0' },
+                  isWinner: { booleanValue: Boolean(nom.isWinner) },
+                  submittedByUid: { stringValue: nom.submittedByUid || '' },
                 },
+              },
+              updateTransforms: [
+                { fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' },
+                { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
               ],
-            }),
-            signal: AbortSignal.timeout(8_000),
-          });
-          if (restRes.ok) {
-            markLedgerNomineeSynced(nom.id);
-            syncedNominees += 1;
-          } else {
-            errors.push(`nominee ${nom.id}: HTTP ${restRes.status}`);
-          }
-        } catch (err) {
-          errors.push(`nominee ${nom.id}: ${err instanceof Error ? err.message : 'sync error'}`);
-        }
+            },
+            {
+              transform: {
+                document: `${dbPath}/awards_campaigns/${nom.campaignId}`,
+                fieldTransforms: [
+                  { fieldPath: 'totalNominees', increment: { integerValue: '1' } },
+                  { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+                ],
+              },
+            },
+            {
+              transform: {
+                document: `${dbPath}/award_categories/${nom.categoryId}`,
+                fieldTransforms: [
+                  { fieldPath: 'nomineeCount', increment: { integerValue: '1' } },
+                  { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+                ],
+              },
+            },
+          ],
+        }),
+        signal: AbortSignal.timeout(8_000),
+      });
+      if (restRes.ok) {
+        markLedgerNomineeSynced(nom.id);
+        syncedNominees += 1;
+      } else {
+        errors.push(`nominee ${nom.id}: HTTP ${restRes.status}`);
       }
     }
 
     for (const vote of pending.votes) {
       const qty = Math.max(1, Math.round(Number(vote.voteQuantity || 1)));
-      const sbVoteRes = await incrementAwardVotesInSupabase({
-        campaignId: vote.campaignId,
-        categoryId: vote.categoryId,
-        nomineeId: vote.nomineeId,
-        voteQuantity: qty,
-        amountZmw: Number(vote.amountPaidZmw || 0),
-        paymentReference: vote.paymentReference,
-        nowIso: vote.verifiedAt || nowIso,
-        authToken: req.authToken,
-        supabaseAccessToken: sbToken,
-        txRecord: {
-          kind: 'vote',
-          campaignTitle: vote.campaignTitle,
-          categoryName: vote.categoryName,
-          nomineeName: vote.nomineeName,
-          unitPriceZmw: vote.unitPriceZmw,
-          currency: vote.currency || 'ZMW',
-          paymentMethod: vote.paymentMethod,
-          maskedPhone: vote.maskedPhone,
-          voterName: vote.voterName,
-          createdAt: vote.createdAt || nowIso,
-        },
-      }).catch(() => ({ ok: false }));
-      if (sbVoteRes.ok) {
+      const restRes = await fetch(commitUrl, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${req.authToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          writes: [
+            {
+              transform: {
+                document: `${dbPath}/award_nominees/${vote.nomineeId}`,
+                fieldTransforms: [
+                  { fieldPath: 'voteCount', increment: { integerValue: String(qty) } },
+                  { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+                ],
+              },
+            },
+            {
+              transform: {
+                document: `${dbPath}/award_categories/${vote.categoryId}`,
+                fieldTransforms: [
+                  { fieldPath: 'totalVotes', increment: { integerValue: String(qty) } },
+                  { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+                ],
+              },
+            },
+            {
+              transform: {
+                document: `${dbPath}/awards_campaigns/${vote.campaignId}`,
+                fieldTransforms: [
+                  { fieldPath: 'totalVotes', increment: { integerValue: String(qty) } },
+                  { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+                ],
+              },
+            },
+          ],
+        }),
+        signal: AbortSignal.timeout(8_000),
+      });
+      if (restRes.ok) {
         markLedgerVoteSynced(vote.paymentReference);
         syncedVotes += 1;
-        publicCatalogCache = null;
-        continue;
-      }
-      if (firebaseProjectId && firestoreDatabaseId) {
-        try {
-          const dbPath = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents`;
-          const commitUrl = `https://firestore.googleapis.com/v1/${dbPath}:commit`;
-          const restRes = await fetch(commitUrl, {
-            method: 'POST',
-            headers: { Authorization: `Bearer ${req.authToken}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              writes: [
-                {
-                  transform: {
-                    document: `${dbPath}/award_nominees/${vote.nomineeId}`,
-                    fieldTransforms: [
-                      { fieldPath: 'voteCount', increment: { integerValue: String(qty) } },
-                      { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
-                    ],
-                  },
-                },
-              ],
-            }),
-            signal: AbortSignal.timeout(8_000),
-          });
-          if (restRes.ok) {
-            markLedgerVoteSynced(vote.paymentReference);
-            syncedVotes += 1;
-          } else {
-            errors.push(`vote ${vote.paymentReference}: HTTP ${restRes.status}`);
-          }
-        } catch (err) {
-          errors.push(`vote ${vote.paymentReference}: ${err instanceof Error ? err.message : 'sync error'}`);
-        }
+      } else {
+        errors.push(`vote ${vote.paymentReference}: HTTP ${restRes.status}`);
       }
     }
 
@@ -16891,7 +17069,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.status(403).json({ error: 'Only verified administrators can inspect awards financial ledgers.' });
       return;
     }
-    const [campaigns, categories, nominees, initialTransactions, payments, votes, registrations, webhooks, auditLogs] = await Promise.all([
+    const [campaigns, categories, nominees, transactions, payments, votes, registrations, webhooks, auditLogs] = await Promise.all([
       listAwardCollection('awards_campaigns', 200, req.authToken),
       listAwardCollection('award_categories', 300, req.authToken),
       listAwardCollection('award_nominees', 1000, req.authToken),
@@ -16902,7 +17080,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       listAwardCollection('award_webhook_events', 250, req.authToken),
       listAwardCollection('admin_audit_logs', 200, req.authToken),
     ]);
-    let ledgerSnap = getAdminLedgerSnapshot();
+    const ledgerSnap = getAdminLedgerSnapshot();
     const mergeUniqueById = (primary: Record<string, unknown>[], fallback: Array<Record<string, unknown>>) => {
       const byId = new Map<string, Record<string, unknown>>();
       for (const row of fallback) {
@@ -16922,36 +17100,6 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           verifiedAt: serializeTimestampMaybe(r.verifiedAt) || r.verifiedAt,
         }))
         .sort((a, b) => Date.parse(String(b.createdAt || '')) - Date.parse(String(a.createdAt || '')));
-
-    const preMergedTxs = mergeUniqueById(initialTransactions, ledgerSnap.transactions as unknown as Record<string, unknown>[]);
-    const pendingAwardRefs = preMergedTxs
-      .filter((t) => {
-        if (String(t.status || '') !== 'pending') return false;
-        const createdMs = Date.parse(String(serializeTimestampMaybe(t.createdAt) || t.createdAt || '')) || 0;
-        return Date.now() - createdMs >= 8_000;
-      })
-      .slice(0, 8)
-      .map((t) => String(t.paymentReference || t.id || '').trim())
-      .filter(Boolean);
-
-    let transactions = initialTransactions;
-    if (pendingAwardRefs.length > 0 && getEffectiveLipilaConfig().apiKey) {
-      await Promise.all(
-        pendingAwardRefs.map(async (ref) => {
-          try {
-            if (ref.startsWith('ZED-NOM-')) {
-              await verifyAndFulfillNomineeRegistration(ref);
-            } else if (ref.startsWith('ZED-VOTE-')) {
-              await verifyAndFulfillPublicVote(ref);
-            }
-          } catch {
-            // ignore individual reconcile error
-          }
-        })
-      );
-      ledgerSnap = getAdminLedgerSnapshot();
-      transactions = await listAwardCollection('award_transactions', 400, req.authToken);
-    }
 
     const mergedNominees = mergeUniqueById(nominees, ledgerSnap.nominees);
     const mergedTransactions = mergeUniqueById(transactions, ledgerSnap.transactions as unknown as Record<string, unknown>[]);
@@ -17104,10 +17252,16 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const hasSiteInTitle = meta.title.toLowerCase().includes(siteName.toLowerCase());
     const creatorDiffersFromSite =
       Boolean(meta.creatorName) && meta.creatorName.trim().toLowerCase() !== siteName.trim().toLowerCase();
+    const isYouTubeMeta =
+      !options?.noindex &&
+      meta.type === 'video' &&
+      Boolean(meta.youtubeId && /^[a-zA-Z0-9_-]{11}$/.test(meta.youtubeId.trim()));
     const fullTitle = options?.noindex
       ? `Content Unavailable | ${siteName}`
       : meta.type === 'home'
       ? siteName
+      : isYouTubeMeta
+      ? `${meta.title} — ${artistWithFeat}${viewCountNum > 0 ? ` (${viewsLabel})` : ''} | ${siteName}`
       : meta.type === 'song' || meta.type === 'video'
       ? `${meta.title} — ${artistWithFeat} (${viewsLabel}) | ${siteName}`
       : meta.type === 'nominee'
@@ -17123,6 +17277,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         ? `This item on ${siteName} is unavailable or private.`
         : meta.type === 'home'
         ? sharingCfg.defaultDescription || `${siteName} — Music, Videos, Podcasts & Local Awards.`
+        : isYouTubeMeta && meta.description && meta.description.trim()
+        ? `${viewCountNum > 0 && !meta.description.includes(' views') ? `${viewsLabel} • ` : ''}${meta.description.trim()}`
         : meta.type === 'song' || meta.type === 'video'
         ? `${artistWithFeat} • ${meta.title} • ${viewsLabel}${meta.type === 'song' ? ' • Stream & Download on ' : ' • Watch on '}${siteName}.`
         : meta.type === 'nominee'
@@ -17159,9 +17315,24 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const publicBase = process.env.PUBLIC_SHARE_BASE_URL ? PUBLIC_SHARE_BASE_URL : origin;
     const isLocalHost = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(publicBase);
     const imageOrigin = isLocalHost ? publicBase : publicBase.replace(/^http:\/\//i, 'https://');
+    const isYouTubeVideo =
+      !options?.noindex &&
+      meta.type === 'video' &&
+      Boolean(meta.youtubeId && /^[a-zA-Z0-9_-]{11}$/.test(meta.youtubeId.trim()));
+    const ytIdForOg = isYouTubeVideo ? meta.youtubeId!.trim() : '';
+    const ytThumbCandidate = [meta.thumbnailUrl, meta.ogImageUrl].find(
+      (u) => typeof u === 'string' && /^https:\/\/(i|img)\.ytimg\.com\//i.test(u.trim())
+    );
+    const ytOgImage = isYouTubeVideo
+      ? (ytThumbCandidate || `https://i.ytimg.com/vi/${ytIdForOg}/hqdefault.jpg`).trim()
+      : '';
     const absImage = options?.noindex
       ? `${imageOrigin}/api/og/home/home.jpg?v=${versionTag}`
-      : `${imageOrigin}/api/og/${encodeURIComponent(meta.type)}/${ogKey}.jpg?v=${versionTag}`;
+      : isYouTubeVideo
+        ? ytOgImage
+        : `${imageOrigin}/api/og/${encodeURIComponent(meta.type)}/${ogKey}.jpg?v=${versionTag}`;
+    const ogImgWidth = isYouTubeVideo ? (ytOgImage.includes('maxresdefault') ? '1280' : '480') : '1200';
+    const ogImgHeight = isYouTubeVideo ? (ytOgImage.includes('maxresdefault') ? '720' : '360') : '630';
 
     const canonicalBase = process.env.PUBLIC_SHARE_BASE_URL ? PUBLIC_SHARE_BASE_URL : origin;
     const canonicalUrl = `${canonicalBase}${canonicalPath}`;
@@ -17192,6 +17363,15 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             uploadDate: meta.releaseDate || meta.updatedAt,
             author: { '@type': 'Person', name: meta.creatorName },
             url: canonicalUrl,
+            ...(viewCountNum > 0
+              ? {
+                  interactionStatistic: {
+                    '@type': 'InteractionCounter',
+                    interactionType: 'https://schema.org/WatchAction',
+                    userInteractionCount: viewCountNum,
+                  },
+                }
+              : {}),
           }
         : meta.type === 'song'
         ? {
@@ -17281,8 +17461,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       `<meta property="og:image" content="${escapeHtmlAttr(absImage)}" />`,
       `<meta property="og:image:secure_url" content="${escapeHtmlAttr(absImage)}" />`,
       `<meta property="og:image:type" content="image/jpeg" />`,
-      `<meta property="og:image:width" content="1200" />`,
-      `<meta property="og:image:height" content="630" />`,
+      `<meta property="og:image:width" content="${ogImgWidth}" />`,
+      `<meta property="og:image:height" content="${ogImgHeight}" />`,
       `<meta property="og:image:alt" content="${escapeHtmlAttr(imgAlt)}" />`,
       `<meta name="twitter:card" content="summary_large_image" />`,
       `<meta name="twitter:title" content="${escapeHtmlAttr(fullTitle)}" />`,
@@ -17381,6 +17561,16 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           shareType = 'video';
           shareKey = req.query.shareVideo.trim();
           canonicalPath = `/video/${encodeURIComponent(shareKey)}`;
+        } else if (
+          (typeof req.query.v === 'string' && extractYouTubeId(req.query.v)) ||
+          (typeof req.query.watch === 'string' && extractYouTubeId(req.query.watch)) ||
+          (typeof req.query.youtube === 'string' && extractYouTubeId(req.query.youtube))
+        ) {
+          const rawYt = String(req.query.v || req.query.watch || req.query.youtube || '').trim();
+          const ytId = extractYouTubeId(rawYt)!;
+          shareType = 'video';
+          shareKey = ytId;
+          canonicalPath = `/video/${encodeURIComponent(ytId)}`;
         } else if (typeof req.query.sharePost === 'string' && req.query.sharePost.trim()) {
           shareType = 'post';
           shareKey = req.query.sharePost.trim();
@@ -19667,6 +19857,63 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           ? requestedRole === 'admin'
           : Boolean(basePublic.isAdmin ?? basePublic.role === 'admin');
 
+    // Validate & normalize optional real-time YouTube channel link for artist profiles
+    const existingSocial =
+      basePublic.socialLinks && typeof basePublic.socialLinks === 'object'
+        ? (basePublic.socialLinks as Record<string, unknown>)
+        : {};
+    const hasYtChannelField =
+      body.youtubeChannelUrl !== undefined ||
+      (body.socialLinks &&
+        typeof body.socialLinks === 'object' &&
+        (body.socialLinks as Record<string, unknown>).youtube !== undefined);
+    const rawYtChannelInput =
+      body.youtubeChannelUrl !== undefined
+        ? body.youtubeChannelUrl
+        : body.socialLinks && typeof body.socialLinks === 'object'
+          ? (body.socialLinks as Record<string, unknown>).youtube
+          : undefined;
+    let resolvedYoutubeChannelUrl: string | undefined =
+      typeof basePublic.youtubeChannelUrl === 'string' && basePublic.youtubeChannelUrl.trim()
+        ? basePublic.youtubeChannelUrl.trim()
+        : typeof existingSocial.youtube === 'string' && existingSocial.youtube.trim()
+          ? existingSocial.youtube.trim()
+          : undefined;
+    let resolvedYoutubeChannelId: string | undefined =
+      typeof basePublic.youtubeChannelId === 'string' && basePublic.youtubeChannelId.trim()
+        ? basePublic.youtubeChannelId.trim()
+        : undefined;
+
+    if (hasYtChannelField) {
+      const trimmedYt = typeof rawYtChannelInput === 'string' ? rawYtChannelInput.trim() : '';
+      if (!trimmedYt) {
+        resolvedYoutubeChannelUrl = undefined;
+        resolvedYoutubeChannelId = undefined;
+      } else {
+        const normalizedYt = normalizeYouTubeChannelInput(trimmedYt);
+        if (!normalizedYt) {
+          res.status(400).json({
+            ok: false,
+            error: 'Please enter a valid YouTube channel link (e.g. https://www.youtube.com/@artist or channel URL).',
+          });
+          return;
+        }
+        resolvedYoutubeChannelUrl = normalizedYt.channelUrl;
+        if (normalizedYt.channelId) {
+          resolvedYoutubeChannelId = normalizedYt.channelId;
+        } else if (typeof body.youtubeChannelId === 'string' && /^UC[a-zA-Z0-9_-]{16,36}$/.test(body.youtubeChannelId.trim())) {
+          resolvedYoutubeChannelId = body.youtubeChannelId.trim();
+        }
+      }
+    }
+
+    const nextSocialLinks: Record<string, unknown> = { ...existingSocial };
+    if (resolvedYoutubeChannelUrl) {
+      nextSocialLinks.youtube = resolvedYoutubeChannelUrl;
+    } else if (hasYtChannelField) {
+      delete nextSocialLinks.youtube;
+    }
+
     const publicUpdates: Record<string, unknown> = {
       uid: targetUid,
       displayName,
@@ -19698,6 +19945,17 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       ...(typeof body.coverUrl === 'string' ? { coverUrl: body.coverUrl.trim().slice(0, 2048) } : basePublic.coverUrl ? { coverUrl: basePublic.coverUrl } : {}),
       ...(typeof body.contactEmail === 'string' ? { contactEmail: body.contactEmail.trim().slice(0, 254) } : nextEmail ? { contactEmail: nextEmail } : {}),
       ...(typeof body.contactPhone === 'string' ? { contactPhone: body.contactPhone.trim().slice(0, 40) } : basePublic.contactPhone ? { contactPhone: basePublic.contactPhone } : {}),
+      ...(Object.keys(nextSocialLinks).length > 0 || hasYtChannelField ? { socialLinks: nextSocialLinks } : {}),
+      ...(resolvedYoutubeChannelUrl
+        ? { youtubeChannelUrl: resolvedYoutubeChannelUrl }
+        : hasYtChannelField
+          ? { youtubeChannelUrl: '' }
+          : {}),
+      ...(resolvedYoutubeChannelId
+        ? { youtubeChannelId: resolvedYoutubeChannelId }
+        : hasYtChannelField
+          ? { youtubeChannelId: '' }
+          : {}),
     };
 
     const updatedUserDoc: Record<string, unknown> = {
@@ -19729,6 +19987,17 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         city: String(publicUpdates.city || baseArtist.city || 'Lusaka').slice(0, 80),
         bio: String(publicUpdates.bio || baseArtist.bio || '').slice(0, 1000),
         ...(preservedArtistAvatar ? { avatarUrl: preservedArtistAvatar } : {}),
+        ...(resolvedYoutubeChannelUrl
+          ? { youtubeChannelUrl: resolvedYoutubeChannelUrl }
+          : hasYtChannelField
+            ? { youtubeChannelUrl: '' }
+            : {}),
+        ...(resolvedYoutubeChannelId
+          ? { youtubeChannelId: resolvedYoutubeChannelId }
+          : hasYtChannelField
+            ? { youtubeChannelId: '' }
+            : {}),
+        ...(Object.keys(nextSocialLinks).length > 0 || hasYtChannelField ? { socialLinks: nextSocialLinks } : {}),
         verified: Boolean(publicUpdates.verified),
         followersCount: Number(publicUpdates.followersCount ?? 0),
         followingCount: Number(publicUpdates.followingCount ?? 0),

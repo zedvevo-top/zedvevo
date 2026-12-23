@@ -41,7 +41,6 @@ import { ZedvevoWatermark } from '../ZedvevoWatermark';
 import { SmartImage } from '../SmartImage';
 import { ZedvevoVideoPlayer } from '../video/ZedvevoVideoPlayer';
 import { registerShareMetadata } from '../../services/uploadService';
-import { isZedvevoHostedMediaUrl } from '../../utils/mediaMetadata';
 import {
   disarmDownloadPopunderScripts,
   triggerAdsterraPopunderOnDownload,
@@ -281,6 +280,29 @@ export const VideosView: React.FC<VideosViewProps> = ({
   const followTargetUid = activeVideo?.artistId || matchedCreatorProfile?.uid || null;
   const isFollowingCreator = followTargetUid ? followedArtistIds.has(followTargetUid) : false;
 
+  const [hydratedYouTubeStats, setHydratedYouTubeStats] = useState<
+    Record<string, { views: number; likes: number; duration?: string }>
+  >({});
+
+  const isZedvevoHostedDownloadUrl = (raw?: string): boolean => {
+    const trimmed = (raw || '').trim();
+    if (!trimmed) return false;
+    if (trimmed.startsWith('/uploads/') || trimmed.startsWith('/api/uploads/')) return true;
+    if (/^https?:\/\//i.test(trimmed)) {
+      try {
+        const parsed = new URL(trimmed);
+        return (
+          parsed.pathname.startsWith('/uploads/') ||
+          parsed.pathname.startsWith('/api/uploads/') ||
+          /\/storage\/v1\/object\/(public|sign|authenticated)\//i.test(parsed.pathname)
+        );
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  };
+
   const currentTitle = activeEmbedVideo?.title || activeVideo?.title || 'Zedvevo Stream';
   const currentArtistName =
     activeEmbedVideo?.channelTitle || activeVideo?.channelName || activeVideo?.artistName || 'Zedvevo Videos';
@@ -289,11 +311,44 @@ export const VideosView: React.FC<VideosViewProps> = ({
     activeVideo?.thumbnailUrl ||
     (activeEmbedVideo?.youtubeId ? `https://i.ytimg.com/vi/${activeEmbedVideo.youtubeId}/hqdefault.jpg` : '');
   const currentYoutubeId = activeEmbedVideo?.youtubeId || activeVideo?.youtubeId;
-  const currentViews = activeEmbedVideo?.viewCount ?? activeVideo?.views ?? 0;
+  const baseVideoViews = activeEmbedVideo?.viewCount ?? activeVideo?.views ?? 0;
+  const hydratedYt = currentYoutubeId ? hydratedYouTubeStats[currentYoutubeId] : undefined;
+  const currentViews =
+    baseVideoViews > 0 ? baseVideoViews : hydratedYt?.views ?? 0;
   const currentPublishedAt = activeEmbedVideo?.publishedAt || activeVideo?.releaseDate || '';
   const currentDescription = activeEmbedVideo?.description || activeVideo?.description || '';
-  const currentLikesCount = activeVideo?.likes ?? activeEmbedVideo?.likeCount ?? 0;
+  const currentLikesCount =
+    (activeVideo?.likes ?? activeEmbedVideo?.likeCount ?? 0) > 0
+      ? (activeVideo?.likes ?? activeEmbedVideo?.likeCount ?? 0)
+      : (hydratedYt?.likes ?? 0);
   const currentDislikesCount = activeVideo?.dislikes ?? 0;
+
+  useEffect(() => {
+    const ytId = currentYoutubeId;
+    if (!ytId || baseVideoViews > 0 || hydratedYouTubeStats[ytId]) return;
+    let cancelled = false;
+    void fetch(`/api/share/meta?type=video&key=${encodeURIComponent(ytId)}`, { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((meta: { views?: number; plays?: number; likes?: number; duration?: string } | null) => {
+        if (cancelled || !meta) return;
+        const vCount = Number(meta.views ?? meta.plays ?? 0);
+        const lCount = Number(meta.likes ?? 0);
+        if (vCount > 0 || lCount > 0) {
+          setHydratedYouTubeStats((prev) => ({
+            ...prev,
+            [ytId]: {
+              views: Number.isFinite(vCount) ? vCount : 0,
+              likes: Number.isFinite(lCount) ? lCount : 0,
+              duration: meta.duration,
+            },
+          }));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [currentYoutubeId, baseVideoViews]);
   const currentArtistAvatar = activeVideo?.authorAvatarUrl || matchedCreatorProfile?.avatarUrl || adminSettings.playerLogoUrl || adminSettings.logoUrl;
   const currentVerified = Boolean(activeVideo?.verified || matchedCreatorProfile?.verified || currentArtistName.toLowerCase().includes('zedvevo'));
   const currentChannelKey = followTargetUid || `yt_ch_${currentArtistName.toLowerCase().replace(/[^a-z0-9]/g, '_')}`;
@@ -500,7 +555,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
 
   const canDownloadCurrent = Boolean(
     activeVideo &&
-      isZedvevoHostedMediaUrl(activeVideo.allowedDownloadUrl || activeVideo.videoUrl) &&
+      isZedvevoHostedDownloadUrl(activeVideo.allowedDownloadUrl || activeVideo.videoUrl) &&
       activeVideo.downloadPermitted !== false &&
       adminSettings.playerDefaultDownloadsEnabled !== false &&
       adminSettings.defaultDownloadsEnabled !== false
@@ -1613,7 +1668,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
                           const fileUrl = matched ? (matched.allowedDownloadUrl || matched.videoUrl) : undefined;
                           const canDl = Boolean(
                             fileUrl &&
-                              isZedvevoHostedMediaUrl(fileUrl) &&
+                              isZedvevoHostedDownloadUrl(fileUrl) &&
                               matched?.downloadPermitted !== false &&
                               adminSettings.playerDefaultDownloadsEnabled !== false &&
                               adminSettings.defaultDownloadsEnabled !== false
@@ -1706,7 +1761,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
                           const fileUrl = matched ? (matched.allowedDownloadUrl || matched.videoUrl) : undefined;
                           const canDl = Boolean(
                             fileUrl &&
-                              isZedvevoHostedMediaUrl(fileUrl) &&
+                              isZedvevoHostedDownloadUrl(fileUrl) &&
                               matched?.downloadPermitted !== false &&
                               adminSettings.playerDefaultDownloadsEnabled !== false &&
                               adminSettings.defaultDownloadsEnabled !== false
@@ -1821,7 +1876,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
                           const fileUrl = video.allowedDownloadUrl || video.videoUrl;
                           const canDl = Boolean(
                             fileUrl &&
-                              isZedvevoHostedMediaUrl(fileUrl) &&
+                              isZedvevoHostedDownloadUrl(fileUrl) &&
                               video.downloadPermitted !== false &&
                               adminSettings.playerDefaultDownloadsEnabled !== false &&
                               adminSettings.defaultDownloadsEnabled !== false

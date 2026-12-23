@@ -21,9 +21,12 @@ import {
   Building2,
   Share2,
   Check,
+  ExternalLink,
+  RefreshCw,
+  Youtube,
 } from 'lucide-react';
 import { useZedvevo, makeContentSlug } from '../../context/ZedvevoContext';
-import { PublicProfile } from '../../types';
+import { PublicProfile, YouTubeChannelVideo } from '../../types';
 import { AdSlot } from '../AdSlot';
 import { SmartImage } from '../SmartImage';
 import { ZedvevoWatermark } from '../ZedvevoWatermark';
@@ -74,6 +77,10 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
     loading: boolean;
   } | null>(null);
   const [profileFollowers, setProfileFollowers] = useState<PublicProfile[]>([]);
+  const [channelVideos, setChannelVideos] = useState<YouTubeChannelVideo[]>([]);
+  const [channelVideosLoading, setChannelVideosLoading] = useState(false);
+  const [channelVideosError, setChannelVideosError] = useState('');
+  const [channelMeta, setChannelMeta] = useState<{ title: string; url: string } | null>(null);
 
   useEffect(() => {
     setProfileSectionTab('popular');
@@ -108,6 +115,75 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
     .sort((a, b) => Number(Boolean(b.featured)) - Number(Boolean(a.featured)) || b.followersCount - a.followersCount);
 
   const selectedProfile = selectedArtistId ? profiles.find((p) => p.uid === selectedArtistId) || null : null;
+  const selectedLinkedYouTubeUrl =
+    selectedProfile?.youtubeChannelUrl || selectedProfile?.socialLinks?.youtube || '';
+
+  const loadArtistChannelVideos = async (uid: string, channelUrl: string, forceRefresh = false) => {
+    if (!uid || !channelUrl.trim()) {
+      setChannelVideos([]);
+      setChannelMeta(null);
+      setChannelVideosError('');
+      return;
+    }
+    setChannelVideosLoading(true);
+    setChannelVideosError('');
+    try {
+      const res = await fetch(
+        `/api/youtube/channel-videos?channel=${encodeURIComponent(channelUrl.trim())}&uid=${encodeURIComponent(uid)}${
+          forceRefresh ? '&refresh=1' : ''
+        }`
+      );
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json?.ok) {
+        setChannelVideos([]);
+        setChannelVideosError(json?.error || 'Could not load YouTube channel videos right now.');
+      } else {
+        setChannelMeta(json.channel ? { title: json.channel.title, url: json.channel.url } : null);
+        setChannelVideos(Array.isArray(json.videos) ? json.videos : []);
+      }
+    } catch {
+      setChannelVideosError('Unable to sync live YouTube channel videos right now.');
+    } finally {
+      setChannelVideosLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!selectedProfile?.uid || !selectedLinkedYouTubeUrl) {
+      setChannelVideos([]);
+      setChannelMeta(null);
+      setChannelVideosError('');
+      return;
+    }
+    let cancelled = false;
+    setChannelVideosLoading(true);
+    setChannelVideosError('');
+    fetch(
+      `/api/youtube/channel-videos?channel=${encodeURIComponent(selectedLinkedYouTubeUrl)}&uid=${encodeURIComponent(
+        selectedProfile.uid
+      )}`
+    )
+      .then((res) => res.json().catch(() => ({})).then((json) => ({ ok: res.ok, json })))
+      .then(({ ok, json }) => {
+        if (cancelled) return;
+        if (!ok || !json?.ok) {
+          setChannelVideos([]);
+          setChannelVideosError(json?.error || 'Could not load YouTube channel videos.');
+        } else {
+          setChannelMeta(json.channel ? { title: json.channel.title, url: json.channel.url } : null);
+          setChannelVideos(Array.isArray(json.videos) ? json.videos : []);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setChannelVideosError('Unable to sync live YouTube channel videos.');
+      })
+      .finally(() => {
+        if (!cancelled) setChannelVideosLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedProfile?.uid, selectedLinkedYouTubeUrl]);
 
   const openSocialModal = async (uid: string, type: 'followers' | 'following') => {
     setSocialListModal({ type, users: [], loading: true });
@@ -293,6 +369,7 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
           {(selectedProfile.bio ||
             selectedProfile.contactEmail ||
             selectedProfile.contactPhone ||
+            selectedLinkedYouTubeUrl ||
             Object.values(socials).some(Boolean)) && (
             <div className="px-6 pb-6 space-y-3">
               {selectedProfile.bio && (
@@ -313,6 +390,18 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
                   <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#F5F7FA] text-[#071B3A] font-semibold">
                     <Phone className="w-3.5 h-3.5 text-[#236BCE]" /> {selectedProfile.contactPhone}
                   </span>
+                )}
+                {selectedLinkedYouTubeUrl && (
+                  <a
+                    href={channelMeta?.url || selectedLinkedYouTubeUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold border border-rose-200"
+                  >
+                    <Youtube className="w-3.5 h-3.5" />
+                    {channelMeta?.title ? `YouTube · ${channelMeta.title}` : 'YouTube Channel'}
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
                 )}
                 {socials.website && (
                   <a
@@ -399,7 +488,11 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
               { id: 'popular' as const, label: `Popular Releases (${popularTracks.length})`, show: popularTracks.length > 0 },
               { id: 'songs' as const, label: `Songs (${artistTracks.length})`, show: artistTracks.length > 0 },
               { id: 'albums' as const, label: `Albums (${artistAlbums.length})`, show: artistAlbums.length > 0 },
-              { id: 'videos' as const, label: `Videos (${artistVideos.length})`, show: artistVideos.length > 0 },
+              {
+                id: 'videos' as const,
+                label: `Videos (${artistVideos.length + channelVideos.length})`,
+                show: artistVideos.length > 0 || channelVideos.length > 0 || Boolean(selectedLinkedYouTubeUrl),
+              },
               { id: 'playlists' as const, label: `Playlists (${artistPlaylists.length})`, show: artistPlaylists.length > 0 },
             ].filter((t) => t.show)
           ).map((t) => (
@@ -553,44 +646,131 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
           </section>
         )}
 
-        {/* Artist / Creator Videos */}
-        {(profileSectionTab === 'popular' || profileSectionTab === 'videos') && artistVideos.length > 0 && (
-          <section className="space-y-3">
-            <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
-              <Video className="w-5 h-5 text-[#236BCE]" /> Videos ({artistVideos.length})
-            </h3>
-            {(
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {artistVideos.map((vid) => (
-                  <button
-                    key={vid.id}
-                    type="button"
-                    onClick={() => {
-                      openVideoInPlayer({ kind: 'zedvevo', id: vid.id });
-                      setActiveTab('videos');
-                    }}
-                    className="text-left ios-card overflow-hidden card-3d"
-                  >
-                    <div className="relative aspect-video bg-[#071B3A]">
-                      <SmartImage
-                        src={vid.thumbnailUrl}
-                        mobileSrc={vid.mobileThumbnailUrl}
-                        variant="landscape"
-                        youtubeId={vid.youtubeId}
-                        alt={vid.imageAlt || vid.title}
-                        fallbackType="video"
-                        className="w-full h-full object-cover"
-                      />
-                      <ZedvevoWatermark position="top-left" size="xs" />
-                    </div>
-                    <div className="p-3.5">
-                      <h4 className="font-bold text-sm text-[#071B3A] line-clamp-1">{vid.title}</h4>
-                      <p className="text-xs text-[#5A6B82] mt-0.5 tabular-nums">
-                        {formatViewsMetric(vid.views)} · {vid.category}
-                      </p>
-                    </div>
-                  </button>
-                ))}
+        {/* Artist / Creator Videos & Real-Time Linked YouTube Channel Feed */}
+        {(profileSectionTab === 'popular' || profileSectionTab === 'videos') &&
+          (artistVideos.length > 0 || channelVideos.length > 0 || Boolean(selectedLinkedYouTubeUrl)) && (
+          <section className="space-y-4">
+            {artistVideos.length > 0 && (
+              <div className="space-y-3">
+                <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
+                  <Video className="w-5 h-5 text-[#236BCE]" /> Videos ({artistVideos.length})
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {artistVideos.map((vid) => (
+                    <button
+                      key={vid.id}
+                      type="button"
+                      onClick={() => {
+                        openVideoInPlayer({ kind: 'zedvevo', id: vid.id });
+                        setActiveTab('videos');
+                      }}
+                      className="text-left ios-card overflow-hidden card-3d"
+                    >
+                      <div className="relative aspect-video bg-[#071B3A]">
+                        <SmartImage
+                          src={vid.thumbnailUrl}
+                          mobileSrc={vid.mobileThumbnailUrl}
+                          variant="landscape"
+                          youtubeId={vid.youtubeId}
+                          alt={vid.imageAlt || vid.title}
+                          fallbackType="video"
+                          className="w-full h-full object-cover"
+                        />
+                        <ZedvevoWatermark position="top-left" size="xs" />
+                      </div>
+                      <div className="p-3.5">
+                        <h4 className="font-bold text-sm text-[#071B3A] line-clamp-1">{vid.title}</h4>
+                        <p className="text-xs text-[#5A6B82] mt-0.5 tabular-nums">
+                          {formatViewsMetric(vid.views)} · {vid.category}
+                        </p>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {selectedLinkedYouTubeUrl && (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
+                    <Youtube className="w-5 h-5 text-rose-600" />
+                    {channelMeta?.title ? `${channelMeta.title} on YouTube` : 'YouTube Channel Videos'}
+                    <span className="text-xs font-bold text-[#5A6B82]">({channelVideos.length})</span>
+                  </h3>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={channelVideosLoading}
+                      onClick={() => void loadArtistChannelVideos(selectedProfile.uid, selectedLinkedYouTubeUrl, true)}
+                      className="px-3 py-1.5 rounded-xl bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] text-xs font-bold inline-flex items-center gap-1"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${channelVideosLoading ? 'animate-spin' : ''}`} />
+                      {channelVideosLoading ? 'Syncing...' : 'Refresh'}
+                    </button>
+                    <a
+                      href={channelMeta?.url || selectedLinkedYouTubeUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold inline-flex items-center gap-1"
+                    >
+                      Channel <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </div>
+                </div>
+
+                {channelVideosError && (
+                  <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
+                    {channelVideosError}
+                  </p>
+                )}
+
+                {channelVideosLoading && channelVideos.length === 0 ? (
+                  <div className="ios-card p-6 text-center text-xs text-[#5A6B82]">
+                    Syncing live videos from YouTube channel...
+                  </div>
+                ) : channelVideos.length === 0 ? (
+                  <div className="ios-card p-6 text-center text-xs text-[#5A6B82]">
+                    No public videos returned yet from this linked YouTube channel.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {channelVideos.map((yt) => (
+                      <button
+                        key={yt.youtubeId}
+                        type="button"
+                        onClick={() => {
+                          openVideoInPlayer({ kind: 'youtube', video: yt });
+                          setActiveTab('videos');
+                        }}
+                        className="text-left ios-card overflow-hidden card-3d"
+                      >
+                        <div className="relative aspect-video bg-[#071B3A]">
+                          <SmartImage
+                            src={yt.thumbnailUrl}
+                            variant="landscape"
+                            youtubeId={yt.youtubeId}
+                            alt={yt.title}
+                            fallbackType="video"
+                            className="w-full h-full object-cover"
+                          />
+                          {yt.duration && (
+                            <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/75 text-white text-[10px] font-bold tabular-nums">
+                              {yt.duration}
+                            </span>
+                          )}
+                        </div>
+                        <div className="p-3.5">
+                          <h4 className="font-bold text-sm text-[#071B3A] line-clamp-1">{yt.title}</h4>
+                          <p className="text-xs text-[#5A6B82] mt-0.5 tabular-nums">
+                            {formatViewsMetric(yt.viewCount || 0)}
+                            {yt.publishedAt ? ` · ${yt.publishedAt}` : ''}
+                          </p>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </section>
