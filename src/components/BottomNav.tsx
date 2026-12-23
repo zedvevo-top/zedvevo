@@ -1,5 +1,5 @@
 import React from 'react';
-import { Home, Music, Video, Trophy, Library, User } from 'lucide-react';
+import { Home, Music, Video, Trophy, Upload, User } from 'lucide-react';
 import { useZedvevo } from '../context/ZedvevoContext';
 
 interface BottomNavProps {
@@ -18,7 +18,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({ activeTab, setActiveTab })
     { id: 'music', label: labels.music || 'Music', icon: Music },
     { id: 'videos', label: labels.videos || 'Videos', icon: Video },
     { id: 'awards', label: labels.awards || 'Awards', icon: Trophy },
-    { id: 'library', label: labels.library || 'Library', icon: Library },
+    { id: 'upload', label: labels.upload || 'Upload', icon: Upload },
     { id: 'profile', label: labels.profile || 'Profile', icon: User },
   ];
 
@@ -30,7 +30,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({ activeTab, setActiveTab })
       <div className="max-w-xl mx-auto grid grid-cols-6 items-stretch px-1 sm:px-2 pt-1 gap-0.5 sm:gap-1 overflow-hidden">
         {navItems.map((item) => {
           const Icon = item.icon;
-          const isActive = activeTab === item.id;
+          const isActive = activeTab === item.id || (item.id === 'upload' && activeTab === 'artist_dashboard');
 
           return (
             <button

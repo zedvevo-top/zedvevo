@@ -45,12 +45,111 @@ function scrollWindowToTop() {
   if (document.body) document.body.scrollTop = 0;
 }
 
+const TAB_TO_PATH: Record<string, string> = {
+  home: '/',
+  music: '/music',
+  videos: '/videos',
+  podcasts: '/podcasts',
+  artists: '/artists',
+  awards: '/awards',
+  feed: '/feed',
+  upload: '/upload',
+  artist_dashboard: '/studio',
+  library: '/library',
+  video_download: '/video-download',
+  profile: '/profile',
+  admin_dashboard: '/admin',
+};
+
+const TAB_PAGE_TITLES: Record<string, string> = {
+  home: 'Zedvevo — Stream Zambian Music, Videos, Podcasts & Creators',
+  music: 'Zedvevo Music — Stream & Download Zambian MP3 Songs',
+  videos: 'Zedvevo Videos — Watch Zambian Music Videos',
+  podcasts: 'Zedvevo Podcasts — Listen to Zambian Shows & Episodes',
+  artists: 'Zedvevo Artists & Creators Directory',
+  awards: 'Zedvevo Local Music Awards — Vote & View Nominees',
+  feed: 'Zedvevo Creator Feed — Updates, Reels & Releases',
+  upload: 'Upload Song or Video on Zedvevo',
+  artist_dashboard: 'Zedvevo Artist & Creator Studio',
+  library: 'My Library & Downloads — Zedvevo',
+  video_download: 'Zedvevo Video Download Center',
+  profile: 'Profile & Account — Zedvevo',
+  admin_dashboard: 'Zedvevo Admin Control Panel',
+};
+
+const PATH_TO_TAB: Record<string, string> = Object.entries(TAB_TO_PATH).reduce(
+  (acc, [tab, path]) => {
+    acc[path] = tab;
+    return acc;
+  },
+  {} as Record<string, string>
+);
+
+const ENTITY_PATH_PREFIXES = [
+  '/song/',
+  '/video/',
+  '/artist/',
+  '/album/',
+  '/playlist/',
+  '/podcast/',
+  '/episode/',
+  '/post/',
+  '/nominee/',
+  '/profile/',
+  '/awards/',
+];
+
+function isEntityDeepLinkLocation(): boolean {
+  if (typeof window === 'undefined') return false;
+  const p = window.location.pathname.toLowerCase();
+  if (ENTITY_PATH_PREFIXES.some((prefix) => p.startsWith(prefix))) return true;
+  const qs = new URLSearchParams(window.location.search);
+  return Boolean(
+    qs.get('shareTrack') ||
+      qs.get('track') ||
+      qs.get('song') ||
+      qs.get('shareVideo') ||
+      qs.get('video') ||
+      qs.get('yt') ||
+      qs.get('sharePost') ||
+      qs.get('post') ||
+      qs.get('shareArtist') ||
+      qs.get('artist') ||
+      qs.get('shareAlbum') ||
+      qs.get('album') ||
+      qs.get('sharePlaylist') ||
+      qs.get('playlist') ||
+      qs.get('sharePodcast') ||
+      qs.get('podcast') ||
+      qs.get('shareEpisode') ||
+      qs.get('episode') ||
+      qs.get('shareNominee') ||
+      qs.get('nominee')
+  );
+}
+
+function getTabFromLocation(): string | null {
+  if (typeof window === 'undefined') return null;
+  const cleanPath = window.location.pathname.replace(/\/+$/, '') || '/';
+  if (cleanPath !== '/' && PATH_TO_TAB[cleanPath]) {
+    return PATH_TO_TAB[cleanPath];
+  }
+  const qs = new URLSearchParams(window.location.search);
+  const tabParam = (qs.get('tab') || '').trim();
+  const pageParam = (qs.get('page') || '').trim();
+  if (tabParam === 'video_download' || pageParam === 'download') return 'video_download';
+  if (tabParam && TAB_TO_PATH[tabParam]) return tabParam;
+  if (cleanPath === '/' && !isEntityDeepLinkLocation()) return 'home';
+  return null;
+}
+
 function getInitialVideoDownloadRoute(): { isDownloadRoute: boolean; url: string; id: string } {
   if (typeof window === 'undefined') return { isDownloadRoute: false, url: '', id: '' };
+  const cleanPath = window.location.pathname.replace(/\/+$/, '') || '/';
   const qs = new URLSearchParams(window.location.search);
   const tab = qs.get('tab');
   const page = qs.get('page');
-  const isDownloadRoute = tab === 'video_download' || page === 'download';
+  const isDownloadRoute = cleanPath === '/video-download' || tab === 'video_download' || page === 'download';
   return {
     isDownloadRoute,
     url: (qs.get('url') || '').trim(),
@@ -71,8 +170,9 @@ function ZedvevoAppContent() {
     openVideoInPlayer,
   } = useZedvevo();
   const initialDlRoute = getInitialVideoDownloadRoute();
+  const initialTabFromUrl = getTabFromLocation();
   const [activeTab, setActiveTabState] = useState<string>(
-    initialDlRoute.isDownloadRoute ? 'video_download' : 'home'
+    initialDlRoute.isDownloadRoute ? 'video_download' : initialTabFromUrl || 'home'
   );
   const [videoDownloadUrl, setVideoDownloadUrl] = useState<string>(initialDlRoute.url);
   const [videoDownloadId, setVideoDownloadId] = useState<string>(initialDlRoute.id);
@@ -83,34 +183,40 @@ function ZedvevoAppContent() {
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [initialSearchQuery, setInitialSearchQuery] = useState('');
 
-  const setActiveTab = (nextTab: string) => {
+  const setActiveTab = (nextTab: string, opts?: { skipHistory?: boolean }) => {
     setActiveTabState(nextTab);
-    if (typeof window !== 'undefined' && nextTab !== 'video_download') {
+    if (typeof window !== 'undefined' && !opts?.skipHistory && nextTab !== 'video_download') {
+      const targetPath = TAB_TO_PATH[nextTab] || '/';
+      const currentCleanPath = window.location.pathname.replace(/\/+$/, '') || '/';
       const qs = new URLSearchParams(window.location.search);
-      if (qs.get('tab') === 'video_download' || qs.get('page') === 'download') {
-        qs.delete('tab');
-        qs.delete('page');
-        qs.delete('url');
-        qs.delete('id');
-        qs.delete('title');
-        qs.delete('artist');
-        qs.delete('thumb');
-        const cleaned = qs.toString();
-        window.history.replaceState(null, '', cleaned ? `/?${cleaned}` : '/');
+      const hasDownloadQs = qs.get('tab') === 'video_download' || qs.get('page') === 'download';
+      if (hasDownloadQs || currentCleanPath !== targetPath || window.location.search) {
+        window.history.pushState({ tab: nextTab }, '', targetPath);
       }
     }
     scrollWindowToTop();
   };
 
   useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.title = TAB_PAGE_TITLES[activeTab] || TAB_PAGE_TITLES.home;
+    }
+  }, [activeTab]);
+
+  useEffect(() => {
     const onPopState = () => {
-      const route = getInitialVideoDownloadRoute();
-      if (route.isDownloadRoute) {
-        setVideoDownloadUrl(route.url);
-        setVideoDownloadId(route.id);
+      const dlRoute = getInitialVideoDownloadRoute();
+      if (dlRoute.isDownloadRoute) {
+        setVideoDownloadUrl(dlRoute.url);
+        setVideoDownloadId(dlRoute.id);
         setActiveTabState('video_download');
+        return;
+      }
+      const nextFromUrl = getTabFromLocation();
+      if (nextFromUrl) {
+        setActiveTabState(nextFromUrl);
       } else {
-        setActiveTabState((prev) => (prev === 'video_download' ? 'videos' : prev));
+        setActiveTabState((prev) => (prev === 'video_download' ? 'videos' : 'home'));
       }
     };
     window.addEventListener('popstate', onPopState);
@@ -167,7 +273,7 @@ function ZedvevoAppContent() {
 
   useEffect(() => {
     if (sharedRouteTab) {
-      setActiveTab(sharedRouteTab);
+      setActiveTab(sharedRouteTab, { skipHistory: isEntityDeepLinkLocation() });
     }
   }, [sharedRouteTab]);
 
@@ -348,7 +454,8 @@ function ZedvevoAppContent() {
           />
         )}
         {activeTab === 'awards' && <LocalAwardsView />}
-        {activeTab === 'artist_dashboard' && <ArtistDashboard setActiveTab={setActiveTab} />}
+        {activeTab === 'upload' && <ArtistDashboard setActiveTab={setActiveTab} defaultTab="upload_music" />}
+        {activeTab === 'artist_dashboard' && <ArtistDashboard setActiveTab={setActiveTab} defaultTab="overview" />}
         {activeTab === 'admin_dashboard' && isAdmin && <AdminDashboard />}
         {activeTab === 'profile' && <ProfileView setActiveTab={setActiveTab} />}
         </Suspense>

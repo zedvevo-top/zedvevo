@@ -1140,7 +1140,7 @@ export interface UploadRecord {
   uploadType: 'song' | 'video';
   title: string;
   status: 'draft' | 'awaiting_payment' | 'paid' | 'processing' | 'published' | 'failed';
-  feeZmw: 12;
+  feeZmw: number;
   paymentReference?: string;
   contentId?: string;
   errorMessage?: string;
@@ -1165,7 +1165,7 @@ export interface UploadPayment {
   uploadId: string;
   uploadType: 'song' | 'video';
   title?: string;
-  amount: 12;
+  amount: number;
   currency: 'ZMW';
   paymentMethod: MobileMoneyNetwork;
   phoneNumber: string;
@@ -1299,6 +1299,7 @@ export interface SiteMetrics {
 
 export interface AdminSettings {
   songPublishFeeZmw: number;
+  videoPublishFeeZmw?: number;
   annualPlanFeeZmw: number;
   platformCommissionPct: number;
   adsterraPopunderUrl?: string;

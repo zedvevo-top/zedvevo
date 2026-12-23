@@ -383,7 +383,7 @@ export const AdminDashboard: React.FC = () => {
     void refreshSiteMetrics(true);
     const timer = window.setInterval(() => {
       void refreshSiteMetrics(true);
-    }, 15000);
+    }, 8000);
     return () => window.clearInterval(timer);
   }, [isAdmin, tab, refreshSiteMetrics]);
 
@@ -563,6 +563,7 @@ export const AdminDashboard: React.FC = () => {
       videos: 'Videos',
       podcasts: 'Podcasts',
       artists: 'Artists',
+      upload: 'Upload',
       library: 'Library',
       profile: 'Profile',
     }
@@ -632,11 +633,15 @@ export const AdminDashboard: React.FC = () => {
   const [reprocessingId, setReprocessingId] = useState<string | null>(null);
 
   // Pricing state
-  const [songFee, setSongFee] = useState(String(adminSettings.songPublishFeeZmw));
+  const [songFee, setSongFee] = useState(String(adminSettings.songPublishFeeZmw ?? 12));
+  const [videoFee, setVideoFee] = useState(
+    String(adminSettings.videoPublishFeeZmw ?? adminSettings.songPublishFeeZmw ?? 12)
+  );
   const [annualFee, setAnnualFee] = useState(String(adminSettings.annualPlanFeeZmw));
   const [commission, setCommission] = useState(String(adminSettings.platformCommissionPct));
   const [popunderUrl, setPopunderUrl] = useState(adminSettings.adsterraPopunderUrl || '');
   const [financeSaving, setFinanceSaving] = useState(false);
+  const [overviewPricingSaving, setOverviewPricingSaving] = useState(false);
 
   // Content Sub-tab
   const [contentSub, setContentSub] = useState<'editor' | 'tracks' | 'albums' | 'playlists' | 'videos' | 'feed'>('tracks');
@@ -677,7 +682,8 @@ export const AdminDashboard: React.FC = () => {
     );
     if (adminSettings.navLabels) setNavLabels(adminSettings.navLabels);
     if (adminSettings.homepageSections?.length) setSections(adminSettings.homepageSections);
-    setSongFee(String(adminSettings.songPublishFeeZmw));
+    setSongFee(String(adminSettings.songPublishFeeZmw ?? 12));
+    setVideoFee(String(adminSettings.videoPublishFeeZmw ?? adminSettings.songPublishFeeZmw ?? 12));
     setAnnualFee(String(adminSettings.annualPlanFeeZmw));
     setCommission(String(adminSettings.platformCommissionPct));
     setPopunderUrl(adminSettings.adsterraPopunderUrl || '');
@@ -2013,7 +2019,7 @@ export const AdminDashboard: React.FC = () => {
                 <div className="bg-white/10 border border-white/15 rounded-2xl px-4 py-3 min-w-[140px]">
                   <p className="text-[10px] font-bold uppercase text-blue-200">Live Active Now</p>
                   <p className="text-2xl font-extrabold text-emerald-300 tabular-nums mt-0.5">
-                    {(siteMetrics.activeVisitors || 1).toLocaleString()}
+                    {(siteMetrics.activeVisitors ?? 0).toLocaleString()}
                   </p>
                 </div>
               </div>
@@ -2051,6 +2057,76 @@ export const AdminDashboard: React.FC = () => {
               </div>
             </div>
           </div>
+
+          {/* Real-Time Song & Video Upload Pricing Bar */}
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setOverviewPricingSaving(true);
+              try {
+                await adminSaveSettings({
+                  songPublishFeeZmw: parseFiniteNumber(songFee, 12, 0),
+                  videoPublishFeeZmw: parseFiniteNumber(videoFee, 12, 0),
+                  requireUploadFee: sysRequireUploadFee,
+                });
+                showSuccess('Live upload charges updated across all Zedvevo pages.');
+              } catch (err) {
+                showError(err, 'Failed to update live upload charges.');
+              } finally {
+                setOverviewPricingSaving(false);
+              }
+            }}
+            className="ios-card p-5 flex flex-col lg:flex-row lg:items-end justify-between gap-4 border border-[#236BCE]/25"
+          >
+            <div className="space-y-1">
+              <h3 className="font-display font-extrabold text-sm text-[#071B3A] flex items-center gap-2">
+                <DollarSign className="w-4 h-4 text-[#236BCE]" /> Real-Time Upload Pricing
+              </h3>
+              <p className="text-xs text-[#5A6B82]">
+                Change Song Upload Only and Video Upload Only fees live (set 0 for Free). Updates push instantly to every user page.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-end gap-3">
+              <div>
+                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Song Upload Only (ZMW)</label>
+                <input
+                  type="number"
+                  min={0}
+                  step="1"
+                  value={songFee}
+                  onChange={(e) => setSongFee(e.target.value)}
+                  className="w-32 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-extrabold text-[#142238]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Video Upload Only (ZMW)</label>
+                <input
+                  type="number"
+                  min={0}
+                  step="1"
+                  value={videoFee}
+                  onChange={(e) => setVideoFee(e.target.value)}
+                  className="w-32 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-extrabold text-[#142238]"
+                />
+              </div>
+              <label className="flex items-center gap-2 text-xs font-bold text-[#071B3A] pb-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={sysRequireUploadFee}
+                  onChange={(e) => setSysRequireUploadFee(e.target.checked)}
+                  className="accent-[#236BCE]"
+                />
+                Require Fee
+              </label>
+              <button
+                type="submit"
+                disabled={overviewPricingSaving}
+                className="bg-[#236BCE] hover:bg-[#1D5BB3] disabled:opacity-60 text-white font-bold px-4 py-2.5 rounded-xl text-xs whitespace-nowrap"
+              >
+                {overviewPricingSaving ? 'Updating...' : 'Apply Live Prices'}
+              </button>
+            </div>
+          </form>
 
           <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
             <div className="ios-card p-5">
@@ -2342,6 +2418,7 @@ export const AdminDashboard: React.FC = () => {
                   showMostViewedHome: sysShowMostViewedHome,
                   announcementText: announcementText.trim(),
                   songPublishFeeZmw: parseFiniteNumber(songFee, 12, 0),
+                  videoPublishFeeZmw: parseFiniteNumber(videoFee, 12, 0),
                   annualPlanFeeZmw: parseFiniteNumber(annualFee, 100, 0),
                   platformCommissionPct: parseFiniteNumber(commission, 20, 0, 100),
                 });
@@ -2400,8 +2477,8 @@ export const AdminDashboard: React.FC = () => {
                   setter: setSysAllowVideoUploads,
                 },
                 {
-                  label: 'Require Upload Fee (K12)',
-                  desc: 'Require mobile money upload payment on non-admin song and video releases.',
+                  label: 'Require Upload Fee (Song & Video)',
+                  desc: 'Require mobile money upload payment on non-admin song and video releases using your live fees.',
                   value: sysRequireUploadFee,
                   setter: setSysRequireUploadFee,
                 },
@@ -4292,8 +4369,8 @@ export const AdminDashboard: React.FC = () => {
 
           <div className="space-y-2">
             <p className="text-xs font-bold text-[#071B3A]">Navigation Labels</p>
-            <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-3">
-              {(['home', 'music', 'videos', 'podcasts', 'artists', 'library', 'profile'] as const).map((key) => (
+            <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-8 gap-3">
+              {(['home', 'music', 'videos', 'podcasts', 'artists', 'upload', 'library', 'profile'] as const).map((key) => (
                 <div key={key}>
                   <label className="text-[11px] text-[#5A6B82] capitalize block mb-1">{key}</label>
                   <input
@@ -6007,12 +6084,12 @@ export const AdminDashboard: React.FC = () => {
         );
       })()}
 
-      {/* K12 PAYMENTS & LIPILA RECONCILIATION */}
+      {/* UPLOAD PAYMENTS & LIPILA RECONCILIATION */}
       {tab === 'finance' && (
         <div className="space-y-6">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             <div className="ios-card p-5">
-              <span className="text-xs text-[#5A6B82] font-semibold">Verified K12 Payments</span>
+              <span className="text-xs text-[#5A6B82] font-semibold">Verified Upload Payments</span>
               <h4 className="text-2xl font-extrabold text-emerald-700 mt-1 tabular-nums">
                 {lipilaSummary ? lipilaSummary.successful : uploadPayments.filter((p) => p.status === 'paid').length}
               </h4>
@@ -6020,7 +6097,14 @@ export const AdminDashboard: React.FC = () => {
             <div className="ios-card p-5">
               <span className="text-xs text-[#5A6B82] font-semibold">Verified Upload Revenue</span>
               <h4 className="text-2xl font-extrabold text-[#071B3A] mt-1 tabular-nums">
-                K{((lipilaSummary ? lipilaSummary.successful : uploadPayments.filter((p) => p.status === 'paid').length) * 12).toLocaleString()} ZMW
+                K{(lipilaTransactions.length > 0
+                  ? lipilaTransactions
+                      .filter((t) => t.status === 'paid')
+                      .reduce((sum, t) => sum + (Number(t.amount) || 0), 0)
+                  : uploadPayments
+                      .filter((p) => p.status === 'paid')
+                      .reduce((sum, p) => sum + (Number(p.amount) || 0), 0)
+                ).toLocaleString()} ZMW
               </h4>
             </div>
             <div className="ios-card p-5">
@@ -6082,7 +6166,7 @@ export const AdminDashboard: React.FC = () => {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="font-display font-extrabold text-base text-[#071B3A] flex items-center gap-2">
-                  <DollarSign className="w-4 h-4 text-[#236BCE]" /> K12 Mobile Money Payments &amp; Lipila Ledger
+                  <DollarSign className="w-4 h-4 text-[#236BCE]" /> Mobile Money Payments &amp; Lipila Ledger
                 </h3>
                 <p className="text-xs text-[#5A6B82]">
                   Monitor real Lipila Mobile Money payments (MTN, Airtel, Zamtel), upload workflows, and reconcile live.
@@ -6611,12 +6695,13 @@ export const AdminDashboard: React.FC = () => {
                 try {
                   await adminSaveSettings({
                     songPublishFeeZmw: parseFiniteNumber(songFee, 12, 0),
+                    videoPublishFeeZmw: parseFiniteNumber(videoFee, 12, 0),
                     annualPlanFeeZmw: parseFiniteNumber(annualFee, 100, 0),
                     platformCommissionPct: parseFiniteNumber(commission, 20, 0, 100),
                     requireUploadFee: sysRequireUploadFee,
                     adsterraPopunderUrl: popunderUrl.trim(),
                   });
-                  showSuccess('Upload fee, commission, and ad network settings saved to Supabase.');
+                  showSuccess('Song/video upload fees, commission, and ad network settings pushed live across all pages.');
                 } catch (err) {
                   showError(err, 'Failed to save payment and network settings.');
                 } finally {
@@ -6638,16 +6723,28 @@ export const AdminDashboard: React.FC = () => {
                 </label>
               </div>
               <p className="text-xs text-[#5A6B82]">
-                Configure upload publishing fees, Pro annual plan pricing, creator commission split, and Zambian Mobile Money (MTN, Airtel, Zamtel) via Lipila.
+                Set separate Song Upload Only and Video Upload Only charges in real time (enter 0 for free), Pro annual pricing, and creator commission split via Lipila.
               </p>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 <div>
-                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Song/Video Fee (ZMW)</label>
+                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Song Upload Only Fee (ZMW)</label>
                   <input
                     type="number"
                     min={0}
+                    step="1"
                     value={songFee}
                     onChange={(e) => setSongFee(e.target.value)}
+                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold text-[#142238]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Video Upload Only Fee (ZMW)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="1"
+                    value={videoFee}
+                    onChange={(e) => setVideoFee(e.target.value)}
                     className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold text-[#142238]"
                   />
                 </div>

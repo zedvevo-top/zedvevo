@@ -174,9 +174,64 @@ const FIRESTORE_COL_TO_SUPABASE_TABLE: Record<string, SupabaseTableName> = {
   award_nominees: 'award_nominees',
 };
 
-const UPLOAD_FEE_ZMW = 12;
+const DEFAULT_UPLOAD_FEE_ZMW = 12;
 const ALLOWED_MOBILE_MONEY_METHODS = ['MTN Mobile Money', 'Airtel Money', 'Zamtel Money'] as const;
 type MobileMoneyMethod = (typeof ALLOWED_MOBILE_MONEY_METHODS)[number];
+
+interface DynamicUploadPricing {
+  songPublishFeeZmw: number;
+  videoPublishFeeZmw: number;
+  requireUploadFee: boolean;
+  effectiveSongFeeZmw: number;
+  effectiveVideoFeeZmw: number;
+  fetchedAt: number;
+}
+
+let cachedUploadPricing: DynamicUploadPricing | null = null;
+const UPLOAD_PRICING_TTL_MS = 3_000;
+
+async function getDynamicUploadPricing(sbToken?: string, forceRefresh = false): Promise<DynamicUploadPricing> {
+  const now = Date.now();
+  if (!forceRefresh && cachedUploadPricing && now - cachedUploadPricing.fetchedAt < UPLOAD_PRICING_TTL_MS) {
+    return cachedUploadPricing;
+  }
+  const fallbackSongFee = cachedUploadPricing?.songPublishFeeZmw ?? DEFAULT_UPLOAD_FEE_ZMW;
+  const fallbackVideoFee = cachedUploadPricing?.videoPublishFeeZmw ?? fallbackSongFee;
+  const fallbackRequire = cachedUploadPricing?.requireUploadFee ?? true;
+  try {
+    const readOpts = sbToken ? { userAccessToken: sbToken } : undefined;
+    const settings = await fetchExistingSupabasePayload('app_settings', 'admin_settings', readOpts).catch(() => null);
+    if (settings && typeof settings === 'object') {
+      const rawSong = Number((settings as Record<string, unknown>).songPublishFeeZmw);
+      const songPublishFeeZmw =
+        Number.isFinite(rawSong) && rawSong >= 0 ? Math.round(rawSong * 100) / 100 : fallbackSongFee;
+      const rawVideo = Number((settings as Record<string, unknown>).videoPublishFeeZmw);
+      const videoPublishFeeZmw =
+        Number.isFinite(rawVideo) && rawVideo >= 0 ? Math.round(rawVideo * 100) / 100 : songPublishFeeZmw;
+      const requireUploadFee = (settings as Record<string, unknown>).requireUploadFee !== false;
+      cachedUploadPricing = {
+        songPublishFeeZmw,
+        videoPublishFeeZmw,
+        requireUploadFee,
+        effectiveSongFeeZmw: requireUploadFee ? songPublishFeeZmw : 0,
+        effectiveVideoFeeZmw: requireUploadFee ? videoPublishFeeZmw : 0,
+        fetchedAt: now,
+      };
+      return cachedUploadPricing;
+    }
+  } catch {
+    // Fall back to latest known or default pricing
+  }
+  cachedUploadPricing = {
+    songPublishFeeZmw: fallbackSongFee,
+    videoPublishFeeZmw: fallbackVideoFee,
+    requireUploadFee: fallbackRequire,
+    effectiveSongFeeZmw: fallbackRequire ? fallbackSongFee : 0,
+    effectiveVideoFeeZmw: fallbackRequire ? fallbackVideoFee : 0,
+    fetchedAt: now,
+  };
+  return cachedUploadPricing;
+}
 
 function resolveWritableRuntimeDir(): string {
   const isServerless = Boolean(
@@ -968,6 +1023,7 @@ interface UploadAuthTokenPayload {
   currency: 'ZMW';
   verifiedAt: string;
   adminFree?: boolean;
+  freeUpload?: boolean;
 }
 
 function mintUploadAuthToken(payload: UploadAuthTokenPayload): string {
@@ -1221,7 +1277,7 @@ async function readLipilaTxFromFirestore(referenceId: string, authToken?: string
           userEmail: '',
           uploadId: String(d.uploadId || ''),
           uploadType: d.uploadType === 'video' ? 'video' : 'song',
-          amount: Number(d.amount || UPLOAD_FEE_ZMW),
+          amount: Number(d.amount ?? DEFAULT_UPLOAD_FEE_ZMW),
           currency: 'ZMW',
           paymentMethod: (d.paymentMethod as MobileMoneyMethod) || 'MTN Mobile Money',
           phoneNumber: String(d.phoneNumber || ''),
@@ -1255,7 +1311,7 @@ async function readLipilaTxFromFirestore(referenceId: string, authToken?: string
       userEmail: '',
       uploadId: f.uploadId?.stringValue || '',
       uploadType: f.uploadType?.stringValue === 'video' ? 'video' : 'song',
-      amount: Number(f.amount?.integerValue || UPLOAD_FEE_ZMW),
+      amount: Number(f.amount?.integerValue ?? DEFAULT_UPLOAD_FEE_ZMW),
       currency: 'ZMW',
       paymentMethod: (f.paymentMethod?.stringValue as MobileMoneyMethod) || 'MTN Mobile Money',
       phoneNumber: f.phoneNumber?.stringValue || '',
@@ -1273,10 +1329,11 @@ async function readLipilaTxFromFirestore(referenceId: string, authToken?: string
 function verifyUploadAuthToken(
   token: unknown,
   expectedUserId: string,
-  expectedUploadType: 'song' | 'video'
+  expectedUploadType: 'song' | 'video',
+  opts?: { currentRequiredFeeZmw?: number }
 ): { ok: boolean; error?: string; payload?: UploadAuthTokenPayload; tx?: LipilaLedgerTransaction } {
   if (typeof token !== 'string' || !token.includes('.')) {
-    return { ok: false, error: 'A verified K12 payment receipt is required before uploading.' };
+    return { ok: false, error: 'A verified upload authorization or payment receipt is required before uploading.' };
   }
   const [encoded, providedSig] = token.split('.');
   if (!encoded || !providedSig) {
@@ -1291,17 +1348,20 @@ function verifyUploadAuthToken(
   try {
     const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as UploadAuthTokenPayload;
     const isAdminFreeProof = parsed.adminFree === true && parsed.amount === 0;
+    const isFreeUploadProof =
+      parsed.freeUpload === true && parsed.amount === 0 && (opts?.currentRequiredFeeZmw ?? 0) === 0;
+    const validPaidAmount = Number.isFinite(parsed.amount) && parsed.amount > 0;
     if (
       parsed.userId !== expectedUserId ||
       parsed.uploadType !== expectedUploadType ||
-      (!isAdminFreeProof && parsed.amount !== UPLOAD_FEE_ZMW) ||
+      (!isAdminFreeProof && !isFreeUploadProof && !validPaidAmount) ||
       parsed.currency !== 'ZMW' ||
       !parsed.paymentReference ||
       !parsed.providerTransactionId
     ) {
-      return { ok: false, error: 'Payment proof does not match this upload or K12 fee.' };
+      return { ok: false, error: 'Payment proof does not match this upload or configured upload fee.' };
     }
-    if (isAdminFreeProof) {
+    if (isAdminFreeProof || isFreeUploadProof) {
       return { ok: true, payload: parsed };
     }
     const ledger = readLedger();
@@ -1311,7 +1371,7 @@ function verifyUploadAuthToken(
         return { ok: false, error: 'Payment has not been verified by Lipila yet.' };
       }
       if (tx.consumedByMedia && !tx.mediaProcessingFailed) {
-        return { ok: false, error: 'This K12 payment receipt has already been used for a completed upload.' };
+        return { ok: false, error: 'This payment receipt has already been used for a completed upload.' };
       }
       return { ok: true, payload: parsed, tx };
     }
@@ -5039,9 +5099,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const isAdminDirect = isVerifiedAdminRequest(req);
     let verifiedPaymentRef: string | null = null;
     if (!isAdminDirect) {
-      const proofCheck = verifyUploadAuthToken(uploadAuthToken, req.uid || '', 'song');
+      const livePricing = await getDynamicUploadPricing(extractSupabaseToken(req) || req.authToken);
+      const proofCheck = verifyUploadAuthToken(uploadAuthToken, req.uid || '', 'song', {
+        currentRequiredFeeZmw: livePricing.effectiveSongFeeZmw,
+      });
       if (!proofCheck.ok || !proofCheck.payload) {
-        res.status(402).json({ error: proofCheck.error || 'K12 payment verification is required before song processing.' });
+        res.status(402).json({
+          error: proofCheck.error || `Payment verification (K${livePricing.effectiveSongFeeZmw}) is required before song processing.`,
+        });
         return;
       }
       verifiedPaymentRef = proofCheck.payload.paymentReference;
@@ -7889,6 +7954,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     };
   }
 
+  app.get('/api/public/pricing', safeAsync(async (req: Request, res: Response) => {
+    const sbToken = extractSupabaseToken(req);
+    const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+    const pricing = await getDynamicUploadPricing(sbToken, forceRefresh);
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+    res.json(pricing);
+  }));
+
   app.post('/api/payments/lipila/initiate', requireFirebaseAuth, paymentRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
     const { uploadType, uploadId, phoneNumber, method, narration, title } = req.body || {};
     if (uploadType !== 'song' && uploadType !== 'video') {
@@ -7900,6 +7973,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
     const cleanTitle = typeof title === 'string' && title.trim() ? title.trim().slice(0, 200) : undefined;
+    const sbToken = extractSupabaseToken(req);
+    const pricing = await getDynamicUploadPricing(sbToken || req.authToken, true);
+    const requiredFeeZmw = uploadType === 'video' ? pricing.effectiveVideoFeeZmw : pricing.effectiveSongFeeZmw;
 
     // Verified administrators get free access to all upload payment features.
     if (isVerifiedAdminRequest(req)) {
@@ -7929,6 +8005,37 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         method: 'Admin Free Access',
         uploadAuthToken,
         message: 'Admin free upload access verified. Publishing now.',
+      });
+      return;
+    }
+
+    // If admin set upload fee to 0 or disabled mandatory upload fees, issue verified free upload token directly.
+    if (requiredFeeZmw <= 0) {
+      const nowIso = new Date().toISOString();
+      const paymentReference = `ZED-FREE-${uploadType.toUpperCase()}-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+      const uploadAuthToken = mintUploadAuthToken({
+        paymentReference,
+        uploadId: uploadId.trim(),
+        uploadType,
+        userId: req.uid || '',
+        providerTransactionId: `FREE-UPLOAD-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
+        amount: 0,
+        currency: 'ZMW',
+        verifiedAt: nowIso,
+        freeUpload: true,
+      });
+      res.json({
+        configured: true,
+        free: true,
+        status: 'paid',
+        workflowStatus: 'PAYMENT_SUCCESSFUL',
+        amount: 0,
+        currency: 'ZMW',
+        paymentReference,
+        providerTransactionId: 'FREE-UPLOAD',
+        method: 'Free Upload',
+        uploadAuthToken,
+        message: 'Free upload is active. Starting upload immediately.',
       });
       return;
     }
@@ -7971,6 +8078,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         (!t.consumedByMedia || t.mediaProcessingFailed)
     );
     if (existingPaid) {
+      const paidAmount = Number.isFinite(Number(existingPaid.amount)) && Number(existingPaid.amount) > 0
+        ? Number(existingPaid.amount)
+        : requiredFeeZmw;
       const proofToken =
         existingPaid.uploadAuthProof ||
         mintUploadAuthToken({
@@ -7979,7 +8089,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           uploadType: existingPaid.uploadType,
           userId: existingPaid.userId,
           providerTransactionId: existingPaid.providerTransactionId || existingPaid.paymentReference,
-          amount: UPLOAD_FEE_ZMW,
+          amount: paidAmount,
           currency: 'ZMW',
           verifiedAt: existingPaid.verifiedAt || new Date().toISOString(),
         });
@@ -7993,14 +8103,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         alreadyPaid: true,
         status: 'paid',
         workflowStatus: existingPaid.workflowStatus,
-        amount: UPLOAD_FEE_ZMW,
+        amount: paidAmount,
         currency: 'ZMW',
         paymentReference: existingPaid.paymentReference,
         providerTransactionId: existingPaid.providerTransactionId,
         method: existingPaid.paymentMethod,
         title: existingPaid.title || cleanTitle,
         uploadAuthToken: proofToken,
-        message: 'Your K12 payment for this upload is already verified. Continuing upload without charging again.',
+        message: `Your K${paidAmount} payment for this upload is already verified. Continuing upload without charging again.`,
       });
       return;
     }
@@ -8029,7 +8139,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         },
         body: JSON.stringify({
           currency: lipilaCfg.currency || 'ZMW',
-          amount: UPLOAD_FEE_ZMW,
+          amount: requiredFeeZmw,
           accountNumber: normalizedPhone,
           paymentType: mapMethodToLipilaType(method),
           referenceId: paymentReference,
@@ -8039,7 +8149,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           narration:
             typeof narration === 'string' && narration.trim()
               ? narration.trim().slice(0, 120)
-              : `Zedvevo ${uploadType === 'song' ? 'Song' : 'Video'} Upload Fee (K12)`,
+              : `Zedvevo ${uploadType === 'song' ? 'Song' : 'Video'} Upload Fee (K${requiredFeeZmw})`,
         }),
         signal: AbortSignal.timeout(12_000),
       });
@@ -8074,7 +8184,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           uploadId: uploadId.trim(),
           uploadType,
           title: cleanTitle,
-          amount: UPLOAD_FEE_ZMW,
+          amount: requiredFeeZmw,
           currency: 'ZMW',
           paymentMethod: method,
           phoneNumber: normalizedPhone,
@@ -8099,7 +8209,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           workflowStatus: 'PAYMENT_FAILED',
           failureReason: failReason,
           paymentReference,
-          amount: UPLOAD_FEE_ZMW,
+          amount: requiredFeeZmw,
           currency: 'ZMW',
           method,
           error: failReason,
@@ -8116,17 +8226,17 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
       if (initialStatus === 'paid' && lipilaCfg.verificationMode !== 'strict_webhook') {
         const initCurrency = String(inner?.currency || data?.currency || 'ZMW').toUpperCase();
-        const initAmountRaw = Number(inner?.amount ?? data?.amount ?? UPLOAD_FEE_ZMW);
-        const initAmount = Number.isFinite(initAmountRaw) ? initAmountRaw : UPLOAD_FEE_ZMW;
-        let gwOk = Boolean(resolvedProviderTxId && initCurrency === 'ZMW' && initAmount >= UPLOAD_FEE_ZMW);
+        const initAmountRaw = Number(inner?.amount ?? data?.amount ?? requiredFeeZmw);
+        const initAmount = Number.isFinite(initAmountRaw) ? initAmountRaw : requiredFeeZmw;
+        let gwOk = Boolean(resolvedProviderTxId && initCurrency === 'ZMW' && initAmount >= requiredFeeZmw);
 
         if (!gwOk) {
-          const gwCheck = await queryLipilaGatewayTransaction(paymentReference, UPLOAD_FEE_ZMW);
+          const gwCheck = await queryLipilaGatewayTransaction(paymentReference, requiredFeeZmw);
           if (
             gwCheck.ok &&
             gwCheck.status === 'paid' &&
             gwCheck.currency === 'ZMW' &&
-            gwCheck.amount >= UPLOAD_FEE_ZMW &&
+            gwCheck.amount >= requiredFeeZmw &&
             gwCheck.providerTransactionId
           ) {
             gwOk = true;
@@ -8143,7 +8253,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             uploadType,
             userId: req.uid || '',
             providerTransactionId: resolvedProviderTxId,
-            amount: UPLOAD_FEE_ZMW,
+            amount: requiredFeeZmw,
             currency: 'ZMW',
             verifiedAt: resolvedVerifiedAt,
           });
@@ -8175,7 +8285,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         uploadId: uploadId.trim(),
         uploadType,
         title: cleanTitle,
-        amount: UPLOAD_FEE_ZMW,
+        amount: requiredFeeZmw,
         currency: 'ZMW',
         paymentMethod: method,
         phoneNumber: normalizedPhone,
@@ -8211,7 +8321,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         verified: resolvedStatus === 'paid',
         paymentReference,
         providerTransactionId: resolvedProviderTxId || undefined,
-        amount: UPLOAD_FEE_ZMW,
+        amount: requiredFeeZmw,
         currency: 'ZMW',
         method,
         phoneNumber: normalizedPhone,
@@ -8232,7 +8342,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         uploadId: uploadId.trim(),
         uploadType,
         title: cleanTitle,
-        amount: UPLOAD_FEE_ZMW,
+        amount: requiredFeeZmw,
         currency: 'ZMW',
         paymentMethod: method,
         phoneNumber: normalizedPhone,
@@ -8255,7 +8365,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         workflowStatus: 'PAYMENT_FAILED',
         failureReason: failReason,
         paymentReference,
-        amount: UPLOAD_FEE_ZMW,
+        amount: requiredFeeZmw,
         currency: 'ZMW',
         method,
         error: failReason,
@@ -8272,6 +8382,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
 
     await hydrateSupabaseSecretConfig(req.authToken);
+    const pricing = await getDynamicUploadPricing(extractSupabaseToken(req) || req.authToken);
     const ledger = readLedger();
     let tx: LipilaLedgerTransaction | undefined = ledger.transactions[referenceId];
     if (!tx) {
@@ -8303,6 +8414,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         ? (req.query.method as MobileMoneyMethod)
         : 'MTN Mobile Money';
       const qPhone = typeof req.query.phoneNumber === 'string' ? req.query.phoneNumber.trim() : '';
+      const qFee = qUploadType === 'video' ? pricing.effectiveVideoFeeZmw : pricing.effectiveSongFeeZmw;
       if (qUploadId && req.uid) {
         const nowIso = new Date().toISOString();
         tx = {
@@ -8312,7 +8424,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           userEmail: req.userEmail || '',
           uploadId: qUploadId,
           uploadType: qUploadType,
-          amount: UPLOAD_FEE_ZMW,
+          amount: qFee,
           currency: 'ZMW',
           paymentMethod: qMethod,
           phoneNumber: qPhone,
@@ -8332,6 +8444,13 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
 
+    const expectedTxAmount =
+      Number.isFinite(Number(tx.amount)) && Number(tx.amount) >= 0
+        ? Number(tx.amount)
+        : tx.uploadType === 'video'
+          ? pricing.effectiveVideoFeeZmw
+          : pricing.effectiveSongFeeZmw;
+
     if (tx.status === 'paid' && tx.verifiedAt) {
       const proofToken =
         tx.uploadAuthProof ||
@@ -8341,7 +8460,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           uploadType: tx.uploadType,
           userId: tx.userId,
           providerTransactionId: tx.providerTransactionId || tx.paymentReference,
-          amount: UPLOAD_FEE_ZMW,
+          amount: expectedTxAmount,
           currency: 'ZMW',
           verifiedAt: tx.verifiedAt,
         });
@@ -8353,7 +8472,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         verified: true,
         paymentReference: tx.paymentReference,
         providerTransactionId: tx.providerTransactionId,
-        amount: tx.amount,
+        amount: expectedTxAmount,
         currency: tx.currency,
         method: tx.paymentMethod,
         title: tx.title,
@@ -8362,7 +8481,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         mediaError: tx.mediaError,
         verifiedAt: tx.verifiedAt,
         uploadAuthToken: proofToken,
-        message: 'K12 Mobile Money payment verified.',
+        message: `K${expectedTxAmount} Mobile Money payment verified.`,
       });
       return;
     }
@@ -8385,7 +8504,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         verified: false,
         expiredPrompt,
         paymentReference: tx.paymentReference,
-        amount: tx.amount,
+        amount: expectedTxAmount,
         currency: tx.currency,
         method: tx.paymentMethod,
         message: tx.failureReason || tx.statusMessage || 'Awaiting verified Lipila webhook confirmation.',
@@ -8393,7 +8512,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
 
-    const gw = await queryLipilaGatewayTransaction(referenceId);
+    const gw = await queryLipilaGatewayTransaction(referenceId, expectedTxAmount);
     const nowIso = new Date().toISOString();
 
     if (!gw.ok) {
@@ -8416,7 +8535,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         verified: false,
         expiredPrompt: !isTxFailed && expiredPrompt,
         paymentReference: tx.paymentReference,
-        amount: tx.amount,
+        amount: expectedTxAmount,
         currency: tx.currency,
         method: tx.paymentMethod,
         message: fallbackMsg,
@@ -8426,8 +8545,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
 
     if (gw.status === 'paid') {
-      if (gw.currency !== 'ZMW' || gw.amount < UPLOAD_FEE_ZMW || !gw.providerTransactionId) {
-        const failReason = 'Gateway amount, currency (ZMW), or transaction reference did not match K12 verification requirements.';
+      if (gw.currency !== 'ZMW' || gw.amount < expectedTxAmount || !gw.providerTransactionId) {
+        const failReason = `Gateway amount, currency (ZMW), or transaction reference did not match K${expectedTxAmount} verification requirements.`;
         tx.status = 'failed';
         tx.workflowStatus = 'PAYMENT_FAILED';
         tx.failureReason = failReason;
@@ -8455,7 +8574,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         uploadType: tx.uploadType,
         userId: tx.userId,
         providerTransactionId: gw.providerTransactionId,
-        amount: UPLOAD_FEE_ZMW,
+        amount: expectedTxAmount,
         currency: 'ZMW',
         verifiedAt: nowIso,
       });
@@ -8480,7 +8599,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         verified: true,
         paymentReference: tx.paymentReference,
         providerTransactionId: tx.providerTransactionId,
-        amount: tx.amount,
+        amount: expectedTxAmount,
         currency: tx.currency,
         method: tx.paymentMethod,
         title: tx.title,
@@ -8544,7 +8663,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       expiredPrompt: !effectiveTerminalFail && expiredPrompt,
       paymentReference: tx.paymentReference,
       providerTransactionId: tx.providerTransactionId,
-      amount: tx.amount,
+      amount: expectedTxAmount,
       currency: tx.currency,
       method: tx.paymentMethod,
       message: failMsg,
@@ -8558,9 +8677,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
     const { uploadAuthToken, contentId } = req.body || {};
-    const check = verifyUploadAuthToken(uploadAuthToken, req.uid || '', 'video');
+    const livePricing = await getDynamicUploadPricing(extractSupabaseToken(req) || req.authToken);
+    const check = verifyUploadAuthToken(uploadAuthToken, req.uid || '', 'video', {
+      currentRequiredFeeZmw: livePricing.effectiveVideoFeeZmw,
+    });
     if (!check.ok || !check.payload) {
-      res.status(402).json({ error: check.error || 'Verified K12 payment receipt required.' });
+      res.status(402).json({ error: check.error || `Verified K${livePricing.effectiveVideoFeeZmw} payment receipt required.` });
       return;
     }
     await hydrateSupabaseSecretConfig(req.authToken);
@@ -8692,7 +8814,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
               uploadType: t.uploadType,
               userId: t.userId,
               providerTransactionId: t.providerTransactionId || t.paymentReference,
-              amount: UPLOAD_FEE_ZMW,
+              amount: Number.isFinite(Number(t.amount)) ? Number(t.amount) : DEFAULT_UPLOAD_FEE_ZMW,
               currency: 'ZMW',
               verifiedAt: t.verifiedAt || new Date().toISOString(),
             })
@@ -8900,7 +9022,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             uploadType: tx.uploadType,
             userId: tx.userId,
             providerTransactionId: gw.providerTransactionId,
-            amount: UPLOAD_FEE_ZMW,
+            amount: Number.isFinite(Number(tx.amount)) ? Number(tx.amount) : DEFAULT_UPLOAD_FEE_ZMW,
             currency: 'ZMW',
             verifiedAt: nowIso,
           });
@@ -9346,7 +9468,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.status(503).json({ error: 'Lipila.io server credentials are required to reconcile with the gateway.' });
       return;
     }
-    const gw = await queryLipilaGatewayTransaction(referenceId);
+    const pricing = await getDynamicUploadPricing(extractSupabaseToken(req) || req.authToken);
+    const expectedTxAmount =
+      Number.isFinite(Number(tx.amount)) && Number(tx.amount) >= 0
+        ? Number(tx.amount)
+        : tx.uploadType === 'video'
+          ? pricing.effectiveVideoFeeZmw
+          : pricing.effectiveSongFeeZmw;
+    const gw = await queryLipilaGatewayTransaction(referenceId, expectedTxAmount);
     const nowIso = new Date().toISOString();
     if (!gw.ok) {
       res.status(502).json({ error: gw.message || 'Lipila gateway query failed.' });
@@ -9366,7 +9495,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       tx.failureReason = isTerminalFail ? gw.message : undefined;
       tx.gatewayResponse = gw.raw;
       tx.updatedAt = nowIso;
-      if (gw.status === 'paid' && gw.currency === 'ZMW' && gw.amount >= UPLOAD_FEE_ZMW && gw.providerTransactionId) {
+      if (gw.status === 'paid' && gw.currency === 'ZMW' && gw.amount >= expectedTxAmount && gw.providerTransactionId) {
         tx.verifiedAt = tx.verifiedAt || nowIso;
         tx.workflowStatus = 'PAYMENT_SUCCESSFUL';
         tx.uploadAuthProof =
@@ -9377,7 +9506,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             uploadType: tx.uploadType,
             userId: tx.userId,
             providerTransactionId: gw.providerTransactionId,
-            amount: UPLOAD_FEE_ZMW,
+            amount: expectedTxAmount,
             currency: 'ZMW',
             verifiedAt: tx.verifiedAt,
           });
@@ -11132,10 +11261,15 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         const ytFlags = readYouTubePublishingFlags();
         const isAdminDirect = isVerifiedAdminRequest(req);
         if (!isAdminDirect) {
-          const proofCheck = verifyUploadAuthToken(req.body?.uploadAuthToken, req.uid || '', 'video');
+          const livePricing = await getDynamicUploadPricing(sbToken || req.authToken);
+          const proofCheck = verifyUploadAuthToken(req.body?.uploadAuthToken, req.uid || '', 'video', {
+            currentRequiredFeeZmw: livePricing.effectiveVideoFeeZmw,
+          });
           if (!proofCheck.ok || !proofCheck.payload) {
             res.status(402).json({
-              error: proofCheck.error || 'K12 payment verification is required before publishing a video.',
+              error:
+                proofCheck.error ||
+                `Payment verification (K${livePricing.effectiveVideoFeeZmw}) is required before publishing a video.`,
             });
             return;
           }
@@ -13963,7 +14097,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
   function pruneSiteMetricsMaps(store: SiteMetricsStore): void {
     const now = Date.now();
-    const activeCutoff = now - 5 * 60 * 1000;
+    // 90-second active heartbeat window (client pings every 15s + sendBeacon on tab close)
+    const activeCutoff = now - 90 * 1000;
     const prunedActive: Record<string, number> = {};
     for (const [k, ts] of Object.entries(store.recentSessions)) {
       if (typeof ts === 'number' && ts >= activeCutoff) prunedActive[k] = ts;
@@ -14055,8 +14190,23 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       await hydrateSupabaseSecretConfig(sbToken).catch(() => {});
       const hasWriter = Boolean(resolveWriteClient(sbToken));
       if (!hasWriter) {
+        pruneSiteMetricsMaps(snapshot);
         writeSiteMetricsFileSync(snapshot);
         latestSaved = snapshot;
+        if (options?.broadcast) {
+          const summaryFormatted = formatSiteMetricsResponse(snapshot);
+          broadcastRealtimeEvent({
+            table: 'app_settings',
+            eventType: 'UPDATE',
+            id: SITE_METRICS_SUMMARY_DB_ID,
+            record: {
+              id: SITE_METRICS_SUMMARY_DB_ID,
+              ...summaryFormatted,
+              dailyCounts: snapshot.dailyCounts,
+              updatedAt: snapshot.updatedAt,
+            },
+          });
+        }
         return;
       }
       const readOpts = sbToken ? { userAccessToken: sbToken } : undefined;
@@ -14130,6 +14280,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             record: summaryPayload,
           });
         }
+      } else if (options?.broadcast) {
+        writeSiteMetricsFileSync(toSave);
+        broadcastRealtimeEvent({
+          table: 'app_settings',
+          eventType: 'UPDATE',
+          id: SITE_METRICS_SUMMARY_DB_ID,
+          record: summaryPayload,
+        });
       }
       latestSaved = toSave;
     });
@@ -14169,7 +14327,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       monthlyViews,
       registeredVisitors: Object.keys(store.knownVisitors).length,
       dayKey: todayKey,
-      activeVisitors: Math.max(1, Object.keys(store.recentSessions).length),
+      activeVisitors: Object.keys(store.recentSessions).length,
       persistence: getServerSupabaseConfig().writeConfigured ? 'supabase' : 'server_disk',
       updatedAt: store.updatedAt,
     };
@@ -14192,16 +14350,19 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const now = Date.now();
     const todayKey = getDayKeyUtc();
     const rawSessionId = typeof req.body?.sessionId === 'string' ? req.body.sessionId.trim().slice(0, 64) : '';
+    const rawTabId = typeof req.body?.tabId === 'string' ? req.body.tabId.trim().slice(0, 64) : '';
     const ipHint = (req.headers['x-forwarded-for'] || req.ip || 'anon').toString().split(',')[0].trim();
     const safeSessionId = rawSessionId.replace(/[^a-zA-Z0-9_\-]/g, '');
+    const safeTabId = rawTabId.replace(/[^a-zA-Z0-9_\-]/g, '');
     const sessionKey = safeSessionId || crypto.createHash('sha256').update(ipHint).digest('hex').slice(0, 20);
+    const activeKey = safeTabId || sessionKey;
     const requestedIncrement = req.body?.increment !== false;
-    const visitDedupeKey = `${todayKey}:${sessionKey}`;
+    const visitDedupeKey = `${todayKey}:${activeKey}`;
 
     let changed = false;
     let newVisitKey: string | undefined;
-    const isDuplicateToday = Boolean(store.recordedVisits[visitDedupeKey]);
-    if (requestedIncrement && !isDuplicateToday) {
+    const isDuplicateTabVisit = Boolean(store.recordedVisits[visitDedupeKey]);
+    if (requestedIncrement && !isDuplicateTabVisit) {
       store.totalViews += 1;
       store.dailyCounts[todayKey] = (store.dailyCounts[todayKey] || 0) + 1;
       store.dailyViews = store.dailyCounts[todayKey];
@@ -14213,26 +14374,83 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       store.knownVisitors[sessionKey] = now;
       changed = true;
     }
-    const prevSessionTs = store.recentSessions[sessionKey] || 0;
-    const shouldSyncHeartbeat = !prevSessionTs || now - prevSessionTs >= 60_000;
-    store.recentSessions[sessionKey] = now;
+    const prevActiveCount = Object.keys(store.recentSessions).length;
+    const prevSessionTs = store.recentSessions[activeKey] || 0;
+    const shouldSyncHeartbeat = !prevSessionTs || now - prevSessionTs >= 25_000;
+    store.recentSessions[activeKey] = now;
     store.dayKey = todayKey;
-    if (changed) {
+    const nextActiveCount = Object.keys(store.recentSessions).length;
+    const activeCountChanged = nextActiveCount !== prevActiveCount;
+    if (changed || activeCountChanged) {
       store.updatedAt = new Date(now).toISOString();
     }
 
     writeSiteMetricsFileSync(store);
+    const shouldBroadcast = changed || activeCountChanged || !prevSessionTs;
     const finalStore =
-      changed || shouldSyncHeartbeat
+      changed || activeCountChanged || shouldSyncHeartbeat
         ? await persistSiteMetricsToDatabase(store, sbToken, {
             newVisitKey,
             newVisitDayKey: todayKey,
-            broadcast: changed || !prevSessionTs,
+            broadcast: shouldBroadcast,
           })
         : store;
     const formatted = formatSiteMetricsResponse(finalStore);
+    if (shouldBroadcast && !(changed || activeCountChanged || shouldSyncHeartbeat)) {
+      broadcastRealtimeEvent({
+        table: 'app_settings',
+        eventType: 'UPDATE',
+        id: SITE_METRICS_SUMMARY_DB_ID,
+        record: {
+          id: SITE_METRICS_SUMMARY_DB_ID,
+          ...formatted,
+          dailyCounts: finalStore.dailyCounts,
+          updatedAt: finalStore.updatedAt || new Date(now).toISOString(),
+        },
+      });
+    }
     res.setHeader('Cache-Control', 'no-store, max-age=0');
     res.json(formatted);
+  }));
+
+  app.post('/api/analytics/site-views/leave', safeAsync(async (req: Request, res: Response) => {
+    const sbToken = extractSupabaseToken(req);
+    const store = readSiteMetricsStore();
+    let rawBody: Record<string, unknown> = {};
+    if (req.body && typeof req.body === 'object') {
+      rawBody = req.body as Record<string, unknown>;
+    } else if (typeof req.body === 'string') {
+      try {
+        rawBody = JSON.parse(req.body) as Record<string, unknown>;
+      } catch {
+        rawBody = {};
+      }
+    }
+    const rawSessionId = typeof rawBody.sessionId === 'string' ? rawBody.sessionId.trim().slice(0, 64) : '';
+    const rawTabId = typeof rawBody.tabId === 'string' ? rawBody.tabId.trim().slice(0, 64) : '';
+    const safeSessionId = rawSessionId.replace(/[^a-zA-Z0-9_\-]/g, '');
+    const safeTabId = rawTabId.replace(/[^a-zA-Z0-9_\-]/g, '');
+    const activeKey = safeTabId || safeSessionId;
+    if (activeKey && store.recentSessions[activeKey]) {
+      delete store.recentSessions[activeKey];
+      store.updatedAt = new Date().toISOString();
+      writeSiteMetricsFileSync(store);
+      const formatted = formatSiteMetricsResponse(store);
+      broadcastRealtimeEvent({
+        table: 'app_settings',
+        eventType: 'UPDATE',
+        id: SITE_METRICS_SUMMARY_DB_ID,
+        record: {
+          id: SITE_METRICS_SUMMARY_DB_ID,
+          ...formatted,
+          dailyCounts: store.dailyCounts,
+          updatedAt: store.updatedAt,
+        },
+      });
+      void persistSiteMetricsToDatabase(store, sbToken, { broadcast: false }).catch(() => {});
+    }
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    res.json({ ok: true });
   }));
 
   type EngagementBucket = 'song' | 'video' | 'album' | 'podcast' | 'podcast_episode' | 'feed' | 'fb_post';
@@ -17258,7 +17476,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       Boolean(meta.youtubeId && /^[a-zA-Z0-9_-]{11}$/.test(meta.youtubeId.trim()));
     const fullTitle = options?.noindex
       ? `Content Unavailable | ${siteName}`
-      : meta.type === 'home'
+      : meta.type === 'home' && meta.id === 'home'
       ? siteName
       : isYouTubeMeta
       ? `${meta.title} — ${artistWithFeat}${viewCountNum > 0 ? ` (${viewsLabel})` : ''} | ${siteName}`
@@ -17275,7 +17493,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const fullDesc = (
       options?.noindex
         ? `This item on ${siteName} is unavailable or private.`
-        : meta.type === 'home'
+        : meta.type === 'home' && meta.id === 'home'
         ? sharingCfg.defaultDescription || `${siteName} — Music, Videos, Podcasts & Local Awards.`
         : isYouTubeMeta && meta.description && meta.description.trim()
         ? `${viewCountNum > 0 && !meta.description.includes(' views') ? `${viewsLabel} • ` : ''}${meta.description.trim()}`
@@ -17501,6 +17719,85 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     next();
   });
 
+  const PAGE_SHARE_META_MAP: Record<string, { titleSuffix: string; description: string; category: string }> = {
+    '/music': {
+      titleSuffix: 'Music',
+      description: 'Stream and download official Zambian songs, albums, and curated playlists on Zedvevo.',
+      category: 'MUSIC',
+    },
+    '/videos': {
+      titleSuffix: 'Videos',
+      description: 'Watch official Zedvevo music videos, live performances, and creator premieres.',
+      category: 'VIDEOS',
+    },
+    '/podcasts': {
+      titleSuffix: 'Podcasts',
+      description: 'Listen to official creator shows, interviews, and podcasts on Zedvevo.',
+      category: 'PODCASTS',
+    },
+    '/artists': {
+      titleSuffix: 'Artists & Creators',
+      description: 'Discover verified Zambian artists, producers, labels, and creators on Zedvevo.',
+      category: 'ARTISTS',
+    },
+    '/feed': {
+      titleSuffix: 'Creator Feed',
+      description: 'Follow creator updates, announcements, and community posts on Zedvevo.',
+      category: 'FEED',
+    },
+    '/upload': {
+      titleSuffix: 'Upload Song or Video',
+      description: 'Upload and publish your songs or music videos directly to Zedvevo.',
+      category: 'UPLOAD STUDIO',
+    },
+    '/studio': {
+      titleSuffix: 'Artist & Creator Studio',
+      description: 'Manage your uploads, analytics, releases, and creator tools on Zedvevo.',
+      category: 'CREATOR STUDIO',
+    },
+    '/library': {
+      titleSuffix: 'Library & Downloads',
+      description: 'Access your saved tracks, playlists, and offline downloads on Zedvevo.',
+      category: 'LIBRARY',
+    },
+    '/video-download': {
+      titleSuffix: 'Video Downloader',
+      description: 'Prepare and download supported Zedvevo and shared video links quickly.',
+      category: 'VIDEO DOWNLOADER',
+    },
+    '/profile': {
+      titleSuffix: 'Profile & Account',
+      description: 'Manage your Zedvevo creator profile, settings, and releases.',
+      category: 'PROFILE',
+    },
+    '/admin': {
+      titleSuffix: 'Admin Control Panel',
+      description: 'Zedvevo administration, live pricing, analytics, and platform operations.',
+      category: 'ADMIN',
+    },
+  };
+
+  function resolvePublicPageShareMeta(pagePath: string): ShareMetaRecord | null {
+    const entry = PAGE_SHARE_META_MAP[pagePath];
+    if (!entry) return null;
+    const sharingCfg = readSharingConfig();
+    const appName = sharingCfg.siteName || 'Zedvevo';
+    const image = sharingCfg.defaultLogoUrl || '/assets/zedvevo-icon-512.png';
+    return {
+      type: 'home',
+      id: pagePath.slice(1) || 'home',
+      slug: pagePath.slice(1) || 'home',
+      title: `${entry.titleSuffix} — ${appName}`,
+      description: entry.description,
+      creatorName: appName,
+      thumbnailUrl: image,
+      ogImageUrl: image,
+      imageAlt: `${entry.titleSuffix} — ${appName}`,
+      category: entry.category,
+      updatedAt: sharingCfg.updatedAt || '2026-01-01T00:00:00.000Z',
+    };
+  }
+
   app.get(
     [
       '/video/:slug',
@@ -17516,6 +17813,17 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       '/awards/nominee/:slug',
       '/awards/:slug',
       '/awards',
+      '/music',
+      '/videos',
+      '/podcasts',
+      '/artists',
+      '/feed',
+      '/upload',
+      '/studio',
+      '/library',
+      '/video-download',
+      '/profile',
+      '/admin',
       '/',
     ],
     safeAsync(async (req: Request, res: Response, next: NextFunction) => {
@@ -17523,6 +17831,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         let shareType: ShareContentType = 'home';
         let shareKey = 'home';
         let canonicalPath = req.path;
+        const pageMetaOverride = resolvePublicPageShareMeta(req.path);
 
         if (req.path.startsWith('/video/')) {
           shareType = 'video';
@@ -17618,7 +17927,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         }
 
         const isExplicitEntity = shareType !== 'home' && shareType !== 'awards';
-        const resolved = await resolvePublicShareMeta(shareType, shareKey);
+        const resolved = pageMetaOverride || (await resolvePublicShareMeta(shareType, shareKey));
         const isMissingOrPrivate = isExplicitEntity && !resolved;
         const meta = resolved || (await resolvePublicShareMeta('home', 'home'));
         if (!meta) {
@@ -17958,6 +18267,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         return;
       }
       publicCatalogCache = null;
+      if (sanitized.app_settings) {
+        cachedUploadPricing = null;
+      }
       broadcastBatchMutation(sanitized, 'UPDATE');
       res.json(result);
     })
@@ -18152,6 +18464,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         return;
       }
       publicCatalogCache = null;
+      if (table === 'app_settings') {
+        cachedUploadPricing = null;
+      }
       const upsertedId = String(recordToWrite.id || recordToWrite.uid || '').trim();
       if (upsertedId && table === 'music_tracks') {
         try {

@@ -17,7 +17,7 @@ import {
   Share2,
   Flag,
 } from 'lucide-react';
-import { useZedvevo, toMillis, makeContentSlug } from '../../context/ZedvevoContext';
+import { useZedvevo, toMillis, makeContentSlug, getEffectiveUploadFee } from '../../context/ZedvevoContext';
 import { AlbumItem, MusicTrack, PlaylistItem } from '../../types';
 import { AdSlot } from '../AdSlot';
 import { ZedvevoWatermark } from '../ZedvevoWatermark';
@@ -69,8 +69,10 @@ export const MusicView: React.FC<MusicViewProps> = ({
     submitContentReport,
     firebaseUser,
     isAdmin,
+    adminSettings,
     openAuthModal,
   } = useZedvevo();
+  const songFeeZmw = getEffectiveUploadFee(adminSettings, 'song');
 
   const [activeSubTab, setLocalTab] = useState<
     'for_you' | 'trending' | 'top_charts' | 'albums' | 'playlists' | 'favourites' | 'recent'
@@ -262,10 +264,11 @@ export const MusicView: React.FC<MusicViewProps> = ({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => (firebaseUser ? setActiveTab('artist_dashboard') : openAuthModal('register'))}
+            onClick={() => (firebaseUser ? setActiveTab('upload') : openAuthModal('register'))}
             className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold px-4 py-2.5 rounded-2xl text-xs flex items-center gap-1.5 transition-colors"
           >
-            <Upload className="w-3.5 h-3.5" /> {isAdmin ? 'Upload Song' : 'Upload Song (K12 Mobile Money)'}
+            <Upload className="w-3.5 h-3.5" />{' '}
+            {isAdmin || songFeeZmw <= 0 ? 'Upload Song (Free)' : `Upload Song (K${songFeeZmw} Mobile Money)`}
           </button>
         </div>
       </div>

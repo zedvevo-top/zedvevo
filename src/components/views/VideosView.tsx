@@ -34,7 +34,7 @@ import {
   LayoutGrid,
   Users,
 } from 'lucide-react';
-import { useZedvevo, toMillis, buildPublicShareUrl, makeContentSlug } from '../../context/ZedvevoContext';
+import { useZedvevo, toMillis, buildPublicShareUrl, makeContentSlug, getEffectiveUploadFee } from '../../context/ZedvevoContext';
 import { VideoComment, VideoItem, YouTubeChannelVideo } from '../../types';
 import { AdSlot } from '../AdSlot';
 import { ZedvevoWatermark } from '../ZedvevoWatermark';
@@ -1408,10 +1408,13 @@ export const VideosView: React.FC<VideosViewProps> = ({
 
           <button
             type="button"
-            onClick={() => (firebaseUser ? setActiveTab('artist_dashboard') : openAuthModal('register'))}
+            onClick={() => (firebaseUser ? setActiveTab('upload') : openAuthModal('register'))}
             className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold px-4 py-2 rounded-2xl text-xs inline-flex items-center gap-1.5 self-start sm:self-auto"
           >
-            <Upload className="w-3.5 h-3.5" /> {isAdmin ? 'Upload Video (Free)' : 'Upload Video (K12)'}
+            <Upload className="w-3.5 h-3.5" />{' '}
+            {isAdmin || getEffectiveUploadFee(adminSettings, 'video') <= 0
+              ? 'Upload Video (Free)'
+              : `Upload Video (K${getEffectiveUploadFee(adminSettings, 'video')})`}
           </button>
         </div>
 

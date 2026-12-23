@@ -2402,7 +2402,7 @@ export async function consumeVideoPaymentProof(uploadAuthToken: string, contentI
   });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
-    throw new Error(data.error || 'Could not verify K12 payment receipt for video publish.');
+    throw new Error(data.error || 'Could not verify upload payment receipt for video publish.');
   }
 }
 

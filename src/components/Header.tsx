@@ -14,7 +14,7 @@ import {
   Video,
   Mic,
   Users,
-  Library,
+  Upload,
   LayoutGrid,
   Megaphone,
   Trophy,
@@ -22,6 +22,8 @@ import {
   X,
   Play,
   ArrowRight,
+  Share2,
+  Check,
 } from 'lucide-react';
 import { useZedvevo } from '../context/ZedvevoContext';
 import { SmartImage } from './SmartImage';
@@ -59,6 +61,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const [searchValue, setSearchValue] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
+  const [pageShareCopied, setPageShareCopied] = useState(false);
   const searchBoxRef = useRef<HTMLDivElement>(null);
   const notifRef = useRef<HTMLDivElement>(null);
   const profileRef = useRef<HTMLDivElement>(null);
@@ -98,11 +101,11 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
     { id: 'podcasts', label: navLabels.podcasts || 'Podcasts', icon: Mic },
     { id: 'artists', label: navLabels.artists || 'Artists', icon: Users },
     { id: 'awards', label: navLabels.awards || 'Local Awards', icon: Trophy },
-    { id: 'library', label: navLabels.library || 'Library', icon: Library },
+    { id: 'upload', label: navLabels.upload || 'Upload', icon: Upload },
     { id: 'feed', label: 'Creator Feed', icon: LayoutGrid },
   ];
 
-  const compactDesktopNav = primaryNav.slice(0, 6);
+  const compactDesktopNav = primaryNav.slice(0, 7);
 
   const q = searchValue.trim().toLowerCase();
   const instantResults = useMemo(() => {
@@ -226,19 +229,20 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
           {/* Center-Left Desktop Nav */}
           <nav className="hidden xl:flex items-center gap-1 shrink-0">
             {compactDesktopNav.map((item) => {
-              const active = activeTab === item.id;
+              const active = activeTab === item.id || (item.id === 'upload' && activeTab === 'artist_dashboard');
               return (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => setActiveTab(item.id)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
+                  className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold transition-all whitespace-nowrap shrink-0 flex items-center gap-1 ${
                     active
                       ? 'bg-[#236BCE]/25 text-white border border-[#4B92FF]/45 shadow-[0_0_16px_rgba(35,107,206,0.35)]'
                       : 'text-blue-100/75 hover:text-white hover:bg-white/[0.07] border border-transparent'
                   }`}
                 >
-                  {item.label}
+                  {item.id === 'upload' && <Upload className="w-3.5 h-3.5 text-[#6BA8FF]" />}
+                  <span>{item.label}</span>
                 </button>
               );
             })}
@@ -401,8 +405,37 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
             )}
           </div>
 
-          {/* Right: Notifications + Profile */}
+          {/* Right: Share Page + Notifications + Profile */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+              type="button"
+              aria-label="Share this page link"
+              title="Share current page URL"
+              onClick={async () => {
+                const url = typeof window !== 'undefined' ? window.location.href : 'https://zedvevo.xyz/';
+                const title = typeof document !== 'undefined' ? document.title : appName;
+                try {
+                  if (navigator.share) {
+                    await navigator.share({ title, url });
+                    return;
+                  }
+                } catch {
+                  // fallback to clipboard
+                }
+                try {
+                  await navigator.clipboard?.writeText(url);
+                  setPageShareCopied(true);
+                  window.setTimeout(() => setPageShareCopied(false), 2000);
+                } catch {
+                  // ignore clipboard restrictions
+                }
+              }}
+              className="min-h-[42px] px-2.5 sm:px-3 rounded-full bg-white/[0.07] hover:bg-white/[0.15] border border-white/10 text-white flex items-center justify-center gap-1.5 text-xs font-semibold transition-colors"
+            >
+              {pageShareCopied ? <Check className="w-4 h-4 text-emerald-300" /> : <Share2 className="w-4 h-4" />}
+              <span className="hidden md:inline">{pageShareCopied ? 'Copied' : 'Share'}</span>
+            </button>
+
             <div ref={notifRef} className="relative">
               <button
                 type="button"
@@ -539,10 +572,10 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                         </button>
                         <button
                           type="button"
-                          onClick={() => navigateTo('library')}
+                          onClick={() => navigateTo('upload')}
                           className="w-full text-left px-4 py-2.5 text-xs font-semibold text-blue-50 hover:bg-white/10 flex items-center gap-2.5"
                         >
-                          <Library className="w-4 h-4 text-blue-200" /> My Library & Downloads
+                          <Upload className="w-4 h-4 text-[#4B92FF]" /> {navLabels.upload || 'Upload'} Music &amp; Videos
                         </button>
                         <button
                           type="button"

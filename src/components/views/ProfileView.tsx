@@ -26,7 +26,7 @@ import {
   ExternalLink,
   Youtube,
 } from 'lucide-react';
-import { useZedvevo, SUPER_ADMIN_EMAILS, makeContentSlug } from '../../context/ZedvevoContext';
+import { useZedvevo, SUPER_ADMIN_EMAILS, makeContentSlug, getEffectiveUploadFee } from '../../context/ZedvevoContext';
 import { uploadDeviceFile } from '../../services/uploadService';
 import { PublicProfile, YouTubeChannelVideo } from '../../types';
 import { SmartImage } from '../SmartImage';
@@ -61,7 +61,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
     playTrack,
     openVideoInPlayer,
     shareContent,
+    adminSettings,
   } = useZedvevo();
+  const songFeeZmw = getEffectiveUploadFee(adminSettings, 'song');
+  const videoFeeZmw = getEffectiveUploadFee(adminSettings, 'video');
   const [profileShareCopied, setProfileShareCopied] = useState(false);
 
   const [contentTab, setContentTab] = useState<'songs' | 'videos' | 'albums' | 'playlists' | 'posts'>('songs');
@@ -634,9 +637,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
           <p className="text-xs text-[#5A6B82] mt-0.5">
             {currentProfile.role === 'label'
               ? 'Manage your signed artists, publish music & videos, and track streaming performance.'
-              : isAdmin
-                ? 'Admin accounts can upload songs with automatic Zedvevo audio jingle branding and music videos free without payment.'
-                : 'Upload songs with automatic Zedvevo audio jingle branding or music videos for K12 ZMW per upload via Mobile Money.'}
+              : isAdmin || (songFeeZmw <= 0 && videoFeeZmw <= 0)
+                ? 'Upload songs with automatic Zedvevo audio jingle branding and music videos free without payment.'
+                : `Upload songs (${songFeeZmw <= 0 ? 'Free' : `K${songFeeZmw} ZMW`}) with automatic Zedvevo audio jingle branding or music videos (${videoFeeZmw <= 0 ? 'Free' : `K${videoFeeZmw} ZMW`}) via Mobile Money.`}
           </p>
         </div>
         <div className="flex flex-wrap gap-2 shrink-0">

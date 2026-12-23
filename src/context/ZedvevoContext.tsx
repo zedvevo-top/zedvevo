@@ -536,8 +536,21 @@ export const DEFAULT_HOMEPAGE_SECTIONS: HomepageSectionConfig[] = [
   { id: 'zedvevo_exclusive', title: 'Zedvevo Exclusive', enabled: true },
 ];
 
+export function getEffectiveUploadFee(
+  settings: Partial<AdminSettings> | undefined,
+  uploadType: 'song' | 'video'
+): number {
+  if (settings?.requireUploadFee === false) return 0;
+  const rawSong = Number(settings?.songPublishFeeZmw);
+  const songFee = Number.isFinite(rawSong) && rawSong >= 0 ? Math.round(rawSong * 100) / 100 : 12;
+  if (uploadType === 'song') return songFee;
+  const rawVideo = Number(settings?.videoPublishFeeZmw);
+  return Number.isFinite(rawVideo) && rawVideo >= 0 ? Math.round(rawVideo * 100) / 100 : songFee;
+}
+
 const DEFAULT_SETTINGS: AdminSettings = {
   songPublishFeeZmw: 12,
+  videoPublishFeeZmw: 12,
   annualPlanFeeZmw: 100,
   platformCommissionPct: 20,
   adsterraPopunderUrl: '',
@@ -559,6 +572,7 @@ const DEFAULT_SETTINGS: AdminSettings = {
     podcasts: 'Podcasts',
     artists: 'Artists',
     awards: 'Local Awards',
+    upload: 'Upload',
     library: 'Library',
     profile: 'Profile',
   },
@@ -1025,7 +1039,20 @@ interface ZedvevoContextType {
 
   // Deep-link route target from /video/:slug, /post/:slug, /song/:slug, /podcast/:slug, /episode/:slug, /artist/:slug, /profile/:slug, /nominee/:slug, /awards
   sharedRoutePostId: string | null;
-  sharedRouteTab: 'feed' | 'music' | 'videos' | 'awards' | 'podcasts' | 'artists' | null;
+  sharedRouteTab:
+    | 'feed'
+    | 'music'
+    | 'videos'
+    | 'awards'
+    | 'podcasts'
+    | 'artists'
+    | 'upload'
+    | 'artist_dashboard'
+    | 'library'
+    | 'video_download'
+    | 'profile'
+    | 'admin_dashboard'
+    | null;
   sharedRouteEntity: { type: ShareContentType; id: string } | null;
   clearSharedRoute: () => void;
 
@@ -1397,6 +1424,7 @@ interface ZedvevoContextType {
     uploadType: 'song' | 'video';
     title: string;
     status: 'draft' | 'awaiting_payment' | 'paid' | 'processing' | 'published' | 'failed';
+    feeZmw?: number;
     paymentReference?: string;
     contentId?: string;
     errorMessage?: string;
@@ -1409,6 +1437,7 @@ interface ZedvevoContextType {
     phoneNumber: string;
     paymentReference: string;
     providerTransactionId?: string;
+    amount?: number;
     status: 'pending' | 'paid' | 'insufficient_funds' | 'declined' | 'cancelled' | 'timeout' | 'failed';
     workflowStatus?: 'PENDING_PAYMENT' | 'PAYMENT_FAILED' | 'PAYMENT_SUCCESSFUL' | 'UPLOAD_PROCESSING' | 'UPLOAD_COMPLETED' | 'UPLOAD_FAILED';
     failureReason?: string;
@@ -1804,7 +1833,19 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [reports, setReports] = useState<ContentReport[]>([]);
   const [sharedRoutePostId, setSharedRoutePostId] = useState<string | null>(null);
   const [sharedRouteTab, setSharedRouteTab] = useState<
-    'feed' | 'music' | 'videos' | 'awards' | 'podcasts' | 'artists' | null
+    | 'feed'
+    | 'music'
+    | 'videos'
+    | 'awards'
+    | 'podcasts'
+    | 'artists'
+    | 'upload'
+    | 'artist_dashboard'
+    | 'library'
+    | 'video_download'
+    | 'profile'
+    | 'admin_dashboard'
+    | null
   >(null);
   const [sharedRouteEntity, setSharedRouteEntity] = useState<{ type: ShareContentType; id: string } | null>(null);
   const [awardsCampaigns, setAwardsCampaigns] = useState<AwardsCampaign[]>(
@@ -3189,8 +3230,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   useEffect(() => {
     let active = true;
-    const todayKey = new Date().toISOString().split('T')[0];
     let sessionId = '';
+    let tabId = '';
     let shouldIncrementServer = true;
     try {
       sessionId = localStorage.getItem('zedvevo_visitor_id') || '';
@@ -3198,12 +3239,20 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         sessionId = `vis_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
         localStorage.setItem('zedvevo_visitor_id', sessionId);
       }
-      const recordedKey = localStorage.getItem('zedvevo_site_view_day');
-      if (recordedKey === todayKey) {
+    } catch {
+      sessionId = `vis_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    }
+    try {
+      tabId = sessionStorage.getItem('zedvevo_tab_session_id') || '';
+      if (!tabId) {
+        tabId = `tab_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+        sessionStorage.setItem('zedvevo_tab_session_id', tabId);
+      }
+      if (sessionStorage.getItem('zedvevo_tab_view_counted') === '1') {
         shouldIncrementServer = false;
       }
     } catch {
-      sessionId = `vis_${Date.now()}`;
+      tabId = `tab_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     }
 
     let retryTimer: number | null = null;
@@ -3219,7 +3268,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             ...(sbToken ? { 'X-Supabase-Access-Token': sbToken } : {}),
           },
           cache: 'no-store',
-          body: JSON.stringify({ sessionId, increment: incrementFlag }),
+          body: JSON.stringify({ sessionId, tabId, increment: incrementFlag }),
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = (await res.json()) as SiteMetrics;
@@ -3227,7 +3276,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           if (incrementFlag) {
             visitConfirmed = true;
             try {
-              localStorage.setItem('zedvevo_site_view_day', todayKey);
+              sessionStorage.setItem('zedvevo_tab_view_counted', '1');
             } catch {
               // Ignore storage restriction
             }
@@ -3245,21 +3294,128 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
     };
 
+    const sendLeaveBeacon = () => {
+      const payload = JSON.stringify({ sessionId, tabId });
+      try {
+        if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+          const blob = new Blob([payload], { type: 'application/json' });
+          navigator.sendBeacon('/api/analytics/site-views/leave', blob);
+          return;
+        }
+      } catch {
+        // Fall through to keepalive fetch
+      }
+      void fetch('/api/analytics/site-views/leave', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: payload,
+        keepalive: true,
+      }).catch(() => {});
+    };
+
     const handleOnline = () => {
       if (active) void syncServerViews(!visitConfirmed);
     };
+    const handleVisibility = () => {
+      if (active && document.visibilityState === 'visible') {
+        void syncServerViews(!visitConfirmed);
+      }
+    };
+
     window.addEventListener('online', handleOnline);
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('pagehide', sendLeaveBeacon);
+    window.addEventListener('beforeunload', sendLeaveBeacon);
 
     void syncServerViews(shouldIncrementServer);
     const heartbeat = setInterval(() => {
       void syncServerViews(!visitConfirmed);
-    }, 30000);
+    }, 15000);
 
     return () => {
       active = false;
       clearInterval(heartbeat);
       if (retryTimer) window.clearTimeout(retryTimer);
       window.removeEventListener('online', handleOnline);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('pagehide', sendLeaveBeacon);
+      window.removeEventListener('beforeunload', sendLeaveBeacon);
+    };
+  }, []);
+
+  // Real-time upload fee synchronization across all open pages (complements SSE & Supabase Realtime)
+  useEffect(() => {
+    let active = true;
+    const syncPublicPricing = async () => {
+      try {
+        const res = await fetch('/api/public/pricing', { cache: 'no-store' });
+        if (!res.ok || !active) return;
+        const data = (await res.json()) as {
+          songPublishFeeZmw?: number;
+          videoPublishFeeZmw?: number;
+          requireUploadFee?: boolean;
+          updatedAt?: string;
+        };
+        if (
+          typeof data.songPublishFeeZmw === 'number' ||
+          typeof data.videoPublishFeeZmw === 'number' ||
+          typeof data.requireUploadFee === 'boolean'
+        ) {
+          setAdminSettings((prev) => {
+            const nextSong =
+              typeof data.songPublishFeeZmw === 'number' && Number.isFinite(data.songPublishFeeZmw)
+                ? data.songPublishFeeZmw
+                : prev.songPublishFeeZmw;
+            const nextVideo =
+              typeof data.videoPublishFeeZmw === 'number' && Number.isFinite(data.videoPublishFeeZmw)
+                ? data.videoPublishFeeZmw
+                : prev.videoPublishFeeZmw ?? nextSong;
+            const nextReq =
+              typeof data.requireUploadFee === 'boolean'
+                ? data.requireUploadFee
+                : prev.requireUploadFee;
+            if (
+              prev.songPublishFeeZmw === nextSong &&
+              prev.videoPublishFeeZmw === nextVideo &&
+              prev.requireUploadFee === nextReq
+            ) {
+              return prev;
+            }
+            const updated: AdminSettings = {
+              ...prev,
+              songPublishFeeZmw: nextSong,
+              videoPublishFeeZmw: nextVideo,
+              requireUploadFee: nextReq,
+            };
+            adminSettingsRef.current = updated;
+            return updated;
+          });
+        }
+      } catch {
+        // Non-fatal
+      }
+    };
+
+    const onWake = () => {
+      if (active && document.visibilityState !== 'hidden') {
+        void syncPublicPricing();
+      }
+    };
+    window.addEventListener('focus', onWake);
+    window.addEventListener('online', onWake);
+    document.addEventListener('visibilitychange', onWake);
+    void syncPublicPricing();
+    const timer = window.setInterval(() => {
+      if (active && document.visibilityState !== 'hidden') {
+        void syncPublicPricing();
+      }
+    }, 12000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onWake);
+      window.removeEventListener('online', onWake);
+      document.removeEventListener('visibilitychange', onWake);
     };
   }, []);
 
@@ -3408,8 +3564,31 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       );
 
       if (!hasAnyEntity) {
+        const cleanPath = path.replace(/\/+$/, '') || '/';
         if (tabParam === 'awards' || receiptParam || awardsMatch) {
           setSharedRouteTab('awards');
+        } else if (cleanPath === '/music' || tabParam === 'music') {
+          setSharedRouteTab('music');
+        } else if (cleanPath === '/videos' || tabParam === 'videos') {
+          setSharedRouteTab('videos');
+        } else if (cleanPath === '/podcasts' || tabParam === 'podcasts') {
+          setSharedRouteTab('podcasts');
+        } else if (cleanPath === '/artists' || tabParam === 'artists') {
+          setSharedRouteTab('artists');
+        } else if (cleanPath === '/feed' || tabParam === 'feed') {
+          setSharedRouteTab('feed');
+        } else if (cleanPath === '/upload' || tabParam === 'upload') {
+          setSharedRouteTab('upload');
+        } else if (cleanPath === '/studio' || tabParam === 'artist_dashboard' || tabParam === 'studio') {
+          setSharedRouteTab('artist_dashboard');
+        } else if (cleanPath === '/library' || tabParam === 'library') {
+          setSharedRouteTab('library');
+        } else if (cleanPath === '/video-download' || tabParam === 'video_download') {
+          setSharedRouteTab('video_download');
+        } else if (cleanPath === '/profile' || tabParam === 'profile') {
+          setSharedRouteTab('profile');
+        } else if (cleanPath === '/admin' || tabParam === 'admin_dashboard' || tabParam === 'admin') {
+          setSharedRouteTab('admin_dashboard');
         }
         handledDeepLinkRef.current = true;
         return;
@@ -9067,19 +9246,24 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     uploadType: 'song' | 'video';
     title: string;
     status: 'draft' | 'awaiting_payment' | 'paid' | 'processing' | 'published' | 'failed';
+    feeZmw?: number;
     paymentReference?: string;
     contentId?: string;
     errorMessage?: string;
   }) => {
     if (!firebaseUser) throw new Error('Sign in required.');
     const nowIso = new Date().toISOString();
+    const resolvedFeeZmw =
+      typeof params.feeZmw === 'number' && Number.isFinite(params.feeZmw)
+        ? params.feeZmw
+        : getEffectiveUploadFee(adminSettingsRef.current, params.uploadType);
     const recordObj: UploadRecord = {
       id: params.id,
       userId: firebaseUser.uid,
       uploadType: params.uploadType,
       title: params.title.trim().slice(0, 200),
       status: params.status,
-      feeZmw: 12,
+      feeZmw: resolvedFeeZmw,
       paymentReference: params.paymentReference,
       contentId: params.contentId,
       errorMessage: params.errorMessage?.slice(0, 480),
@@ -9116,7 +9300,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             uploadType: params.uploadType,
             title: params.title.trim().slice(0, 200),
             status: params.status,
-            feeZmw: 12,
+            feeZmw: resolvedFeeZmw,
             paymentReference: params.paymentReference,
             contentId: params.contentId,
             errorMessage: params.errorMessage?.slice(0, 480),
@@ -9138,6 +9322,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     phoneNumber: string;
     paymentReference: string;
     providerTransactionId?: string;
+    amount?: number;
     status: 'pending' | 'paid' | 'insufficient_funds' | 'declined' | 'cancelled' | 'timeout' | 'failed';
     workflowStatus?: 'PENDING_PAYMENT' | 'PAYMENT_FAILED' | 'PAYMENT_SUCCESSFUL' | 'UPLOAD_PROCESSING' | 'UPLOAD_COMPLETED' | 'UPLOAD_FAILED';
     failureReason?: string;
@@ -9159,6 +9344,10 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         : effectiveStatus === 'pending'
           ? 'PENDING_PAYMENT'
           : 'PAYMENT_FAILED');
+    const resolvedAmountZmw =
+      typeof params.amount === 'number' && Number.isFinite(params.amount)
+        ? params.amount
+        : getEffectiveUploadFee(adminSettingsRef.current, params.uploadType);
     const payObj: UploadPayment = {
       id: cleanPayId,
       paymentReference: params.paymentReference,
@@ -9168,7 +9357,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       uploadId: params.uploadId,
       uploadType: params.uploadType,
       title: params.title?.trim().slice(0, 200),
-      amount: 12,
+      amount: resolvedAmountZmw,
       currency: 'ZMW',
       paymentMethod: params.paymentMethod,
       phoneNumber: params.phoneNumber.trim(),
@@ -9224,7 +9413,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             uploadId: params.uploadId,
             uploadType: params.uploadType,
             title: params.title?.trim().slice(0, 200),
-            amount: 12,
+            amount: resolvedAmountZmw,
             currency: 'ZMW',
             paymentMethod: params.paymentMethod,
             phoneNumber: params.phoneNumber.trim(),
@@ -10465,7 +10654,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
               uploadId: String(p.uploadId || p.trackId || id),
               uploadType: p.uploadType === 'video' ? 'video' : 'song',
               title: typeof p.title === 'string' ? p.title : undefined,
-              amount: 12 as const,
+              amount: Number(p.amount ?? getEffectiveUploadFee(adminSettingsRef.current, p.uploadType === 'video' ? 'video' : 'song')),
               currency: 'ZMW',
               paymentMethod: (String(p.paymentMethod || p.method || 'MTN Mobile Money') as MobileMoneyNetwork),
               phoneNumber: String(p.phoneNumber || p.accountRef || ''),
@@ -12330,10 +12519,18 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         );
         const nowIso = new Date().toISOString();
         const nowMs = Date.parse(nowIso) || Date.now();
+        const rawSongFee = Number(cleanSettingsInput.songPublishFeeZmw ?? base.songPublishFeeZmw);
+        const normalizedSongFee =
+          Number.isFinite(rawSongFee) && rawSongFee >= 0 ? Math.round(rawSongFee * 100) / 100 : base.songPublishFeeZmw;
+        const rawVideoFee = Number(cleanSettingsInput.videoPublishFeeZmw ?? base.videoPublishFeeZmw ?? normalizedSongFee);
+        const normalizedVideoFee =
+          Number.isFinite(rawVideoFee) && rawVideoFee >= 0 ? Math.round(rawVideoFee * 100) / 100 : normalizedSongFee;
         const nextSettings: AdminSettings = {
           ...base,
           ...cleanSettingsInput,
           ...preserveBrandingImages(base, cleanSettingsInput),
+          songPublishFeeZmw: normalizedSongFee,
+          videoPublishFeeZmw: normalizedVideoFee,
           socialLinks: { ...(base.socialLinks || {}), ...(cleanSettingsInput.socialLinks || {}) },
           adsterraConfig: cleanSettingsInput.adsterraConfig
             ? mergeAdsterraConfigs(base.adsterraConfig, cleanSettingsInput.adsterraConfig)
@@ -12379,6 +12576,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       );
 
       const rawSongFee = Number(settings.songPublishFeeZmw ?? baseSettings.songPublishFeeZmw);
+      const rawVideoFee = Number(settings.videoPublishFeeZmw ?? baseSettings.videoPublishFeeZmw ?? rawSongFee);
       const rawAnnualFee = Number(settings.annualPlanFeeZmw ?? baseSettings.annualPlanFeeZmw);
       const rawCommission = Number(settings.platformCommissionPct ?? baseSettings.platformCommissionPct);
       const rawSyncVersion = settings.youtubeSyncVersion ?? baseSettings.youtubeSyncVersion;
@@ -12508,7 +12706,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
       const mergedData: Record<string, unknown> = cleanObjectDeep(
         {
-          songPublishFeeZmw: Number.isFinite(rawSongFee) && rawSongFee >= 0 ? rawSongFee : 12,
+          songPublishFeeZmw: Number.isFinite(rawSongFee) && rawSongFee >= 0 ? Math.round(rawSongFee * 100) / 100 : 12,
+          videoPublishFeeZmw: Number.isFinite(rawVideoFee) && rawVideoFee >= 0 ? Math.round(rawVideoFee * 100) / 100 : (Number.isFinite(rawSongFee) && rawSongFee >= 0 ? Math.round(rawSongFee * 100) / 100 : 12),
           annualPlanFeeZmw: Number.isFinite(rawAnnualFee) && rawAnnualFee >= 0 ? rawAnnualFee : 100,
           platformCommissionPct:
             Number.isFinite(rawCommission) && rawCommission >= 0
@@ -14061,12 +14260,12 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             ? record.activeVisitors
             : undefined;
         if (activeVisitors === undefined && record.recentSessions && typeof record.recentSessions === 'object') {
-          const cutoff = Date.now() - 5 * 60 * 1000;
+          const cutoff = Date.now() - 90 * 1000;
           let count = 0;
           for (const ts of Object.values(record.recentSessions as Record<string, unknown>)) {
             if (typeof ts === 'number' && ts >= cutoff) count++;
           }
-          if (count > 0) activeVisitors = count;
+          activeVisitors = count;
         }
         mergeServerSiteMetrics({
           id: 'global',

@@ -10,7 +10,7 @@ import {
   XCircle,
   WifiOff,
 } from 'lucide-react';
-import { useZedvevo } from '../context/ZedvevoContext';
+import { useZedvevo, getEffectiveUploadFee } from '../context/ZedvevoContext';
 import { MobileMoneyNetwork } from '../types';
 import {
   initiateLipilaUploadPaymentApi,
@@ -80,11 +80,15 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     firebaseUser,
     currentProfile,
     isAdmin,
+    adminSettings,
     openAuthModal,
     integrationsStatus,
     createUploadRecord,
     createOrUpdateUploadPayment,
   } = useZedvevo();
+
+  const activeFeeZmw = isAdmin ? 0 : getEffectiveUploadFee(adminSettings, uploadType);
+  const isFreeUpload = isAdmin || activeFeeZmw <= 0;
 
   const [network, setNetwork] = useState<MobileMoneyNetwork>('MTN Mobile Money');
   const [phoneNumber, setPhoneNumber] = useState('');
@@ -170,6 +174,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             phoneNumber: phoneNumber.trim(),
             paymentReference: refToCheck,
             providerTransactionId: txId,
+            amount: isFreeUpload ? 0 : Number(statusRes.amount ?? activeFeeZmw),
             status: 'paid',
             workflowStatus: 'PAYMENT_SUCCESSFUL',
             statusMessage: 'Verified via Lipila gateway.',
@@ -184,7 +189,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             uploadId,
             network,
             phoneNumber: phoneNumber.trim(),
-            amount: 12,
+            amount: isFreeUpload ? 0 : Number(statusRes.amount ?? activeFeeZmw),
           });
           return;
         }
@@ -288,7 +293,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         setCheckingStatus(false);
       }
     },
-    [uploadId, uploadType, title, network, phoneNumber, createOrUpdateUploadPayment, notifyVerifiedOnce, notifyFailedOnce]
+    [uploadId, uploadType, title, network, phoneNumber, activeFeeZmw, isFreeUpload, createOrUpdateUploadPayment, notifyVerifiedOnce, notifyFailedOnce]
   );
 
   // Real-time SSE sync listener so webhook updates appear instantly across tabs/devices
@@ -369,7 +374,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     }
 
     const cleanPhone = phoneNumber.trim();
-    if (!isAdmin && !cleanPhone) {
+    if (!isFreeUpload && !cleanPhone) {
       setErrorDetail('Enter your Mobile Money phone number (e.g. 097xxxxxxx).');
       return;
     }
@@ -380,7 +385,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         id: uploadId,
         uploadType,
         title: title || (uploadType === 'song' ? 'Untitled Song' : 'Untitled Video'),
-        status: 'awaiting_payment',
+        status: isFreeUpload ? 'processing' : 'awaiting_payment',
+        feeZmw: activeFeeZmw,
       }).catch(() => {});
 
       const res = await initiateLipilaUploadPaymentApi({
@@ -388,8 +394,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         uploadType,
         title: title || (uploadType === 'song' ? 'Untitled Song' : 'Untitled Video'),
         method: network,
-        phoneNumber: cleanPhone || 'Admin',
-        narration: `Zedvevo ${uploadType === 'song' ? 'Song' : 'Video'}: ${title || 'Upload'} (K12)`,
+        phoneNumber: cleanPhone || (isAdmin ? 'Admin' : 'Free'),
+        narration: `Zedvevo ${uploadType === 'song' ? 'Song' : 'Video'}: ${title || 'Upload'} (${isFreeUpload ? 'Free' : `K${activeFeeZmw}`})`,
       });
 
       setPaymentReference(res.paymentReference);
@@ -456,18 +462,20 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
       if (res.status === 'paid' && res.uploadAuthToken) {
         const verifiedIso = new Date().toISOString();
         const txId = res.providerTransactionId || res.paymentReference;
+        const paidAmount = isFreeUpload ? 0 : Number(res.amount ?? activeFeeZmw);
         setProviderTxId(txId);
         void createOrUpdateUploadPayment({
           uploadId,
           uploadType,
           title,
           paymentMethod: network,
-          phoneNumber: cleanPhone,
+          phoneNumber: cleanPhone || (isAdmin ? 'Admin' : 'Free'),
           paymentReference: res.paymentReference,
           providerTransactionId: txId,
+          amount: paidAmount,
           status: 'paid',
           workflowStatus: 'PAYMENT_SUCCESSFUL',
-          statusMessage: 'K12 payment verified.',
+          statusMessage: isFreeUpload ? 'Free upload verified.' : `K${paidAmount} payment verified.`,
           uploadAuthProof: res.uploadAuthToken,
           verifiedAt: verifiedIso,
         }).catch(() => {});
@@ -477,8 +485,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           providerTransactionId: txId,
           uploadId,
           network,
-          phoneNumber: cleanPhone || 'Admin',
-          amount: isAdmin ? 0 : 12,
+          phoneNumber: cleanPhone || (isAdmin ? 'Admin' : 'Free'),
+          amount: paidAmount,
         });
         return;
       }
@@ -547,7 +555,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
       <div className="ios-sheet max-w-md w-full p-6 md:p-7 space-y-5 shadow-2xl border border-[#DCE6F2] max-h-[90vh] overflow-y-auto">
         <div className="text-center border-b border-[#E8EEF6] pb-4">
           <p className="text-[11px] font-bold uppercase tracking-wider text-[#236BCE]">
-            Mobile Money Upload Fee (Lipila)
+            {uploadType === 'song' ? 'Song Upload Only Fee (Lipila)' : 'Video Upload Only Fee (Lipila)'}
           </p>
           <h3 className="font-display text-lg font-extrabold text-[#071B3A] mt-1 line-clamp-1">
             {uploadType === 'song' ? 'Publish Song Release' : 'Publish Video Release'}
@@ -558,15 +566,19 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
               <>
                 FREE <span className="text-xs text-emerald-600 font-bold">ADMIN ACCESS</span>
               </>
+            ) : activeFeeZmw <= 0 ? (
+              <>
+                FREE <span className="text-xs text-emerald-600 font-bold">PROMO / ZERO FEE</span>
+              </>
             ) : (
               <>
-                K12 <span className="text-xs text-[#5A6B82] font-bold">ZMW</span>
+                K{activeFeeZmw} <span className="text-xs text-[#5A6B82] font-bold">ZMW</span>
               </>
             )}
           </p>
         </div>
 
-        {integrationsStatus && !integrationsStatus.lipila.configured && (
+        {integrationsStatus && !integrationsStatus.lipila.configured && !isFreeUpload && (
           <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3.5 flex items-start gap-2.5 text-xs text-amber-900">
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
             <span>
@@ -578,13 +590,16 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         {/* Phase: Select Network & Phone */}
         {(phase === 'select' || phase === 'initiating') && (
           <form onSubmit={handleInitiatePayment} className="space-y-4">
-            {isAdmin ? (
+            {isFreeUpload ? (
               <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 text-xs text-emerald-900 space-y-1">
                 <p className="font-extrabold flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4 text-emerald-600" /> Admin Free Access Enabled
+                  <ShieldCheck className="w-4 h-4 text-emerald-600" />{' '}
+                  {isAdmin ? 'Admin Free Access Enabled' : 'Free Upload Active'}
                 </p>
                 <p className="text-[11px] leading-relaxed">
-                  Verified administrator accounts publish songs and videos immediately with zero upload fee.
+                  {isAdmin
+                    ? 'Verified administrator accounts publish songs and videos immediately with zero upload fee.'
+                    : `Uploads for ${uploadType === 'song' ? 'songs' : 'videos'} are currently set to Free (K0 ZMW) by Zedvevo Admin.`}
                 </p>
               </div>
             ) : (
@@ -642,14 +657,16 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
               disabled={phase === 'initiating'}
               className="w-full bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold py-3 rounded-2xl text-xs flex items-center justify-center gap-1.5"
             >
-              {isAdmin ? <ShieldCheck className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+              {isFreeUpload ? <ShieldCheck className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
               {phase === 'initiating'
-                ? isAdmin
-                  ? 'Activating Free Admin Upload...'
+                ? isFreeUpload
+                  ? 'Activating Free Upload...'
                   : 'Requesting Mobile Money Prompt...'
                 : isAdmin
                   ? 'Continue Free & Upload Now (Admin)'
-                  : 'Pay K12 via Mobile Money'}
+                  : activeFeeZmw <= 0
+                    ? 'Continue Free & Upload Now'
+                    : `Pay K${activeFeeZmw} via Mobile Money`}
             </button>
 
             <button
@@ -668,11 +685,11 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             <div className="bg-[#EDF3FC] border border-[#236BCE]/30 rounded-2xl p-4 space-y-2.5 text-xs">
               <div className="flex items-center gap-2 font-extrabold text-[#071B3A]">
                 <Clock className="w-4 h-4 text-[#236BCE]" />
-                Approve K12 Payment on Your Phone
+                Approve K{activeFeeZmw} Payment on Your Phone
               </div>
               <div className="grid grid-cols-2 gap-y-1.5 text-[11px]">
                 <span className="text-[#5A6B82]">Amount:</span>
-                <span className="font-bold text-[#071B3A] tabular-nums">K12 ZMW</span>
+                <span className="font-bold text-[#071B3A] tabular-nums">K{activeFeeZmw} ZMW</span>
                 <span className="text-[#5A6B82]">Network:</span>
                 <span className="font-bold text-[#071B3A]">{network}</span>
                 <span className="text-[#5A6B82]">Phone Number:</span>
@@ -750,7 +767,9 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
               <p className="text-xs font-semibold text-[#142238]">
                 {errorDetail || 'Your mobile-money account has insufficient funds to complete this payment.'}
               </p>
-              <p className="text-xs font-extrabold text-[#071B3A]">Upload fee: K12 ZMW</p>
+              <p className="text-xs font-extrabold text-[#071B3A]">
+                Upload fee: {isFreeUpload ? 'Free (K0 ZMW)' : `K${activeFeeZmw} ZMW`}
+              </p>
               {paymentReference && (
                 <p className="text-[11px] font-mono text-[#5A6B82]">Ref: {paymentReference}</p>
               )}
@@ -851,7 +870,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             <CheckCircle2 className="w-11 h-11 text-emerald-600 mx-auto" />
             <div>
               <h4 className="font-display font-extrabold text-base text-[#071B3A]">
-                K12 Payment Verified
+                {isFreeUpload ? 'Free Upload Verified' : `K${activeFeeZmw} Payment Verified`}
               </h4>
               <p className="text-xs text-[#5A6B82] mt-1">
                 Transaction ID: <span className="font-mono font-bold text-[#071B3A]">{providerTxId || paymentReference}</span>

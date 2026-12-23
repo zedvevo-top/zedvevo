@@ -63,7 +63,7 @@
       ]
     },
     {
-      "source": "/(video|post|song|album|playlist|podcast|episode|artist|profile|nominee|awards)(.*)",
+      "source": "/(video|post|song|album|playlist|podcast|episode|artist|profile|nominee|awards|music|videos|podcasts|artists|feed|upload|studio|library|video-download|admin)(.*)",
       "headers": [
         { "key": "Cache-Control", "value": "no-store, no-cache, must-revalidate, max-age=0" },
         { "key": "Pragma", "value": "no-cache" },
@@ -95,6 +95,17 @@
     { "source": "/nominee/(.*)", "destination": "/api/index" },
     { "source": "/awards", "destination": "/api/index" },
     { "source": "/awards/(.*)", "destination": "/api/index" },
+    { "source": "/music", "destination": "/api/index" },
+    { "source": "/videos", "destination": "/api/index" },
+    { "source": "/podcasts", "destination": "/api/index" },
+    { "source": "/artists", "destination": "/api/index" },
+    { "source": "/feed", "destination": "/api/index" },
+    { "source": "/upload", "destination": "/api/index" },
+    { "source": "/studio", "destination": "/api/index" },
+    { "source": "/library", "destination": "/api/index" },
+    { "source": "/video-download", "destination": "/api/index" },
+    { "source": "/profile", "destination": "/api/index" },
+    { "source": "/admin", "destination": "/api/index" },
     { "source": "/", "destination": "/api/index" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
