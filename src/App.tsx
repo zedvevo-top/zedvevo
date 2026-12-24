@@ -11,6 +11,10 @@ import type { VideoDownloadNavParams } from './components/views/VideosView';
 import { AdsterraGlobalScripts } from './components/AdsterraGlobalScripts';
 import { HelpWhatsAppButton } from './components/HelpWhatsAppButton';
 import { PushNotificationPrompt } from './components/PushNotificationPrompt';
+import {
+  installZedvevoAppCreatorWindowBridge,
+  pingAppCreator24Connect,
+} from './utils/appCreatorBridge';
 
 const MusicView = lazy(() => import('./components/views/MusicView').then((m) => ({ default: m.MusicView })));
 const VideosView = lazy(() => import('./components/views/VideosView').then((m) => ({ default: m.VideosView })));
@@ -137,6 +141,15 @@ function getTabFromLocation(): string | null {
     return PATH_TO_TAB[cleanPath];
   }
   const qs = new URLSearchParams(window.location.search);
+  const paymentRefParam = (qs.get('paymentRef') || '').trim();
+  if (
+    paymentRefParam &&
+    (paymentRefParam.startsWith('ZED-SONG-') ||
+      paymentRefParam.startsWith('ZED-VIDEO-') ||
+      paymentRefParam.startsWith('ZED-MEM-'))
+  ) {
+    return 'artist_dashboard';
+  }
   const tabParam = (qs.get('tab') || '').trim();
   const pageParam = (qs.get('page') || '').trim();
   if (tabParam === 'video_download' || pageParam === 'download') return 'video_download';
@@ -207,6 +220,8 @@ function ZedvevoAppContent() {
   };
 
   useEffect(() => {
+    installZedvevoAppCreatorWindowBridge((nextTab) => setActiveTab(nextTab));
+    void pingAppCreator24Connect({ currentTab: activeTab, increment: true });
     if (typeof document !== 'undefined') {
       document.title = TAB_PAGE_TITLES[activeTab] || TAB_PAGE_TITLES.home;
     }

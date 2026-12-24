@@ -1162,7 +1162,7 @@ export interface HeroBanner {
   createdAt?: unknown;
 }
 
-export type MobileMoneyNetwork = 'MTN Mobile Money' | 'Airtel Money' | 'Zamtel Money';
+export type MobileMoneyNetwork = 'MTN Mobile Money' | 'Airtel Money' | 'Zamtel Money' | 'Visa / Mastercard';
 
 export interface UploadRecord {
   id: string;
@@ -1321,6 +1321,8 @@ export interface SiteMetrics {
   weeklyViews?: number;
   monthlyViews?: number;
   registeredVisitors?: number;
+  uniqueVisitors?: number;
+  appCreatorConnectedDevices?: number;
   persistence?: string;
   dayKey: string;
   activeVisitors?: number;

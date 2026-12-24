@@ -673,23 +673,23 @@ export const AdminSharingSection: React.FC<{
           </div>
         </div>
 
-        {auditResult && (
+        {auditResult?.summary && (
           <div className="space-y-3">
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
               <div className="rounded-xl bg-[#F5F7FA] p-3">
-                <p className="text-lg font-extrabold text-[#071B3A] tabular-nums">{auditResult.summary.total}</p>
+                <p className="text-lg font-extrabold text-[#071B3A] tabular-nums">{auditResult.summary.total ?? 0}</p>
                 <p className="text-[11px] font-semibold text-[#5A6B82]">Total Items</p>
               </div>
               <div className="rounded-xl bg-emerald-50 p-3">
-                <p className="text-lg font-extrabold text-emerald-700 tabular-nums">{auditResult.summary.healthy}</p>
+                <p className="text-lg font-extrabold text-emerald-700 tabular-nums">{auditResult.summary.healthy ?? 0}</p>
                 <p className="text-[11px] font-semibold text-emerald-700">Healthy</p>
               </div>
               <div className="rounded-xl bg-amber-50 p-3">
-                <p className="text-lg font-extrabold text-amber-700 tabular-nums">{auditResult.summary.svgOnly}</p>
+                <p className="text-lg font-extrabold text-amber-700 tabular-nums">{auditResult.summary.svgOnly ?? 0}</p>
                 <p className="text-[11px] font-semibold text-amber-700">SVG Only</p>
               </div>
               <div className="rounded-xl bg-rose-50 p-3">
-                <p className="text-lg font-extrabold text-rose-700 tabular-nums">{auditResult.summary.missing}</p>
+                <p className="text-lg font-extrabold text-rose-700 tabular-nums">{auditResult.summary.missing ?? 0}</p>
                 <p className="text-[11px] font-semibold text-rose-700">Missing</p>
               </div>
             </div>

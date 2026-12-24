@@ -49,6 +49,7 @@ import {
   MessageCircle,
   ExternalLink,
   Youtube,
+  Smartphone,
 } from 'lucide-react';
 import { getSupabaseSyncAuthHeaders } from '../../services/supabaseSyncService';
 import { useZedvevo, DEFAULT_HOMEPAGE_SECTIONS, SUPER_ADMIN_EMAILS, toMillis } from '../../context/ZedvevoContext';
@@ -65,6 +66,7 @@ import { AdminSharingSection } from '../admin/AdminSharingSection';
 import { AdminSupabaseSection } from '../admin/AdminSupabaseSection';
 import { AdminContentManagementSection } from '../admin/AdminContentManagementSection';
 import { AdminMembershipAndPushSection } from '../admin/AdminMembershipAndPushSection';
+import { AdminAppCreator24Section } from '../admin/AdminAppCreator24Section';
 import heroStageImg from '../../assets/images/hero_zedvevo_stage_1797167434927.jpg';
 import {
   uploadDeviceFile,
@@ -226,6 +228,7 @@ export const AdminDashboard: React.FC = () => {
     | 'reports'
     | 'users'
     | 'finance'
+    | 'appcreator24'
     | 'supabase'
     | 'logs'
   >('overview');
@@ -1898,6 +1901,7 @@ export const AdminDashboard: React.FC = () => {
     { id: 'sharing', label: 'WhatsApp & Previews', icon: Globe },
     { id: 'content', label: 'Music, Videos & Feed', icon: Music },
     { id: 'finance', label: 'Payments & Lipila', icon: DollarSign },
+    { id: 'appcreator24', label: 'AppCreator24 & Phone', icon: Smartphone },
     { id: 'supabase', label: 'Supabase Sync', icon: Database },
     { id: 'logs', label: 'Audit Logs', icon: History },
   ] as const;
@@ -2026,7 +2030,16 @@ export const AdminDashboard: React.FC = () => {
 
         const mostPlayedTracks = [...masterTracks].sort((a, b) => (b.plays || 0) - (a.plays || 0));
         const totalSongPlays = masterTracks.reduce((acc, t) => acc + (t.plays || 0), 0);
-        const totalCatalogVideoViews = mergedMostViewedVideos.reduce((acc, v) => acc + (v.views || 0), 0);
+        const totalZedvevoVideoViews =
+          videos.reduce((acc, v) => {
+            const ytStats = v.youtubeId ? youtubeStatsMap.get(v.youtubeId) : undefined;
+            return acc + Math.max(v.views || 0, ytStats?.views || 0);
+          }, 0) +
+          officialZedvevoVideos
+            .filter((yt) => !videos.some((v) => v.youtubeId === yt.youtubeId))
+            .reduce((acc, yt) => acc + (yt.viewCount || 0), 0);
+        const uniqueVisitorsCount = siteMetrics.uniqueVisitors ?? siteMetrics.registeredVisitors ?? 0;
+        const connectedPhonesCount = siteMetrics.appCreatorConnectedDevices ?? 0;
         const topArtistsByImpact = profiles
           .filter((p) => p.role === 'artist' || p.role === 'creator' || p.role === 'label')
           .map((p) => {
@@ -2061,7 +2074,8 @@ export const AdminDashboard: React.FC = () => {
                   {siteMetrics.totalViews.toLocaleString()} Total Lifetime Views
                 </h3>
                 <p className="text-xs text-blue-100/90">
-                  Cumulative database-backed traffic across all browsers and devices (never resets).
+                  Cumulative database-backed traffic across all browsers and phones
+                  {topPagesTotal > 0 ? ` · ${topPagesTotal.toLocaleString()} tracked page views` : ''}.
                 </p>
               </div>
               <div className="flex items-center gap-2.5 shrink-0">
@@ -2089,6 +2103,11 @@ export const AdminDashboard: React.FC = () => {
                   <p className="text-2xl font-extrabold text-emerald-300 tabular-nums mt-0.5">
                     {(siteMetrics.activeVisitors ?? 0).toLocaleString()}
                   </p>
+                  {connectedPhonesCount > 0 && (
+                    <p className="text-[10px] text-blue-100 font-semibold mt-0.5">
+                      {connectedPhonesCount.toLocaleString()} APK {connectedPhonesCount === 1 ? 'phone' : 'phones'}
+                    </p>
+                  )}
                 </div>
               </div>
             </div>
@@ -2110,9 +2129,9 @@ export const AdminDashboard: React.FC = () => {
                 <p className="text-lg font-extrabold tabular-nums mt-0.5">{(siteMetrics.monthlyViews || siteMetrics.dailyViews).toLocaleString()}</p>
               </div>
               <div className="bg-white/10 border border-white/15 rounded-2xl px-3.5 py-2.5">
-                <p className="text-[10px] font-bold uppercase text-blue-200">Visitors</p>
+                <p className="text-[10px] font-bold uppercase text-blue-200">Unique Visitors</p>
                 <p className="text-lg font-extrabold tabular-nums mt-0.5">
-                  {siteMetrics.totalViews.toLocaleString()}
+                  {uniqueVisitorsCount.toLocaleString()}
                 </p>
               </div>
               <div className="bg-white/10 border border-white/15 rounded-2xl px-3.5 py-2.5">
@@ -2121,7 +2140,7 @@ export const AdminDashboard: React.FC = () => {
               </div>
               <div className="bg-white/10 border border-white/15 rounded-2xl px-3.5 py-2.5">
                 <p className="text-[10px] font-bold uppercase text-blue-200">Video Views</p>
-                <p className="text-lg font-extrabold tabular-nums mt-0.5">{totalCatalogVideoViews.toLocaleString()}</p>
+                <p className="text-lg font-extrabold tabular-nums mt-0.5">{totalZedvevoVideoViews.toLocaleString()}</p>
               </div>
             </div>
           </div>
@@ -2289,11 +2308,11 @@ export const AdminDashboard: React.FC = () => {
                           {t.title}
                         </p>
                         <p className="text-[11px] text-[#5A6B82] truncate">
-                          {t.artistName} · {t.likes.toLocaleString()} likes
+                          {t.artistName} · {(t.likes || 0).toLocaleString()} likes
                         </p>
                       </div>
                       <span className="font-extrabold text-[#071B3A] tabular-nums shrink-0">
-                        {t.plays.toLocaleString()} plays
+                        {(t.plays || 0).toLocaleString()} plays
                       </span>
                     </div>
                   ))}
@@ -2334,7 +2353,7 @@ export const AdminDashboard: React.FC = () => {
                         </p>
                       </div>
                       <span className="font-extrabold text-[#071B3A] tabular-nums shrink-0">
-                        {row.profile.followersCount.toLocaleString()} fans
+                        {(row.profile.followersCount || 0).toLocaleString()} fans
                       </span>
                     </div>
                   ))}
@@ -6993,6 +7012,8 @@ export const AdminDashboard: React.FC = () => {
       {tab === 'facebook_pages' && <AdminFacebookPagesSection />}
 
       {tab === 'sharing' && <AdminSharingSection onSuccess={showSuccess} onError={(msg) => showError(msg, msg)} />}
+
+      {tab === 'appcreator24' && <AdminAppCreator24Section onSuccess={showSuccess} onError={showError} />}
 
       {tab === 'supabase' && <AdminSupabaseSection onSuccess={showSuccess} onError={showError} />}
 

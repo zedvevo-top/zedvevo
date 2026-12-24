@@ -61,8 +61,11 @@ const MAX_ADMIN_LOGS = 200;
 const MAX_CONTRIBUTIONS = 300;
 
 let activityHydrated = false;
+let activityHydratePromise: Promise<void> | null = null;
 let adminLogsHydrated = false;
+let adminLogsHydratePromise: Promise<void> | null = null;
 let contributionsHydrated = false;
+let contributionsHydratePromise: Promise<void> | null = null;
 
 let activityLogs: ServerActivityLogEntry[] = [];
 let adminLogs: ServerAdminLogEntry[] = [];
@@ -85,41 +88,76 @@ async function upsertAppSetting(id: string, payload: Record<string, unknown>): P
 
 async function hydrateActivityLogs(): Promise<void> {
   if (activityHydrated) return;
-  activityHydrated = true;
-  try {
-    const row = await fetchExistingSupabasePayload('app_settings', SUPABASE_ACTIVITY_LOGS_KEY);
-    if (row && Array.isArray(row.logs)) {
-      activityLogs = (row.logs as ServerActivityLogEntry[]).slice(0, MAX_ACTIVITY_LOGS);
+  if (activityHydratePromise) return activityHydratePromise;
+  activityHydratePromise = (async () => {
+    try {
+      const row = await fetchExistingSupabasePayload('app_settings', SUPABASE_ACTIVITY_LOGS_KEY);
+      if (row && Array.isArray(row.logs)) {
+        const mergedMap = new Map<string, ServerActivityLogEntry>();
+        for (const l of activityLogs) mergedMap.set(l.id, l);
+        for (const l of row.logs as ServerActivityLogEntry[]) {
+          if (l?.id && !mergedMap.has(l.id)) mergedMap.set(l.id, l);
+        }
+        activityLogs = Array.from(mergedMap.values())
+          .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp))
+          .slice(0, MAX_ACTIVITY_LOGS);
+      }
+      activityHydrated = true;
+    } catch {
+      activityHydrated = true;
+    } finally {
+      activityHydratePromise = null;
     }
-  } catch {
-    // Keep memory store
-  }
+  })();
+  return activityHydratePromise;
 }
 
 async function hydrateAdminLogs(): Promise<void> {
   if (adminLogsHydrated) return;
-  adminLogsHydrated = true;
-  try {
-    const row = await fetchExistingSupabasePayload('app_settings', SUPABASE_ADMIN_LOGS_KEY);
-    if (row && Array.isArray(row.logs)) {
-      adminLogs = (row.logs as ServerAdminLogEntry[]).slice(0, MAX_ADMIN_LOGS);
+  if (adminLogsHydratePromise) return adminLogsHydratePromise;
+  adminLogsHydratePromise = (async () => {
+    try {
+      const row = await fetchExistingSupabasePayload('app_settings', SUPABASE_ADMIN_LOGS_KEY);
+      if (row && Array.isArray(row.logs)) {
+        const mergedMap = new Map<string, ServerAdminLogEntry>();
+        for (const l of adminLogs) mergedMap.set(l.id, l);
+        for (const l of row.logs as ServerAdminLogEntry[]) {
+          if (l?.id && !mergedMap.has(l.id)) mergedMap.set(l.id, l);
+        }
+        adminLogs = Array.from(mergedMap.values())
+          .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+          .slice(0, MAX_ADMIN_LOGS);
+      }
+      adminLogsHydrated = true;
+    } catch {
+      adminLogsHydrated = true;
+    } finally {
+      adminLogsHydratePromise = null;
     }
-  } catch {
-    // Keep memory store
-  }
+  })();
+  return adminLogsHydratePromise;
 }
 
 async function hydrateContributions(): Promise<void> {
   if (contributionsHydrated) return;
-  contributionsHydrated = true;
-  try {
-    const row = await fetchExistingSupabasePayload('app_settings', SUPABASE_CONTRIBUTIONS_KEY);
-    if (row && row.transactions && typeof row.transactions === 'object') {
-      contributions = row.transactions as Record<string, ContributionTransaction>;
+  if (contributionsHydratePromise) return contributionsHydratePromise;
+  contributionsHydratePromise = (async () => {
+    try {
+      const row = await fetchExistingSupabasePayload('app_settings', SUPABASE_CONTRIBUTIONS_KEY);
+      if (row && row.transactions && typeof row.transactions === 'object') {
+        contributions = {
+          ...(row.transactions as Record<string, ContributionTransaction>),
+          ...contributions,
+        };
+      }
+      contributionsHydrated = true;
+    } catch {
+      contributionsHydrated = true;
+    } finally {
+      contributionsHydratePromise = null;
     }
-  } catch {
-    // Keep memory store
-  }
+  })();
+  return contributionsHydratePromise;
 }
 
 export async function recordServerActivityLog(input: Omit<ServerActivityLogEntry, 'id' | 'timestamp'> & { id?: string; timestamp?: string }): Promise<ServerActivityLogEntry> {
@@ -351,6 +389,7 @@ const SUPABASE_PAGE_VISITS_KEY = 'page_visit_analytics_v1';
 const MAX_TRACKED_PAGES = 200;
 
 let pageVisitsHydrated = false;
+let pageVisitsHydratePromise: Promise<void> | null = null;
 let pageVisitsMap: Record<string, PageVisitEntry> = {};
 let pageVisitsPersistTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -398,31 +437,37 @@ function resolvePageLabel(pathKey: string, rawLabel?: string): string {
 
 async function hydratePageVisits(): Promise<void> {
   if (pageVisitsHydrated) return;
-  pageVisitsHydrated = true;
-  try {
-    const row = await fetchExistingSupabasePayload('app_settings', SUPABASE_PAGE_VISITS_KEY);
-    if (row && row.pages && typeof row.pages === 'object') {
-      const incoming = row.pages as Record<string, PageVisitEntry>;
-      const merged: Record<string, PageVisitEntry> = { ...pageVisitsMap };
-      for (const [k, v] of Object.entries(incoming)) {
-        if (!v || typeof v !== 'object') continue;
-        const norm = normalizePagePath(v.path || k);
-        const existing = merged[norm];
-        merged[norm] = {
-          path: norm,
-          label: resolvePageLabel(norm, v.label || existing?.label),
-          count: Math.max(0, Math.floor(Number(v.count || 0))) + (existing ? existing.count : 0),
-          lastVisitedAt:
-            existing && existing.lastVisitedAt > String(v.lastVisitedAt || '')
-              ? existing.lastVisitedAt
-              : String(v.lastVisitedAt || new Date().toISOString()),
-        };
+  if (pageVisitsHydratePromise) return pageVisitsHydratePromise;
+  pageVisitsHydratePromise = (async () => {
+    try {
+      const row = await fetchExistingSupabasePayload('app_settings', SUPABASE_PAGE_VISITS_KEY);
+      if (row && row.pages && typeof row.pages === 'object') {
+        const incoming = row.pages as Record<string, PageVisitEntry>;
+        const merged: Record<string, PageVisitEntry> = { ...pageVisitsMap };
+        for (const [k, v] of Object.entries(incoming)) {
+          if (!v || typeof v !== 'object') continue;
+          const norm = normalizePagePath(v.path || k);
+          const existing = merged[norm];
+          merged[norm] = {
+            path: norm,
+            label: resolvePageLabel(norm, v.label || existing?.label),
+            count: Math.max(Math.max(0, Math.floor(Number(v.count || 0))), existing ? existing.count : 0),
+            lastVisitedAt:
+              existing && existing.lastVisitedAt > String(v.lastVisitedAt || '')
+                ? existing.lastVisitedAt
+                : String(v.lastVisitedAt || new Date().toISOString()),
+          };
+        }
+        pageVisitsMap = merged;
       }
-      pageVisitsMap = merged;
+      pageVisitsHydrated = true;
+    } catch {
+      pageVisitsHydrated = true;
+    } finally {
+      pageVisitsHydratePromise = null;
     }
-  } catch {
-    // Keep memory store
-  }
+  })();
+  return pageVisitsHydratePromise;
 }
 
 function schedulePersistPageVisits(): void {
@@ -436,7 +481,7 @@ function schedulePersistPageVisits(): void {
     for (const entry of entries) trimmed[entry.path] = entry;
     pageVisitsMap = trimmed;
     void upsertAppSetting(SUPABASE_PAGE_VISITS_KEY, { pages: trimmed }).catch(() => {});
-  }, 2_500);
+  }, 800);
 }
 
 export async function recordPageVisit(input: {

@@ -26,8 +26,11 @@ import {
   Copy,
   Check,
   X,
+  Eye,
+  Smartphone,
 } from 'lucide-react';
 import { useZedvevo, DEFAULT_HOMEPAGE_SECTIONS, toMillis } from '../../context/ZedvevoContext';
+import { detectAppCreator24Context } from '../../utils/appCreatorBridge';
 import {
   clearPostUploadShareCard,
   readPostUploadShareCard,
@@ -96,7 +99,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
     loadingCatalog,
     awardsCampaigns,
     awardNominees,
+    siteMetrics,
   } = useZedvevo();
+  const ac24Ctx = detectAppCreator24Context();
 
   const [bannerIdx, setBannerIdx] = useState(0);
   const [expandedRails, setExpandedRails] = useState<Record<string, boolean>>({});
@@ -1233,6 +1238,48 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
         )}
       </section>
+      )}
+
+      {/* Live Site Views, Unique Visitors & Active Now Bar */}
+      {adminSettings.showSiteViewsCounter !== false && (
+        <section className="rounded-2xl bg-gradient-to-r from-[#071B3A] via-[#0E2B57] to-[#1D5BB3] text-white px-4 py-3.5 shadow-md border border-white/10">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-500/20 border border-emerald-400/35 text-emerald-200 text-xs font-extrabold tabular-nums">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                {(siteMetrics.activeVisitors ?? 0).toLocaleString()} Active Now
+              </span>
+              {ac24Ctx.isAppCreator24 && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white/10 border border-white/15 text-blue-100 text-[11px] font-bold">
+                  <Smartphone className="w-3 h-3 text-emerald-300" /> App Connected
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-4 sm:gap-6 text-xs">
+              <div className="flex items-center gap-1.5">
+                <Eye className="w-3.5 h-3.5 text-[#93C5FD]" />
+                <span className="text-blue-200 font-medium">Total Views:</span>
+                <span className="font-extrabold tabular-nums text-white">
+                  {siteMetrics.totalViews.toLocaleString()}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <TrendingUp className="w-3.5 h-3.5 text-[#93C5FD]" />
+                <span className="text-blue-200 font-medium">Today:</span>
+                <span className="font-extrabold tabular-nums text-white">
+                  {siteMetrics.dailyViews.toLocaleString()}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Users className="w-3.5 h-3.5 text-[#93C5FD]" />
+                <span className="text-blue-200 font-medium">Visitors:</span>
+                <span className="font-extrabold tabular-nums text-white">
+                  {(siteMetrics.uniqueVisitors ?? siteMetrics.registeredVisitors ?? 0).toLocaleString()}
+                </span>
+              </div>
+            </div>
+          </div>
+        </section>
       )}
 
       {/* Immediate Top Homepage Ad Placement */}

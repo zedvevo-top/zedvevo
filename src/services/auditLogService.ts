@@ -119,6 +119,7 @@ export async function initiateLipilaCardPaymentApi(params: {
 }): Promise<{
   ok: boolean;
   paymentReference: string;
+  providerTransactionId?: string;
   checkoutUrl?: string;
   amount: number;
   currency: string;
@@ -140,6 +141,7 @@ export async function initiateLipilaCardPaymentApi(params: {
   const data = (await res.json().catch(() => ({}))) as {
     ok?: boolean;
     paymentReference?: string;
+    providerTransactionId?: string;
     checkoutUrl?: string;
     amount?: number;
     currency?: string;
@@ -152,6 +154,7 @@ export async function initiateLipilaCardPaymentApi(params: {
   return {
     ok: true,
     paymentReference: data.paymentReference,
+    providerTransactionId: data.providerTransactionId,
     checkoutUrl: data.checkoutUrl,
     amount: Number(data.amount || 0),
     currency: String(data.currency || 'ZMW'),

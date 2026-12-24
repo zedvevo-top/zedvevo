@@ -72,7 +72,9 @@ interface PaymentModalProps {
   onCancel: () => void;
 }
 
-const MOBILE_NETWORKS: Array<{ name: MobileMoneyNetwork; hint: string }> = [
+type MoMoNetwork = 'MTN Mobile Money' | 'Airtel Money' | 'Zamtel Money';
+
+const MOBILE_NETWORKS: Array<{ name: MoMoNetwork; hint: string }> = [
   { name: 'MTN Mobile Money', hint: '096 / 076' },
   { name: 'Airtel Money', hint: '097 / 077' },
   { name: 'Zamtel Money', hint: '095 / 075' },
@@ -109,7 +111,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   const [cardEmail, setCardEmail] = useState(firebaseUser?.email || '');
   const [cardPhone, setCardPhone] = useState(currentProfile?.contactPhone || '');
   const [cardCity, setCardCity] = useState(currentProfile?.city || '');
-  const [network, setNetwork] = useState<MobileMoneyNetwork>('MTN Mobile Money');
+  const [network, setNetwork] = useState<MoMoNetwork>('MTN Mobile Money');
   const [phoneNumber, setPhoneNumber] = useState('');
   const [phase, setPhase] = useState<
     | 'select'
@@ -123,6 +125,9 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
 
   const selectedCountry = findCountryInfo(countryCode);
   const isZm = isZambiaCountry(selectedCountry.code);
+  const isCardMode = !isFreeUpload && (!isZm || payMethod === 'card');
+  const effectiveMethod: MobileMoneyNetwork = isCardMode ? 'Visa / Mastercard' : network;
+  const effectiveContact = isCardMode ? cardPhone.trim() || cardEmail.trim() : phoneNumber.trim();
 
   useEffect(() => {
     void fetchDetectedCountryInfo().then((info) => {
@@ -198,8 +203,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         const statusRes = await pollLipilaPaymentStatusApi(refToCheck, {
           uploadId,
           uploadType,
-          method: network,
-          phoneNumber: phoneNumber.trim(),
+          method: effectiveMethod,
+          phoneNumber: effectiveContact,
         });
         if (statusRes.status === 'paid' && statusRes.uploadAuthToken) {
           const verifiedIso = statusRes.verifiedAt || new Date().toISOString();
@@ -209,8 +214,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             uploadId,
             uploadType,
             title,
-            paymentMethod: network,
-            phoneNumber: phoneNumber.trim(),
+            paymentMethod: effectiveMethod,
+            phoneNumber: effectiveContact,
             paymentReference: refToCheck,
             providerTransactionId: txId,
             amount: isFreeUpload ? 0 : Number(statusRes.amount ?? activeFeeZmw),
@@ -226,8 +231,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             paymentReference: refToCheck,
             providerTransactionId: txId,
             uploadId,
-            network,
-            phoneNumber: phoneNumber.trim(),
+            network: effectiveMethod,
+            phoneNumber: effectiveContact,
             amount: isFreeUpload ? 0 : Number(statusRes.amount ?? activeFeeZmw),
           });
           return;
@@ -238,13 +243,13 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             statusRes.failureReason ||
             statusRes.message ||
             statusRes.error ||
-            'Your mobile-money account has insufficient funds to complete this payment.';
+            'Your account has insufficient funds to complete this payment.';
           void createOrUpdateUploadPayment({
             uploadId,
             uploadType,
             title,
-            paymentMethod: network,
-            phoneNumber: phoneNumber.trim(),
+            paymentMethod: effectiveMethod,
+            phoneNumber: effectiveContact,
             paymentReference: refToCheck,
             providerTransactionId: statusRes.providerTransactionId,
             status: 'insufficient_funds',
@@ -278,8 +283,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             uploadId,
             uploadType,
             title,
-            paymentMethod: network,
-            phoneNumber: phoneNumber.trim(),
+            paymentMethod: effectiveMethod,
+            phoneNumber: effectiveContact,
             paymentReference: refToCheck,
             providerTransactionId: statusRes.providerTransactionId,
             status: statusRes.status,
@@ -307,8 +312,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             uploadId,
             uploadType,
             title,
-            paymentMethod: network,
-            phoneNumber: phoneNumber.trim(),
+            paymentMethod: effectiveMethod,
+            phoneNumber: effectiveContact,
             paymentReference: refToCheck,
             providerTransactionId: statusRes.providerTransactionId,
             status: 'timeout',
@@ -340,8 +345,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
               uploadId,
               uploadType,
               title,
-              paymentMethod: network,
-              phoneNumber: phoneNumber.trim(),
+              paymentMethod: effectiveMethod,
+              phoneNumber: effectiveContact,
               paymentReference: refToCheck,
               status: 'failed',
               workflowStatus: 'PAYMENT_FAILED',
@@ -367,7 +372,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         setCheckingStatus(false);
       }
     },
-    [uploadId, uploadType, title, network, phoneNumber, activeFeeZmw, isFreeUpload, createOrUpdateUploadPayment, notifyVerifiedOnce, notifyFailedOnce]
+    [uploadId, uploadType, title, effectiveMethod, effectiveContact, activeFeeZmw, isFreeUpload, createOrUpdateUploadPayment, notifyVerifiedOnce, notifyFailedOnce]
   );
 
   // Real-time SSE sync listener so webhook updates appear instantly across tabs/devices
@@ -396,23 +401,31 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     return () => window.removeEventListener('zedvevo:payment-sync', onPaymentSync);
   }, [paymentReference, checkStatusOnce, notifyFailedOnce]);
 
-  // Automatic fast polling while awaiting Mobile Money PIN approval (with 3-min timeout guard)
+  // Automatic fast polling while awaiting approval (with 3-min MoMo / 5-min Card timeout guard + focus re-check)
   useEffect(() => {
     if (phase !== 'awaiting_approval' || !paymentReference) return;
     pollStartRef.current = Date.now();
     consecutiveLookupFailRef.current = 0;
     setPollElapsedSec(0);
     setPollTimedOut(false);
+    const maxTimeoutSec = isCardMode ? 300 : 180;
     const immediateTimer = window.setTimeout(() => {
       void checkStatusOnce(paymentReference);
     }, 900);
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void checkStatusOnce(paymentReference);
+      }
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
     const interval = window.setInterval(() => {
       const elapsed = Math.floor((Date.now() - pollStartRef.current) / 1000);
       setPollElapsedSec(elapsed);
-      if (elapsed >= 180) {
+      if (elapsed >= maxTimeoutSec) {
         setPollTimedOut(true);
         setFailedStatusKind('timeout');
-        const timeoutMsg = 'Payment confirmation timed out after 3 minutes. Upload cancelled — tap Re-Check Status if you approved it, or Retry Payment.';
+        const timeoutMsg = `Payment confirmation timed out after ${Math.round(maxTimeoutSec / 60)} minutes. Upload cancelled — tap Re-Check Status if you approved it, or Retry Payment.`;
         setErrorDetail(timeoutMsg);
         setPhase('failed');
         window.clearInterval(interval);
@@ -421,8 +434,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           uploadId,
           uploadType,
           title,
-          paymentMethod: network,
-          phoneNumber: phoneNumber.trim(),
+          paymentMethod: effectiveMethod,
+          phoneNumber: effectiveContact,
           paymentReference,
           status: 'timeout',
           workflowStatus: 'PAYMENT_FAILED',
@@ -437,8 +450,10 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     return () => {
       window.clearTimeout(immediateTimer);
       window.clearInterval(interval);
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
     };
-  }, [phase, paymentReference, checkStatusOnce, notifyFailedOnce, uploadId, uploadType, title, network, phoneNumber, createOrUpdateUploadPayment]);
+  }, [phase, paymentReference, isCardMode, checkStatusOnce, notifyFailedOnce, uploadId, uploadType, title, effectiveMethod, effectiveContact, createOrUpdateUploadPayment]);
 
   const handleInitiatePayment = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -491,6 +506,18 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             ? 'Open the secure Visa/Mastercard checkout page below to pay and automatically continue your upload.'
             : cardRes.message || 'Complete your card payment to publish your upload.'
         );
+        await createOrUpdateUploadPayment({
+          uploadId,
+          uploadType,
+          title,
+          paymentMethod: 'Visa / Mastercard',
+          phoneNumber: cardPhone.trim() || cardEmail.trim(),
+          paymentReference: cardRes.paymentReference,
+          providerTransactionId: cardRes.providerTransactionId,
+          status: 'pending',
+          workflowStatus: 'PENDING_PAYMENT',
+          statusMessage: 'Awaiting Visa / Mastercard confirmation on Lipila.',
+        }).catch(() => {});
         setPhase('awaiting_approval');
         return;
       }
@@ -644,8 +671,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           uploadId,
           uploadType,
           title,
-          paymentMethod: network,
-          phoneNumber: cleanPhone,
+          paymentMethod: effectiveMethod,
+          phoneNumber: effectiveContact || cleanPhone,
           paymentReference: anyErr.paymentReference,
           status: derivedFailStatus,
           workflowStatus: 'PAYMENT_FAILED',

@@ -243,17 +243,25 @@ export async function mirrorDeleteToSupabase(
 
 export async function syncOwnItemToSupabase(
   table: SupabaseTableName,
-  record: Record<string, unknown>
+  record: Record<string, unknown>,
+  opts?: { uploadAuthToken?: string; forceServerGate?: boolean }
 ): Promise<{ ok: boolean; error?: string }> {
   if (!record) return { ok: false, error: 'Missing record payload.' };
+  const enforceServerPaymentGate =
+    Boolean(opts?.forceServerGate || opts?.uploadAuthToken) ||
+    table === 'music_tracks' ||
+    table === 'videos';
   const sbUser = await getSupabaseAuthSessionUser();
   let directErr: string | undefined;
-  if (sbUser) {
+  if (sbUser && !enforceServerPaymentGate) {
     const direct = await supabaseDirectUpsert(table, record);
     if (direct.ok) return { ok: true };
     directErr = direct.error;
   }
   if (!auth.currentUser) {
+    if (sbUser && !enforceServerPaymentGate) {
+      return { ok: false, error: directErr || 'Sign-in required to save to Supabase.' };
+    }
     return { ok: false, error: directErr || 'Sign-in required to save to Supabase.' };
   }
   try {
@@ -264,7 +272,11 @@ export async function syncOwnItemToSupabase(
         const res = await fetch('/api/supabase/upsert', {
           method: 'POST',
           headers,
-          body: JSON.stringify({ table, record }),
+          body: JSON.stringify({
+            table,
+            record,
+            ...(opts?.uploadAuthToken ? { uploadAuthToken: opts.uploadAuthToken } : {}),
+          }),
         });
         const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
         if (res.ok && data.ok) {

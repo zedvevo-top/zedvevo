@@ -33,6 +33,7 @@ import {
   triggerAdsterraPopunderOnDownload,
 } from '../utils/adsterraPopunder';
 import { getAudioFromVault } from '../utils/audioVault';
+import { isAndroidWebView } from '../utils/appCreatorBridge';
 import {
   processTrackJingle,
   rehydrateMissingAudioFromVault,
@@ -323,6 +324,41 @@ export const DownloadCenterModal: React.FC = () => {
     setDownloadPct(5);
     setErrorMessage('');
     try {
+      if (isAndroidWebView() && finishedJob.downloadUrl.startsWith('/')) {
+        const filename =
+          finishedJob.outputFilename ||
+          `${downloadCenterTarget.artistName} - ${downloadCenterTarget.title}.${finishedJob.format === 'mp4' ? 'mp4' : 'mp3'}`;
+        const a = document.createElement('a');
+        a.href = finishedJob.downloadUrl;
+        a.download = filename;
+        a.rel = 'noopener';
+        a.style.display = 'none';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setDownloadPct(100);
+        void recordCompletedDownloadMetadata({
+          mediaId: downloadCenterTarget.mediaId,
+          mediaType: downloadCenterTarget.mediaType,
+          title: downloadCenterTarget.title,
+          artistName: downloadCenterTarget.artistName,
+          audioUrl: downloadCenterTarget.fileUrl || '',
+          format: finishedJob.format,
+          fileSize: finishedJob.outputSizeBytes || 0,
+          quality: finishedJob.qualityLabel,
+          jobId: finishedJob.id,
+          expiresAt: finishedJob.expiresAt,
+        });
+        void logDownloadEvent({
+          eventType: 'download_completed',
+          mediaId: downloadCenterTarget.mediaId,
+          mediaTitle: downloadCenterTarget.title,
+          format: finishedJob.format,
+          detail: `${finishedJob.qualityLabel} · Android App WebView`,
+        });
+        setDoneMessage(`Download Started — "${filename}" sent to your phone Downloads.`);
+        return;
+      }
       const response = await fetch(finishedJob.downloadUrl);
       if (!response.ok) {
         const errBody = await response.json().catch(() => ({}));

@@ -146,6 +146,14 @@ import {
   recordServerAdminLog,
   saveContributionTx,
 } from './server/activityAndPayments.ts';
+import {
+  dispatchAppCreatorWebhookEvent,
+  getAppCreator24Config,
+  getConnectedPhoneDevices,
+  registerConnectedPhoneDevice,
+  updateAppCreator24Config,
+  verifyAppCreator24OptionalKey,
+} from './server/appCreator24Service.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -216,6 +224,7 @@ const DEFAULT_UPLOAD_FEE_ZMW = 12;
 const DEFAULT_ANNUAL_MEMBERSHIP_FEE_ZMW = 250;
 const ALLOWED_MOBILE_MONEY_METHODS = ['MTN Mobile Money', 'Airtel Money', 'Zamtel Money'] as const;
 type MobileMoneyMethod = (typeof ALLOWED_MOBILE_MONEY_METHODS)[number];
+type LipilaPaymentMethod = MobileMoneyMethod | 'Visa / Mastercard';
 
 interface DynamicUploadPricing {
   songPublishFeeZmw: number;
@@ -977,7 +986,7 @@ interface LipilaLedgerTransaction {
   title?: string;
   amount: number;
   currency: 'ZMW';
-  paymentMethod: MobileMoneyMethod;
+  paymentMethod: LipilaPaymentMethod;
   phoneNumber: string;
   status: LipilaPaymentStatus;
   workflowStatus?: PaymentUploadWorkflowStatus;
@@ -1454,6 +1463,24 @@ function classifyLipilaGatewayStatus(
   const codeStr = String(extra?.responseCode ?? '').trim().toLowerCase();
   const combined = `${statusStr} ${msgStr} ${codeStr}`;
 
+  const isExplicitPaidStatus =
+    statusStr === 'paid' ||
+    statusStr === 'success' ||
+    statusStr === 'successful' ||
+    statusStr === 'completed' ||
+    statusStr === 'complete' ||
+    statusStr === 'settled' ||
+    statusStr === 'approved' ||
+    statusStr === 'confirmed';
+
+  if (
+    isExplicitPaidStatus &&
+    extra?.successFlag !== false &&
+    !(extra?.httpStatus && extra.httpStatus >= 400)
+  ) {
+    return 'paid';
+  }
+
   if (
     combined.includes('insufficient') ||
     combined.includes('low balance') ||
@@ -1501,18 +1528,6 @@ function classifyLipilaGatewayStatus(
     combined.includes('exceeds limit')
   ) {
     return 'declined';
-  }
-  if (
-    statusStr === 'paid' ||
-    statusStr === 'success' ||
-    statusStr === 'successful' ||
-    statusStr === 'completed' ||
-    statusStr === 'complete' ||
-    statusStr === 'settled' ||
-    statusStr === 'approved' ||
-    statusStr === 'confirmed'
-  ) {
-    return 'paid';
   }
   if (
     statusStr === 'failed' ||
@@ -5208,8 +5223,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     let verifiedPaymentRef: string | null = null;
     if (!isAdminDirect) {
       const livePricing = await getDynamicUploadPricing(extractSupabaseToken(req) || req.authToken);
-      const proofCheck = verifyUploadAuthToken(uploadAuthToken, req.uid || '', 'song', {
+      const proofCheck = await verifyUploadAuthTokenWithStore(uploadAuthToken, req.uid || '', 'song', {
         currentRequiredFeeZmw: livePricing.effectiveSongFeeZmw,
+        authToken: req.authToken,
       });
       if (!proofCheck.ok || !proofCheck.payload) {
         res.status(402).json({
@@ -8223,12 +8239,23 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         const successFlag =
           typeof payloadObj.success === 'boolean'
             ? payloadObj.success
-            : typeof data?.success === 'boolean'
-              ? data.success
-              : undefined;
-        const providerTransactionId = String(
-          payloadObj.transactionId || payloadObj.externalId || payloadObj.id || payloadObj.referenceId || ''
-        );
+            : typeof payloadObj.isSuccess === 'boolean'
+              ? payloadObj.isSuccess
+              : typeof data?.success === 'boolean'
+                ? data.success
+                : typeof data?.isSuccess === 'boolean'
+                  ? data.isSuccess
+                  : undefined;
+        const rawProviderId = String(
+          payloadObj.transactionId ||
+            payloadObj.externalId ||
+            payloadObj.providerReference ||
+            payloadObj.gatewayReference ||
+            payloadObj.txId ||
+            payloadObj.id ||
+            payloadObj.referenceId ||
+            ''
+        ).trim();
 
         if (res.ok && data && typeof data === 'object') {
           const mapped = classifyLipilaGatewayStatus(rawStatus, rawMsg, {
@@ -8236,9 +8263,15 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             successFlag,
             httpStatus: res.status,
           });
-          const parsedAmount = Number(payloadObj.amount ?? payloadObj.totalAmount ?? expectedFallbackAmount ?? 0);
+          const rawAmountVal = payloadObj.amount ?? payloadObj.totalAmount;
+          const parsedAmount =
+            rawAmountVal === undefined || rawAmountVal === null || String(rawAmountVal).trim() === ''
+              ? Number(expectedFallbackAmount ?? 0)
+              : Number(rawAmountVal);
           const verifiedAmount = Number.isFinite(parsedAmount) ? parsedAmount : 0;
           const verifiedCurrency = String(payloadObj.currency || lipilaCfg.currency || 'ZMW').toUpperCase();
+          const providerTransactionId =
+            rawProviderId || (mapped === 'paid' ? (providerTransactionIdHint || referenceId).trim() : '');
           return {
             ok: true,
             httpStatus: res.status,
@@ -8250,6 +8283,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             raw: data,
           };
         }
+        const providerTransactionId = rawProviderId;
 
         // Parse explicit Lipila rejection/failure payloads (400, 402, 422, 404 with terminal payment message)
         if (rawMsg || rawStatus) {
@@ -8810,9 +8844,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     if (!tx) {
       const qUploadId = typeof req.query.uploadId === 'string' ? req.query.uploadId.trim() : '';
       const qUploadType = req.query.uploadType === 'video' ? 'video' : 'song';
-      const qMethod = ALLOWED_MOBILE_MONEY_METHODS.includes(req.query.method as MobileMoneyMethod)
-        ? (req.query.method as MobileMoneyMethod)
-        : 'MTN Mobile Money';
+      const qMethod: LipilaPaymentMethod =
+        req.query.method === 'Visa / Mastercard'
+          ? 'Visa / Mastercard'
+          : ALLOWED_MOBILE_MONEY_METHODS.includes(req.query.method as MobileMoneyMethod)
+            ? (req.query.method as MobileMoneyMethod)
+            : 'MTN Mobile Money';
       const qPhone = typeof req.query.phoneNumber === 'string' ? req.query.phoneNumber.trim() : '';
       const qFee = qUploadType === 'video' ? pricing.effectiveVideoFeeZmw : pricing.effectiveSongFeeZmw;
       if (qUploadId && req.uid) {
@@ -8893,7 +8930,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
 
     const ageMs = Date.now() - (Date.parse(tx.createdAt || '') || Date.now());
-    const expiredPrompt = tx.status === 'pending' && ageMs > 180_000;
+    const promptTimeoutMs = tx.paymentMethod === 'Visa / Mastercard' ? 300_000 : 180_000;
+    const expiredPrompt = tx.status === 'pending' && ageMs > promptTimeoutMs;
 
     if (lipilaCfg.verificationMode === 'strict_webhook') {
       const wf = derivePaymentWorkflowStatus(tx);
@@ -9130,8 +9168,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
     const { uploadAuthToken, contentId } = req.body || {};
     const livePricing = await getDynamicUploadPricing(extractSupabaseToken(req) || req.authToken);
-    const check = verifyUploadAuthToken(uploadAuthToken, req.uid || '', 'video', {
+    const check = await verifyUploadAuthTokenWithStore(uploadAuthToken, req.uid || '', 'video', {
       currentRequiredFeeZmw: livePricing.effectiveVideoFeeZmw,
+      authToken: req.authToken,
     });
     if (!check.ok || !check.payload) {
       res.status(402).json({ error: check.error || `Verified K${livePricing.effectiveVideoFeeZmw} payment receipt required.` });
@@ -9145,6 +9184,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       tx = sbStore.transactions[check.payload.paymentReference];
     }
     if (tx) {
+      if (tx.status !== 'paid') {
+        res.status(402).json({ error: tx.failureReason || 'Video upload rejected: Lipila payment is not verified.' });
+        return;
+      }
+      if (tx.consumedByMedia && !tx.mediaProcessingFailed && (!contentId || tx.contentId !== String(contentId).trim())) {
+        res.status(402).json({ error: 'This payment receipt has already been used for a completed video upload.' });
+        return;
+      }
       tx.consumedByMedia = true;
       tx.mediaProcessingFailed = false;
       tx.mediaError = undefined;
@@ -11838,8 +11885,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         const isAdminDirect = isVerifiedAdminRequest(req);
         if (!isAdminDirect) {
           const livePricing = await getDynamicUploadPricing(sbToken || req.authToken);
-          const proofCheck = verifyUploadAuthToken(req.body?.uploadAuthToken, req.uid || '', 'video', {
+          const proofCheck = await verifyUploadAuthTokenWithStore(req.body?.uploadAuthToken, req.uid || '', 'video', {
             currentRequiredFeeZmw: livePricing.effectiveVideoFeeZmw,
+            authToken: req.authToken,
           });
           if (!proofCheck.ok || !proofCheck.payload) {
             res.status(402).json({
@@ -14558,9 +14606,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   const SITE_VIEWS_DB_ID = 'site_views_ledger';
   const SITE_METRICS_SUMMARY_DB_ID = 'site_metrics';
   const SITE_VIEWS_SYNC_TTL_MS = 5_000;
+  const ACTIVE_VISITOR_WINDOW_MS = 60_000;
   let inMemorySiteMetrics: SiteMetricsStore | null = null;
   let lastSiteViewsDbPullAt = 0;
   let siteViewsWriteQueue: Promise<void> = Promise.resolve();
+  const recentlyLeftSessions = new Map<string, number>();
+  const activeTabsByVisitor = new Map<string, Map<string, number>>();
 
   function getDayKeyUtc(date = new Date()): string {
     return date.toISOString().split('T')[0];
@@ -14623,7 +14674,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     };
   }
 
-  // Monotonic merge: NEVER lets an older/lower snapshot reduce lifetime or historical daily counts
+  // Monotonic merge for lifetime totals & visitors, while respecting recent session leave tombstones
   function mergeSiteMetricsStores(base: SiteMetricsStore, incoming: SiteMetricsStore): SiteMetricsStore {
     const today = getDayKeyUtc();
     const dailyCounts: Record<string, number> = { ...base.dailyCounts };
@@ -14640,6 +14691,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
     const recentSessions: Record<string, number> = { ...base.recentSessions };
     for (const [k, v] of Object.entries(incoming.recentSessions)) {
+      const leftAt = recentlyLeftSessions.get(k) || 0;
+      if (v <= leftAt) continue;
       recentSessions[k] = Math.max(recentSessions[k] || 0, v);
     }
     const sumDaily = Object.values(dailyCounts).reduce((acc, n) => acc + n, 0);
@@ -14677,11 +14730,23 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
   function pruneSiteMetricsMaps(store: SiteMetricsStore): void {
     const now = Date.now();
-    // 90-second active heartbeat window (client pings every 15s + sendBeacon on tab close)
-    const activeCutoff = now - 90 * 1000;
+    // 60-second active heartbeat window (client pings every 15s + sendBeacon on tab close)
+    const activeCutoff = now - ACTIVE_VISITOR_WINDOW_MS;
+    for (const [k, leftTs] of recentlyLeftSessions.entries()) {
+      if (now - leftTs > 180_000) recentlyLeftSessions.delete(k);
+    }
+    for (const [visKey, tabsMap] of activeTabsByVisitor.entries()) {
+      for (const [tabKey, ts] of tabsMap.entries()) {
+        if (ts < activeCutoff) tabsMap.delete(tabKey);
+      }
+      if (tabsMap.size === 0) activeTabsByVisitor.delete(visKey);
+    }
     const prunedActive: Record<string, number> = {};
     for (const [k, ts] of Object.entries(store.recentSessions)) {
-      if (typeof ts === 'number' && ts >= activeCutoff) prunedActive[k] = ts;
+      const leftAt = recentlyLeftSessions.get(k) || 0;
+      if (typeof ts === 'number' && ts >= activeCutoff && ts > leftAt) {
+        prunedActive[k] = ts;
+      }
     }
     store.recentSessions = prunedActive;
 
@@ -14762,7 +14827,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   async function persistSiteMetricsToDatabase(
     store: SiteMetricsStore,
     sbToken?: string,
-    options?: { newVisitKey?: string; newVisitDayKey?: string; broadcast?: boolean }
+    options?: { newVisitKey?: string; newVisitDayKey?: string; broadcast?: boolean; removeSessionKey?: string }
   ): Promise<SiteMetricsStore> {
     const snapshot = normalizeSiteMetricsRaw(store);
     let latestSaved = snapshot;
@@ -14770,6 +14835,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       await hydrateSupabaseSecretConfig(sbToken).catch(() => {});
       const hasWriter = Boolean(resolveWriteClient(sbToken));
       if (!hasWriter) {
+        if (options?.removeSessionKey) {
+          delete snapshot.recentSessions[options.removeSessionKey];
+        }
         pruneSiteMetricsMaps(snapshot);
         writeSiteMetricsFileSync(snapshot);
         latestSaved = snapshot;
@@ -14790,7 +14858,6 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         return;
       }
       const readOpts = sbToken ? { userAccessToken: sbToken } : undefined;
-      // Re-read remote first and monotonically merge to prevent lost updates across serverless instances
       let toSave = snapshot;
       try {
         const [remoteLedger, remoteSummary] = await Promise.all([
@@ -14826,6 +14893,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         }
       } catch {
         // Proceed with snapshot
+      }
+      if (options?.removeSessionKey) {
+        delete toSave.recentSessions[options.removeSessionKey];
       }
       pruneSiteMetricsMaps(toSave);
       const nowIso = new Date().toISOString();
@@ -14899,13 +14969,15 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
     }
 
+    const uniqueVisitors = Object.keys(store.knownVisitors).length;
     return {
       totalViews: store.totalViews,
       dailyViews: todayViews,
       yesterdayViews,
       weeklyViews,
       monthlyViews,
-      registeredVisitors: Object.keys(store.knownVisitors).length,
+      registeredVisitors: uniqueVisitors,
+      uniqueVisitors,
       dayKey: todayKey,
       activeVisitors: Object.keys(store.recentSessions).length,
       persistence: getServerSupabaseConfig().writeConfigured ? 'supabase' : 'server_disk',
@@ -14913,36 +14985,36 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     };
   }
 
-  // Hydrate lifetime site views from permanent database immediately at server startup
-  void pullSiteMetricsFromDatabase(true);
-
-  app.get('/api/analytics/site-views', safeAsync(async (req: Request, res: Response) => {
-    const sbToken = extractSupabaseToken(req);
-    const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
-    const store = await pullSiteMetricsFromDatabase(forceRefresh, sbToken);
-    res.setHeader('Cache-Control', 'no-store, max-age=0');
-    res.json(formatSiteMetricsResponse(store));
-  }));
-
-  app.post('/api/analytics/site-views', safeAsync(async (req: Request, res: Response) => {
-    const sbToken = extractSupabaseToken(req);
-    const store = await pullSiteMetricsFromDatabase(false, sbToken);
+  async function recordVisitorHeartbeat(params: {
+    sessionId?: string;
+    tabId?: string;
+    ipHint: string;
+    increment?: boolean;
+    sbToken?: string;
+  }) {
+    const store = await pullSiteMetricsFromDatabase(false, params.sbToken);
     const now = Date.now();
     const todayKey = getDayKeyUtc();
-    const rawSessionId = typeof req.body?.sessionId === 'string' ? req.body.sessionId.trim().slice(0, 64) : '';
-    const rawTabId = typeof req.body?.tabId === 'string' ? req.body.tabId.trim().slice(0, 64) : '';
-    const ipHint = (req.headers['x-forwarded-for'] || req.ip || 'anon').toString().split(',')[0].trim();
-    const safeSessionId = rawSessionId.replace(/[^a-zA-Z0-9_\-]/g, '');
-    const safeTabId = rawTabId.replace(/[^a-zA-Z0-9_\-]/g, '');
-    const sessionKey = safeSessionId || crypto.createHash('sha256').update(ipHint).digest('hex').slice(0, 20);
-    const activeKey = safeTabId || sessionKey;
-    const requestedIncrement = req.body?.increment !== false;
-    const visitDedupeKey = `${todayKey}:${activeKey}`;
+    const safeSessionId = (params.sessionId || '').trim().slice(0, 64).replace(/[^a-zA-Z0-9_\-]/g, '');
+    const safeTabId = (params.tabId || '').trim().slice(0, 64).replace(/[^a-zA-Z0-9_\-]/g, '');
+    const sessionKey = safeSessionId || crypto.createHash('sha256').update(params.ipHint).digest('hex').slice(0, 20);
+    const tabKey = safeTabId || sessionKey;
+
+    recentlyLeftSessions.delete(sessionKey);
+    let tabs = activeTabsByVisitor.get(sessionKey);
+    if (!tabs) {
+      tabs = new Map<string, number>();
+      activeTabsByVisitor.set(sessionKey, tabs);
+    }
+    tabs.set(tabKey, now);
+
+    const requestedIncrement = params.increment !== false;
+    const visitDedupeKey = `${todayKey}:${sessionKey}`;
 
     let changed = false;
     let newVisitKey: string | undefined;
-    const isDuplicateTabVisit = Boolean(store.recordedVisits[visitDedupeKey]);
-    if (requestedIncrement && !isDuplicateTabVisit) {
+    const isDuplicateDailyVisit = Boolean(store.recordedVisits[visitDedupeKey]);
+    if (requestedIncrement && !isDuplicateDailyVisit) {
       store.totalViews += 1;
       store.dailyCounts[todayKey] = (store.dailyCounts[todayKey] || 0) + 1;
       store.dailyViews = store.dailyCounts[todayKey];
@@ -14955,9 +15027,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       changed = true;
     }
     const prevActiveCount = Object.keys(store.recentSessions).length;
-    const prevSessionTs = store.recentSessions[activeKey] || 0;
+    const prevSessionTs = store.recentSessions[sessionKey] || 0;
     const shouldSyncHeartbeat = !prevSessionTs || now - prevSessionTs >= 25_000;
-    store.recentSessions[activeKey] = now;
+    store.recentSessions[sessionKey] = now;
     store.dayKey = todayKey;
     const nextActiveCount = Object.keys(store.recentSessions).length;
     const activeCountChanged = nextActiveCount !== prevActiveCount;
@@ -14969,7 +15041,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const shouldBroadcast = changed || activeCountChanged || !prevSessionTs;
     const finalStore =
       changed || activeCountChanged || shouldSyncHeartbeat
-        ? await persistSiteMetricsToDatabase(store, sbToken, {
+        ? await persistSiteMetricsToDatabase(store, params.sbToken, {
             newVisitKey,
             newVisitDayKey: todayKey,
             broadcast: shouldBroadcast,
@@ -14989,6 +15061,30 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         },
       });
     }
+    return formatted;
+  }
+
+  // Hydrate lifetime site views from permanent database immediately at server startup
+  void pullSiteMetricsFromDatabase(true);
+
+  app.get('/api/analytics/site-views', safeAsync(async (req: Request, res: Response) => {
+    const sbToken = extractSupabaseToken(req);
+    const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+    const store = await pullSiteMetricsFromDatabase(forceRefresh, sbToken);
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    res.json(formatSiteMetricsResponse(store));
+  }));
+
+  app.post('/api/analytics/site-views', safeAsync(async (req: Request, res: Response) => {
+    const sbToken = extractSupabaseToken(req);
+    const ipHint = (req.headers['x-forwarded-for'] || req.ip || 'anon').toString().split(',')[0].trim();
+    const formatted = await recordVisitorHeartbeat({
+      sessionId: typeof req.body?.sessionId === 'string' ? req.body.sessionId : undefined,
+      tabId: typeof req.body?.tabId === 'string' ? req.body.tabId : undefined,
+      ipHint,
+      increment: req.body?.increment !== false,
+      sbToken,
+    });
     res.setHeader('Cache-Control', 'no-store, max-age=0');
     res.json(formatted);
   }));
@@ -15006,14 +15102,32 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         rawBody = {};
       }
     }
-    const rawSessionId = typeof rawBody.sessionId === 'string' ? rawBody.sessionId.trim().slice(0, 64) : '';
-    const rawTabId = typeof rawBody.tabId === 'string' ? rawBody.tabId.trim().slice(0, 64) : '';
-    const safeSessionId = rawSessionId.replace(/[^a-zA-Z0-9_\-]/g, '');
-    const safeTabId = rawTabId.replace(/[^a-zA-Z0-9_\-]/g, '');
-    const activeKey = safeTabId || safeSessionId;
-    if (activeKey && store.recentSessions[activeKey]) {
-      delete store.recentSessions[activeKey];
-      store.updatedAt = new Date().toISOString();
+    const safeSessionId = (typeof rawBody.sessionId === 'string' ? rawBody.sessionId.trim().slice(0, 64) : '').replace(/[^a-zA-Z0-9_\-]/g, '');
+    const safeTabId = (typeof rawBody.tabId === 'string' ? rawBody.tabId.trim().slice(0, 64) : '').replace(/[^a-zA-Z0-9_\-]/g, '');
+    const sessionKey = safeSessionId || safeTabId;
+    const tabKey = safeTabId || sessionKey;
+
+    let shouldRemoveVisitor = false;
+    if (sessionKey) {
+      const tabs = activeTabsByVisitor.get(sessionKey);
+      if (tabs) {
+        tabs.delete(tabKey);
+        if (tabs.size === 0) {
+          activeTabsByVisitor.delete(sessionKey);
+          shouldRemoveVisitor = true;
+        }
+      } else {
+        shouldRemoveVisitor = true;
+      }
+    }
+
+    if (shouldRemoveVisitor && sessionKey) {
+      const now = Date.now();
+      recentlyLeftSessions.set(sessionKey, now);
+      if (store.recentSessions[sessionKey]) {
+        delete store.recentSessions[sessionKey];
+      }
+      store.updatedAt = new Date(now).toISOString();
       writeSiteMetricsFileSync(store);
       const formatted = formatSiteMetricsResponse(store);
       broadcastRealtimeEvent({
@@ -15027,7 +15141,10 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           updatedAt: store.updatedAt,
         },
       });
-      void persistSiteMetricsToDatabase(store, sbToken, { broadcast: false }).catch(() => {});
+      void persistSiteMetricsToDatabase(store, sbToken, {
+        broadcast: false,
+        removeSessionKey: sessionKey,
+      }).catch(() => {});
     }
     res.setHeader('Cache-Control', 'no-store, max-age=0');
     res.json({ ok: true });
@@ -15472,6 +15589,61 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       transactions: mergedTxs,
       webhooks: mergedHooks.slice(0, 300),
     };
+  }
+
+  async function verifyUploadAuthTokenWithStore(
+    token: unknown,
+    expectedUserId: string,
+    expectedUploadType: 'song' | 'video',
+    opts?: { currentRequiredFeeZmw?: number; authToken?: string; allowContentId?: string }
+  ): Promise<{ ok: boolean; error?: string; payload?: UploadAuthTokenPayload; tx?: LipilaLedgerTransaction }> {
+    const syncCheck = verifyUploadAuthToken(token, expectedUserId, expectedUploadType, {
+      currentRequiredFeeZmw: opts?.currentRequiredFeeZmw,
+    });
+    if (!syncCheck.ok || !syncCheck.payload) {
+      return syncCheck;
+    }
+    const payload = syncCheck.payload;
+    if ((payload.adminFree === true && payload.amount === 0) || (payload.freeUpload === true && payload.amount === 0)) {
+      return syncCheck;
+    }
+    // Check active ledger or Supabase store so failed/consumed receipts are always rejected even across cold starts
+    let tx = syncCheck.tx;
+    if (!tx) {
+      await hydrateSupabaseSecretConfig(opts?.authToken).catch(() => {});
+      const sbStore = await readLipilaTxStoreFromSupabase(opts?.authToken).catch(() => ({
+        transactions: {} as Record<string, LipilaLedgerTransaction>,
+        webhooks: [] as LipilaWebhookLog[],
+      }));
+      tx = sbStore.transactions[payload.paymentReference];
+      if (tx) {
+        const ledger = readLedger();
+        ledger.transactions[tx.paymentReference] = tx;
+        writeLedger(ledger);
+      }
+    }
+    if (tx) {
+      if (tx.userId !== expectedUserId) {
+        return { ok: false, error: 'Payment receipt belongs to a different account.' };
+      }
+      if (tx.status !== 'paid' || !tx.verifiedAt) {
+        return {
+          ok: false,
+          error:
+            tx.failureReason ||
+            `Upload rejected: Lipila payment status is "${tx.status}". Complete payment before publishing.`,
+        };
+      }
+      if (
+        tx.consumedByMedia &&
+        !tx.mediaProcessingFailed &&
+        (!opts?.allowContentId || tx.contentId !== opts.allowContentId)
+      ) {
+        return { ok: false, error: 'This payment receipt has already been used for a completed upload.' };
+      }
+      return { ok: true, payload, tx };
+    }
+    return syncCheck;
   }
 
   function broadcastPaymentSync(tx: LipilaLedgerTransaction): void {
@@ -18963,7 +19135,11 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         return;
       }
       const sbToken = extractSupabaseToken(req);
-      const body = (req.body || {}) as { table?: string; record?: Record<string, unknown> };
+      const body = (req.body || {}) as {
+        table?: string;
+        record?: Record<string, unknown>;
+        uploadAuthToken?: string;
+      };
       const table = typeof body.table === 'string' ? body.table.trim() : '';
       const record = body.record && typeof body.record === 'object' && !Array.isArray(body.record) ? body.record : null;
       if (!isValidSupabaseTable(table) || !record) {
@@ -18992,6 +19168,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
       await hydrateSupabaseSecretConfig(req.authToken);
       let recordToWrite: Record<string, unknown> = record;
+      let verifiedPaymentRefForPublish: string | null = null;
       if (!isAdminCaller) {
         const recordId = String(record.id || record.uid || '').trim();
         if (!recordId) {
@@ -19012,6 +19189,70 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           if (!ownsExisting) {
             res.status(403).json({ error: 'You cannot overwrite a record owned by another account.' });
             return;
+          }
+        } else if (table === 'music_tracks' || table === 'videos') {
+          // Enforce Lipila payment verification (or active 1-year membership / zero-fee admin promo) on NEW music/video inserts
+          const expectedMediaType: 'song' | 'video' = table === 'videos' ? 'video' : 'song';
+          const livePricing = await getDynamicUploadPricing(sbToken || req.authToken, true);
+          const requiredFee = expectedMediaType === 'video' ? livePricing.effectiveVideoFeeZmw : livePricing.effectiveSongFeeZmw;
+          const activeMembership = await getArtistMembership(req.uid).catch(() => null);
+          const hasFreeMembership = Boolean(
+            activeMembership && isMembershipRecordActive(activeMembership) && activeMembership.freeUploadsEnabled !== false
+          );
+          if (requiredFee > 0 && !hasFreeMembership) {
+            const candidateToken =
+              typeof body.uploadAuthToken === 'string' && body.uploadAuthToken.trim()
+                ? body.uploadAuthToken.trim()
+                : typeof record.uploadAuthToken === 'string' && record.uploadAuthToken.trim()
+                  ? record.uploadAuthToken.trim()
+                  : '';
+            if (candidateToken) {
+              const proofCheck = await verifyUploadAuthTokenWithStore(candidateToken, req.uid, expectedMediaType, {
+                currentRequiredFeeZmw: requiredFee,
+                authToken: req.authToken,
+                allowContentId: recordId,
+              });
+              if (!proofCheck.ok || !proofCheck.payload) {
+                res.status(402).json({
+                  error:
+                    proofCheck.error ||
+                    `Upload rejected: Lipila payment (K${requiredFee} ZMW) must be verified before publishing this ${expectedMediaType}.`,
+                });
+                return;
+              }
+              verifiedPaymentRefForPublish = proofCheck.payload.paymentReference;
+            } else {
+              const refCandidate = typeof record.paymentReference === 'string' ? record.paymentReference.trim() : '';
+              if (!refCandidate) {
+                res.status(402).json({
+                  error: `Upload rejected: Verified Lipila payment (K${requiredFee} ZMW) is required before publishing this ${expectedMediaType}.`,
+                });
+                return;
+              }
+              const mergedLedger = await mergeLedgerWithSupabase(req.authToken);
+              const matchedTx = mergedLedger.transactions[refCandidate];
+              if (!matchedTx || matchedTx.userId !== req.uid || matchedTx.uploadType !== expectedMediaType) {
+                res.status(402).json({
+                  error: `Upload rejected: Payment reference ${refCandidate} could not be verified for this ${expectedMediaType}.`,
+                });
+                return;
+              }
+              if (matchedTx.status !== 'paid' || !matchedTx.verifiedAt) {
+                res.status(402).json({
+                  error:
+                    matchedTx.failureReason ||
+                    `Upload rejected: Lipila payment status is "${matchedTx.status}". Your ${expectedMediaType} was not published.`,
+                });
+                return;
+              }
+              if (matchedTx.consumedByMedia && !matchedTx.mediaProcessingFailed && matchedTx.contentId !== recordId) {
+                res.status(402).json({
+                  error: 'This payment receipt has already been used for another upload.',
+                });
+                return;
+              }
+              verifiedPaymentRefForPublish = matchedTx.paymentReference;
+            }
           }
         }
         const requestedSelfRole =
@@ -19071,6 +19312,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
                           ? record.artistName.trim().slice(0, 120)
                           : undefined,
                     featured: Boolean(existing?.featured ?? false),
+                    ...(verifiedPaymentRefForPublish
+                      ? { paymentReference: verifiedPaymentRefForPublish, isPaidPublish: true }
+                      : {}),
                   }
               : table === 'albums' || table === 'videos'
                 ? {
@@ -19082,6 +19326,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
                           ? record.artistName.trim().slice(0, 120)
                           : undefined,
                     featured: Boolean(existing?.featured ?? false),
+                    ...(table === 'videos' && verifiedPaymentRefForPublish
+                      ? { paymentReference: verifiedPaymentRefForPublish, isPaidPublish: true }
+                      : {}),
                   }
                 : table === 'playlists'
                   ? {
@@ -19096,10 +19343,39 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
                     : {}),
         };
       }
+      if ('uploadAuthToken' in recordToWrite) {
+        recordToWrite = { ...recordToWrite };
+        delete recordToWrite.uploadAuthToken;
+      }
       const result = await pushBatchToSupabase({ [table]: [recordToWrite] }, { userAccessToken: sbToken });
       if (!result.ok) {
         res.status(503).json(result);
         return;
+      }
+      if (verifiedPaymentRefForPublish && !verifiedPaymentRefForPublish.startsWith('ZED-ADMIN-FREE-')) {
+        const ledger = readLedger();
+        let tx = ledger.transactions[verifiedPaymentRefForPublish];
+        if (!tx) {
+          const sbStore = await readLipilaTxStoreFromSupabase(req.authToken).catch(() => ({
+            transactions: {} as Record<string, LipilaLedgerTransaction>,
+            webhooks: [] as LipilaWebhookLog[],
+          }));
+          tx = sbStore.transactions[verifiedPaymentRefForPublish];
+        }
+        if (tx && tx.status === 'paid') {
+          tx.consumedByMedia = true;
+          tx.mediaProcessingFailed = false;
+          tx.mediaError = undefined;
+          tx.workflowStatus = 'UPLOAD_COMPLETED';
+          tx.uploadProgress = 100;
+          const savedId = String(recordToWrite.id || '').trim();
+          if (savedId) tx.contentId = savedId;
+          tx.updatedAt = new Date().toISOString();
+          ledger.transactions[tx.paymentReference] = tx;
+          writeLedger(ledger);
+          void saveLipilaTxToSupabase(tx, undefined, req.authToken).catch(() => {});
+          broadcastPaymentSync(tx);
+        }
       }
       publicCatalogCache = null;
       if (table === 'app_settings') {
@@ -20284,16 +20560,38 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       (a, b) => new Date(String(b.timestamp || b.createdAt || 0)).getTime() - new Date(String(a.timestamp || a.createdAt || 0)).getTime()
     );
 
+    const engStore = readEngagementLedger();
+    const mergeAdminEng = (bucket: keyof EngagementLedgerCounts, rows: Array<Record<string, unknown>>) =>
+      rows.map((row) => {
+        const rid = String(row.id || row.uid || '').trim();
+        const rec = rid ? engStore.counts[bucket]?.[rid] : undefined;
+        if (!rec) return row;
+        const next: Record<string, unknown> = { ...row };
+        if (typeof rec.plays === 'number') {
+          next.plays = rec.adminPlaysOverride ? rec.plays : Math.max(Number(row.plays || 0), rec.plays);
+        }
+        if (typeof rec.views === 'number') {
+          next.views = rec.adminViewsOverride ? rec.views : Math.max(Number(row.views || 0), rec.views);
+        }
+        if (typeof rec.downloads === 'number') {
+          next.downloads = Math.max(Number(row.downloads || 0), rec.downloads);
+        }
+        if (typeof rec.likes === 'number') {
+          next.likes = Math.max(0, Number(row.likes || 0) + rec.likes);
+        }
+        return next;
+      });
+
     res.json({
       ok: true,
       source: 'supabase',
       users,
       profiles: sbProfiles,
       artistProfiles: sbArtists,
-      tracks: sbTracks,
-      albums: sbAlbums,
+      tracks: mergeAdminEng('song', sbTracks),
+      albums: mergeAdminEng('album', sbAlbums),
       playlists: sbPlaylists,
-      videos: sbVideos,
+      videos: mergeAdminEng('video', sbVideos),
       payments: ledgerTransactions,
       uploads: [],
       reports: [],
@@ -21281,6 +21579,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       category: safeCategory,
       tag: `zedvevo-${safeCategory}-${Date.now()}`,
     });
+    if (targetTopic === 'content') {
+      void dispatchAppCreatorWebhookEvent({
+        type: safeCategory,
+        title,
+        body: message,
+        url: rawUrl,
+      }).catch(() => {});
+    }
     res.json({ ok: true, topic: targetTopic, ...outcome });
   }));
 
@@ -21848,9 +22154,40 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     });
 
     if (!cardRes.ok) {
+      if (purpose === 'song' || purpose === 'video') {
+        const failReason = cardRes.message || 'Visa/Mastercard checkout could not be initialized on Lipila.';
+        const failTx: LipilaLedgerTransaction = {
+          id: paymentReference,
+          paymentReference,
+          uploadId: String(body.uploadId || `card_${Date.now()}`).trim().slice(0, 128),
+          uploadType: purpose,
+          title: safeTitle,
+          userId: req.uid,
+          userEmail: req.userEmail || '',
+          paymentMethod: 'Visa / Mastercard',
+          phoneNumber: safePhone,
+          amount: amountZmw,
+          currency: 'ZMW',
+          status: 'failed',
+          workflowStatus: 'PAYMENT_FAILED',
+          failureReason: failReason,
+          statusMessage: failReason,
+          providerTransactionId: cardRes.providerTransactionId,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        const ledger = readLedger();
+        ledger.transactions[paymentReference] = failTx;
+        writeLedger(ledger);
+        await saveLipilaTxToSupabase(failTx, undefined, req.authToken).catch(() => {});
+        await persistLipilaTxToFirestore(failTx, req.authToken).catch(() => {});
+        broadcastPaymentSync(failTx);
+      }
       res.status(cardRes.status >= 400 && cardRes.status < 600 ? cardRes.status : 502).json({
         configured: true,
         status: 'failed',
+        workflowStatus: 'PAYMENT_FAILED',
+        failureReason: cardRes.message || 'Visa/Mastercard checkout could not be initialized on Lipila.',
         paymentReference,
         error: cardRes.message || 'Visa/Mastercard checkout could not be initialized on Lipila.',
       });
@@ -21883,8 +22220,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         title: safeTitle,
         userId: req.uid,
         userEmail: req.userEmail || '',
-        paymentMethod: 'Visa / Mastercard' as MobileMoneyMethod,
-        phoneNumber: '',
+        paymentMethod: 'Visa / Mastercard',
+        phoneNumber: safePhone,
         amount: amountZmw,
         currency: 'ZMW',
         status: 'pending',
@@ -21898,14 +22235,18 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       ledger.transactions[paymentReference] = tx;
       writeLedger(ledger);
       await saveLipilaTxToSupabase(tx, undefined, req.authToken).catch(() => {});
+      await persistLipilaTxToFirestore(tx, req.authToken).catch(() => {});
+      broadcastPaymentSync(tx);
     }
 
     res.json({
       ok: true,
       status: 'pending',
+      workflowStatus: 'PENDING_PAYMENT',
       paymentReference,
       amount: amountZmw,
       currency: 'ZMW',
+      method: 'Visa / Mastercard',
       checkoutUrl: cardRes.checkoutUrl,
       providerTransactionId: cardRes.providerTransactionId,
       message: cardRes.message,
@@ -22246,6 +22587,429 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       message: gw.message || (tx.method === 'Visa / Mastercard' ? 'Waiting for card checkout confirmation...' : 'Waiting for Mobile Money PIN approval...'),
       paymentReference: tx.paymentReference,
     });
+  }));
+
+  // =========================================================================
+  // APPCREATOR24 & MOBILE PHONE CONNECT APIS (PUBLIC CATALOG FEEDS + DEVICE SYNC)
+  // =========================================================================
+
+  function setPublicAppCreatorCors(res: Response): void {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-AC24-Key, X-AppCreator24-AppId');
+  }
+
+  function resolvePublicOrigin(req: Request): string {
+    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
+    const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+    if (host) return `${proto}://${host}`;
+    return PUBLIC_SHARE_BASE_URL;
+  }
+
+  function toAbsoluteMediaUrl(origin: string, url: unknown): string {
+    const raw = typeof url === 'string' ? url.trim() : '';
+    if (!raw) return '';
+    if (/^https?:\/\//i.test(raw)) return raw;
+    if (raw.startsWith('/')) return `${origin}${raw}`;
+    return `${origin}/${raw}`;
+  }
+
+  function escapeXml(value: unknown): string {
+    return String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&apos;');
+  }
+
+  app.options('/api/appcreator24/*', (_req: Request, res: Response) => {
+    setPublicAppCreatorCors(res);
+    res.status(204).end();
+  });
+
+  app.options('/api/mobile/config', (_req: Request, res: Response) => {
+    setPublicAppCreatorCors(res);
+    res.status(204).end();
+  });
+
+  async function requireAppCreatorPublicAccess(req: Request, res: Response) {
+    setPublicAppCreatorCors(res);
+    const cfg = await getAppCreator24Config();
+    if (!cfg.enabled) {
+      res.status(503).json({ ok: false, error: 'AppCreator24 integration is currently paused by the administrator.' });
+      return null;
+    }
+    const providedKey = String(req.headers['x-ac24-key'] || req.query.key || '').trim();
+    const keyValid = await verifyAppCreator24OptionalKey(providedKey);
+    if (!keyValid) {
+      res.status(401).json({ ok: false, error: 'Invalid or missing AppCreator24 API key.' });
+      return null;
+    }
+    return cfg;
+  }
+
+  const handleAppCreatorManifest = safeAsync(async (req: Request, res: Response) => {
+    const cfg = await requireAppCreatorPublicAccess(req, res);
+    if (!cfg) return;
+    const origin = resolvePublicOrigin(req);
+    const siteStore = await pullSiteMetricsFromDatabase(false);
+    const metrics = formatSiteMetricsResponse(siteStore);
+    const devices = await getConnectedPhoneDevices();
+    res.json({
+      ok: true,
+      provider: 'appcreator24',
+      appName: cfg.appName || 'Zedvevo',
+      appId: cfg.appId || null,
+      packageName: cfg.packageName || null,
+      deepLinkScheme: cfg.appId ? `ac24://open${cfg.appId}` : null,
+      webviewUrl: `${origin}/?source=appcreator24`,
+      allowWebViewDownloads: cfg.allowWebViewDownloads,
+      allowExternalFeeds: cfg.allowExternalFeeds,
+      endpoints: {
+        manifest: `${origin}/api/appcreator24/manifest`,
+        feedJson: `${origin}/api/appcreator24/feed.json`,
+        songsJson: `${origin}/api/appcreator24/songs.json`,
+        videosJson: `${origin}/api/appcreator24/videos.json`,
+        podcastsJson: `${origin}/api/appcreator24/podcasts.json`,
+        rssXml: `${origin}/api/appcreator24/rss.xml`,
+        connectPhone: `${origin}/api/appcreator24/connect`,
+        notifications: `${origin}/api/appcreator24/notifications`,
+      },
+      liveMetrics: metrics,
+      connectedPhones: {
+        online: devices.onlineCount,
+        total: devices.totalConnected,
+      },
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  app.get('/api/appcreator24/manifest', handleAppCreatorManifest);
+  app.get('/api/mobile/config', handleAppCreatorManifest);
+
+  app.get('/api/appcreator24/songs.json', safeAsync(async (req: Request, res: Response) => {
+    const cfg = await requireAppCreatorPublicAccess(req, res);
+    if (!cfg) return;
+    if (!cfg.allowExternalFeeds) {
+      res.status(403).json({ ok: false, error: 'External feeds are disabled.' });
+      return;
+    }
+    const origin = resolvePublicOrigin(req);
+    const limit = Math.max(1, Math.min(200, Number(req.query.limit || 50)));
+    const rows = await listSupabaseRows('music_tracks', limit).catch(() => []);
+    const engStore = readEngagementLedger();
+    const songs = rows
+      .filter((t) => t.isPublished !== false)
+      .map((t) => {
+        const id = String(t.id || '');
+        const eng = engStore.counts.song?.[id];
+        const plays = eng?.adminPlaysOverride ? eng.plays || 0 : Math.max(Number(t.plays || 0), eng?.plays || 0);
+        return {
+          id,
+          title: String(t.title || 'Untitled'),
+          artist: String(t.artistName || 'Zedvevo Artist'),
+          genre: String(t.genre || 'Zambian Music'),
+          duration: String(t.duration || ''),
+          plays,
+          likes: Math.max(0, Number(t.likes || 0) + (eng?.likes || 0)),
+          coverUrl: toAbsoluteMediaUrl(origin, t.coverUrl),
+          streamUrl: toAbsoluteMediaUrl(origin, t.jingleMixedUrl || t.audioUrl),
+          downloadUrl: `${origin}/api/download/media/song/${encodeURIComponent(id)}`,
+          shareUrl: `${origin}/song/${encodeURIComponent(id)}`,
+          createdAt: t.createdAt || null,
+        };
+      });
+    res.json({ ok: true, count: songs.length, items: songs });
+  }));
+
+  app.get('/api/appcreator24/videos.json', safeAsync(async (req: Request, res: Response) => {
+    const cfg = await requireAppCreatorPublicAccess(req, res);
+    if (!cfg) return;
+    if (!cfg.allowExternalFeeds) {
+      res.status(403).json({ ok: false, error: 'External feeds are disabled.' });
+      return;
+    }
+    const origin = resolvePublicOrigin(req);
+    const limit = Math.max(1, Math.min(200, Number(req.query.limit || 50)));
+    const rows = await listSupabaseRows('videos', limit).catch(() => []);
+    const engStore = readEngagementLedger();
+    const videos = rows
+      .filter((v) => v.isPublished !== false)
+      .map((v) => {
+        const id = String(v.id || '');
+        const eng = engStore.counts.video?.[id];
+        const views = eng?.adminViewsOverride ? eng.views || 0 : Math.max(Number(v.views || 0), eng?.views || 0);
+        return {
+          id,
+          title: String(v.title || 'Untitled Video'),
+          creator: String(v.artistName || v.channelName || 'Zedvevo Creator'),
+          sourceType: String(v.sourceType || 'device'),
+          youtubeId: v.youtubeId || null,
+          views,
+          likes: Math.max(0, Number(v.likes || 0) + (eng?.likes || 0)),
+          thumbnailUrl: toAbsoluteMediaUrl(origin, v.thumbnailUrl),
+          streamUrl: toAbsoluteMediaUrl(origin, v.videoUrl),
+          watchUrl: `${origin}/video/${encodeURIComponent(id)}`,
+          downloadPageUrl: `${origin}/video-download?id=${encodeURIComponent(id)}`,
+          createdAt: v.createdAt || null,
+        };
+      });
+    res.json({ ok: true, count: videos.length, items: videos });
+  }));
+
+  app.get('/api/appcreator24/podcasts.json', safeAsync(async (req: Request, res: Response) => {
+    const cfg = await requireAppCreatorPublicAccess(req, res);
+    if (!cfg) return;
+    if (!cfg.allowExternalFeeds) {
+      res.status(403).json({ ok: false, error: 'External feeds are disabled.' });
+      return;
+    }
+    const origin = resolvePublicOrigin(req);
+    const rows = await listSupabaseRows('podcast_episodes', 60).catch(() => []);
+    const episodes = rows
+      .filter((ep) => ep.isPublished !== false)
+      .map((ep) => ({
+        id: String(ep.id || ''),
+        podcastTitle: String(ep.podcastTitle || 'Podcast by Zedvevo'),
+        title: String(ep.title || 'Episode'),
+        host: String(ep.hostName || 'Zedvevo'),
+        duration: String(ep.duration || ''),
+        coverUrl: toAbsoluteMediaUrl(origin, ep.coverUrl),
+        audioUrl: toAbsoluteMediaUrl(origin, ep.audioUrl),
+        shareUrl: `${origin}/episode/${encodeURIComponent(String(ep.id || ''))}`,
+        createdAt: ep.createdAt || null,
+      }));
+    res.json({ ok: true, count: episodes.length, items: episodes });
+  }));
+
+  app.get('/api/appcreator24/feed.json', safeAsync(async (req: Request, res: Response) => {
+    const cfg = await requireAppCreatorPublicAccess(req, res);
+    if (!cfg) return;
+    if (!cfg.allowExternalFeeds) {
+      res.status(403).json({ ok: false, error: 'External feeds are disabled.' });
+      return;
+    }
+    const origin = resolvePublicOrigin(req);
+    const [rawTracks, rawVideos] = await Promise.all([
+      listSupabaseRows('music_tracks', 30).catch(() => []),
+      listSupabaseRows('videos', 20).catch(() => []),
+    ]);
+    const items = [
+      ...rawTracks
+        .filter((t) => t.isPublished !== false)
+        .map((t) => ({
+          id: `song_${t.id}`,
+          type: 'song',
+          title: `${String(t.title || 'Track')} — ${String(t.artistName || 'Zedvevo')}`,
+          imageUrl: toAbsoluteMediaUrl(origin, t.coverUrl),
+          mediaUrl: toAbsoluteMediaUrl(origin, t.jingleMixedUrl || t.audioUrl),
+          link: `${origin}/song/${encodeURIComponent(String(t.id || ''))}?source=appcreator24`,
+          publishedAt: String(t.createdAt || new Date().toISOString()),
+        })),
+      ...rawVideos
+        .filter((v) => v.isPublished !== false)
+        .map((v) => ({
+          id: `video_${v.id}`,
+          type: 'video',
+          title: `${String(v.title || 'Video')} — ${String(v.artistName || 'Zedvevo')}`,
+          imageUrl: toAbsoluteMediaUrl(origin, v.thumbnailUrl),
+          mediaUrl: toAbsoluteMediaUrl(origin, v.videoUrl),
+          link: `${origin}/video/${encodeURIComponent(String(v.id || ''))}?source=appcreator24`,
+          publishedAt: String(v.createdAt || new Date().toISOString()),
+        })),
+    ].sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt));
+    res.json({
+      ok: true,
+      appName: cfg.appName || 'Zedvevo',
+      count: items.length,
+      items: items.slice(0, 40),
+    });
+  }));
+
+  app.get('/api/appcreator24/rss.xml', safeAsync(async (req: Request, res: Response) => {
+    const cfg = await requireAppCreatorPublicAccess(req, res);
+    if (!cfg) return;
+    if (!cfg.allowExternalFeeds) {
+      res.status(403).send('External RSS feed is disabled.');
+      return;
+    }
+    const origin = resolvePublicOrigin(req);
+    const [rawTracks, rawVideos] = await Promise.all([
+      listSupabaseRows('music_tracks', 25).catch(() => []),
+      listSupabaseRows('videos', 15).catch(() => []),
+    ]);
+    const rssItems = [
+      ...rawTracks
+        .filter((t) => t.isPublished !== false)
+        .map((t) => {
+          const id = String(t.id || '');
+          const link = `${origin}/song/${encodeURIComponent(id)}?source=appcreator24`;
+          const audio = toAbsoluteMediaUrl(origin, t.jingleMixedUrl || t.audioUrl);
+          const img = toAbsoluteMediaUrl(origin, t.coverUrl);
+          const pubDate = new Date(String(t.createdAt || Date.now())).toUTCString();
+          return `    <item>
+      <title>${escapeXml(`${t.title || 'Song'} — ${t.artistName || 'Zedvevo'}`)}</title>
+      <link>${escapeXml(link)}</link>
+      <guid isPermaLink="false">${escapeXml(`zedvevo-song-${id}`)}</guid>
+      <pubDate>${escapeXml(pubDate)}</pubDate>
+      <description>${escapeXml(`Stream ${t.title || 'track'} by ${t.artistName || 'Zedvevo Artist'} on Zedvevo.`)}</description>
+      ${audio ? `<enclosure url="${escapeXml(audio)}" type="audio/mpeg" length="0" />` : ''}
+      ${img ? `<media:thumbnail url="${escapeXml(img)}" />` : ''}
+    </item>`;
+        }),
+      ...rawVideos
+        .filter((v) => v.isPublished !== false)
+        .map((v) => {
+          const id = String(v.id || '');
+          const link = `${origin}/video/${encodeURIComponent(id)}?source=appcreator24`;
+          const videoUrl = toAbsoluteMediaUrl(origin, v.videoUrl);
+          const img = toAbsoluteMediaUrl(origin, v.thumbnailUrl);
+          const pubDate = new Date(String(v.createdAt || Date.now())).toUTCString();
+          return `    <item>
+      <title>${escapeXml(`${v.title || 'Video'} — ${v.artistName || 'Zedvevo'}`)}</title>
+      <link>${escapeXml(link)}</link>
+      <guid isPermaLink="false">${escapeXml(`zedvevo-video-${id}`)}</guid>
+      <pubDate>${escapeXml(pubDate)}</pubDate>
+      <description>${escapeXml(`Watch ${v.title || 'video'} by ${v.artistName || 'Zedvevo Creator'} on Zedvevo.`)}</description>
+      ${videoUrl ? `<enclosure url="${escapeXml(videoUrl)}" type="video/mp4" length="0" />` : ''}
+      ${img ? `<media:thumbnail url="${escapeXml(img)}" />` : ''}
+    </item>`;
+        }),
+    ];
+
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/">
+  <channel>
+    <title>${escapeXml(`${cfg.appName || 'Zedvevo'} — Live Music & Videos`)}</title>
+    <link>${escapeXml(origin)}</link>
+    <description>${escapeXml('Latest music, music videos, and updates from Zedvevo.')}</description>
+    <language>en-us</language>
+    <lastBuildDate>${escapeXml(new Date().toUTCString())}</lastBuildDate>
+${rssItems.join('\n')}
+  </channel>
+</rss>`;
+    res.setHeader('Content-Type', 'application/rss+xml; charset=utf-8');
+    res.send(xml);
+  }));
+
+  app.get('/api/appcreator24/notifications', safeAsync(async (req: Request, res: Response) => {
+    const cfg = await requireAppCreatorPublicAccess(req, res);
+    if (!cfg) return;
+    const stats = await getPushStats().catch(() => ({ adminDevices: 0, contentDevices: 0, recentAlerts: [] }));
+    const publicAlerts = stats.recentAlerts
+      .filter((a) => a.topic === 'content')
+      .slice(0, 25)
+      .map((a) => ({
+        id: a.id,
+        title: a.title,
+        body: a.body,
+        url: a.url || '/',
+        category: a.category,
+        createdAt: a.createdAt,
+      }));
+    res.json({ ok: true, count: publicAlerts.length, notifications: publicAlerts });
+  }));
+
+  app.post('/api/appcreator24/connect', safeAsync(async (req: Request, res: Response) => {
+    const cfg = await requireAppCreatorPublicAccess(req, res);
+    if (!cfg) return;
+    const body = (req.body || {}) as Record<string, unknown>;
+    const ipHint = (req.headers['x-forwarded-for'] || req.ip || 'anon').toString().split(',')[0].trim();
+    const rawDeviceId = String(body.deviceId || body.idusu || body.codusu || '').trim();
+    const deviceId =
+      rawDeviceId.replace(/[^a-zA-Z0-9_.\-:]/g, '').slice(0, 96) ||
+      `ac24_${crypto.createHash('sha256').update(`${ipHint}:${String(req.headers['user-agent'] || '')}`).digest('hex').slice(0, 18)}`;
+
+    const device = await registerConnectedPhoneDevice({
+      deviceId,
+      appId: typeof body.appId === 'string' ? body.appId : cfg.appId,
+      ac24UserId: typeof body.ac24UserId === 'string' ? body.ac24UserId : typeof body.idusu === 'string' ? body.idusu : undefined,
+      userId: typeof body.userId === 'string' ? body.userId : undefined,
+      userEmail: typeof body.userEmail === 'string' ? body.userEmail : undefined,
+      platform: typeof body.platform === 'string' ? body.platform : 'appcreator24_android',
+      deviceModel: typeof body.deviceModel === 'string' ? body.deviceModel : undefined,
+      appVersion: typeof body.appVersion === 'string' ? body.appVersion : undefined,
+      pushToken: typeof body.pushToken === 'string' ? body.pushToken : undefined,
+      currentTab: typeof body.currentTab === 'string' ? body.currentTab : undefined,
+      userAgent: typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : undefined,
+    });
+
+    const metrics = await recordVisitorHeartbeat({
+      sessionId: `phone_${device.deviceId}`,
+      tabId: `phone_${device.deviceId}`,
+      ipHint,
+      increment: body.increment !== false,
+    }).catch(() => null);
+
+    res.json({
+      ok: true,
+      connected: true,
+      device,
+      liveMetrics: metrics,
+      config: {
+        appName: cfg.appName,
+        appId: cfg.appId || null,
+        allowWebViewDownloads: cfg.allowWebViewDownloads,
+      },
+    });
+  }));
+
+  app.get('/api/admin/appcreator24/config', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ ok: false, error: 'Only verified administrators can manage AppCreator24 settings.' });
+      return;
+    }
+    const [config, devices] = await Promise.all([
+      getAppCreator24Config(),
+      getConnectedPhoneDevices(),
+    ]);
+    res.json({ ok: true, config, devices });
+  }));
+
+  app.post('/api/admin/appcreator24/config', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ ok: false, error: 'Only verified administrators can update AppCreator24 settings.' });
+      return;
+    }
+    const body = (req.body || {}) as Record<string, unknown>;
+    const updated = await updateAppCreator24Config(
+      {
+        enabled: typeof body.enabled === 'boolean' ? body.enabled : undefined,
+        appId: typeof body.appId === 'string' ? body.appId : undefined,
+        appName: typeof body.appName === 'string' ? body.appName : undefined,
+        packageName: typeof body.packageName === 'string' ? body.packageName : undefined,
+        allowWebViewDownloads: typeof body.allowWebViewDownloads === 'boolean' ? body.allowWebViewDownloads : undefined,
+        allowExternalFeeds: typeof body.allowExternalFeeds === 'boolean' ? body.allowExternalFeeds : undefined,
+        pushWebhookUrl: typeof body.pushWebhookUrl === 'string' ? body.pushWebhookUrl : undefined,
+        rotateApiKey: body.rotateApiKey === true,
+        clearApiKey: body.clearApiKey === true,
+      },
+      req.userEmail
+    );
+    void recordServerAdminLog({
+      adminId: req.uid || 'admin',
+      adminEmail: req.userEmail || 'admin',
+      action: 'Updated AppCreator24 Phone Connect Settings',
+      targetType: 'integration',
+      targetId: 'appcreator24',
+      details: `enabled=${updated.config.enabled}, appId=${updated.config.appId || 'none'}`,
+    }).catch(() => {});
+    res.json({ ok: true, ...updated });
+  }));
+
+  app.post('/api/admin/appcreator24/test-webhook', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ ok: false, error: 'Only verified administrators can test AppCreator24 webhook.' });
+      return;
+    }
+    const sent = await dispatchAppCreatorWebhookEvent({
+      type: 'test_ping',
+      title: 'Zedvevo AppCreator24 Test',
+      body: 'Phone API connection verified from Zedvevo Admin.',
+      url: '/',
+    });
+    res.json({ ok: sent, sent });
   }));
 
   app.use('/api', (_req: Request, res: Response) => {

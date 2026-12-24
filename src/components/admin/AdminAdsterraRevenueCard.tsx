@@ -161,8 +161,8 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
           finishDate: opts?.end ?? finishDate,
         });
         hasDataRef.current = true;
-        setData(res);
-        if (res.error) setError(res.error);
+        setData(res && typeof res === 'object' ? res : null);
+        if (res?.error) setError(res.error);
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Unable to load Adsterra publisher report.');
       } finally {
@@ -345,16 +345,18 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
   }, [chartMode, data?.monthlyBreakdown, data?.weeklyBreakdown, data?.dailyBreakdown]);
 
   const monthDelta = useMemo(() => {
-    if (!data) return null;
-    const cur = data.summary.thisMonthEarnings;
-    const prev = data.summary.lastMonthEarnings;
+    const summary = data?.summary;
+    if (!summary) return null;
+    const cur = Number(summary.thisMonthEarnings || 0);
+    const prev = Number(summary.lastMonthEarnings || 0);
     if (prev <= 0) return cur > 0 ? '+100% vs prev mo' : null;
     const pct = ((cur - prev) / prev) * 100;
     return `${pct >= 0 ? '+' : ''}${pct.toFixed(1)}% vs prev mo`;
   }, [data]);
 
   const handleExportCsv = () => {
-    if (!isAdmin || !data || !data.connected) return;
+    if (!isAdmin || !data || !data.connected || !data.summary) return;
+    const sum = data.summary;
     const rows: string[] = [];
     const pushRow = (cols: Array<string | number | null | undefined>) => {
       rows.push(cols.map((c) => escapeCsvCell(c)).join(','));
@@ -370,19 +372,19 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
 
     pushRow(['Financial Overview', 'Amount / Status', 'Impressions', 'Clicks', 'CPM (USD)', 'CTR (%)']);
     pushRow([
-      `Reported Lifetime Revenue (${data.summary.lifetimeRangeStart || 'All fetched years'}–Today)`,
-      data.summary.estimatedTotalEarnings.toFixed(4),
-      data.summary.lifetimeImpressions ?? '',
-      data.summary.lifetimeClicks ?? '',
+      `Reported Lifetime Revenue (${sum.lifetimeRangeStart || 'All fetched years'}–Today)`,
+      Number(sum.estimatedTotalEarnings || 0).toFixed(4),
+      sum.lifetimeImpressions ?? '',
+      sum.lifetimeClicks ?? '',
       '',
       '',
     ]);
-    pushRow(['Today Earnings (USD)', data.summary.todayEarnings.toFixed(4), data.summary.todayImpressions, data.summary.todayClicks, data.summary.todayCpm.toFixed(3), (data.summary.todayCtr || 0).toFixed(2)]);
-    pushRow(['Yesterday Earnings (USD)', data.summary.yesterdayEarnings.toFixed(4), data.summary.yesterdayImpressions ?? 0, data.summary.yesterdayClicks ?? 0, '', '']);
-    pushRow(['Last 7 Days Earnings (USD)', (data.summary.last7DaysEarnings || 0).toFixed(4), data.summary.last7DaysImpressions ?? 0, data.summary.last7DaysClicks ?? 0, (data.summary.last7DaysCpm || 0).toFixed(3), (data.summary.last7DaysCtr || 0).toFixed(2)]);
-    pushRow(['Last 30 Days Earnings (USD)', (data.summary.last30DaysEarnings || 0).toFixed(4), data.summary.last30DaysImpressions ?? 0, data.summary.last30DaysClicks ?? 0, (data.summary.last30DaysCpm || 0).toFixed(3), (data.summary.last30DaysCtr || 0).toFixed(2)]);
-    pushRow(['Current Month Earnings (USD)', data.summary.thisMonthEarnings.toFixed(4), data.summary.thisMonthImpressions, data.summary.thisMonthClicks, data.summary.thisMonthCpm.toFixed(3), data.summary.thisMonthCtr.toFixed(2)]);
-    pushRow(['Previous Month Earnings (USD)', data.summary.lastMonthEarnings.toFixed(4), data.summary.lastMonthImpressions ?? 0, data.summary.lastMonthClicks ?? 0, (data.summary.lastMonthCpm ?? 0).toFixed(3), (data.summary.lastMonthCtr ?? 0).toFixed(2)]);
+    pushRow(['Today Earnings (USD)', Number(sum.todayEarnings || 0).toFixed(4), sum.todayImpressions ?? 0, sum.todayClicks ?? 0, Number(sum.todayCpm || 0).toFixed(3), Number(sum.todayCtr || 0).toFixed(2)]);
+    pushRow(['Yesterday Earnings (USD)', Number(sum.yesterdayEarnings || 0).toFixed(4), sum.yesterdayImpressions ?? 0, sum.yesterdayClicks ?? 0, '', '']);
+    pushRow(['Last 7 Days Earnings (USD)', Number(sum.last7DaysEarnings || 0).toFixed(4), sum.last7DaysImpressions ?? 0, sum.last7DaysClicks ?? 0, Number(sum.last7DaysCpm || 0).toFixed(3), Number(sum.last7DaysCtr || 0).toFixed(2)]);
+    pushRow(['Last 30 Days Earnings (USD)', Number(sum.last30DaysEarnings || 0).toFixed(4), sum.last30DaysImpressions ?? 0, sum.last30DaysClicks ?? 0, Number(sum.last30DaysCpm || 0).toFixed(3), Number(sum.last30DaysCtr || 0).toFixed(2)]);
+    pushRow(['Current Month Earnings (USD)', Number(sum.thisMonthEarnings || 0).toFixed(4), sum.thisMonthImpressions ?? 0, sum.thisMonthClicks ?? 0, Number(sum.thisMonthCpm || 0).toFixed(3), Number(sum.thisMonthCtr || 0).toFixed(2)]);
+    pushRow(['Previous Month Earnings (USD)', Number(sum.lastMonthEarnings || 0).toFixed(4), sum.lastMonthImpressions ?? 0, sum.lastMonthClicks ?? 0, Number(sum.lastMonthCpm ?? 0).toFixed(3), Number(sum.lastMonthCtr ?? 0).toFixed(2)]);
     pushRow(['Selected Range Total (USD)', (data.range?.revenue || 0).toFixed(4), data.range?.impressions ?? 0, data.range?.clicks ?? 0, (data.range?.cpm || 0).toFixed(3), (data.range?.ctr || 0).toFixed(2)]);
     pushRow(['Current Account Balance', wallet?.currentBalance !== null && wallet?.currentBalance !== undefined ? wallet.currentBalance.toFixed(4) : 'Unavailable via Publisher API v3']);
     if (wallet?.portalSnapshotConfigured) {
@@ -699,11 +701,11 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
                 Total Lifetime Earnings (Reported)
               </p>
               <p className="text-xl sm:text-2xl font-extrabold font-mono tabular-nums">
-                {connected ? formatUsd(data?.summary.estimatedTotalEarnings || 0) : 'Unavailable'}
+                {connected ? formatUsd(data?.summary?.estimatedTotalEarnings || 0) : 'Unavailable'}
               </p>
               <p className="text-[11px] text-blue-100 tabular-nums">
                 {connected
-                  ? `Since ${data?.summary.lifetimeRangeStart || 'API history'} · ${(data?.summary.lifetimeImpressions || 0).toLocaleString()} impr`
+                  ? `Since ${data?.summary?.lifetimeRangeStart || 'API history'} · ${(data?.summary?.lifetimeImpressions || 0).toLocaleString()} impr`
                   : 'Connect Adsterra API'}
               </p>
             </div>
@@ -711,11 +713,11 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
             <div className="rounded-2xl bg-[#EDF3FC] border border-[#B9D2F5] p-4 space-y-1">
               <p className="text-[11px] font-bold uppercase tracking-wide text-[#1D5EC2]">Today&apos;s Earnings</p>
               <p className="text-xl sm:text-2xl font-extrabold text-[#071B3A] font-mono tabular-nums">
-                {connected ? formatUsd(data?.summary.todayEarnings || 0) : 'Unavailable'}
+                {connected ? formatUsd(data?.summary?.todayEarnings || 0) : 'Unavailable'}
               </p>
               <p className="text-[11px] text-[#334155] tabular-nums">
                 {connected
-                  ? `${(data?.summary.todayImpressions || 0).toLocaleString()} impr · ${data?.summary.todayClicks || 0} clicks`
+                  ? `${(data?.summary?.todayImpressions || 0).toLocaleString()} impr · ${data?.summary?.todayClicks || 0} clicks`
                   : 'API unavailable'}
               </p>
             </div>
@@ -723,11 +725,11 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
             <div className="rounded-2xl bg-[#F5F7FA] border border-[#C6D6EA] p-4 space-y-1">
               <p className="text-[11px] font-bold uppercase tracking-wide text-[#334155]">Yesterday&apos;s Earnings</p>
               <p className="text-xl sm:text-2xl font-extrabold text-[#071B3A] font-mono tabular-nums">
-                {connected ? formatUsd(data?.summary.yesterdayEarnings || 0) : 'Unavailable'}
+                {connected ? formatUsd(data?.summary?.yesterdayEarnings || 0) : 'Unavailable'}
               </p>
               <p className="text-[11px] text-[#475569] tabular-nums">
                 {connected
-                  ? `${(data?.summary.yesterdayImpressions || 0).toLocaleString()} impr · ${data?.summary.yesterdayClicks || 0} clicks`
+                  ? `${(data?.summary?.yesterdayImpressions || 0).toLocaleString()} impr · ${data?.summary?.yesterdayClicks || 0} clicks`
                   : 'API unavailable'}
               </p>
             </div>
@@ -735,11 +737,11 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
             <div className="rounded-2xl bg-[#F5F7FA] border border-[#C6D6EA] p-4 space-y-1">
               <p className="text-[11px] font-bold uppercase tracking-wide text-[#334155]">Last 7 Days</p>
               <p className="text-xl sm:text-2xl font-extrabold text-[#1D5EC2] font-mono tabular-nums">
-                {connected ? formatUsd(data?.summary.last7DaysEarnings || 0) : 'Unavailable'}
+                {connected ? formatUsd(data?.summary?.last7DaysEarnings || 0) : 'Unavailable'}
               </p>
               <p className="text-[11px] text-[#475569] tabular-nums">
                 {connected
-                  ? `CPM $${(data?.summary.last7DaysCpm || 0).toFixed(3)} · CTR ${(data?.summary.last7DaysCtr || 0).toFixed(2)}%`
+                  ? `CPM $${(data?.summary?.last7DaysCpm || 0).toFixed(3)} · CTR ${(data?.summary?.last7DaysCtr || 0).toFixed(2)}%`
                   : 'API unavailable'}
               </p>
             </div>
@@ -747,11 +749,11 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
             <div className="rounded-2xl bg-white border border-[#C6D6EA] p-4 space-y-1">
               <p className="text-[11px] font-bold uppercase tracking-wide text-[#334155]">Last 30 Days</p>
               <p className="text-xl font-extrabold text-[#071B3A] font-mono tabular-nums">
-                {connected ? formatUsd(data?.summary.last30DaysEarnings || 0) : 'Unavailable'}
+                {connected ? formatUsd(data?.summary?.last30DaysEarnings || 0) : 'Unavailable'}
               </p>
               <p className="text-[11px] text-[#475569] tabular-nums">
                 {connected
-                  ? `${(data?.summary.last30DaysImpressions || 0).toLocaleString()} impr · ${(data?.summary.last30DaysClicks || 0).toLocaleString()} clicks`
+                  ? `${(data?.summary?.last30DaysImpressions || 0).toLocaleString()} impr · ${(data?.summary?.last30DaysClicks || 0).toLocaleString()} clicks`
                   : 'API unavailable'}
               </p>
             </div>
@@ -759,11 +761,11 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
             <div className="rounded-2xl bg-white border border-[#C6D6EA] p-4 space-y-1">
               <p className="text-[11px] font-bold uppercase tracking-wide text-[#334155]">Current Month</p>
               <p className="text-xl font-extrabold text-[#1D5EC2] font-mono tabular-nums">
-                {connected ? formatUsd(data?.summary.thisMonthEarnings || 0) : 'Unavailable'}
+                {connected ? formatUsd(data?.summary?.thisMonthEarnings || 0) : 'Unavailable'}
               </p>
               <p className="text-[11px] text-[#475569] tabular-nums">
                 {connected
-                  ? monthDelta || `${(data?.summary.thisMonthImpressions || 0).toLocaleString()} impr`
+                  ? monthDelta || `${(data?.summary?.thisMonthImpressions || 0).toLocaleString()} impr`
                   : 'API unavailable'}
               </p>
             </div>
@@ -771,11 +773,11 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
             <div className="rounded-2xl bg-white border border-[#C6D6EA] p-4 space-y-1">
               <p className="text-[11px] font-bold uppercase tracking-wide text-[#334155]">Previous Month</p>
               <p className="text-xl font-extrabold text-[#071B3A] font-mono tabular-nums">
-                {connected ? formatUsd(data?.summary.lastMonthEarnings || 0) : 'Unavailable'}
+                {connected ? formatUsd(data?.summary?.lastMonthEarnings || 0) : 'Unavailable'}
               </p>
               <p className="text-[11px] text-[#475569] tabular-nums">
                 {connected
-                  ? `${(data?.summary.lastMonthImpressions || 0).toLocaleString()} impr · ${(data?.summary.lastMonthClicks || 0).toLocaleString()} clicks`
+                  ? `${(data?.summary?.lastMonthImpressions || 0).toLocaleString()} impr · ${(data?.summary?.lastMonthClicks || 0).toLocaleString()} clicks`
                   : 'API unavailable'}
               </p>
             </div>
@@ -1197,11 +1199,11 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
                           [...(data?.dailyBreakdown || [])].reverse().map((row) => (
                             <tr key={row.date} className="hover:bg-[#F8FAFD]">
                               <td className="px-4 py-2.5 font-bold text-[#071B3A]">{row.date}</td>
-                              <td className="px-4 py-2.5 text-right font-extrabold text-[#1D5EC2] font-mono tabular-nums">{formatUsd(row.revenue)}</td>
-                              <td className="px-4 py-2.5 text-right text-[#142238] tabular-nums">{row.impressions.toLocaleString()}</td>
-                              <td className="px-4 py-2.5 text-right text-[#142238] tabular-nums">{row.clicks.toLocaleString()}</td>
-                              <td className="px-4 py-2.5 text-right text-[#334155] tabular-nums">${row.cpm.toFixed(3)}</td>
-                              <td className="px-4 py-2.5 text-right text-[#334155] tabular-nums">{row.ctr.toFixed(2)}%</td>
+                              <td className="px-4 py-2.5 text-right font-extrabold text-[#1D5EC2] font-mono tabular-nums">{formatUsd(Number(row.revenue || 0))}</td>
+                              <td className="px-4 py-2.5 text-right text-[#142238] tabular-nums">{Number(row.impressions || 0).toLocaleString()}</td>
+                              <td className="px-4 py-2.5 text-right text-[#142238] tabular-nums">{Number(row.clicks || 0).toLocaleString()}</td>
+                              <td className="px-4 py-2.5 text-right text-[#334155] tabular-nums">${Number(row.cpm || 0).toFixed(3)}</td>
+                              <td className="px-4 py-2.5 text-right text-[#334155] tabular-nums">{Number(row.ctr || 0).toFixed(2)}%</td>
                             </tr>
                           ))
                         )}
@@ -1235,11 +1237,11 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
                                 {row.label}{' '}
                                 <span className="font-mono text-[10px] text-[#475569]">({row.weekStart})</span>
                               </td>
-                              <td className="px-4 py-2.5 text-right font-extrabold text-[#1D5EC2] font-mono tabular-nums">{formatUsd(row.revenue)}</td>
-                              <td className="px-4 py-2.5 text-right text-[#142238] tabular-nums">{row.impressions.toLocaleString()}</td>
-                              <td className="px-4 py-2.5 text-right text-[#142238] tabular-nums">{row.clicks.toLocaleString()}</td>
-                              <td className="px-4 py-2.5 text-right text-[#334155] tabular-nums">${row.cpm.toFixed(3)}</td>
-                              <td className="px-4 py-2.5 text-right text-[#334155] tabular-nums">{row.ctr.toFixed(2)}%</td>
+                              <td className="px-4 py-2.5 text-right font-extrabold text-[#1D5EC2] font-mono tabular-nums">{formatUsd(Number(row.revenue || 0))}</td>
+                              <td className="px-4 py-2.5 text-right text-[#142238] tabular-nums">{Number(row.impressions || 0).toLocaleString()}</td>
+                              <td className="px-4 py-2.5 text-right text-[#142238] tabular-nums">{Number(row.clicks || 0).toLocaleString()}</td>
+                              <td className="px-4 py-2.5 text-right text-[#334155] tabular-nums">${Number(row.cpm || 0).toFixed(3)}</td>
+                              <td className="px-4 py-2.5 text-right text-[#334155] tabular-nums">{Number(row.ctr || 0).toFixed(2)}%</td>
                             </tr>
                           ))
                         )}
@@ -1263,11 +1265,11 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
                         {(data?.monthlyBreakdown || []).map((row) => (
                           <tr key={row.month} className="hover:bg-[#F8FAFD]">
                             <td className="px-4 py-2.5 font-bold text-[#071B3A]">{row.label}</td>
-                            <td className="px-4 py-2.5 text-right font-extrabold text-[#1D5EC2] font-mono tabular-nums">{formatUsd(row.revenue)}</td>
-                            <td className="px-4 py-2.5 text-right text-[#142238] tabular-nums">{row.impressions.toLocaleString()}</td>
-                            <td className="px-4 py-2.5 text-right text-[#142238] tabular-nums">{row.clicks.toLocaleString()}</td>
-                            <td className="px-4 py-2.5 text-right text-[#334155] tabular-nums">${row.cpm.toFixed(3)}</td>
-                            <td className="px-4 py-2.5 text-right text-[#334155] tabular-nums">{row.ctr.toFixed(2)}%</td>
+                            <td className="px-4 py-2.5 text-right font-extrabold text-[#1D5EC2] font-mono tabular-nums">{formatUsd(Number(row.revenue || 0))}</td>
+                            <td className="px-4 py-2.5 text-right text-[#142238] tabular-nums">{Number(row.impressions || 0).toLocaleString()}</td>
+                            <td className="px-4 py-2.5 text-right text-[#142238] tabular-nums">{Number(row.clicks || 0).toLocaleString()}</td>
+                            <td className="px-4 py-2.5 text-right text-[#334155] tabular-nums">${Number(row.cpm || 0).toFixed(3)}</td>
+                            <td className="px-4 py-2.5 text-right text-[#334155] tabular-nums">{Number(row.ctr || 0).toFixed(2)}%</td>
                           </tr>
                         ))}
                       </tbody>
@@ -1298,11 +1300,11 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
                                 </span>
                               )}
                             </td>
-                            <td className="px-4 py-2.5 text-right font-extrabold text-[#1D5EC2] font-mono tabular-nums">{formatUsd(dom.revenue)}</td>
-                            <td className="px-4 py-2.5 text-right text-[#142238] tabular-nums">{dom.impressions.toLocaleString()}</td>
-                            <td className="px-4 py-2.5 text-right text-[#142238] tabular-nums">{dom.clicks.toLocaleString()}</td>
-                            <td className="px-4 py-2.5 text-right text-[#334155] tabular-nums">${dom.cpm.toFixed(3)}</td>
-                            <td className="px-4 py-2.5 text-right text-[#334155] tabular-nums">{dom.ctr.toFixed(2)}%</td>
+                            <td className="px-4 py-2.5 text-right font-extrabold text-[#1D5EC2] font-mono tabular-nums">{formatUsd(Number(dom.revenue || 0))}</td>
+                            <td className="px-4 py-2.5 text-right text-[#142238] tabular-nums">{Number(dom.impressions || 0).toLocaleString()}</td>
+                            <td className="px-4 py-2.5 text-right text-[#142238] tabular-nums">{Number(dom.clicks || 0).toLocaleString()}</td>
+                            <td className="px-4 py-2.5 text-right text-[#334155] tabular-nums">${Number(dom.cpm || 0).toFixed(3)}</td>
+                            <td className="px-4 py-2.5 text-right text-[#334155] tabular-nums">{Number(dom.ctr || 0).toFixed(2)}%</td>
                           </tr>
                         ))}
                       </tbody>
@@ -1337,10 +1339,10 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
                               <td className="px-4 py-2.5 text-[#334155]">
                                 {pl.domainTitle || (pl.domainId ? `Domain #${pl.domainId}` : '—')}
                               </td>
-                              <td className="px-4 py-2.5 text-right font-extrabold text-[#1D5EC2] font-mono tabular-nums">{formatUsd(pl.revenue)}</td>
-                              <td className="px-4 py-2.5 text-right text-[#142238] tabular-nums">{pl.impressions.toLocaleString()}</td>
-                              <td className="px-4 py-2.5 text-right text-[#142238] tabular-nums">{pl.clicks.toLocaleString()}</td>
-                              <td className="px-4 py-2.5 text-right text-[#334155] tabular-nums">${pl.cpm.toFixed(3)}</td>
+                              <td className="px-4 py-2.5 text-right font-extrabold text-[#1D5EC2] font-mono tabular-nums">{formatUsd(Number(pl.revenue || 0))}</td>
+                              <td className="px-4 py-2.5 text-right text-[#142238] tabular-nums">{Number(pl.impressions || 0).toLocaleString()}</td>
+                              <td className="px-4 py-2.5 text-right text-[#142238] tabular-nums">{Number(pl.clicks || 0).toLocaleString()}</td>
+                              <td className="px-4 py-2.5 text-right text-[#334155] tabular-nums">${Number(pl.cpm || 0).toFixed(3)}</td>
                             </tr>
                           ))
                         )}
@@ -1371,11 +1373,11 @@ export const AdminAdsterraRevenueCard: React.FC<AdminAdsterraRevenueCardProps> =
                           (data?.countryBreakdown || []).map((row) => (
                             <tr key={row.country} className="hover:bg-[#F8FAFD]">
                               <td className="px-4 py-2.5 font-bold text-[#071B3A]">{row.country}</td>
-                              <td className="px-4 py-2.5 text-right font-extrabold text-[#1D5EC2] font-mono tabular-nums">{formatUsd(row.revenue)}</td>
-                              <td className="px-4 py-2.5 text-right text-[#142238] tabular-nums">{row.impressions.toLocaleString()}</td>
-                              <td className="px-4 py-2.5 text-right text-[#142238] tabular-nums">{row.clicks.toLocaleString()}</td>
-                              <td className="px-4 py-2.5 text-right text-[#334155] tabular-nums">${row.cpm.toFixed(3)}</td>
-                              <td className="px-4 py-2.5 text-right text-[#334155] tabular-nums">{row.ctr.toFixed(2)}%</td>
+                              <td className="px-4 py-2.5 text-right font-extrabold text-[#1D5EC2] font-mono tabular-nums">{formatUsd(Number(row.revenue || 0))}</td>
+                              <td className="px-4 py-2.5 text-right text-[#142238] tabular-nums">{Number(row.impressions || 0).toLocaleString()}</td>
+                              <td className="px-4 py-2.5 text-right text-[#142238] tabular-nums">{Number(row.clicks || 0).toLocaleString()}</td>
+                              <td className="px-4 py-2.5 text-right text-[#334155] tabular-nums">${Number(row.cpm || 0).toFixed(3)}</td>
+                              <td className="px-4 py-2.5 text-right text-[#334155] tabular-nums">{Number(row.ctr || 0).toFixed(2)}%</td>
                             </tr>
                           ))
                         )}

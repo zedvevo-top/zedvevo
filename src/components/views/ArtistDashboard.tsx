@@ -47,6 +47,7 @@ import {
   materializePickedFile,
   updateLipilaUploadStageApi,
   fetchMyLipilaTransactionsApi,
+  pollLipilaPaymentStatusApi,
   MyLipilaTransactionItem,
 } from '../../services/uploadService';
 import { AccountRole, ArtistMembershipRecord, MusicTrack, PublicProfile, VideoItem, YouTubeChannelVideo } from '../../types';
@@ -436,34 +437,128 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       return;
     }
     let active = true;
-    const loadMine = () => {
-      void fetchMyLipilaTransactionsApi().then((list) => {
-        if (!active || !Array.isArray(list) || list.length === 0) return;
-        setServerMyPayments((prev) => {
-          const map = new Map(prev.map((item) => [item.paymentReference, item]));
-          for (const item of list) {
-            if (!item.paymentReference) continue;
-            const ex = map.get(item.paymentReference);
-            if (!ex) {
-              map.set(item.paymentReference, item);
-            } else {
-              map.set(item.paymentReference, {
-                ...ex,
-                ...item,
-                status: ex.status === 'paid' ? 'paid' : item.status,
-                workflowStatus:
-                  ex.workflowStatus === 'UPLOAD_COMPLETED'
-                    ? 'UPLOAD_COMPLETED'
-                    : item.workflowStatus || ex.workflowStatus,
-              });
-            }
+    const applyLoadedList = (list: MyLipilaTransactionItem[]) => {
+      if (!active || !Array.isArray(list)) return;
+      setServerMyPayments((prev) => {
+        const map = new Map(prev.map((item) => [item.paymentReference, item]));
+        for (const item of list) {
+          if (!item.paymentReference) continue;
+          const ex = map.get(item.paymentReference);
+          if (!ex) {
+            map.set(item.paymentReference, item);
+          } else {
+            map.set(item.paymentReference, {
+              ...ex,
+              ...item,
+              status: ex.status === 'paid' ? 'paid' : item.status,
+              workflowStatus:
+                ex.workflowStatus === 'UPLOAD_COMPLETED'
+                  ? 'UPLOAD_COMPLETED'
+                  : item.workflowStatus || ex.workflowStatus,
+            });
           }
-          return Array.from(map.values());
-        });
+        }
+        return Array.from(map.values());
       });
+      // Immediately clear any in-memory verified proof if server/Lipila reports that transaction failed/cancelled
+      for (const item of list) {
+        if (['insufficient_funds', 'failed', 'declined', 'cancelled', 'timeout'].includes(item.status)) {
+          setVerifiedSongProof((prev) => (prev?.paymentReference === item.paymentReference ? null : prev));
+          setVerifiedVideoProof((prev) => (prev?.paymentReference === item.paymentReference ? null : prev));
+        }
+      }
+    };
+    const loadMine = () => {
+      void fetchMyLipilaTransactionsApi().then(applyLoadedList);
     };
     loadMine();
-    const onPaymentSync = () => loadMine();
+
+    // Auto-detect Lipila checkout result when returning from hosted Visa/Mastercard redirect (?paymentRef=...)
+    if (typeof window !== 'undefined') {
+      const qs = new URLSearchParams(window.location.search);
+      const returnRef = (qs.get('paymentRef') || '').trim();
+      if (returnRef && (returnRef.startsWith('ZED-SONG-') || returnRef.startsWith('ZED-VIDEO-'))) {
+        const targetUploadType: 'song' | 'video' = returnRef.startsWith('ZED-VIDEO-') ? 'video' : 'song';
+        setStudioTab(targetUploadType === 'video' ? 'upload_video' : 'upload_music');
+        void pollLipilaPaymentStatusApi(returnRef, { uploadType: targetUploadType })
+          .then((res) => {
+            if (!active) return;
+            loadMine();
+            if (res.status === 'paid' && res.uploadAuthToken) {
+              const restored: VerifiedUploadPaymentProof = {
+                uploadAuthToken: res.uploadAuthToken,
+                paymentReference: res.paymentReference || returnRef,
+                providerTransactionId: res.providerTransactionId || returnRef,
+                uploadId:
+                  targetUploadType === 'song'
+                    ? songDraftRef.current.songUploadId
+                    : videoDraftRef.current.videoUploadId,
+                network: (res.method as VerifiedUploadPaymentProof['network']) || 'Visa / Mastercard',
+                phoneNumber: '',
+                amount: Number(res.amount ?? 0),
+              };
+              if (targetUploadType === 'song') {
+                setVerifiedSongProof(restored);
+                setMusicStatusMsg({
+                  type: 'success',
+                  text: `Payment verified (${restored.paymentReference}). Select or confirm your audio and cover artwork below and tap Upload & Publish without paying again.`,
+                });
+              } else {
+                setVerifiedVideoProof(restored);
+                setVideoStatusMsg({
+                  type: 'success',
+                  text: `Payment verified (${restored.paymentReference}). Select or confirm your video file below and tap Upload & Publish without paying again.`,
+                });
+              }
+            } else if (
+              ['insufficient_funds', 'failed', 'declined', 'cancelled', 'timeout'].includes(res.status)
+            ) {
+              const failReason =
+                res.failureReason ||
+                res.error ||
+                res.message ||
+                'Lipila declined or cancelled the payment. Upload rejected.';
+              if (targetUploadType === 'song') {
+                setVerifiedSongProof(null);
+                setMusicStatusMsg({
+                  type: 'warning',
+                  canRetry: false,
+                  text: `Upload rejected — Payment failed (${returnRef}): ${failReason}`,
+                });
+              } else {
+                setVerifiedVideoProof(null);
+                setVideoStatusMsg({
+                  type: 'warning',
+                  canRetry: false,
+                  text: `Upload rejected — Payment failed (${returnRef}): ${failReason}`,
+                });
+              }
+            }
+          })
+          .catch(() => {})
+          .finally(() => {
+            try {
+              const nextUrl = new URL(window.location.href);
+              nextUrl.searchParams.delete('paymentRef');
+              window.history.replaceState({}, '', `${nextUrl.pathname}${nextUrl.search}`);
+            } catch {
+              // Ignore history errors
+            }
+          });
+      }
+    }
+
+    const onPaymentSync = (ev: Event) => {
+      const rec = (ev as CustomEvent<Record<string, unknown>>).detail;
+      if (rec && typeof rec.paymentReference === 'string' && typeof rec.status === 'string') {
+        if (['insufficient_funds', 'failed', 'declined', 'cancelled', 'timeout'].includes(rec.status)) {
+          const ref = String(rec.paymentReference);
+          setVerifiedSongProof((prev) => (prev?.paymentReference === ref ? null : prev));
+          setVerifiedVideoProof((prev) => (prev?.paymentReference === ref ? null : prev));
+        }
+      }
+      loadMine();
+    };
     window.addEventListener('zedvevo:payment-sync', onPaymentSync);
     return () => {
       active = false;
@@ -789,6 +884,8 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
         lyrics: draft.songLyrics,
         description: draft.songDescription,
         isPublished: draft.publishNow,
+        uploadAuthToken: proof?.uploadAuthToken,
+        paymentReference: proof?.paymentReference,
       });
 
       publishedProofRef.current.add(lockKey);
@@ -1160,6 +1257,8 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
           category: draft.videoCategory,
           duration: dur.formatted || undefined,
           description: draft.videoDescription,
+          uploadAuthToken: proof?.uploadAuthToken,
+          paymentReference: proof?.paymentReference,
         });
         if (!adminFree && proof?.uploadAuthToken) {
           await consumeVideoPaymentProof(proof.uploadAuthToken, createdVidId);
@@ -2148,6 +2247,34 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                 </div>
               ))}
 
+          {!verifiedSongProof &&
+            serverMyPayments
+              .filter(
+                (t) =>
+                  t.uploadType === 'song' &&
+                  t.uploadId === songUploadId &&
+                  ['insufficient_funds', 'failed', 'declined', 'cancelled', 'timeout'].includes(t.status)
+              )
+              .slice(0, 1)
+              .map((failedTx) => (
+                <div
+                  key={failedTx.paymentReference}
+                  className="rounded-2xl p-4 bg-red-50 border border-red-200 flex flex-wrap items-center justify-between gap-3 text-xs text-red-900"
+                >
+                  <div>
+                    <p className="font-extrabold">
+                      Upload Rejected — Lipila Payment Failed ({failedTx.paymentReference})
+                    </p>
+                    <p className="text-[11px] mt-0.5">
+                      {failedTx.failureReason || failedTx.statusMessage || `Status: ${failedTx.status}. Your song was not published.`}
+                    </p>
+                  </div>
+                  <span className="px-2.5 py-1 rounded-lg bg-red-600 text-white text-[10px] font-extrabold uppercase">
+                    {failedTx.status.replace('_', ' ')}
+                  </span>
+                </div>
+              ))}
+
           <div className="rounded-2xl p-4 bg-[#EDF3FC] border border-[#236BCE]/25 flex items-start gap-3">
             {jingleSettings.enabled && jingleSettings.jingleUrl ? (
               <ShieldCheck className="w-5 h-5 text-[#236BCE] shrink-0 mt-0.5" />
@@ -2559,6 +2686,34 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                     >
                       Attach Paid Receipt (No Extra Charge)
                     </button>
+                  </div>
+                ))}
+
+            {!verifiedVideoProof &&
+              serverMyPayments
+                .filter(
+                  (t) =>
+                    t.uploadType === 'video' &&
+                    t.uploadId === videoUploadId &&
+                    ['insufficient_funds', 'failed', 'declined', 'cancelled', 'timeout'].includes(t.status)
+                )
+                .slice(0, 1)
+                .map((failedTx) => (
+                  <div
+                    key={failedTx.paymentReference}
+                    className="rounded-2xl p-4 bg-red-50 border border-red-200 flex flex-wrap items-center justify-between gap-3 text-xs text-red-900"
+                  >
+                    <div>
+                      <p className="font-extrabold">
+                        Upload Rejected — Lipila Payment Failed ({failedTx.paymentReference})
+                      </p>
+                      <p className="text-[11px] mt-0.5">
+                        {failedTx.failureReason || failedTx.statusMessage || `Status: ${failedTx.status}. Your video was not published.`}
+                      </p>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-lg bg-red-600 text-white text-[10px] font-extrabold uppercase">
+                      {failedTx.status.replace('_', ' ')}
+                    </span>
                   </div>
                 ))}
 

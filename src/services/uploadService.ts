@@ -2295,7 +2295,7 @@ export interface MyLipilaTransactionItem {
   title?: string;
   amount: number;
   currency: string;
-  paymentMethod: 'MTN Mobile Money' | 'Airtel Money' | 'Zamtel Money';
+  paymentMethod: 'MTN Mobile Money' | 'Airtel Money' | 'Zamtel Money' | 'Visa / Mastercard';
   phoneNumber: string;
   status: 'pending' | 'paid' | 'insufficient_funds' | 'declined' | 'cancelled' | 'timeout' | 'failed';
   workflowStatus: LipilaWorkflowStatus;
@@ -2362,7 +2362,7 @@ export async function pollLipilaPaymentStatusApi(
   meta?: {
     uploadId?: string;
     uploadType?: 'song' | 'video';
-    method?: 'MTN Mobile Money' | 'Airtel Money' | 'Zamtel Money';
+    method?: 'MTN Mobile Money' | 'Airtel Money' | 'Zamtel Money' | 'Visa / Mastercard';
     phoneNumber?: string;
   }
 ): Promise<LipilaStatusResponse> {

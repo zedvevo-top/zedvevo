@@ -1195,6 +1195,8 @@ interface ZedvevoContextType {
     lyrics?: string;
     description?: string;
     isPublished: boolean;
+    uploadAuthToken?: string;
+    paymentReference?: string;
   }) => Promise<string>;
   deleteTrack: (trackId: string) => Promise<void>;
   updateTrackDetails: (
@@ -1273,6 +1275,8 @@ interface ZedvevoContextType {
     description?: string;
     channelName?: string;
     fileHash?: string;
+    uploadAuthToken?: string;
+    paymentReference?: string;
   }) => Promise<string>;
   updateVideoDetails: (
     videoId: string,
@@ -3188,13 +3192,14 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
   }, []);
 
-  // Track & Sync Real-time Permanent Site Views across Server Database + Firestore
+  // Track & Sync Real-time Permanent Site Views across Server Database
   const mergeServerSiteMetrics = (next: SiteMetrics) => {
     const todayKey = new Date().toISOString().split('T')[0];
     setServerSiteMetrics((prev) => {
       const nextTotal = Math.max(Number(prev.totalViews) || 0, Number(next.totalViews) || 0);
       const sameDay = next.dayKey === todayKey;
       const prevSameDay = prev.dayKey === todayKey;
+      const nextUnique = Number(next.uniqueVisitors ?? next.registeredVisitors) || 0;
       return {
         ...prev,
         ...next,
@@ -3206,11 +3211,12 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         yesterdayViews: Math.max(prevSameDay ? Number(prev.yesterdayViews) || 0 : 0, Number(next.yesterdayViews) || 0),
         weeklyViews: Math.max(prevSameDay ? Number(prev.weeklyViews) || 0 : 0, Number(next.weeklyViews) || 0),
         monthlyViews: Math.max(prevSameDay ? Number(prev.monthlyViews) || 0 : 0, Number(next.monthlyViews) || 0),
-        registeredVisitors: Math.max(Number(prev.registeredVisitors) || 0, Number(next.registeredVisitors) || 0),
+        registeredVisitors: Math.max(Number(prev.registeredVisitors) || 0, nextUnique),
+        uniqueVisitors: Math.max(Number(prev.uniqueVisitors) || 0, nextUnique),
         activeVisitors:
           typeof next.activeVisitors === 'number' && Number.isFinite(next.activeVisitors)
-            ? Math.max(1, next.activeVisitors)
-            : Math.max(1, Number(prev.activeVisitors) || 1),
+            ? Math.max(0, next.activeVisitors)
+            : Math.max(0, Number(prev.activeVisitors) || 0),
         dayKey: todayKey,
       };
     });
@@ -3319,11 +3325,14 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
 
     const handleOnline = () => {
-      if (active) void syncServerViews(!visitConfirmed);
+      if (active && document.visibilityState !== 'hidden') void syncServerViews(!visitConfirmed);
     };
     const handleVisibility = () => {
-      if (active && document.visibilityState === 'visible') {
+      if (!active) return;
+      if (document.visibilityState === 'visible') {
         void syncServerViews(!visitConfirmed);
+      } else if (document.visibilityState === 'hidden') {
+        sendLeaveBeacon();
       }
     };
 
@@ -3334,7 +3343,9 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     void syncServerViews(shouldIncrementServer);
     const heartbeat = setInterval(() => {
-      void syncServerViews(!visitConfirmed);
+      if (document.visibilityState !== 'hidden') {
+        void syncServerViews(!visitConfirmed);
+      }
     }, 15000);
 
     return () => {
@@ -3465,17 +3476,26 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const srvTotal = Number(serverSiteMetrics.totalViews) || 0;
     const fsDaily = firestoreSiteMetrics.dayKey === todayKey ? Number(firestoreSiteMetrics.dailyViews) || 0 : 0;
     const srvDaily = serverSiteMetrics.dayKey === todayKey ? Number(serverSiteMetrics.dailyViews) || 0 : 0;
+    const hasServerTruth = srvTotal > 0 || (serverSiteMetrics.registeredVisitors ?? 0) > 0;
+    const resolvedTotal = hasServerTruth ? srvTotal : fsTotal;
+    const resolvedDaily = hasServerTruth ? srvDaily : fsDaily;
+    const resolvedVisitors = Number(serverSiteMetrics.uniqueVisitors ?? serverSiteMetrics.registeredVisitors) || 0;
+    const resolvedActive =
+      typeof serverSiteMetrics.activeVisitors === 'number' && Number.isFinite(serverSiteMetrics.activeVisitors)
+        ? Math.max(0, serverSiteMetrics.activeVisitors)
+        : 0;
     return {
       id: 'global',
-      totalViews: Math.max(fsTotal, srvTotal),
-      dailyViews: Math.max(fsDaily, srvDaily),
+      totalViews: resolvedTotal,
+      dailyViews: resolvedDaily,
       yesterdayViews: Number(serverSiteMetrics.yesterdayViews) || 0,
-      weeklyViews: Number(serverSiteMetrics.weeklyViews) || Math.max(fsDaily, srvDaily),
-      monthlyViews: Number(serverSiteMetrics.monthlyViews) || Math.max(fsDaily, srvDaily),
-      registeredVisitors: Number(serverSiteMetrics.registeredVisitors) || 0,
+      weeklyViews: Number(serverSiteMetrics.weeklyViews) || resolvedDaily,
+      monthlyViews: Number(serverSiteMetrics.monthlyViews) || resolvedDaily,
+      registeredVisitors: resolvedVisitors,
+      uniqueVisitors: resolvedVisitors,
       persistence: serverSiteMetrics.persistence,
       dayKey: todayKey,
-      activeVisitors: Math.max(1, Number(serverSiteMetrics.activeVisitors) || 1),
+      activeVisitors: resolvedActive,
       updatedAt: serverSiteMetrics.updatedAt || firestoreSiteMetrics.updatedAt,
     };
   }, [firestoreSiteMetrics, serverSiteMetrics]);
@@ -6207,6 +6227,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     lyrics?: string;
     description?: string;
     isPublished: boolean;
+    uploadAuthToken?: string;
+    paymentReference?: string;
   }) => {
     if (!firebaseUser || !currentProfile) throw new Error('Sign in required to upload music.');
     const validatedCover = (data.coverUrl || '').trim();
@@ -6262,7 +6284,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       likes: 0,
       downloads: 0,
       isPublished: data.isPublished,
-      isPaidPublish: Boolean(currentPrivateUser?.isSubscribed),
+      isPaidPublish: Boolean(data.paymentReference || currentPrivateUser?.isSubscribed),
+      paymentReference: data.paymentReference,
       copyrightConfirmed: true,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -6289,25 +6312,17 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       createdAt: nowIso,
       updatedAt: nowIso,
     } as unknown as MusicTrack;
-    setMyTracks((prev) => [localTrackRecord, ...prev.filter((t) => t.id !== id)]);
-    setAllTracksAdmin((prev) => [localTrackRecord, ...prev.filter((t) => t.id !== id)]);
-    if (data.isPublished) {
-      setRawPublicTracks((prev) => [localTrackRecord, ...prev.filter((t) => t.id !== id)]);
-      void triggerPushEventApi({
-        category: 'song',
-        title: `New Song: ${data.title.trim()}`,
-        body: `${resolvedArtistName} just dropped a new track on Zedvevo. Tap to stream!`,
-        url: `/song/${slug || id}`,
-        image: /^https:\/\//i.test(validatedCover || '') ? validatedCover : undefined,
-      });
-    }
 
     if (FIRESTORE_CATALOG_DISCONNECTED) {
-      const syncRes = await syncOwnItemToSupabase('music_tracks', {
-        ...fullPayload,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      });
+      const syncRes = await syncOwnItemToSupabase(
+        'music_tracks',
+        {
+          ...fullPayload,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+        { uploadAuthToken: data.uploadAuthToken, forceServerGate: true }
+      );
       if (!syncRes.ok) {
         throw new Error(syncRes.error || 'Could not save track to Supabase.');
       }
@@ -6322,10 +6337,27 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       } catch (error) {
         handleFirestoreError(error, OperationType.CREATE, `musicTracks/${id}`);
       }
-      void syncOwnItemToSupabase('music_tracks', {
-        ...fullPayload,
-        createdAt: nowIso,
-        updatedAt: nowIso,
+      void syncOwnItemToSupabase(
+        'music_tracks',
+        {
+          ...fullPayload,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+        { uploadAuthToken: data.uploadAuthToken, forceServerGate: true }
+      );
+    }
+
+    setMyTracks((prev) => [localTrackRecord, ...prev.filter((t) => t.id !== id)]);
+    setAllTracksAdmin((prev) => [localTrackRecord, ...prev.filter((t) => t.id !== id)]);
+    if (data.isPublished) {
+      setRawPublicTracks((prev) => [localTrackRecord, ...prev.filter((t) => t.id !== id)]);
+      void triggerPushEventApi({
+        category: 'song',
+        title: `New Song: ${data.title.trim()}`,
+        body: `${resolvedArtistName} just dropped a new track on Zedvevo. Tap to stream!`,
+        url: `/song/${slug || id}`,
+        image: /^https:\/\//i.test(validatedCover || '') ? validatedCover : undefined,
       });
     }
     void registerShareMetadata({
@@ -6961,6 +6993,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     description?: string;
     channelName?: string;
     fileHash?: string;
+    uploadAuthToken?: string;
+    paymentReference?: string;
   }) => {
     if (!firebaseUser || !currentProfile) throw new Error('Sign in required to upload videos.');
     const id = makeId('video');
@@ -6999,6 +7033,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       likes: 0,
       commentsCount: 0,
       isPublished: true,
+      isPaidPublish: Boolean(data.paymentReference || currentPrivateUser?.isSubscribed),
+      paymentReference: data.paymentReference,
       fileHash: data.fileHash,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -7020,21 +7056,16 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       createdAt: nowIso,
       updatedAt: nowIso,
     } as unknown as VideoItem;
-    setMyVideos((prev) => [localVideo, ...prev.filter((v) => v.id !== id)]);
-    setRawPublicVideos((prev) => [localVideo, ...prev.filter((v) => v.id !== id)]);
-    void triggerPushEventApi({
-      category: 'video',
-      title: `New Video: ${data.title.trim()}`,
-      body: `${resolvedArtistName} just published a new video on Zedvevo. Tap to watch!`,
-      url: `/video/${slug || id}`,
-      image: /^https:\/\//i.test(data.thumbnailUrl || '') ? data.thumbnailUrl : undefined,
-    });
     if (FIRESTORE_CATALOG_DISCONNECTED) {
-      const syncRes = await syncOwnItemToSupabase('videos', {
-        ...fullPayload,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      });
+      const syncRes = await syncOwnItemToSupabase(
+        'videos',
+        {
+          ...fullPayload,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+        { uploadAuthToken: data.uploadAuthToken, forceServerGate: true }
+      );
       if (!syncRes.ok) {
         throw new Error(syncRes.error || 'Could not save video to Supabase.');
       }
@@ -7049,12 +7080,25 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       } catch (error) {
         handleFirestoreError(error, OperationType.CREATE, `videos/${id}`);
       }
-      void syncOwnItemToSupabase('videos', {
-        ...fullPayload,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      });
+      void syncOwnItemToSupabase(
+        'videos',
+        {
+          ...fullPayload,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+        { uploadAuthToken: data.uploadAuthToken, forceServerGate: true }
+      );
     }
+    setMyVideos((prev) => [localVideo, ...prev.filter((v) => v.id !== id)]);
+    setRawPublicVideos((prev) => [localVideo, ...prev.filter((v) => v.id !== id)]);
+    void triggerPushEventApi({
+      category: 'video',
+      title: `New Video: ${data.title.trim()}`,
+      body: `${resolvedArtistName} just published a new video on Zedvevo. Tap to watch!`,
+      url: `/video/${slug || id}`,
+      image: /^https:\/\//i.test(data.thumbnailUrl || '') ? data.thumbnailUrl : undefined,
+    });
     void registerShareMetadata({
       type: 'video',
       id,
@@ -9954,6 +9998,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           description: params.description,
           channelName: 'Zedvevo Videos',
           fileHash: result.fileHash || fileHash,
+          uploadAuthToken: params.uploadAuthToken,
         });
       }
 
@@ -10048,6 +10093,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           description: params.description,
           channelName: 'Zedvevo Videos',
           fileHash,
+          uploadAuthToken: params.uploadAuthToken,
         });
 
         if (!FIRESTORE_CATALOG_DISCONNECTED) {

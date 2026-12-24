@@ -553,8 +553,8 @@ export async function fetchAdminAdsterraStats(options?: {
   if (!data || typeof data !== 'object') {
     throw new Error(`Failed to fetch Adsterra earnings (HTTP ${res.status}).`);
   }
-  if (!res.ok && !data.error) {
-    throw new Error(`Failed to fetch Adsterra earnings (HTTP ${res.status}).`);
+  if (!res.ok && (!data.summary || !data.error)) {
+    throw new Error(data.error || `Failed to fetch Adsterra earnings (HTTP ${res.status}).`);
   }
   return data;
 }
