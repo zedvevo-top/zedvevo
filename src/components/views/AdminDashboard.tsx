@@ -386,6 +386,35 @@ export const AdminDashboard: React.FC = () => {
   const [serverActivityLogs, setServerActivityLogs] = useState<ActivityLog[]>([]);
   const [serverAdminLogs, setServerAdminLogs] = useState<AdminLog[]>([]);
   const [refreshingAuditLogs, setRefreshingAuditLogs] = useState(false);
+  const [topPages, setTopPages] = useState<Array<{ path: string; label: string; count: number; lastVisitedAt: string }>>([]);
+  const [topPagesTotal, setTopPagesTotal] = useState(0);
+  const [refreshingTopPages, setRefreshingTopPages] = useState(false);
+
+  const loadTopVisitedPages = async (silent = false) => {
+    if (!isAdmin) return;
+    if (!silent) setRefreshingTopPages(true);
+    try {
+      const headers = await getSupabaseSyncAuthHeaders();
+      const res = await fetch('/api/admin/analytics/top-pages?limit=12', {
+        headers,
+        cache: 'no-store',
+      });
+      if (!res.ok) return;
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        pages?: Array<{ path: string; label: string; count: number; lastVisitedAt: string }>;
+        totalTrackedViews?: number;
+      } | null;
+      if (data?.ok && Array.isArray(data.pages)) {
+        setTopPages(data.pages);
+        setTopPagesTotal(Number(data.totalTrackedViews || 0));
+      }
+    } catch {
+      // Non-fatal
+    } finally {
+      if (!silent) setRefreshingTopPages(false);
+    }
+  };
 
   const loadServerAuditLogs = async (silent = false) => {
     if (!isAdmin) return;
@@ -404,10 +433,13 @@ export const AdminDashboard: React.FC = () => {
   useEffect(() => {
     if (!isAdmin || tab !== 'overview') return;
     void refreshSiteMetrics(true);
+    void loadTopVisitedPages(true);
     const timer = window.setInterval(() => {
       void refreshSiteMetrics(true);
+      void loadTopVisitedPages(true);
     }, 8000);
     return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isAdmin, tab, refreshSiteMetrics]);
 
   useEffect(() => {
@@ -978,7 +1010,7 @@ export const AdminDashboard: React.FC = () => {
         });
         if (adminMediaThumbPreview) URL.revokeObjectURL(adminMediaThumbPreview);
         setAdminMediaThumbPreview('');
-        showSuccess(`Updated "${nextTitle}" by ${nextArtist} across the platform.`);
+        showSuccess(`Updated "${nextTitle}" by ${nextArtist} (${parsedPlays.toLocaleString()} plays).`);
       } else if (adminEditingMedia.kind === 'video' && adminEditingMedia.video) {
         const v = adminEditingMedia.video;
         let rawUrl = v.thumbnailUrl;
@@ -2309,6 +2341,63 @@ export const AdminDashboard: React.FC = () => {
                 </div>
               )}
             </div>
+          </div>
+
+          <div className="ios-card p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-display font-extrabold text-sm text-[#071B3A] flex items-center gap-2">
+                  <Eye className="w-4 h-4 text-[#236BCE]" /> Most Visited Pages
+                </h3>
+                <p className="text-[11px] text-[#5A6B82]">
+                  Live tracked route views across Zedvevo ({topPagesTotal.toLocaleString()} total page views).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadTopVisitedPages(false)}
+                disabled={refreshingTopPages}
+                className="px-3 py-1.5 rounded-xl text-[11px] font-bold border border-[#DCE6F2] text-[#071B3A] hover:bg-[#F5F7FA] flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${refreshingTopPages ? 'animate-spin' : ''}`} />
+                Refresh
+              </button>
+            </div>
+            {topPages.length === 0 ? (
+              <p className="text-xs text-[#5A6B82]">Page visits will appear here automatically as visitors browse Zedvevo.</p>
+            ) : (
+              <div className="space-y-2.5">
+                {topPages.map((pg, idx) => {
+                  const maxCount = Math.max(1, topPages[0]?.count || 1);
+                  const pct = Math.max(4, Math.round((pg.count / maxCount) * 100));
+                  return (
+                    <div key={pg.path} className="space-y-1">
+                      <div className="flex items-center justify-between gap-3 text-xs">
+                        <div className="min-w-0 flex items-center gap-2">
+                          <span className="font-extrabold text-[#236BCE] tabular-nums w-5 shrink-0">#{idx + 1}</span>
+                          <span className="font-bold text-[#071B3A] truncate">{pg.label}</span>
+                          <span className="text-[11px] font-mono text-[#5A6B82] truncate hidden sm:inline">{pg.path}</span>
+                        </div>
+                        <div className="flex items-center gap-3 shrink-0">
+                          <span className="text-[10px] text-[#5A6B82] hidden md:inline">
+                            {new Date(pg.lastVisitedAt).toLocaleString()}
+                          </span>
+                          <span className="font-extrabold text-[#071B3A] tabular-nums">
+                            {pg.count.toLocaleString()} views
+                          </span>
+                        </div>
+                      </div>
+                      <div className="h-1.5 w-full rounded-full bg-[#EEF2F7] overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-[#236BCE] transition-all duration-300"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -7170,7 +7259,7 @@ export const AdminDashboard: React.FC = () => {
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-[#071B3A] mb-1">Song Plays</label>
+                    <label className="block text-xs font-bold text-[#071B3A] mb-1">Song Plays / Views</label>
                     <input
                       type="number"
                       min={0}

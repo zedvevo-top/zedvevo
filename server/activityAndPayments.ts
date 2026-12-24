@@ -339,3 +339,139 @@ export async function initiateLipilaCardCheckout(params: {
     raw: lastRaw,
   };
 }
+
+export interface PageVisitEntry {
+  path: string;
+  label: string;
+  count: number;
+  lastVisitedAt: string;
+}
+
+const SUPABASE_PAGE_VISITS_KEY = 'page_visit_analytics_v1';
+const MAX_TRACKED_PAGES = 200;
+
+let pageVisitsHydrated = false;
+let pageVisitsMap: Record<string, PageVisitEntry> = {};
+let pageVisitsPersistTimer: ReturnType<typeof setTimeout> | null = null;
+
+const KNOWN_PAGE_LABELS: Record<string, string> = {
+  '/': 'Home',
+  '/music': 'Music',
+  '/videos': 'Videos',
+  '/podcasts': 'Podcasts',
+  '/artists': 'Artists',
+  '/awards': 'Local Awards',
+  '/feed': 'Creator Feed',
+  '/upload': 'Upload',
+  '/studio': 'Artist Studio',
+  '/library': 'Library',
+  '/video-download': 'Video Downloader',
+  '/profile': 'Profile',
+  '/admin': 'Admin Dashboard',
+};
+
+function normalizePagePath(rawPath: string): string {
+  const cleaned = String(rawPath || '/')
+    .split('?')[0]
+    .split('#')[0]
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9\-_/]/g, '-')
+    .replace(/\/+/g, '/');
+  if (!cleaned || cleaned === '/') return '/';
+  const withLead = cleaned.startsWith('/') ? cleaned : `/${cleaned}`;
+  const withoutTrail = withLead.replace(/\/+$/, '');
+  return (withoutTrail || '/').slice(0, 120);
+}
+
+function resolvePageLabel(pathKey: string, rawLabel?: string): string {
+  if (KNOWN_PAGE_LABELS[pathKey]) return KNOWN_PAGE_LABELS[pathKey];
+  const candidate = String(rawLabel || '').trim().slice(0, 80);
+  if (candidate) return candidate;
+  const segments = pathKey.split('/').filter(Boolean);
+  if (segments.length === 0) return 'Home';
+  return segments
+    .slice(0, 2)
+    .map((s) => s.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()))
+    .join(' / ');
+}
+
+async function hydratePageVisits(): Promise<void> {
+  if (pageVisitsHydrated) return;
+  pageVisitsHydrated = true;
+  try {
+    const row = await fetchExistingSupabasePayload('app_settings', SUPABASE_PAGE_VISITS_KEY);
+    if (row && row.pages && typeof row.pages === 'object') {
+      const incoming = row.pages as Record<string, PageVisitEntry>;
+      const merged: Record<string, PageVisitEntry> = { ...pageVisitsMap };
+      for (const [k, v] of Object.entries(incoming)) {
+        if (!v || typeof v !== 'object') continue;
+        const norm = normalizePagePath(v.path || k);
+        const existing = merged[norm];
+        merged[norm] = {
+          path: norm,
+          label: resolvePageLabel(norm, v.label || existing?.label),
+          count: Math.max(0, Math.floor(Number(v.count || 0))) + (existing ? existing.count : 0),
+          lastVisitedAt:
+            existing && existing.lastVisitedAt > String(v.lastVisitedAt || '')
+              ? existing.lastVisitedAt
+              : String(v.lastVisitedAt || new Date().toISOString()),
+        };
+      }
+      pageVisitsMap = merged;
+    }
+  } catch {
+    // Keep memory store
+  }
+}
+
+function schedulePersistPageVisits(): void {
+  if (pageVisitsPersistTimer) return;
+  pageVisitsPersistTimer = setTimeout(() => {
+    pageVisitsPersistTimer = null;
+    const entries = Object.values(pageVisitsMap)
+      .sort((a, b) => b.count - a.count)
+      .slice(0, MAX_TRACKED_PAGES);
+    const trimmed: Record<string, PageVisitEntry> = {};
+    for (const entry of entries) trimmed[entry.path] = entry;
+    pageVisitsMap = trimmed;
+    void upsertAppSetting(SUPABASE_PAGE_VISITS_KEY, { pages: trimmed }).catch(() => {});
+  }, 2_500);
+}
+
+export async function recordPageVisit(input: {
+  path: string;
+  label?: string;
+}): Promise<PageVisitEntry> {
+  await hydratePageVisits();
+  const pathKey = normalizePagePath(input.path);
+  const label = resolvePageLabel(pathKey, input.label);
+  const nowIso = new Date().toISOString();
+  const existing = pageVisitsMap[pathKey];
+  const next: PageVisitEntry = {
+    path: pathKey,
+    label: existing?.label || label,
+    count: (existing?.count || 0) + 1,
+    lastVisitedAt: nowIso,
+  };
+  pageVisitsMap[pathKey] = next;
+  schedulePersistPageVisits();
+  return next;
+}
+
+export async function getTopVisitedPages(limit = 15): Promise<{
+  pages: PageVisitEntry[];
+  totalTrackedViews: number;
+  updatedAt: string;
+}> {
+  await hydratePageVisits();
+  const safeLimit = Math.max(1, Math.min(50, Math.floor(Number(limit) || 15)));
+  const all = Object.values(pageVisitsMap).sort((a, b) => b.count - a.count);
+  const totalTrackedViews = all.reduce((sum, entry) => sum + (Number(entry.count) || 0), 0);
+  return {
+    pages: all.slice(0, safeLimit),
+    totalTrackedViews,
+    updatedAt: new Date().toISOString(),
+  };
+}
+

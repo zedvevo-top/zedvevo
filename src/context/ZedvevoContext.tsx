@@ -791,6 +791,9 @@ interface ServerEngagementEntry {
   downloads?: number;
   likes?: number;
   commentsCount?: number;
+  adminPlaysOverride?: boolean;
+  adminViewsOverride?: boolean;
+  adminOverride?: boolean;
 }
 type ServerEngagementCounts = Partial<Record<ServerEngagementBucket, Record<string, ServerEngagementEntry>>>;
 
@@ -14649,8 +14652,12 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
               if (!rec) return item;
               return {
                 ...item,
-                ...(typeof rec.plays === 'number' ? { plays: Math.max(Number(item.plays || 0), rec.plays) } : {}),
-                ...(typeof rec.views === 'number' ? { views: Math.max(Number(item.views || 0), rec.views) } : {}),
+                ...(typeof rec.plays === 'number'
+                  ? { plays: rec.adminPlaysOverride ? rec.plays : Math.max(Number(item.plays || 0), rec.plays) }
+                  : {}),
+                ...(typeof rec.views === 'number'
+                  ? { views: rec.adminViewsOverride ? rec.views : Math.max(Number(item.views || 0), rec.views) }
+                  : {}),
                 ...(typeof rec.downloads === 'number' ? { downloads: Math.max(Number(item.downloads || 0), rec.downloads) } : {}),
                 ...(typeof rec.likes === 'number'
                   ? { likes: applyServerLikesDelta(bucketName, item.id, Number(item.likes || 0), rec.likes) }
@@ -14786,6 +14793,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const bucket = String(record.bucket || '');
         const tid = String(record.targetId || id || '');
         if (!tid) return;
+        const isOverridePlays = Boolean(record.adminPlaysOverride || record.adminOverride);
+        const isOverrideViews = Boolean(record.adminViewsOverride || record.adminOverride);
         const patchCounts = <T extends { id: string; plays?: number; views?: number; downloads?: number; likes?: number; commentsCount?: number }>(
           prev: T[]
         ): T[] =>
@@ -14793,15 +14802,25 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             if (item.id !== tid) return item;
             return {
               ...item,
-              ...(typeof record.plays === 'number' ? { plays: Math.max(Number(item.plays || 0), record.plays) } : {}),
-              ...(typeof record.views === 'number' ? { views: Math.max(Number(item.views || 0), record.views) } : {}),
+              ...(typeof record.plays === 'number'
+                ? { plays: isOverridePlays ? record.plays : Math.max(Number(item.plays || 0), record.plays) }
+                : {}),
+              ...(typeof record.views === 'number'
+                ? { views: isOverrideViews ? record.views : Math.max(Number(item.views || 0), record.views) }
+                : {}),
               ...(typeof record.downloads === 'number' ? { downloads: Math.max(Number(item.downloads || 0), record.downloads) } : {}),
               ...(typeof record.commentsCount === 'number'
                 ? { commentsCount: Math.max(Number(item.commentsCount || 0), record.commentsCount) }
                 : {}),
             };
           });
-        if (bucket === 'song') setRawPublicTracks(patchCounts);
+        if (bucket === 'song') {
+          setRawPublicTracks(patchCounts);
+          setAllTracksAdmin(patchCounts);
+          setMyTracks(patchCounts);
+          setCurrentTrack((prev) => (prev && prev.id === tid ? patchCounts([prev])[0] : prev));
+          setQueue(patchCounts);
+        }
         else if (bucket === 'album') setRawPublicAlbums(patchCounts);
         else if (bucket === 'video') setRawPublicVideos(patchCounts);
         else if (bucket === 'podcast') setRawPodcasts(patchCounts);

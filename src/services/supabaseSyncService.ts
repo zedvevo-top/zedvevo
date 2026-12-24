@@ -22,6 +22,7 @@ export interface SupabaseAdminStatusResponse {
   isServerless?: boolean;
   maskedWriteKey?: string;
   hasSavedOverride?: boolean;
+  manuallyDisconnected?: boolean;
   url: string;
   tableCounts: Record<SupabaseTableName, number>;
   totalRows: number;

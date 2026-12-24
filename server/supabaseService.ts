@@ -97,10 +97,26 @@ interface RuntimeSupabaseOverride {
 }
 
 let runtimeOverride: RuntimeSupabaseOverride = {};
+let manualDisconnectFlag = false;
+
+export function setSupabaseManualDisconnect(disconnected: boolean): void {
+  manualDisconnectFlag = Boolean(disconnected);
+  if (manualDisconnectFlag) {
+    cachedWriteClient = null;
+    cachedWriteSig = '';
+  }
+}
+
+export function isSupabaseManualDisconnect(): boolean {
+  return manualDisconnectFlag;
+}
 
 export function setRuntimeSupabaseWriteConfig(override: RuntimeSupabaseOverride): void {
   const nextUrl = override.url ? override.url.trim().replace(/\/+$/, '') : undefined;
   const nextSecret = override.secretKey ? sanitizeApiKey(override.secretKey) : undefined;
+  if (nextSecret) {
+    manualDisconnectFlag = false;
+  }
   if (runtimeOverride.url === nextUrl && runtimeOverride.secretKey === nextSecret) {
     return;
   }
@@ -261,9 +277,10 @@ export function getServerSupabaseConfig() {
   const savedKeyKind = classifyWriteKey(savedSecretKey);
 
   // Prefer a valid saved secret key over a missing or mistakenly-set publishable/anon env key
-  let secretKey = envSecretKey;
-  let secretSource: 'env' | 'encrypted_store' | 'none' = envSecretKey ? 'env' : 'none';
+  let secretKey = manualDisconnectFlag ? '' : envSecretKey;
+  let secretSource: 'env' | 'encrypted_store' | 'none' = secretKey ? 'env' : 'none';
   if (
+    !manualDisconnectFlag &&
     savedSecretKey &&
     savedKeyKind !== 'publishable_key' &&
     savedKeyKind !== 'anon_jwt' &&
@@ -283,6 +300,7 @@ export function getServerSupabaseConfig() {
     publicPrefixedSecretWarning,
     maskedWriteKey: maskKeyTail(secretKey),
     hasSavedOverride: Boolean(savedSecretKey),
+    manuallyDisconnected: manualDisconnectFlag,
     writeKeyKind,
     configured: Boolean(url && publishableKey),
     writeConfigured: Boolean(url && secretKey),
@@ -611,6 +629,7 @@ export interface SupabaseStatusSnapshot {
   isServerless?: boolean;
   maskedWriteKey?: string;
   hasSavedOverride: boolean;
+  manuallyDisconnected?: boolean;
   url: string;
   tableCounts: Record<SupabaseTableName, number>;
   totalRows: number;
@@ -713,6 +732,7 @@ export async function getSupabaseAdminStatus(): Promise<SupabaseStatusSnapshot> 
       isServerless: isServerlessRuntime(),
       maskedWriteKey: cfg.maskedWriteKey,
       hasSavedOverride: cfg.hasSavedOverride,
+      manuallyDisconnected: cfg.manuallyDisconnected,
       url: cfg.url,
       tableCounts,
       totalRows: 0,
@@ -733,6 +753,7 @@ export async function getSupabaseAdminStatus(): Promise<SupabaseStatusSnapshot> 
       secretSource: cfg.secretSource,
       maskedWriteKey: cfg.maskedWriteKey,
       hasSavedOverride: cfg.hasSavedOverride,
+      manuallyDisconnected: cfg.manuallyDisconnected,
       url: cfg.url,
       tableCounts,
       totalRows: 0,
@@ -783,6 +804,7 @@ export async function getSupabaseAdminStatus(): Promise<SupabaseStatusSnapshot> 
     isServerless: isServerlessRuntime(),
     maskedWriteKey: cfg.maskedWriteKey,
     hasSavedOverride: cfg.hasSavedOverride,
+    manuallyDisconnected: cfg.manuallyDisconnected,
     url: cfg.url,
     tableCounts,
     totalRows,

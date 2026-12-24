@@ -109,7 +109,9 @@ import {
   readEncryptedServerConfigFromSupabase,
   removeSupabaseStoragePaths,
   resolveWriteClient,
+  isSupabaseManualDisconnect,
   setRuntimeSupabaseWriteConfig,
+  setSupabaseManualDisconnect,
   SUPABASE_MEDIA_BUCKET,
   SUPABASE_TABLES,
   syncAdminUserToSupabaseAuth,
@@ -137,7 +139,9 @@ import {
   getAllServerAuditLogs,
   getContributionsSummary,
   getContributionTx,
+  getTopVisitedPages,
   initiateLipilaCardCheckout,
+  recordPageVisit,
   recordServerActivityLog,
   recordServerAdminLog,
   saveContributionTx,
@@ -318,6 +322,7 @@ const ACTIVITY_LOGS_FILE = path.resolve(DATA_DIR, 'activity-logs.json');
 const JINGLE_SETTINGS_FILE = path.resolve(DATA_DIR, 'jingle-settings.json');
 const ADSTERRA_CONFIG_FILE = path.resolve(DATA_DIR, 'adsterra-config.enc.json');
 const SUPABASE_CONFIG_FILE = path.resolve(DATA_DIR, 'supabase-config.enc.json');
+const SUPABASE_DISCONNECTED_FLAG_FILE = path.resolve(DATA_DIR, 'supabase-disconnected.flag');
 const PUBLIC_SHARE_BASE_URL = (process.env.PUBLIC_SHARE_BASE_URL || 'https://zedvevo.xyz').replace(/\/$/, '');
 
 const DEFAULT_LIPILA_API_KEY = 'lsk_01a25d62-702d-7c67-9727-abcce7a487b8';
@@ -12930,8 +12935,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         const rec = rid ? engStore.counts[bucket]?.[rid] : undefined;
         if (!rec) return row;
         const next: Record<string, unknown> = { ...row };
-        if (typeof rec.plays === 'number') next.plays = Math.max(Number(row.plays || 0), rec.plays);
-        if (typeof rec.views === 'number') next.views = Math.max(Number(row.views || 0), rec.views);
+        if (typeof rec.plays === 'number') {
+          next.plays = rec.adminPlaysOverride ? rec.plays : Math.max(Number(row.plays || 0), rec.plays);
+        }
+        if (typeof rec.views === 'number') {
+          next.views = rec.adminViewsOverride ? rec.views : Math.max(Number(row.views || 0), rec.views);
+        }
         if (typeof rec.downloads === 'number') next.downloads = Math.max(Number(row.downloads || 0), rec.downloads);
         if (typeof rec.likes === 'number') {
           next.likes = Math.max(0, Number(row.likes || 0) + rec.likes);
@@ -15024,6 +15033,28 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     res.json({ ok: true });
   }));
 
+  // Track real page visits (public, lightweight, persisted in Supabase app_settings)
+  app.post('/api/analytics/page-visit', safeAsync(async (req: Request, res: Response) => {
+    const body = (req.body || {}) as { path?: string; label?: string };
+    const rawPath = typeof body.path === 'string' ? body.path.trim() : '/';
+    const rawLabel = typeof body.label === 'string' ? body.label.trim().slice(0, 80) : undefined;
+    const entry = await recordPageVisit({ path: rawPath || '/', label: rawLabel });
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    res.json({ ok: true, page: entry });
+  }));
+
+  // Admin: Most Visited Pages leaderboard
+  app.get('/api/admin/analytics/top-pages', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ ok: false, error: 'Only verified administrators can view page analytics.' });
+      return;
+    }
+    const rawLimit = Number(req.query.limit || 15);
+    const data = await getTopVisitedPages(Number.isFinite(rawLimit) ? rawLimit : 15);
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    res.json({ ok: true, ...data });
+  }));
+
   type EngagementBucket = 'song' | 'video' | 'album' | 'podcast' | 'podcast_episode' | 'feed' | 'fb_post';
   interface EngagementEntry {
     plays?: number;
@@ -15031,6 +15062,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     downloads?: number;
     likes?: number;
     commentsCount?: number;
+    adminPlaysOverride?: boolean;
+    adminViewsOverride?: boolean;
     updatedAt?: string;
   }
   type EngagementLedgerCounts = Record<EngagementBucket, Record<string, EngagementEntry>>;
@@ -15198,9 +15231,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
     let savedComment: EngagementComment | undefined;
     if (action === 'play') {
-      current.plays = Math.max(current.plays || 0, baseCount) + 1;
+      current.plays = (current.adminPlaysOverride ? (current.plays || 0) : Math.max(current.plays || 0, baseCount)) + 1;
     } else if (action === 'view') {
-      current.views = Math.max(current.views || 0, baseCount) + 1;
+      current.views = (current.adminViewsOverride ? (current.views || 0) : Math.max(current.views || 0, baseCount)) + 1;
     } else if (action === 'download') {
       current.downloads = Math.max(current.downloads || 0, baseCount) + 1;
     } else if (action === 'like') {
@@ -18583,22 +18616,54 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
   };
 
-  // Load any previously saved encrypted secret key immediately on boot
-  const initialSavedSupabase = loadLocalSupabaseSecretConfig();
-  if (initialSavedSupabase?.secretKey) {
-    setRuntimeSupabaseWriteConfig({
-      url: initialSavedSupabase.url,
-      secretKey: initialSavedSupabase.secretKey,
-    });
+  const isManualDisconnectFlagOnDisk = (): boolean => {
+    try {
+      return fs.existsSync(SUPABASE_DISCONNECTED_FLAG_FILE);
+    } catch {
+      return false;
+    }
+  };
+
+  const writeManualDisconnectFlag = (disconnected: boolean): void => {
+    setSupabaseManualDisconnect(disconnected);
+    try {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+      if (disconnected) {
+        fs.writeFileSync(SUPABASE_DISCONNECTED_FLAG_FILE, new Date().toISOString(), { mode: 0o600 });
+      } else if (fs.existsSync(SUPABASE_DISCONNECTED_FLAG_FILE)) {
+        fs.unlinkSync(SUPABASE_DISCONNECTED_FLAG_FILE);
+      }
+    } catch {
+      // Ignore read-only filesystem on serverless
+    }
+  };
+
+  // Respect explicit manual disconnect flag if an admin clicked Disconnect; otherwise keep connected forever
+  if (isManualDisconnectFlagOnDisk()) {
+    setSupabaseManualDisconnect(true);
+  } else {
+    const initialSavedSupabase = loadLocalSupabaseSecretConfig();
+    if (initialSavedSupabase?.secretKey) {
+      setRuntimeSupabaseWriteConfig({
+        url: initialSavedSupabase.url,
+        secretKey: initialSavedSupabase.secretKey,
+      });
+    }
   }
 
   const hydrateSupabaseSecretConfig = async (authToken?: string): Promise<void> => {
+    // Never auto-reconnect if admin explicitly clicked Disconnect
+    if (isSupabaseManualDisconnect() || isManualDisconnectFlagOnDisk()) {
+      setSupabaseManualDisconnect(true);
+      return;
+    }
     const local = loadLocalSupabaseSecretConfig();
     if (local?.secretKey) {
       setRuntimeSupabaseWriteConfig({ url: local.url, secretKey: local.secretKey });
       return;
     }
-    const remote = await readServerConfigFromFirestore<StoredSupabaseSecretConfig>('supabase', authToken);
+    // Never clear an already-active in-memory key if remote lookup returns empty or fails
+    const remote = await readServerConfigFromFirestore<StoredSupabaseSecretConfig>('supabase', authToken).catch(() => null);
     if (remote?.secretKey) {
       setRuntimeSupabaseWriteConfig({ url: remote.url, secretKey: remote.secretKey });
       saveLocalSupabaseSecretConfig(remote);
@@ -18673,6 +18738,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         updatedBy: req.userEmail || req.uid || 'admin',
         updatedAt: new Date().toISOString(),
       };
+      writeManualDisconnectFlag(false);
       setRuntimeSupabaseWriteConfig({ url: stored.url, secretKey: stored.secretKey });
       saveLocalSupabaseSecretConfig(stored);
       const remoteRes = await writeServerConfigToFirestoreDetailed(
@@ -18754,6 +18820,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         res.status(403).json({ error: 'Only verified administrators can clear the saved Supabase write key.' });
         return;
       }
+      writeManualDisconnectFlag(true);
       setRuntimeSupabaseWriteConfig({});
       clearLocalSupabaseSecretConfig();
       if (!DISABLE_FIRESTORE_DB) {
@@ -20568,6 +20635,27 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           await deleteMediaFilenameAcrossAllBackends(oldFile, req.authToken, sbToken);
         }
       }
+    }
+
+    // Sync admin-edited song plays into engagement ledger so stale higher counts never override the edit
+    if (typeof patchFields.plays === 'number') {
+      const nextPlays = Math.floor(patchFields.plays);
+      const engStore = readEngagementLedger();
+      const prevEntry = engStore.counts.song[trackId] ? { ...engStore.counts.song[trackId] } : {};
+      const nextEntry: EngagementEntry = {
+        ...prevEntry,
+        plays: nextPlays,
+        adminPlaysOverride: true,
+        updatedAt: nowIso,
+      };
+      engStore.counts.song[trackId] = nextEntry;
+      writeEngagementLedger(engStore);
+      broadcastRealtimeEvent({
+        table: 'engagement',
+        eventType: 'UPDATE',
+        id: trackId,
+        record: { bucket: 'song', targetId: trackId, ...nextEntry, adminOverride: true },
+      });
     }
 
     publicCatalogCache = null;

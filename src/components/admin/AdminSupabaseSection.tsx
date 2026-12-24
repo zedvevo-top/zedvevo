@@ -469,14 +469,24 @@ export const AdminSupabaseSection: React.FC<AdminSupabaseSectionProps> = ({
           <div className="p-3.5 rounded-2xl bg-[#F5F7FA] border border-[#E2E9F3] space-y-1">
             <p className="text-[10px] font-bold uppercase text-[#5A6B82]">Write Access</p>
             <p className={`text-xs font-extrabold ${writeReady ? 'text-emerald-700' : 'text-[#071B3A]'}`}>
-              {sbUser
-                ? 'Supabase Auth Connected'
+              {status?.manuallyDisconnected
+                ? 'Manually Disconnected'
                 : status?.writeKeyValid
-                  ? 'Server Write Ready'
-                  : 'Sign In Below to Write'}
+                  ? 'Connected (Protected)'
+                  : sbUser
+                    ? 'Supabase Auth Connected'
+                    : 'Sign In Below to Write'}
             </p>
             <p className="text-[10px] text-[#5A6B82] truncate">
-              {sbUser ? sbUser.email : status?.writeKeyValid ? 'Server key verified' : 'No Vercel setup required'}
+              {status?.manuallyDisconnected
+                ? 'Reconnect with key below'
+                : status?.writeKeyValid
+                  ? status.secretSource === 'env'
+                    ? `Env var${status.detectedSecretEnvName ? ` (${status.detectedSecretEnvName})` : ''} · Manual disconnect only`
+                    : 'Saved server key · Manual disconnect only'
+                  : sbUser
+                    ? sbUser.email
+                    : 'No Vercel setup required'}
             </p>
           </div>
 
@@ -683,9 +693,9 @@ export const AdminSupabaseSection: React.FC<AdminSupabaseSectionProps> = ({
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-[11px] text-[#5A6B82]">
-                  Encrypted with AES-256-GCM on this server. Only needed for background server-side uploads/migrations — not required for browsing or direct Supabase Auth writes.
+                  Encrypted with AES-256-GCM on this server and kept active permanently until an administrator clicks Disconnect. For persistence across every redeploy/cold start, set <code className="font-mono font-bold">SUPABASE_SECRET_KEY</code> in Settings → Secrets / Vercel Environment Variables.
                 </p>
-                {status?.hasSavedOverride && (
+                {(status?.hasSavedOverride || status?.writeKeyValid) && !status?.manuallyDisconnected && (
                   <button
                     type="button"
                     onClick={() => void handleClearSecretKey()}
@@ -693,7 +703,7 @@ export const AdminSupabaseSection: React.FC<AdminSupabaseSectionProps> = ({
                     className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-rose-700 border border-rose-200 bg-white hover:bg-rose-50 flex items-center gap-1 disabled:opacity-50"
                   >
                     {clearingKey ? <Loader2 className="w-3 h-3 animate-spin" /> : <Trash2 className="w-3 h-3" />}
-                    Clear Saved Key
+                    Disconnect Key
                   </button>
                 )}
               </div>

@@ -210,6 +210,21 @@ function ZedvevoAppContent() {
     if (typeof document !== 'undefined') {
       document.title = TAB_PAGE_TITLES[activeTab] || TAB_PAGE_TITLES.home;
     }
+    if (typeof window !== 'undefined') {
+      const pagePath = TAB_TO_PATH[activeTab] || window.location.pathname || '/';
+      const shortLabel = (TAB_PAGE_TITLES[activeTab] || activeTab).split('—')[0].replace(/^Zedvevo\s+/i, '').trim() || 'Home';
+      const lastKey = '__zedvevoLastTrackedPath';
+      const win = window as unknown as Record<string, string | undefined>;
+      if (win[lastKey] !== pagePath) {
+        win[lastKey] = pagePath;
+        void fetch('/api/analytics/page-visit', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: pagePath, label: shortLabel }),
+          keepalive: true,
+        }).catch(() => {});
+      }
+    }
   }, [activeTab]);
 
   useEffect(() => {
