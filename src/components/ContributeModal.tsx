@@ -44,6 +44,9 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({ onClose }) => 
   const [network, setNetwork] = useState<MobileMoneyNetwork>('MTN Mobile Money');
   const [phoneNumber, setPhoneNumber] = useState('');
   const [supporterName, setSupporterName] = useState(currentProfile?.displayName || '');
+  const [cardEmail, setCardEmail] = useState(firebaseUser?.email || currentProfile?.contactEmail || '');
+  const [cardPhone, setCardPhone] = useState(currentProfile?.contactPhone || '');
+  const [cardCity, setCardCity] = useState(currentProfile?.city || '');
   const [message, setMessage] = useState('');
   const [amountInput, setAmountInput] = useState('50');
 
@@ -180,6 +183,12 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({ onClose }) => 
       setErrorMsg('Enter your MTN, Airtel, or Zamtel Mobile Money number.');
       return;
     }
+    if (activeMode === 'card') {
+      if (!supporterName.trim() || !cardEmail.trim().includes('@') || !cardPhone.trim()) {
+        setErrorMsg('Enter your full name, valid email, and phone number for Visa/Mastercard checkout.');
+        return;
+      }
+    }
 
     setPhase('initiating');
     try {
@@ -193,9 +202,10 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({ onClose }) => 
           countryName: selectedCountry.name,
           currency: selectedCountry.currency,
           method: activeMode === 'card' ? 'Visa / Mastercard' : network,
-          phoneNumber: activeMode === 'mobile_money' ? phoneNumber.trim() : undefined,
+          phoneNumber: activeMode === 'mobile_money' ? phoneNumber.trim() : cardPhone.trim(),
           supporterName: supporterName.trim() || 'Supporter',
-          supporterEmail: firebaseUser?.email || currentProfile?.contactEmail || undefined,
+          supporterEmail: (activeMode === 'card' ? cardEmail.trim() : firebaseUser?.email || currentProfile?.contactEmail) || undefined,
+          city: activeMode === 'card' ? cardCity.trim() || undefined : undefined,
           message: message.trim() || undefined,
           userId: firebaseUser?.uid || undefined,
         }),
@@ -396,14 +406,60 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({ onClose }) => 
                 </>
               )}
 
+              {(!isZm || payMethod === 'card') && (
+                <div className="space-y-2.5 bg-[#F5F7FA] border border-[#DCE6F2] rounded-2xl p-3.5">
+                  <p className="text-[11px] font-extrabold text-[#071B3A]">
+                    Cardholder &amp; Billing Details
+                  </p>
+                  <input
+                    type="text"
+                    required
+                    value={supporterName}
+                    onChange={(e) => setSupporterName(e.target.value)}
+                    placeholder="Cardholder full name"
+                    className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                  />
+                  <input
+                    type="email"
+                    required
+                    value={cardEmail}
+                    onChange={(e) => setCardEmail(e.target.value)}
+                    placeholder="Billing email address"
+                    className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="tel"
+                      required
+                      value={cardPhone}
+                      onChange={(e) => setCardPhone(e.target.value)}
+                      placeholder={`Phone (${selectedCountry.dialCode})`}
+                      className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                    />
+                    <input
+                      type="text"
+                      value={cardCity}
+                      onChange={(e) => setCardCity(e.target.value)}
+                      placeholder="Billing city"
+                      className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                    />
+                  </div>
+                  <p className="text-[10px] text-[#5A6B82] leading-snug">
+                    For security, card number, expiry, and CVV are entered only on Lipila&apos;s encrypted checkout page—never stored on Zedvevo.
+                  </p>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 gap-2">
-                <input
-                  type="text"
-                  value={supporterName}
-                  onChange={(e) => setSupporterName(e.target.value)}
-                  placeholder="Your name (optional)"
-                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3.5 py-2 text-xs text-[#142238] focus:outline-none"
-                />
+                {isZm && payMethod === 'mobile_money' && (
+                  <input
+                    type="text"
+                    value={supporterName}
+                    onChange={(e) => setSupporterName(e.target.value)}
+                    placeholder="Your name (optional)"
+                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3.5 py-2 text-xs text-[#142238] focus:outline-none"
+                  />
+                )}
                 <input
                   type="text"
                   value={message}

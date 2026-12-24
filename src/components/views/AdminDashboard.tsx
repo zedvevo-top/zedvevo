@@ -341,6 +341,7 @@ export const AdminDashboard: React.FC = () => {
   const [adminMediaExclusive, setAdminMediaExclusive] = useState(false);
   const [adminMediaRecommended, setAdminMediaRecommended] = useState(false);
   const [adminMediaDownloadPermitted, setAdminMediaDownloadPermitted] = useState(true);
+  const [adminMediaPlays, setAdminMediaPlays] = useState('0');
   const [adminMediaThumbFile, setAdminMediaThumbFile] = useState<File | null>(null);
   const [adminMediaThumbPreview, setAdminMediaThumbPreview] = useState('');
   const [adminMediaSaving, setAdminMediaSaving] = useState(false);
@@ -362,6 +363,7 @@ export const AdminDashboard: React.FC = () => {
     city: string;
     country: string;
     bio: string;
+    followersCount: number;
     verified: boolean;
     featured: boolean;
     isSubscribed: boolean;
@@ -949,6 +951,7 @@ export const AdminDashboard: React.FC = () => {
             : undefined;
         }
 
+        const parsedPlays = Math.max(0, Math.floor(Number(adminMediaPlays) || 0));
         await adminUpdateSongFull(t.id, {
           title: nextTitle,
           artistName: nextArtist,
@@ -960,6 +963,7 @@ export const AdminDashboard: React.FC = () => {
           releaseDate: adminMediaReleaseDate.trim() || t.releaseDate,
           description: adminMediaDesc.trim(),
           lyrics: adminMediaLyrics,
+          plays: parsedPlays,
           isPublished: adminMediaPublished,
           downloadPermitted: adminMediaDownloadPermitted,
           featured: adminMediaFeatured,
@@ -5095,6 +5099,7 @@ export const AdminDashboard: React.FC = () => {
                         setAdminMediaFeatured(Boolean(t.featured));
                         setAdminMediaEditorsPick(Boolean(t.editorsPick));
                         setAdminMediaExclusive(Boolean(t.exclusive));
+                        setAdminMediaPlays(String(Math.max(0, Math.floor(Number(t.plays) || 0))));
                         setAdminMediaThumbFile(null);
                         if (adminMediaThumbPreview) URL.revokeObjectURL(adminMediaThumbPreview);
                         setAdminMediaThumbPreview('');
@@ -5948,6 +5953,7 @@ export const AdminDashboard: React.FC = () => {
                             city: fullPub?.city || p.city || '',
                             country: fullPub?.country || 'Zambia',
                             bio: fullPub?.bio || '',
+                            followersCount: Math.max(0, Math.floor(Number(fullPub?.followersCount ?? p.followersCount ?? 0) || 0)),
                             verified: p.verified,
                             featured: p.featured,
                             isSubscribed: Boolean(fullUser?.isSubscribed),
@@ -7153,14 +7159,29 @@ export const AdminDashboard: React.FC = () => {
                     />
                   </div>
                 </div>
-                <div>
-                  <label className="block text-xs font-bold text-[#071B3A] mb-1">Release Date</label>
-                  <input
-                    type="date"
-                    value={adminMediaReleaseDate}
-                    onChange={(e) => setAdminMediaReleaseDate(e.target.value)}
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
-                  />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-[#071B3A] mb-1">Release Date</label>
+                    <input
+                      type="date"
+                      value={adminMediaReleaseDate}
+                      onChange={(e) => setAdminMediaReleaseDate(e.target.value)}
+                      className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#071B3A] mb-1">Song Plays</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={1000000000}
+                      step={1}
+                      value={adminMediaPlays}
+                      onChange={(e) => setAdminMediaPlays(e.target.value)}
+                      placeholder="0"
+                      className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold text-[#071B3A] tabular-nums"
+                    />
+                  </div>
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
                   <label className="flex items-center gap-2 bg-[#F5F7FA] rounded-xl px-3 py-2 font-semibold text-[#071B3A]">
@@ -7398,6 +7419,7 @@ export const AdminDashboard: React.FC = () => {
                   city: editingUserModal.city.trim(),
                   country: editingUserModal.country.trim(),
                   bio: editingUserModal.bio.trim(),
+                  followersCount: Math.max(0, Math.floor(Number(editingUserModal.followersCount) || 0)),
                   verified: editingUserModal.verified,
                   featured: editingUserModal.featured,
                   isSubscribed: editingUserModal.isSubscribed,
@@ -7493,6 +7515,23 @@ export const AdminDashboard: React.FC = () => {
                   value={editingUserModal.city}
                   onChange={(e) => setEditingUserModal({ ...editingUserModal, city: e.target.value })}
                   className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Followers Count</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={1000000000}
+                  step={1}
+                  value={editingUserModal.followersCount}
+                  onChange={(e) =>
+                    setEditingUserModal({
+                      ...editingUserModal,
+                      followersCount: Math.max(0, Math.floor(Number(e.target.value) || 0)),
+                    })
+                  }
+                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold text-[#071B3A] tabular-nums"
                 />
               </div>
             </div>

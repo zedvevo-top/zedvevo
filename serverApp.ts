@@ -20428,6 +20428,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     if (typeof body.durationSec === 'number' && Number.isFinite(body.durationSec) && body.durationSec >= 0) {
       patchFields.durationSec = Math.floor(body.durationSec);
     }
+    if (body.plays !== undefined) {
+      const parsedPlays = Number(body.plays);
+      if (!Number.isFinite(parsedPlays) || parsedPlays < 0 || parsedPlays > 1_000_000_000) {
+        res.status(400).json({ ok: false, error: 'Song plays must be a valid non-negative number.' });
+        return;
+      }
+      patchFields.plays = Math.floor(parsedPlays);
+    }
     if (body.thumbnailVariants && typeof body.thumbnailVariants === 'object') {
       patchFields.thumbnailVariants = body.thumbnailVariants;
     }
@@ -20822,7 +20830,15 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       featured: typeof body.featured === 'boolean' ? body.featured : Boolean(basePublic.featured ?? false),
       isSubscribed: nextIsSubscribed,
       suspended: nextSuspended,
-      followersCount: Math.max(0, Number(basePublic.followersCount ?? 0) || 0),
+      followersCount: (() => {
+        if (body.followersCount !== undefined) {
+          const parsedFollowers = Number(body.followersCount);
+          if (Number.isFinite(parsedFollowers) && parsedFollowers >= 0 && parsedFollowers <= 1_000_000_000) {
+            return Math.floor(parsedFollowers);
+          }
+        }
+        return Math.max(0, Number(basePublic.followersCount ?? 0) || 0);
+      })(),
       followingCount: Math.max(0, Number(basePublic.followingCount ?? 0) || 0),
       ...(typeof body.username === 'string' ? { username: body.username.trim().slice(0, 60) } : basePublic.username ? { username: basePublic.username } : {}),
       ...(typeof body.genre === 'string' ? { genre: body.genre.trim().slice(0, 80) } : basePublic.genre ? { genre: basePublic.genre } : {}),
@@ -21671,6 +21687,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       countryName?: string;
       currency?: string;
       customerName?: string;
+      customerEmail?: string;
+      phoneNumber?: string;
+      city?: string;
     };
     const purpose = body.purpose;
     if (purpose !== 'song' && purpose !== 'video' && purpose !== 'membership') {
@@ -21705,6 +21724,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
     const nowIso = new Date().toISOString();
     const safeCountryCode = String(body.countryCode || 'ZM').trim().toUpperCase().slice(0, 8);
+    const safeCountryName = String(body.countryName || (safeCountryCode === 'ZM' ? 'Zambia' : safeCountryCode)).trim().slice(0, 80);
     const safeCurrency = String(body.currency || 'ZMW').trim().toUpperCase().slice(0, 8) || 'ZMW';
     const appBase =
       (process.env.APP_URL || '').replace(/\/$/, '') ||
@@ -21716,6 +21736,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         : `ZED-${purpose.toUpperCase()}-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
     const safeTitle = String(body.title || (purpose === 'membership' ? '1-Year Artist Membership' : `${purpose} upload`)).trim().slice(0, 120);
     const safeName = String(body.customerName || req.userEmail || 'Artist').trim().slice(0, 120);
+    const safeEmail = String(body.customerEmail || req.userEmail || 'artist@zedvevo.xyz').trim().slice(0, 160);
+    const safePhone = String(body.phoneNumber || '').trim().slice(0, 32);
+    const safeCity = String(body.city || '').trim().slice(0, 80);
 
     const cardRes = await initiateLipilaCardCheckout({
       apiUrl: lipilaCfg.apiUrl,
@@ -21727,8 +21750,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       currency: 'ZMW',
       amount: amountZmw,
       referenceId: paymentReference,
-      customerEmail: req.userEmail || 'artist@zedvevo.xyz',
+      customerEmail: safeEmail,
       customerName: safeName,
+      phoneNumber: safePhone || undefined,
+      countryCode: safeCountryCode,
+      countryName: safeCountryName,
+      city: safeCity || undefined,
       narration: `Zedvevo ${safeTitle} (K${amountZmw} ZMW · ${safeCountryCode}/${safeCurrency})`,
     });
 
@@ -21855,6 +21882,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
     const safeName = String(body.supporterName || 'Supporter').trim().slice(0, 80) || 'Supporter';
     const safeEmail = typeof body.supporterEmail === 'string' ? body.supporterEmail.trim().slice(0, 120) : '';
+    const safePhone = typeof body.phoneNumber === 'string' ? body.phoneNumber.trim().slice(0, 32) : '';
+    const safeCity = typeof (body as { city?: string }).city === 'string' ? String((body as { city?: string }).city).trim().slice(0, 80) : '';
     const safeMsg = typeof body.message === 'string' ? body.message.trim().slice(0, 240) : '';
     const safeUid = typeof body.userId === 'string' ? body.userId.trim().slice(0, 128) : undefined;
     const paymentReference = `ZED-CONTRIB-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
@@ -21877,6 +21906,10 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         referenceId: paymentReference,
         customerEmail: safeEmail || 'supporter@zedvevo.xyz',
         customerName: safeName,
+        phoneNumber: safePhone || undefined,
+        countryCode,
+        countryName,
+        city: safeCity || undefined,
         narration: `Zedvevo Contribution from ${safeName} (${countryName})`,
       });
 

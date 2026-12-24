@@ -113,6 +113,9 @@ export async function initiateLipilaCardPaymentApi(params: {
   countryName: string;
   currency: string;
   customerName?: string;
+  customerEmail?: string;
+  phoneNumber?: string;
+  city?: string;
 }): Promise<{
   ok: boolean;
   paymentReference: string;

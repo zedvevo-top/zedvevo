@@ -236,6 +236,10 @@ export async function initiateLipilaCardCheckout(params: {
   referenceId: string;
   customerEmail?: string;
   customerName?: string;
+  phoneNumber?: string;
+  countryCode?: string;
+  countryName?: string;
+  city?: string;
   narration: string;
 }): Promise<{
   ok: boolean;
@@ -246,6 +250,9 @@ export async function initiateLipilaCardCheckout(params: {
   raw?: unknown;
 }> {
   const cleanUrl = params.apiUrl.replace(/\/$/, '');
+  const nameParts = (params.customerName || 'Zedvevo Customer').trim().split(/\s+/);
+  const firstName = nameParts[0] || 'Zedvevo';
+  const lastName = nameParts.slice(1).join(' ') || 'Customer';
   const payload = {
     currency: params.currency || 'ZMW',
     amount: Math.max(1, Math.round(params.amount * 100) / 100),
@@ -254,6 +261,12 @@ export async function initiateLipilaCardCheckout(params: {
     narration: params.narration.slice(0, 120),
     email: params.customerEmail || 'customer@zedvevo.xyz',
     customerName: params.customerName || 'Zedvevo Customer',
+    firstName,
+    lastName,
+    ...(params.phoneNumber ? { phoneNumber: params.phoneNumber, accountNumber: params.phoneNumber } : {}),
+    ...(params.countryCode ? { country: params.countryCode } : {}),
+    ...(params.countryName ? { countryName: params.countryName } : {}),
+    ...(params.city ? { city: params.city } : {}),
     redirectUrl: params.redirectUrl,
     returnUrl: params.redirectUrl,
     ...(params.callbackUrl ? { callbackUrl: params.callbackUrl } : {}),

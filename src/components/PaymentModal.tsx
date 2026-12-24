@@ -105,6 +105,10 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   const [countryCode, setCountryCode] = useState<string>(ZAMBIA_COUNTRY.code);
   const [payMethod, setPayMethod] = useState<'mobile_money' | 'card'>('mobile_money');
   const [cardCheckoutUrl, setCardCheckoutUrl] = useState('');
+  const [cardHolderName, setCardHolderName] = useState(currentProfile?.displayName || '');
+  const [cardEmail, setCardEmail] = useState(firebaseUser?.email || '');
+  const [cardPhone, setCardPhone] = useState(currentProfile?.contactPhone || '');
+  const [cardCity, setCardCity] = useState(currentProfile?.city || '');
   const [network, setNetwork] = useState<MobileMoneyNetwork>('MTN Mobile Money');
   const [phoneNumber, setPhoneNumber] = useState('');
   const [phase, setPhase] = useState<
@@ -463,6 +467,11 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
       }).catch(() => {});
 
       if (!isFreeUpload && activeMode === 'card') {
+        if (!cardHolderName.trim() || !cardEmail.trim().includes('@') || !cardPhone.trim()) {
+          setPhase('select');
+          setErrorDetail('Enter your full name, valid email, and phone number for Visa/Mastercard checkout.');
+          return;
+        }
         const cardRes = await initiateLipilaCardPaymentApi({
           purpose: uploadType,
           uploadId,
@@ -470,7 +479,10 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           countryCode: selectedCountry.code,
           countryName: selectedCountry.name,
           currency: selectedCountry.currency,
-          customerName: currentProfile.displayName || firebaseUser.email || 'Artist',
+          customerName: cardHolderName.trim(),
+          customerEmail: cardEmail.trim(),
+          phoneNumber: cardPhone.trim(),
+          city: cardCity.trim() || undefined,
         });
         setPaymentReference(cardRes.paymentReference);
         setCardCheckoutUrl(cardRes.checkoutUrl || '');
@@ -816,6 +828,50 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                       />
                     </div>
                   </>
+                )}
+
+                {(!isZm || payMethod === 'card') && (
+                  <div className="space-y-2.5 bg-[#F5F7FA] border border-[#DCE6F2] rounded-2xl p-3.5">
+                    <p className="text-[11px] font-extrabold text-[#071B3A]">
+                      Cardholder &amp; Billing Details
+                    </p>
+                    <input
+                      type="text"
+                      required
+                      value={cardHolderName}
+                      onChange={(e) => setCardHolderName(e.target.value)}
+                      placeholder="Cardholder full name"
+                      className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                    />
+                    <input
+                      type="email"
+                      required
+                      value={cardEmail}
+                      onChange={(e) => setCardEmail(e.target.value)}
+                      placeholder="Billing email address"
+                      className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                    />
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="tel"
+                        required
+                        value={cardPhone}
+                        onChange={(e) => setCardPhone(e.target.value)}
+                        placeholder={`Phone (${selectedCountry.dialCode})`}
+                        className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                      />
+                      <input
+                        type="text"
+                        value={cardCity}
+                        onChange={(e) => setCardCity(e.target.value)}
+                        placeholder="Billing city"
+                        className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                      />
+                    </div>
+                    <p className="text-[10px] text-[#5A6B82] leading-snug">
+                      For security, card number, expiry, and CVV are entered only on Lipila&apos;s encrypted checkout page—never stored on Zedvevo.
+                    </p>
+                  </div>
                 )}
               </>
             )}
