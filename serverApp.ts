@@ -144,6 +144,7 @@ import {
   recordPageVisit,
   recordServerActivityLog,
   recordServerAdminLog,
+  resetPageVisits,
   saveContributionTx,
 } from './server/activityAndPayments.ts';
 import {
@@ -14809,8 +14810,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       let merged = local;
       if (remoteLedger) {
         merged = mergeSiteMetricsStores(merged, normalizeSiteMetricsRaw(remoteLedger as Partial<SiteMetricsStore>));
-      }
-      if (remoteSummary) {
+      } else if (remoteSummary) {
         merged = mergeSiteMetricsStores(merged, normalizeSiteMetricsRaw(remoteSummary as Partial<SiteMetricsStore>));
       }
       if (remoteLedger || remoteSummary) {
@@ -14867,10 +14867,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         let remoteCombined: SiteMetricsStore | null = null;
         if (remoteLedger) {
           remoteCombined = normalizeSiteMetricsRaw(remoteLedger as Partial<SiteMetricsStore>);
-        }
-        if (remoteSummary) {
-          const normSummary = normalizeSiteMetricsRaw(remoteSummary as Partial<SiteMetricsStore>);
-          remoteCombined = remoteCombined ? mergeSiteMetricsStores(remoteCombined, normSummary) : normSummary;
+        } else if (remoteSummary) {
+          remoteCombined = normalizeSiteMetricsRaw(remoteSummary as Partial<SiteMetricsStore>);
         }
         if (remoteCombined) {
           const newKey = options?.newVisitKey;
@@ -15150,12 +15148,20 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     res.json({ ok: true });
   }));
 
-  // Track real page visits (public, lightweight, persisted in Supabase app_settings)
+  // Track real page visits (public, deduplicated per visitor/session, persisted to disk + Supabase)
   app.post('/api/analytics/page-visit', safeAsync(async (req: Request, res: Response) => {
-    const body = (req.body || {}) as { path?: string; label?: string };
+    const body = (req.body || {}) as { path?: string; label?: string; visitorId?: string; sessionId?: string };
     const rawPath = typeof body.path === 'string' ? body.path.trim() : '/';
     const rawLabel = typeof body.label === 'string' ? body.label.trim().slice(0, 80) : undefined;
-    const entry = await recordPageVisit({ path: rawPath || '/', label: rawLabel });
+    const rawVisitor = typeof body.visitorId === 'string' && body.visitorId.trim()
+      ? body.visitorId.trim()
+      : typeof body.sessionId === 'string' && body.sessionId.trim()
+        ? body.sessionId.trim()
+        : '';
+    const ipHint = (req.headers['x-forwarded-for'] || req.ip || 'anon').toString().split(',')[0].trim();
+    const visitorKey =
+      rawVisitor || crypto.createHash('sha256').update(`${ipHint}|${req.headers['user-agent'] || ''}`).digest('hex').slice(0, 20);
+    const entry = await recordPageVisit({ path: rawPath || '/', label: rawLabel, visitorId: visitorKey });
     res.setHeader('Cache-Control', 'no-store, max-age=0');
     res.json({ ok: true, page: entry });
   }));
@@ -15170,6 +15176,25 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const data = await getTopVisitedPages(Number.isFinite(rawLimit) ? rawLimit : 15);
     res.setHeader('Cache-Control', 'no-store, max-age=0');
     res.json({ ok: true, ...data });
+  }));
+
+  // Admin: Reset tracked page visits back to clean 0
+  app.post('/api/admin/analytics/reset-page-views', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ ok: false, error: 'Only verified administrators can reset page analytics.' });
+      return;
+    }
+    const result = await resetPageVisits();
+    void recordServerAdminLog({
+      adminId: req.uid || 'admin',
+      adminEmail: req.userEmail || 'admin',
+      action: 'Reset Most Visited Pages Counter',
+      targetType: 'analytics',
+      targetId: 'page_visit_analytics_v1',
+      details: 'Cleared tracked page views to zero.',
+    }).catch(() => {});
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    res.json(result);
   }));
 
   type EngagementBucket = 'song' | 'video' | 'album' | 'podcast' | 'podcast_episode' | 'feed' | 'fb_post';

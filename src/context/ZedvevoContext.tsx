@@ -1812,18 +1812,12 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     ...DEFAULT_SETTINGS,
     ...(cachedInit.adminSettings || {}),
   }));
-  const [firestoreSiteMetrics, setFirestoreSiteMetrics] = useState<SiteMetrics>({
-    id: 'global',
-    totalViews: 0,
-    dailyViews: 0,
-    dayKey: new Date().toISOString().split('T')[0],
-  });
   const [serverSiteMetrics, setServerSiteMetrics] = useState<SiteMetrics>({
     id: 'global',
     totalViews: 0,
     dailyViews: 0,
     dayKey: new Date().toISOString().split('T')[0],
-    activeVisitors: 1,
+    activeVisitors: 0,
   });
   const [jingleSettings, setJingleSettings] = useState<JingleSettings>(DEFAULT_JINGLE_SETTINGS);
   const [audioProcessingJobs, setAudioProcessingJobs] = useState<AudioProcessingJob[]>([]);
@@ -3162,19 +3156,6 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       )
     );
 
-    // Real-time Site Views Counter (Firestore live listener)
-    unsubs.push(
-      onSnapshot(
-        doc(db, 'siteMetrics', 'global'),
-        (snap) => {
-          if (snap.exists()) {
-            setFirestoreSiteMetrics(snap.data() as SiteMetrics);
-          }
-        },
-        () => {}
-      )
-    );
-
     // Hydrate active multi-jingle rotation configuration from public backend
     void fetchJinglesConfigApi().then((cfg) => {
       if (cfg) {
@@ -3192,31 +3173,33 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
   }, []);
 
-  // Track & Sync Real-time Permanent Site Views across Server Database
+  // Track & Sync Real-time Permanent Site Views directly from authoritative Server Database
   const mergeServerSiteMetrics = (next: SiteMetrics) => {
     const todayKey = new Date().toISOString().split('T')[0];
     setServerSiteMetrics((prev) => {
-      const nextTotal = Math.max(Number(prev.totalViews) || 0, Number(next.totalViews) || 0);
-      const sameDay = next.dayKey === todayKey;
-      const prevSameDay = prev.dayKey === todayKey;
-      const nextUnique = Number(next.uniqueVisitors ?? next.registeredVisitors) || 0;
+      const prevTs = prev.updatedAt ? toMillis(prev.updatedAt) : 0;
+      const nextTs = next.updatedAt ? toMillis(next.updatedAt) : 0;
+      if (prevTs > 0 && nextTs > 0 && nextTs < prevTs) {
+        return prev;
+      }
+      const nextTotal = Math.max(0, Math.floor(Number(next.totalViews) || 0));
+      const sameDay = !next.dayKey || next.dayKey === todayKey;
+      const nextDaily = sameDay ? Math.max(0, Math.floor(Number(next.dailyViews) || 0)) : 0;
+      const nextUnique = Math.max(0, Math.floor(Number(next.uniqueVisitors ?? next.registeredVisitors) || 0));
       return {
         ...prev,
         ...next,
         totalViews: nextTotal,
-        dailyViews: Math.max(
-          prevSameDay ? Number(prev.dailyViews) || 0 : 0,
-          sameDay ? Number(next.dailyViews) || 0 : 0
-        ),
-        yesterdayViews: Math.max(prevSameDay ? Number(prev.yesterdayViews) || 0 : 0, Number(next.yesterdayViews) || 0),
-        weeklyViews: Math.max(prevSameDay ? Number(prev.weeklyViews) || 0 : 0, Number(next.weeklyViews) || 0),
-        monthlyViews: Math.max(prevSameDay ? Number(prev.monthlyViews) || 0 : 0, Number(next.monthlyViews) || 0),
-        registeredVisitors: Math.max(Number(prev.registeredVisitors) || 0, nextUnique),
-        uniqueVisitors: Math.max(Number(prev.uniqueVisitors) || 0, nextUnique),
+        dailyViews: nextDaily,
+        yesterdayViews: Math.max(0, Math.floor(Number(next.yesterdayViews) || 0)),
+        weeklyViews: Math.max(0, Math.floor(Number(next.weeklyViews ?? nextDaily) || 0)),
+        monthlyViews: Math.max(0, Math.floor(Number(next.monthlyViews ?? nextDaily) || 0)),
+        registeredVisitors: nextUnique,
+        uniqueVisitors: nextUnique,
         activeVisitors:
           typeof next.activeVisitors === 'number' && Number.isFinite(next.activeVisitors)
-            ? Math.max(0, next.activeVisitors)
-            : Math.max(0, Number(prev.activeVisitors) || 0),
+            ? Math.max(0, Math.floor(next.activeVisitors))
+            : Math.max(0, Math.floor(Number(prev.activeVisitors) || 0)),
         dayKey: todayKey,
       };
     });
@@ -3435,70 +3418,37 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
   }, []);
 
-  // Record atomic Firestore site view once per day for signed-in sessions
-  useEffect(() => {
-    if (!authReady || !firebaseUser) return;
-    const todayKey = new Date().toISOString().split('T')[0];
-    try {
-      if (sessionStorage.getItem('zedvevo_fs_view_day') === todayKey) return;
-      sessionStorage.setItem('zedvevo_fs_view_day', todayKey);
-    } catch {
-      // Ignore sessionStorage restriction
-    }
-
-    const metricRef = doc(db, 'siteMetrics', 'global');
-    void getDoc(metricRef)
-      .then((snap) => {
-        if (!snap.exists()) {
-          return setDoc(metricRef, {
-            id: 'global',
-            totalViews: Math.max(1, serverSiteMetrics.totalViews || 1),
-            dailyViews: 1,
-            dayKey: todayKey,
-            updatedAt: serverTimestamp(),
-          });
-        }
-        const data = snap.data() as SiteMetrics;
-        const sameDay = data.dayKey === todayKey;
-        return updateDoc(metricRef, {
-          totalViews: (Number(data.totalViews) || 0) + 1,
-          dailyViews: sameDay ? (Number(data.dailyViews) || 0) + 1 : 1,
-          dayKey: todayKey,
-          updatedAt: serverTimestamp(),
-        });
-      })
-      .catch(() => {});
-  }, [authReady, firebaseUser?.uid]);
-
   const siteMetrics = useMemo<SiteMetrics>(() => {
     const todayKey = new Date().toISOString().split('T')[0];
-    const fsTotal = Number(firestoreSiteMetrics.totalViews) || 0;
-    const srvTotal = Number(serverSiteMetrics.totalViews) || 0;
-    const fsDaily = firestoreSiteMetrics.dayKey === todayKey ? Number(firestoreSiteMetrics.dailyViews) || 0 : 0;
-    const srvDaily = serverSiteMetrics.dayKey === todayKey ? Number(serverSiteMetrics.dailyViews) || 0 : 0;
-    const hasServerTruth = srvTotal > 0 || (serverSiteMetrics.registeredVisitors ?? 0) > 0;
-    const resolvedTotal = hasServerTruth ? srvTotal : fsTotal;
-    const resolvedDaily = hasServerTruth ? srvDaily : fsDaily;
-    const resolvedVisitors = Number(serverSiteMetrics.uniqueVisitors ?? serverSiteMetrics.registeredVisitors) || 0;
+    const resolvedTotal = Math.max(0, Math.floor(Number(serverSiteMetrics.totalViews) || 0));
+    const resolvedDaily =
+      serverSiteMetrics.dayKey === todayKey
+        ? Math.max(0, Math.floor(Number(serverSiteMetrics.dailyViews) || 0))
+        : 0;
+    const resolvedVisitors = Math.max(
+      0,
+      Math.floor(Number(serverSiteMetrics.uniqueVisitors ?? serverSiteMetrics.registeredVisitors) || 0)
+    );
     const resolvedActive =
       typeof serverSiteMetrics.activeVisitors === 'number' && Number.isFinite(serverSiteMetrics.activeVisitors)
-        ? Math.max(0, serverSiteMetrics.activeVisitors)
+        ? Math.max(0, Math.floor(serverSiteMetrics.activeVisitors))
         : 0;
     return {
       id: 'global',
       totalViews: resolvedTotal,
       dailyViews: resolvedDaily,
-      yesterdayViews: Number(serverSiteMetrics.yesterdayViews) || 0,
-      weeklyViews: Number(serverSiteMetrics.weeklyViews) || resolvedDaily,
-      monthlyViews: Number(serverSiteMetrics.monthlyViews) || resolvedDaily,
+      yesterdayViews: Math.max(0, Math.floor(Number(serverSiteMetrics.yesterdayViews) || 0)),
+      weeklyViews: Math.max(0, Math.floor(Number(serverSiteMetrics.weeklyViews ?? resolvedDaily) || 0)),
+      monthlyViews: Math.max(0, Math.floor(Number(serverSiteMetrics.monthlyViews ?? resolvedDaily) || 0)),
       registeredVisitors: resolvedVisitors,
       uniqueVisitors: resolvedVisitors,
+      appCreatorConnectedDevices: serverSiteMetrics.appCreatorConnectedDevices,
       persistence: serverSiteMetrics.persistence,
       dayKey: todayKey,
       activeVisitors: resolvedActive,
-      updatedAt: serverSiteMetrics.updatedAt || firestoreSiteMetrics.updatedAt,
+      updatedAt: serverSiteMetrics.updatedAt,
     };
-  }, [firestoreSiteMetrics, serverSiteMetrics]);
+  }, [serverSiteMetrics]);
 
   // Merge user-owned published uploads with public queries and enforce newest-first order
   const tracks = useMemo(() => {
@@ -14325,67 +14275,21 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setJingleSettings((prev) => ({ ...prev, ...(record as Partial<JingleSettings>) }));
       } else if (id === 'award_settings') {
         setAwardSettings((prev) => ({ ...prev, ...(record as Partial<AwardSettings>) }));
-      } else if (id === 'site_metrics' || id === 'site_views_ledger') {
+      } else if (id === 'site_metrics') {
         const todayKey = new Date().toISOString().split('T')[0];
-        const yesterdayDate = new Date();
-        yesterdayDate.setUTCDate(yesterdayDate.getUTCDate() - 1);
-        const yesterdayKey = yesterdayDate.toISOString().split('T')[0];
-        const dailyCounts =
-          record.dailyCounts && typeof record.dailyCounts === 'object'
-            ? (record.dailyCounts as Record<string, unknown>)
-            : null;
-        let sumAll = 0;
-        let sumWeek = 0;
-        let sumMonth = 0;
-        const monthPrefix = todayKey.slice(0, 7);
-        const weekKeys = new Set<string>();
-        for (let i = 0; i < 7; i++) {
-          const d = new Date();
-          d.setUTCDate(d.getUTCDate() - i);
-          weekKeys.add(d.toISOString().split('T')[0]);
-        }
-        if (dailyCounts) {
-          for (const [k, rawVal] of Object.entries(dailyCounts)) {
-            const val = Number(rawVal);
-            if (!Number.isFinite(val) || val < 0) continue;
-            const n = Math.floor(val);
-            sumAll += n;
-            if (weekKeys.has(k)) sumWeek += n;
-            if (k.startsWith(monthPrefix)) sumMonth += n;
-          }
-        }
-        const dailyViews = Math.max(
-          record.dayKey === todayKey ? Number(record.dailyViews) || 0 : 0,
-          dailyCounts ? Math.floor(Number(dailyCounts[todayKey]) || 0) : 0
+        const dailyViews = record.dayKey === todayKey ? Math.max(0, Math.floor(Number(record.dailyViews) || 0)) : 0;
+        const totalViews = Math.max(0, Math.floor(Number(record.totalViews) || 0));
+        const yesterdayViews = Math.max(0, Math.floor(Number(record.yesterdayViews) || 0));
+        const weeklyViews = Math.max(0, Math.floor(Number(record.weeklyViews ?? dailyViews) || 0));
+        const monthlyViews = Math.max(0, Math.floor(Number(record.monthlyViews ?? dailyViews) || 0));
+        const uniqueVisitors = Math.max(
+          0,
+          Math.floor(Number(record.uniqueVisitors ?? record.registeredVisitors) || 0)
         );
-        const yesterdayViews = Math.max(
-          Number(record.yesterdayViews) || 0,
-          dailyCounts ? Math.floor(Number(dailyCounts[yesterdayKey]) || 0) : 0
-        );
-        const totalViews = Math.max(Number(record.totalViews) || 0, sumAll);
-        const weeklyViews = Math.max(Number(record.weeklyViews) || 0, sumWeek, dailyViews);
-        const monthlyViews = Math.max(Number(record.monthlyViews) || 0, sumMonth, dailyViews);
-        const knownCount =
-          record.knownVisitors && typeof record.knownVisitors === 'object'
-            ? Object.keys(record.knownVisitors as Record<string, unknown>).length
-            : 0;
-        const registeredVisitors = Math.max(
-          Number(record.registeredVisitors) || 0,
-          Number(record.knownVisitorsCount) || 0,
-          knownCount
-        );
-        let activeVisitors: number | undefined =
+        const activeVisitors =
           typeof record.activeVisitors === 'number' && Number.isFinite(record.activeVisitors)
-            ? record.activeVisitors
+            ? Math.max(0, Math.floor(record.activeVisitors))
             : undefined;
-        if (activeVisitors === undefined && record.recentSessions && typeof record.recentSessions === 'object') {
-          const cutoff = Date.now() - 90 * 1000;
-          let count = 0;
-          for (const ts of Object.values(record.recentSessions as Record<string, unknown>)) {
-            if (typeof ts === 'number' && ts >= cutoff) count++;
-          }
-          activeVisitors = count;
-        }
         mergeServerSiteMetrics({
           id: 'global',
           totalViews,
@@ -14393,7 +14297,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           yesterdayViews,
           weeklyViews,
           monthlyViews,
-          registeredVisitors,
+          registeredVisitors: uniqueVisitors,
+          uniqueVisitors,
           ...(activeVisitors !== undefined ? { activeVisitors } : {}),
           persistence:
             record.persistence === 'supabase' || record.persistence === 'server_disk'

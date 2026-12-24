@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import {
   fetchExistingSupabasePayload,
   getSupabaseWriteClient,
@@ -386,12 +388,15 @@ export interface PageVisitEntry {
 }
 
 const SUPABASE_PAGE_VISITS_KEY = 'page_visit_analytics_v1';
+const PAGE_VISITS_DISK_FILE = path.resolve(process.cwd(), '.zedvevo-data', 'page-visits.json');
 const MAX_TRACKED_PAGES = 200;
+const PAGE_VISIT_DEDUPE_WINDOW_MS = 30 * 60 * 1000; // 1 normal view per visitor per page per 30 mins
 
 let pageVisitsHydrated = false;
 let pageVisitsHydratePromise: Promise<void> | null = null;
 let pageVisitsMap: Record<string, PageVisitEntry> = {};
 let pageVisitsPersistTimer: ReturnType<typeof setTimeout> | null = null;
+const recentPageVisitStamps = new Map<string, number>();
 
 const KNOWN_PAGE_LABELS: Record<string, string> = {
   '/': 'Home',
@@ -435,31 +440,65 @@ function resolvePageLabel(pathKey: string, rawLabel?: string): string {
     .join(' / ');
 }
 
+function writePageVisitsDiskSync(pages: Record<string, PageVisitEntry>): void {
+  try {
+    const dir = path.dirname(PAGE_VISITS_DISK_FILE);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    const tmp = `${PAGE_VISITS_DISK_FILE}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ pages, updatedAt: new Date().toISOString() }, null, 2));
+    fs.renameSync(tmp, PAGE_VISITS_DISK_FILE);
+  } catch {
+    // Non-fatal on read-only hosts
+  }
+}
+
+function mergeIncomingPages(
+  target: Record<string, PageVisitEntry>,
+  incoming: Record<string, PageVisitEntry>
+): Record<string, PageVisitEntry> {
+  const merged: Record<string, PageVisitEntry> = { ...target };
+  for (const [k, v] of Object.entries(incoming)) {
+    if (!v || typeof v !== 'object') continue;
+    const norm = normalizePagePath(v.path || k);
+    const count = Math.max(0, Math.floor(Number(v.count || 0)));
+    if (count <= 0) continue;
+    const existing = merged[norm];
+    merged[norm] = {
+      path: norm,
+      label: resolvePageLabel(norm, v.label || existing?.label),
+      count: existing ? Math.max(count, existing.count) : count,
+      lastVisitedAt:
+        existing && existing.lastVisitedAt > String(v.lastVisitedAt || '')
+          ? existing.lastVisitedAt
+          : String(v.lastVisitedAt || new Date().toISOString()),
+    };
+  }
+  return merged;
+}
+
 async function hydratePageVisits(): Promise<void> {
   if (pageVisitsHydrated) return;
   if (pageVisitsHydratePromise) return pageVisitsHydratePromise;
   pageVisitsHydratePromise = (async () => {
     try {
-      const row = await fetchExistingSupabasePayload('app_settings', SUPABASE_PAGE_VISITS_KEY);
-      if (row && row.pages && typeof row.pages === 'object') {
-        const incoming = row.pages as Record<string, PageVisitEntry>;
-        const merged: Record<string, PageVisitEntry> = { ...pageVisitsMap };
-        for (const [k, v] of Object.entries(incoming)) {
-          if (!v || typeof v !== 'object') continue;
-          const norm = normalizePagePath(v.path || k);
-          const existing = merged[norm];
-          merged[norm] = {
-            path: norm,
-            label: resolvePageLabel(norm, v.label || existing?.label),
-            count: Math.max(Math.max(0, Math.floor(Number(v.count || 0))), existing ? existing.count : 0),
-            lastVisitedAt:
-              existing && existing.lastVisitedAt > String(v.lastVisitedAt || '')
-                ? existing.lastVisitedAt
-                : String(v.lastVisitedAt || new Date().toISOString()),
+      let merged: Record<string, PageVisitEntry> = { ...pageVisitsMap };
+      try {
+        if (fs.existsSync(PAGE_VISITS_DISK_FILE)) {
+          const parsed = JSON.parse(fs.readFileSync(PAGE_VISITS_DISK_FILE, 'utf8')) as {
+            pages?: Record<string, PageVisitEntry>;
           };
+          if (parsed?.pages && typeof parsed.pages === 'object') {
+            merged = mergeIncomingPages(merged, parsed.pages);
+          }
         }
-        pageVisitsMap = merged;
+      } catch {
+        // Ignore corrupt disk cache
       }
+      const row = await fetchExistingSupabasePayload('app_settings', SUPABASE_PAGE_VISITS_KEY).catch(() => null);
+      if (row && row.pages && typeof row.pages === 'object') {
+        merged = mergeIncomingPages(merged, row.pages as Record<string, PageVisitEntry>);
+      }
+      pageVisitsMap = merged;
       pageVisitsHydrated = true;
     } catch {
       pageVisitsHydrated = true;
@@ -480,6 +519,7 @@ function schedulePersistPageVisits(): void {
     const trimmed: Record<string, PageVisitEntry> = {};
     for (const entry of entries) trimmed[entry.path] = entry;
     pageVisitsMap = trimmed;
+    writePageVisitsDiskSync(trimmed);
     void upsertAppSetting(SUPABASE_PAGE_VISITS_KEY, { pages: trimmed }).catch(() => {});
   }, 800);
 }
@@ -487,11 +527,30 @@ function schedulePersistPageVisits(): void {
 export async function recordPageVisit(input: {
   path: string;
   label?: string;
+  visitorId?: string;
 }): Promise<PageVisitEntry> {
   await hydratePageVisits();
   const pathKey = normalizePagePath(input.path);
   const label = resolvePageLabel(pathKey, input.label);
-  const nowIso = new Date().toISOString();
+  const now = Date.now();
+  const nowIso = new Date(now).toISOString();
+
+  // Deduplicate rapid repeat visits from the same visitor/session on the same page
+  const cleanVisitor = String(input.visitorId || '').trim().replace(/[^a-zA-Z0-9_\-:.]/g, '').slice(0, 80);
+  if (cleanVisitor) {
+    for (const [k, ts] of recentPageVisitStamps.entries()) {
+      if (now - ts > PAGE_VISIT_DEDUPE_WINDOW_MS) recentPageVisitStamps.delete(k);
+    }
+    const dedupeKey = `${cleanVisitor}::${pathKey}`;
+    const prevStamp = recentPageVisitStamps.get(dedupeKey) || 0;
+    if (now - prevStamp < PAGE_VISIT_DEDUPE_WINDOW_MS) {
+      const existingEntry = pageVisitsMap[pathKey];
+      if (existingEntry) return existingEntry;
+      return { path: pathKey, label, count: 0, lastVisitedAt: nowIso };
+    }
+    recentPageVisitStamps.set(dedupeKey, now);
+  }
+
   const existing = pageVisitsMap[pathKey];
   const next: PageVisitEntry = {
     path: pathKey,
@@ -511,12 +570,27 @@ export async function getTopVisitedPages(limit = 15): Promise<{
 }> {
   await hydratePageVisits();
   const safeLimit = Math.max(1, Math.min(50, Math.floor(Number(limit) || 15)));
-  const all = Object.values(pageVisitsMap).sort((a, b) => b.count - a.count);
+  const all = Object.values(pageVisitsMap)
+    .filter((entry) => Number(entry.count) > 0)
+    .sort((a, b) => b.count - a.count);
   const totalTrackedViews = all.reduce((sum, entry) => sum + (Number(entry.count) || 0), 0);
   return {
     pages: all.slice(0, safeLimit),
     totalTrackedViews,
     updatedAt: new Date().toISOString(),
   };
+}
+
+export async function resetPageVisits(): Promise<{ ok: boolean; updatedAt: string }> {
+  if (pageVisitsPersistTimer) {
+    clearTimeout(pageVisitsPersistTimer);
+    pageVisitsPersistTimer = null;
+  }
+  pageVisitsMap = {};
+  pageVisitsHydrated = true;
+  recentPageVisitStamps.clear();
+  writePageVisitsDiskSync({});
+  await upsertAppSetting(SUPABASE_PAGE_VISITS_KEY, { pages: {} }).catch(() => false);
+  return { ok: true, updatedAt: new Date().toISOString() };
 }
 

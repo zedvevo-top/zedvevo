@@ -392,6 +392,7 @@ export const AdminDashboard: React.FC = () => {
   const [topPages, setTopPages] = useState<Array<{ path: string; label: string; count: number; lastVisitedAt: string }>>([]);
   const [topPagesTotal, setTopPagesTotal] = useState(0);
   const [refreshingTopPages, setRefreshingTopPages] = useState(false);
+  const [resettingTopPages, setResettingTopPages] = useState(false);
 
   const loadTopVisitedPages = async (silent = false) => {
     if (!isAdmin) return;
@@ -416,6 +417,29 @@ export const AdminDashboard: React.FC = () => {
       // Non-fatal
     } finally {
       if (!silent) setRefreshingTopPages(false);
+    }
+  };
+
+  const handleResetTopVisitedPages = async () => {
+    if (!isAdmin || resettingTopPages) return;
+    setResettingTopPages(true);
+    try {
+      const headers = await getSupabaseSyncAuthHeaders();
+      const res = await fetch('/api/admin/analytics/reset-page-views', {
+        method: 'POST',
+        headers,
+      });
+      const data = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+      if (!res.ok || !data?.ok) {
+        throw new Error(data?.error || 'Could not reset tracked page views.');
+      }
+      setTopPages([]);
+      setTopPagesTotal(0);
+      showSuccess('Reset Most Visited Pages counter to zero. Clean normal visits will now record.');
+    } catch (err) {
+      showError(err, 'Failed to reset tracked page views.');
+    } finally {
+      setResettingTopPages(false);
     }
   };
 
@@ -2372,15 +2396,28 @@ export const AdminDashboard: React.FC = () => {
                   Live tracked route views across Zedvevo ({topPagesTotal.toLocaleString()} total page views).
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => void loadTopVisitedPages(false)}
-                disabled={refreshingTopPages}
-                className="px-3 py-1.5 rounded-xl text-[11px] font-bold border border-[#DCE6F2] text-[#071B3A] hover:bg-[#F5F7FA] flex items-center gap-1.5 disabled:opacity-50"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${refreshingTopPages ? 'animate-spin' : ''}`} />
-                Refresh
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void loadTopVisitedPages(false)}
+                  disabled={refreshingTopPages}
+                  className="px-3 py-1.5 rounded-xl text-[11px] font-bold border border-[#DCE6F2] text-[#071B3A] hover:bg-[#F5F7FA] flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${refreshingTopPages ? 'animate-spin' : ''}`} />
+                  Refresh
+                </button>
+                {topPagesTotal > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void handleResetTopVisitedPages()}
+                    disabled={resettingTopPages}
+                    className="px-3 py-1.5 rounded-xl text-[11px] font-bold border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    {resettingTopPages ? 'Resetting...' : 'Reset'}
+                  </button>
+                )}
+              </div>
             </div>
             {topPages.length === 0 ? (
               <p className="text-xs text-[#5A6B82]">Page visits will appear here automatically as visitors browse Zedvevo.</p>

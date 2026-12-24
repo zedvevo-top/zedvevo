@@ -221,21 +221,43 @@ function ZedvevoAppContent() {
 
   useEffect(() => {
     installZedvevoAppCreatorWindowBridge((nextTab) => setActiveTab(nextTab));
-    void pingAppCreator24Connect({ currentTab: activeTab, increment: true });
+    let ac24BootSent = false;
+    try {
+      ac24BootSent = sessionStorage.getItem('zedvevo_ac24_boot_sent') === '1';
+      if (!ac24BootSent) sessionStorage.setItem('zedvevo_ac24_boot_sent', '1');
+    } catch {
+      ac24BootSent = false;
+    }
+    void pingAppCreator24Connect({ currentTab: activeTab, increment: !ac24BootSent });
     if (typeof document !== 'undefined') {
       document.title = TAB_PAGE_TITLES[activeTab] || TAB_PAGE_TITLES.home;
     }
     if (typeof window !== 'undefined') {
       const pagePath = TAB_TO_PATH[activeTab] || window.location.pathname || '/';
       const shortLabel = (TAB_PAGE_TITLES[activeTab] || activeTab).split('—')[0].replace(/^Zedvevo\s+/i, '').trim() || 'Home';
-      const lastKey = '__zedvevoLastTrackedPath';
-      const win = window as unknown as Record<string, string | undefined>;
-      if (win[lastKey] !== pagePath) {
+      let visitorId = '';
+      let alreadyTrackedInSession = false;
+      try {
+        visitorId = localStorage.getItem('zedvevo_visitor_id') || '';
+        const rawSet = sessionStorage.getItem('zedvevo_tracked_pages_v1');
+        const trackedList = rawSet ? (JSON.parse(rawSet) as string[]) : [];
+        if (Array.isArray(trackedList) && trackedList.includes(pagePath)) {
+          alreadyTrackedInSession = true;
+        } else {
+          const nextList = Array.isArray(trackedList) ? [...trackedList, pagePath].slice(-50) : [pagePath];
+          sessionStorage.setItem('zedvevo_tracked_pages_v1', JSON.stringify(nextList));
+        }
+      } catch {
+        const lastKey = '__zedvevoLastTrackedPath';
+        const win = window as unknown as Record<string, string | undefined>;
+        if (win[lastKey] === pagePath) alreadyTrackedInSession = true;
         win[lastKey] = pagePath;
+      }
+      if (!alreadyTrackedInSession) {
         void fetch('/api/analytics/page-visit', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ path: pagePath, label: shortLabel }),
+          body: JSON.stringify({ path: pagePath, label: shortLabel, visitorId }),
           keepalive: true,
         }).catch(() => {});
       }
