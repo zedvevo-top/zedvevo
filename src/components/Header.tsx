@@ -24,6 +24,7 @@ import {
   ArrowRight,
   Share2,
   Check,
+  Heart,
 } from 'lucide-react';
 import { useZedvevo } from '../context/ZedvevoContext';
 import { SmartImage } from './SmartImage';
@@ -600,6 +601,16 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                         >
                           <User className="w-4 h-4 text-blue-200" /> {navLabels.profile || 'Profile'} & Account
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowProfileMenu(false);
+                            window.dispatchEvent(new CustomEvent('zedvevo:open-contribute'));
+                          }}
+                          className="w-full text-left px-4 py-2.5 text-xs font-bold text-rose-100 hover:bg-rose-500/25 flex items-center gap-2.5"
+                        >
+                          <Heart className="w-4 h-4 text-rose-300 fill-rose-300/60" /> Contribute
+                        </button>
                         <div className="border-t border-white/10 my-1" />
                         <button
                           type="button"
@@ -720,6 +731,18 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                 >
                   <User className="w-4 h-4 text-blue-200" />
                   <span>Profile & Account</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDrawerOpen(false);
+                    window.dispatchEvent(new CustomEvent('zedvevo:open-contribute'));
+                  }}
+                  className="w-full text-left px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-3 bg-rose-500/20 text-rose-100 hover:bg-rose-500/35 transition-colors"
+                >
+                  <Heart className="w-4 h-4 text-rose-300 fill-rose-300/70" />
+                  <span>Contribute</span>
                 </button>
 
                 {isAdmin && (

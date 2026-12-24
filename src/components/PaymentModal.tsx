@@ -9,6 +9,9 @@ import {
   Clock,
   XCircle,
   WifiOff,
+  CreditCard,
+  ExternalLink,
+  Globe,
 } from 'lucide-react';
 import { useZedvevo, getEffectiveUploadFee } from '../context/ZedvevoContext';
 import { MobileMoneyNetwork } from '../types';
@@ -16,6 +19,15 @@ import {
   initiateLipilaUploadPaymentApi,
   pollLipilaPaymentStatusApi,
 } from '../services/uploadService';
+import { initiateLipilaCardPaymentApi } from '../services/auditLogService';
+import {
+  AFRICAN_AND_GLOBAL_COUNTRIES,
+  ZAMBIA_COUNTRY,
+  fetchDetectedCountryInfo,
+  findCountryInfo,
+  formatZmwWithLocal,
+  isZambiaCountry,
+} from '../utils/africanCountries';
 
 export interface VerifiedUploadPaymentProof {
   uploadAuthToken: string;
@@ -90,6 +102,9 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   const activeFeeZmw = isAdmin ? 0 : getEffectiveUploadFee(adminSettings, uploadType);
   const isFreeUpload = isAdmin || activeFeeZmw <= 0;
 
+  const [countryCode, setCountryCode] = useState<string>(ZAMBIA_COUNTRY.code);
+  const [payMethod, setPayMethod] = useState<'mobile_money' | 'card'>('mobile_money');
+  const [cardCheckoutUrl, setCardCheckoutUrl] = useState('');
   const [network, setNetwork] = useState<MobileMoneyNetwork>('MTN Mobile Money');
   const [phoneNumber, setPhoneNumber] = useState('');
   const [phase, setPhase] = useState<
@@ -101,6 +116,24 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     | 'failed'
     | 'network_error'
   >(preVerifiedProof ? 'verified' : 'select');
+
+  const selectedCountry = findCountryInfo(countryCode);
+  const isZm = isZambiaCountry(selectedCountry.code);
+
+  useEffect(() => {
+    void fetchDetectedCountryInfo().then((info) => {
+      setCountryCode(info.code);
+      if (!isZambiaCountry(info.code)) {
+        setPayMethod('card');
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!isZm && payMethod !== 'card') {
+      setPayMethod('card');
+    }
+  }, [isZm, payMethod]);
 
   const [paymentReference, setPaymentReference] = useState(preVerifiedProof?.paymentReference || '');
   const [merchantAccount, setMerchantAccount] = useState('');
@@ -114,10 +147,12 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   const verifiedNotifiedRef = useRef(false);
   const lastFailedNotifiedRef = useRef('');
   const pollStartRef = useRef<number>(0);
+  const consecutiveLookupFailRef = useRef<number>(0);
 
   useEffect(() => {
     verifiedNotifiedRef.current = false;
     lastFailedNotifiedRef.current = '';
+    consecutiveLookupFailRef.current = 0;
   }, [uploadId]);
 
   const notifyVerifiedOnce = useCallback(
@@ -278,6 +313,41 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             statusMessage: 'Payment prompt expired or timed out before confirmation.',
           }).catch(() => {});
           notifyFailedOnce('timeout', timeoutReason, refToCheck);
+          return;
+        }
+
+        if (statusRes.gatewayLookupFailed) {
+          consecutiveLookupFailRef.current += 1;
+          const isHardRejection =
+            typeof statusRes.gatewayHttpStatus === 'number' &&
+            statusRes.gatewayHttpStatus >= 400 &&
+            statusRes.gatewayHttpStatus < 500 &&
+            statusRes.gatewayHttpStatus !== 429;
+          const failThreshold = isHardRejection ? 4 : 10;
+          if (consecutiveLookupFailRef.current >= failThreshold) {
+            const failReason =
+              statusRes.failureReason ||
+              statusRes.message ||
+              'Payment could not be confirmed by Lipila. The upload has been cancelled — please retry payment.';
+            setFailedStatusKind('failed');
+            setPhase('failed');
+            setErrorDetail(failReason);
+            void createOrUpdateUploadPayment({
+              uploadId,
+              uploadType,
+              title,
+              paymentMethod: network,
+              phoneNumber: phoneNumber.trim(),
+              paymentReference: refToCheck,
+              status: 'failed',
+              workflowStatus: 'PAYMENT_FAILED',
+              failureReason: failReason,
+              statusMessage: failReason,
+            }).catch(() => {});
+            notifyFailedOnce('failed', failReason, refToCheck);
+          }
+        } else {
+          consecutiveLookupFailRef.current = 0;
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Unable to reach payment verification server.';
@@ -326,6 +396,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   useEffect(() => {
     if (phase !== 'awaiting_approval' || !paymentReference) return;
     pollStartRef.current = Date.now();
+    consecutiveLookupFailRef.current = 0;
     setPollElapsedSec(0);
     setPollTimedOut(false);
     const immediateTimer = window.setTimeout(() => {
@@ -337,7 +408,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
       if (elapsed >= 180) {
         setPollTimedOut(true);
         setFailedStatusKind('timeout');
-        const timeoutMsg = 'Payment confirmation timed out after 3 minutes. Tap Re-Check Status if you approved it, or Retry Payment.';
+        const timeoutMsg = 'Payment confirmation timed out after 3 minutes. Upload cancelled — tap Re-Check Status if you approved it, or Retry Payment.';
         setErrorDetail(timeoutMsg);
         setPhase('failed');
         window.clearInterval(interval);
@@ -354,6 +425,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           failureReason: timeoutMsg,
           statusMessage: timeoutMsg,
         }).catch(() => {});
+        notifyFailedOnce('timeout', timeoutMsg, paymentReference);
         return;
       }
       void checkStatusOnce(paymentReference);
@@ -362,7 +434,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
       window.clearTimeout(immediateTimer);
       window.clearInterval(interval);
     };
-  }, [phase, paymentReference, checkStatusOnce, uploadId, uploadType, title, network, phoneNumber, createOrUpdateUploadPayment]);
+  }, [phase, paymentReference, checkStatusOnce, notifyFailedOnce, uploadId, uploadType, title, network, phoneNumber, createOrUpdateUploadPayment]);
 
   const handleInitiatePayment = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -373,8 +445,9 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
       return;
     }
 
+    const activeMode = isZm ? payMethod : 'card';
     const cleanPhone = phoneNumber.trim();
-    if (!isFreeUpload && !cleanPhone) {
+    if (!isFreeUpload && activeMode === 'mobile_money' && !cleanPhone) {
       setErrorDetail('Enter your Mobile Money phone number (e.g. 097xxxxxxx).');
       return;
     }
@@ -388,6 +461,28 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         status: isFreeUpload ? 'processing' : 'awaiting_payment',
         feeZmw: activeFeeZmw,
       }).catch(() => {});
+
+      if (!isFreeUpload && activeMode === 'card') {
+        const cardRes = await initiateLipilaCardPaymentApi({
+          purpose: uploadType,
+          uploadId,
+          title: title || (uploadType === 'song' ? 'Untitled Song' : 'Untitled Video'),
+          countryCode: selectedCountry.code,
+          countryName: selectedCountry.name,
+          currency: selectedCountry.currency,
+          customerName: currentProfile.displayName || firebaseUser.email || 'Artist',
+        });
+        setPaymentReference(cardRes.paymentReference);
+        setCardCheckoutUrl(cardRes.checkoutUrl || '');
+        setMerchantInstructions(
+          cardRes.checkoutUrl
+            ? 'Open the secure Visa/Mastercard checkout page below to pay and automatically continue your upload.'
+            : cardRes.message || 'Complete your card payment to publish your upload.'
+        );
+        setPhase('awaiting_approval');
+        return;
+      }
+      setCardCheckoutUrl('');
 
       const res = await initiateLipilaUploadPaymentApi({
         uploadId,
@@ -576,6 +671,11 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
               </>
             )}
           </p>
+          {!isFreeUpload && !isZm && (
+            <p className="text-[11px] font-semibold text-[#236BCE] mt-0.5 tabular-nums">
+              {formatZmwWithLocal(activeFeeZmw, selectedCountry)}
+            </p>
+          )}
         </div>
 
         {integrationsStatus && !integrationsStatus.lipila.configured && !isFreeUpload && (
@@ -605,44 +705,118 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             ) : (
               <>
                 <div>
-                  <label className="block text-xs font-bold text-[#071B3A] mb-2">
-                    Select Zambian Mobile Money Network
+                  <label className="block text-xs font-bold text-[#071B3A] mb-1">
+                    Country &amp; Currency
                   </label>
-                  <div className="space-y-2">
-                    {MOBILE_NETWORKS.map((net) => (
-                      <button
-                        key={net.name}
-                        type="button"
-                        onClick={() => setNetwork(net.name)}
-                        className={`w-full p-3 rounded-2xl border text-left flex items-center justify-between transition-all ${
-                          network === net.name
-                            ? 'border-[#236BCE] bg-[#EDF3FC] text-[#071B3A]'
-                            : 'border-[#DCE6F2] bg-white text-[#142238] hover:bg-[#F5F7FA]'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5">
-                          <Smartphone className="w-4 h-4 text-[#236BCE]" />
-                          <span className="text-xs font-extrabold">{net.name}</span>
-                        </div>
-                        <span className="text-[11px] font-semibold text-[#5A6B82]">{net.hint}</span>
-                      </button>
-                    ))}
+                  <div className="flex items-center gap-2 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2">
+                    <Globe className="w-4 h-4 text-[#236BCE] shrink-0" />
+                    <select
+                      value={selectedCountry.code}
+                      onChange={(e) => {
+                        const info = findCountryInfo(e.target.value);
+                        setCountryCode(info.code);
+                        if (!isZambiaCountry(info.code)) setPayMethod('card');
+                      }}
+                      className="w-full bg-transparent text-xs font-semibold text-[#142238] focus:outline-none"
+                    >
+                      <optgroup label="African Countries">
+                        {AFRICAN_AND_GLOBAL_COUNTRIES.filter((c) => c.region === 'africa').map((c) => (
+                          <option key={c.code} value={c.code}>
+                            {c.name} ({c.currency})
+                          </option>
+                        ))}
+                      </optgroup>
+                      <optgroup label="International">
+                        {AFRICAN_AND_GLOBAL_COUNTRIES.filter((c) => c.region === 'international').map((c) => (
+                          <option key={c.code} value={c.code}>
+                            {c.name} ({c.currency})
+                          </option>
+                        ))}
+                      </optgroup>
+                    </select>
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-[#071B3A] mb-1">
-                    Mobile Money Number
+                  <label className="block text-xs font-bold text-[#071B3A] mb-1.5">
+                    Payment Method
                   </label>
-                  <input
-                    type="tel"
-                    required
-                    value={phoneNumber}
-                    onChange={(e) => setPhoneNumber(e.target.value)}
-                    placeholder="e.g. 0977123456 or +260977123456"
-                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm font-semibold text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
-                  />
+                  {isZm ? (
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setPayMethod('mobile_money')}
+                        className={`p-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
+                          payMethod === 'mobile_money'
+                            ? 'bg-[#EDF3FC] border-[#236BCE] text-[#071B3A]'
+                            : 'bg-[#F5F7FA] border-[#DCE6F2] text-[#5A6B82]'
+                        }`}
+                      >
+                        <Smartphone className="w-4 h-4 text-[#236BCE]" /> Mobile Money
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPayMethod('card')}
+                        className={`p-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
+                          payMethod === 'card'
+                            ? 'bg-[#EDF3FC] border-[#236BCE] text-[#071B3A]'
+                            : 'bg-[#F5F7FA] border-[#DCE6F2] text-[#5A6B82]'
+                        }`}
+                      >
+                        <CreditCard className="w-4 h-4 text-[#236BCE]" /> Visa / Mastercard
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="p-3 rounded-xl border border-[#236BCE] bg-[#EDF3FC] text-xs font-bold text-[#071B3A] flex items-center gap-2">
+                      <CreditCard className="w-4 h-4 text-[#236BCE] shrink-0" />
+                      Visa / Mastercard (Required outside Zambia)
+                    </div>
+                  )}
                 </div>
+
+                {isZm && payMethod === 'mobile_money' && (
+                  <>
+                    <div>
+                      <label className="block text-xs font-bold text-[#071B3A] mb-2">
+                        Select Zambian Mobile Money Network
+                      </label>
+                      <div className="space-y-2">
+                        {MOBILE_NETWORKS.map((net) => (
+                          <button
+                            key={net.name}
+                            type="button"
+                            onClick={() => setNetwork(net.name)}
+                            className={`w-full p-3 rounded-2xl border text-left flex items-center justify-between transition-all ${
+                              network === net.name
+                                ? 'border-[#236BCE] bg-[#EDF3FC] text-[#071B3A]'
+                                : 'border-[#DCE6F2] bg-white text-[#142238] hover:bg-[#F5F7FA]'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2.5">
+                              <Smartphone className="w-4 h-4 text-[#236BCE]" />
+                              <span className="text-xs font-extrabold">{net.name}</span>
+                            </div>
+                            <span className="text-[11px] font-semibold text-[#5A6B82]">{net.hint}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-[#071B3A] mb-1">
+                        Mobile Money Number
+                      </label>
+                      <input
+                        type="tel"
+                        required
+                        value={phoneNumber}
+                        onChange={(e) => setPhoneNumber(e.target.value)}
+                        placeholder="e.g. 0977123456 or +260977123456"
+                        className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm font-semibold text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
+                      />
+                    </div>
+                  </>
+                )}
               </>
             )}
 
@@ -661,12 +835,16 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
               {phase === 'initiating'
                 ? isFreeUpload
                   ? 'Activating Free Upload...'
-                  : 'Requesting Mobile Money Prompt...'
+                  : isZm && payMethod === 'mobile_money'
+                    ? 'Requesting Mobile Money Prompt...'
+                    : 'Opening Secure Card Checkout...'
                 : isAdmin
                   ? 'Continue Free & Upload Now (Admin)'
                   : activeFeeZmw <= 0
                     ? 'Continue Free & Upload Now'
-                    : `Pay K${activeFeeZmw} via Mobile Money`}
+                    : isZm && payMethod === 'mobile_money'
+                      ? `Pay K${activeFeeZmw} via Mobile Money`
+                      : `Pay K${activeFeeZmw} via Visa / Mastercard`}
             </button>
 
             <button
@@ -685,15 +863,21 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             <div className="bg-[#EDF3FC] border border-[#236BCE]/30 rounded-2xl p-4 space-y-2.5 text-xs">
               <div className="flex items-center gap-2 font-extrabold text-[#071B3A]">
                 <Clock className="w-4 h-4 text-[#236BCE]" />
-                Approve K{activeFeeZmw} Payment on Your Phone
+                {cardCheckoutUrl
+                  ? `Complete K${activeFeeZmw} Card Checkout`
+                  : `Approve K${activeFeeZmw} Payment on Your Phone`}
               </div>
               <div className="grid grid-cols-2 gap-y-1.5 text-[11px]">
                 <span className="text-[#5A6B82]">Amount:</span>
                 <span className="font-bold text-[#071B3A] tabular-nums">K{activeFeeZmw} ZMW</span>
-                <span className="text-[#5A6B82]">Network:</span>
-                <span className="font-bold text-[#071B3A]">{network}</span>
-                <span className="text-[#5A6B82]">Phone Number:</span>
-                <span className="font-bold text-[#071B3A]">{phoneNumber}</span>
+                <span className="text-[#5A6B82]">Method:</span>
+                <span className="font-bold text-[#071B3A]">{cardCheckoutUrl ? 'Visa / Mastercard' : network}</span>
+                {!cardCheckoutUrl && (
+                  <>
+                    <span className="text-[#5A6B82]">Phone Number:</span>
+                    <span className="font-bold text-[#071B3A]">{phoneNumber}</span>
+                  </>
+                )}
                 <span className="text-[#5A6B82]">Reference:</span>
                 <span className="font-mono font-bold text-[#071B3A] break-all">{paymentReference}</span>
                 {merchantAccount && (
@@ -703,6 +887,16 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                   </>
                 )}
               </div>
+              {cardCheckoutUrl && (
+                <a
+                  href={cardCheckoutUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center justify-center gap-2 w-full bg-[#236BCE] hover:bg-[#1D5BB3] text-white font-extrabold py-2.5 rounded-xl text-xs"
+                >
+                  Open Secure Card Checkout <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              )}
               {merchantInstructions && (
                 <p className="text-[11px] text-[#142238] bg-white rounded-xl p-2.5 border border-[#DCE6F2]">
                   {merchantInstructions}

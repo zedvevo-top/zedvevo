@@ -13,9 +13,17 @@ import {
   Video,
   Building2,
   Sparkles,
+  Globe,
 } from 'lucide-react';
 import { useZedvevo } from '../context/ZedvevoContext';
 import { AccountRole } from '../types';
+import {
+  AFRICAN_AND_GLOBAL_COUNTRIES,
+  ZAMBIA_COUNTRY,
+  fetchDetectedCountryInfo,
+  findCountryInfo,
+  isZambiaCountry,
+} from '../utils/africanCountries';
 
 export const AuthModal: React.FC = () => {
   const {
@@ -38,7 +46,9 @@ export const AuthModal: React.FC = () => {
   // Artist / Creator Onboarding Fields
   const [artistName, setArtistName] = useState('');
   const [genre, setGenre] = useState('Afropop / Zed Beats');
-  const [country, setCountry] = useState('Zambia');
+  const [countryCode, setCountryCode] = useState<string>(ZAMBIA_COUNTRY.code);
+  const [country, setCountry] = useState(ZAMBIA_COUNTRY.name);
+  const [detectedOnce, setDetectedOnce] = useState(false);
   const [city, setCity] = useState('');
   const [bio, setBio] = useState('');
   const [photoFile, setPhotoFile] = useState<File | null>(null);
@@ -53,8 +63,15 @@ export const AuthModal: React.FC = () => {
       setTab(authModalMode === 'register' ? 'register' : 'login');
       setErrorMsg('');
       setInfoMsg('');
+      if (!detectedOnce) {
+        setDetectedOnce(true);
+        void fetchDetectedCountryInfo().then((info) => {
+          setCountryCode(info.code);
+          setCountry(info.name);
+        });
+      }
     }
-  }, [isAuthModalOpen, authModalMode]);
+  }, [isAuthModalOpen, authModalMode, detectedOnce]);
 
   useEffect(() => {
     if (!photoFile) {
@@ -158,25 +175,45 @@ export const AuthModal: React.FC = () => {
     }
   };
 
+  const selectedCountry = findCountryInfo(countryCode || country);
+  const isZmCountry = isZambiaCountry(selectedCountry.code);
+  const brandLogoUrl = (adminSettings.logoUrl || adminSettings.playerLogoUrl || '/assets/zedvevo-logo.svg').trim();
+
   return (
     <div className="fixed inset-0 z-50 bg-[#071B3A]/65 backdrop-blur-sm flex items-center justify-center p-4">
       <div className="ios-sheet max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 md:p-7 space-y-5 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-[#E8EEF6] pb-3">
-          <div>
-            <p className="text-[11px] font-bold uppercase tracking-wider text-[#236BCE]">Zedvevo Account</p>
-            <h2 className="font-display text-xl font-extrabold text-[#071B3A]">
-              {tab === 'login'
-                ? 'Sign In to Zedvevo'
-                : tab === 'register'
-                ? 'Create Zedvevo Account'
-                : 'Reset Your Password'}
-            </h2>
+        <div className="flex items-start justify-between border-b border-[#E8EEF6] pb-3.5 gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-12 h-12 rounded-2xl bg-[#071B3A] border border-[#1E3B63] shadow-md flex items-center justify-center p-1.5 shrink-0 overflow-hidden">
+              <img
+                src={brandLogoUrl}
+                alt="Zedvevo"
+                className="w-full h-full object-contain"
+                onError={(e) => {
+                  const img = e.currentTarget;
+                  if (!img.dataset.fallback) {
+                    img.dataset.fallback = '1';
+                    img.src = '/assets/zedvevo-icon-192.png';
+                  }
+                }}
+              />
+            </div>
+            <div className="min-w-0">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#236BCE]">Zedvevo Account</p>
+              <h2 className="font-display text-xl font-extrabold text-[#071B3A] leading-tight">
+                {tab === 'login'
+                  ? 'Sign In to Zedvevo'
+                  : tab === 'register'
+                  ? 'Create Zedvevo Account'
+                  : 'Reset Your Password'}
+              </h2>
+            </div>
           </div>
           <button
             type="button"
             onClick={closeAuthModal}
             aria-label="Close"
-            className="w-9 h-9 rounded-full bg-[#F5F7FA] hover:bg-[#EAF0F8] flex items-center justify-center text-[#5A6B82]"
+            className="w-9 h-9 rounded-full bg-[#F5F7FA] hover:bg-[#EAF0F8] flex items-center justify-center text-[#5A6B82] shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -490,6 +527,46 @@ export const AuthModal: React.FC = () => {
                   </div>
                 </div>
 
+                <div>
+                  <label className="block text-xs font-bold text-[#071B3A] mb-1">
+                    Country &amp; Local Currency *
+                  </label>
+                  <div className="flex items-center gap-2 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2">
+                    <Globe className="w-4 h-4 text-[#236BCE] shrink-0" />
+                    <select
+                      required
+                      value={selectedCountry.code}
+                      onChange={(e) => {
+                        const info = findCountryInfo(e.target.value);
+                        setCountryCode(info.code);
+                        setCountry(info.name);
+                      }}
+                      className="w-full bg-transparent text-sm text-[#142238] font-medium focus:outline-none"
+                    >
+                      <optgroup label="African Countries">
+                        {AFRICAN_AND_GLOBAL_COUNTRIES.filter((c) => c.region === 'africa').map((c) => (
+                          <option key={c.code} value={c.code}>
+                            {c.name} ({c.currency} · {c.symbol})
+                          </option>
+                        ))}
+                      </optgroup>
+                      <optgroup label="International">
+                        {AFRICAN_AND_GLOBAL_COUNTRIES.filter((c) => c.region === 'international').map((c) => (
+                          <option key={c.code} value={c.code}>
+                            {c.name} ({c.currency} · {c.symbol})
+                          </option>
+                        ))}
+                      </optgroup>
+                    </select>
+                  </div>
+                  <p className="mt-1 text-[11px] text-[#5A6B82]">
+                    Currency: <span className="font-bold text-[#071B3A]">{selectedCountry.currency}</span> · Payments:{' '}
+                    <span className="font-bold text-[#236BCE]">
+                      {isZmCountry ? 'Mobile Money & Visa/Mastercard' : 'Visa / Mastercard'}
+                    </span>
+                  </p>
+                </div>
+
                 {isCreatorOrProRole && (
                   <div className="bg-[#F5F7FA] border border-[#DCE6F2] rounded-2xl p-4 space-y-3">
                     <p className="text-xs font-extrabold text-[#071B3A] flex items-center gap-1.5">
@@ -533,25 +610,14 @@ export const AuthModal: React.FC = () => {
                           className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
                         />
                       </div>
-                      <div>
-                        <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Country *</label>
-                        <input
-                          type="text"
-                          required={isCreatorOrProRole}
-                          value={country}
-                          onChange={(e) => setCountry(e.target.value)}
-                          placeholder="Zambia"
-                          className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
-                        />
-                      </div>
-                      <div>
+                      <div className="sm:col-span-2">
                         <label className="block text-[11px] font-bold text-[#071B3A] mb-1">City *</label>
                         <input
                           type="text"
                           required={isCreatorOrProRole}
                           value={city}
                           onChange={(e) => setCity(e.target.value)}
-                          placeholder="Lusaka, Kitwe, Ndola..."
+                          placeholder={isZmCountry ? 'Lusaka, Kitwe, Ndola...' : 'Enter your city...'}
                           className="w-full bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
                         />
                       </div>

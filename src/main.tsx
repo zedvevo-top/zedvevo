@@ -92,16 +92,20 @@ if (typeof window !== 'undefined') {
   });
 }
 
-// Clean up any lingering legacy service workers across all browsers so network requests are never intercepted or cached
+// Keep /sw.js active strictly for Web Push notifications (zero fetch caching) and remove any other legacy service workers
 if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
   navigator.serviceWorker
     .getRegistrations()
     .then((registrations) => {
       for (const registration of registrations) {
-        registration.unregister().catch(() => {});
+        const scriptUrl = registration.active?.scriptURL || registration.waiting?.scriptURL || registration.installing?.scriptURL || '';
+        if (scriptUrl && !scriptUrl.endsWith('/sw.js')) {
+          registration.unregister().catch(() => {});
+        }
       }
     })
     .catch(() => {});
+  navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
 }
 
 // Wipe Cache Storage on browser boot

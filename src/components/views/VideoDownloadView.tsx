@@ -475,13 +475,13 @@ export const VideoDownloadView: React.FC<VideoDownloadViewProps> = ({
     try {
       const created = await startDownloadConversionJob({
         mediaId: activeVideoMeta.id,
-        mediaType: 'video',
+        mediaType: resolved.probe?.mediaKind === 'audio' ? 'song' : 'video',
         title: activeVideoMeta.title,
         artistName: activeVideoMeta.artistName,
         albumArtist: activeVideoMeta.artistName,
         fileUrl: resolved.video.resolvedFileUrl,
         coverUrl: activeVideoMeta.thumbnailUrl || '',
-        album: 'Zedvevo Video',
+        album: resolved.license || 'Zedvevo Video',
         format: chosenQuality.format,
         qualityId: chosenQuality.id,
         bitrateKbps: chosenQuality.bitrateKbps,
@@ -743,24 +743,63 @@ export const VideoDownloadView: React.FC<VideoDownloadViewProps> = ({
                     canDownloadAuthorized ? 'text-emerald-700' : 'text-[#5A6B82]'
                   }`}
                 >
-                  {resolving ? 'Checking...' : canDownloadAuthorized ? 'Authorized' : 'Stream Only'}
+                  {resolving
+                    ? 'Checking...'
+                    : canDownloadAuthorized
+                      ? resolved?.authorizationStatus === 'licensed_provider'
+                        ? 'Licensed Download'
+                        : resolved?.authorizationStatus === 'authorized_direct'
+                          ? 'Authorized Source'
+                          : 'Authorized'
+                      : resolved?.authorizationStatus === 'disabled_by_creator'
+                        ? 'Disabled'
+                        : 'Preview Only'}
                 </span>
               </div>
 
               {!resolving && !canDownloadAuthorized && (
-                <div className="p-4 rounded-2xl bg-[#F5F7FA] border border-[#DCE6F2] space-y-2.5">
+                <div className="p-4 rounded-2xl bg-[#F5F7FA] border border-[#DCE6F2] space-y-3">
                   <div className="flex items-start gap-2.5">
                     <Lock className="w-4 h-4 text-[#236BCE] shrink-0 mt-0.5" />
                     <div className="space-y-1">
                       <p className="text-xs font-bold text-[#071B3A]">
-                        Streaming Preview Ready · Download Requires Rights-Holder Source
+                        {resolved?.authorizationStatus === 'disabled_by_creator'
+                          ? 'Downloads Disabled by Rights Holder'
+                          : 'Preview Available · Direct Download Not Authorized'}
                       </p>
                       <p className="text-xs text-[#475569] leading-relaxed">
                         {resolved?.reason ||
-                          'MP4 and MP3 offline downloads are enabled only for authorized source video files uploaded by creators or admins on Zedvevo.'}
+                          'MP4 and MP3 offline downloads are enabled only for authorized Zedvevo uploads, licensed providers (Audius / Internet Archive), or direct creator-authorized HTTPS MP3/MP4 URLs.'}
                       </p>
                     </div>
                   </div>
+                  {Array.isArray(resolved?.alternatives) && resolved.alternatives.length > 0 && (
+                    <div className="pt-2.5 border-t border-[#DCE6F2] space-y-2">
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-[#1D5EC2]">
+                        Authorized Downloadable Alternatives
+                      </p>
+                      <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                        {resolved.alternatives.map((alt) => (
+                          <button
+                            key={alt.id}
+                            type="button"
+                            onClick={() => handleUrlInputChange(alt.downloadUrl)}
+                            className="w-full text-left p-2.5 rounded-xl bg-white hover:bg-[#EDF3FC] border border-[#DCE6F2] flex items-center justify-between gap-2 transition-colors"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-xs font-bold text-[#071B3A] truncate">{alt.title}</p>
+                              <p className="text-[11px] text-[#5A6B82] truncate">
+                                {alt.artistName} · {alt.providerLabel}
+                              </p>
+                            </div>
+                            <span className="shrink-0 px-2 py-1 rounded-lg bg-[#236BCE]/10 text-[#1D5EC2] text-[10px] font-extrabold">
+                              {alt.format}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -811,56 +850,56 @@ export const VideoDownloadView: React.FC<VideoDownloadViewProps> = ({
                 </div>
               )}
 
-              {/* Primary Download Buttons */}
-              <div className="space-y-2.5">
-                <button
-                  type="button"
-                  data-zedvevo-download-cta="true"
-                  disabled={!canDownloadAuthorized || !activeMp4Quality || isBusy}
-                  onClick={() => void handleDownloadFormat('mp4')}
-                  className="w-full min-h-[50px] px-4 py-3 rounded-2xl bg-gradient-to-r from-[#071B3A] to-[#236BCE] hover:from-[#0E2B5C] hover:to-[#3B82F6] disabled:opacity-45 disabled:cursor-not-allowed text-white text-sm font-extrabold flex items-center justify-between gap-2 shadow-md transition-all"
-                >
-                  <span className="inline-flex items-center gap-2">
-                    {isBusy && activeFormatJob === 'mp4' ? (
-                      <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                    ) : (
-                      <Film className="w-4 h-4 shrink-0" />
-                    )}
-                    <span>MP4 – Download Video</span>
-                  </span>
-                  <span className="text-xs font-mono text-blue-100 tabular-nums shrink-0">
-                    {activeMp4Quality?.estimatedBytes
-                      ? formatBytes(activeMp4Quality.estimatedBytes)
-                      : activeMp4Quality
-                        ? 'HD'
-                        : 'Unavailable'}
-                  </span>
-                </button>
+              {/* Primary Download Buttons — shown only for authorized downloadable media */}
+              {canDownloadAuthorized && (
+                <div className="space-y-2.5">
+                  {activeMp4Quality && (
+                    <button
+                      type="button"
+                      data-zedvevo-download-cta="true"
+                      disabled={isBusy}
+                      onClick={() => void handleDownloadFormat('mp4')}
+                      className="w-full min-h-[50px] px-4 py-3 rounded-2xl bg-gradient-to-r from-[#071B3A] to-[#236BCE] hover:from-[#0E2B5C] hover:to-[#3B82F6] disabled:opacity-45 disabled:cursor-not-allowed text-white text-sm font-extrabold flex items-center justify-between gap-2 shadow-md transition-all"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        {isBusy && activeFormatJob === 'mp4' ? (
+                          <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                        ) : (
+                          <Film className="w-4 h-4 shrink-0" />
+                        )}
+                        <span>MP4 – Download Video</span>
+                      </span>
+                      <span className="text-xs font-mono text-blue-100 tabular-nums shrink-0">
+                        {activeMp4Quality.estimatedBytes ? formatBytes(activeMp4Quality.estimatedBytes) : 'HD'}
+                      </span>
+                    </button>
+                  )}
 
-                <button
-                  type="button"
-                  data-zedvevo-download-cta="true"
-                  disabled={!canDownloadAuthorized || !activeMp3Quality || isBusy}
-                  onClick={() => void handleDownloadFormat('mp3')}
-                  className="w-full min-h-[50px] px-4 py-3 rounded-2xl bg-[#EDF3FC] hover:bg-[#DCE8FA] disabled:opacity-45 disabled:cursor-not-allowed border border-[#B9D2F5] text-[#071B3A] text-sm font-extrabold flex items-center justify-between gap-2 transition-all"
-                >
-                  <span className="inline-flex items-center gap-2">
-                    {isBusy && activeFormatJob === 'mp3' ? (
-                      <Loader2 className="w-4 h-4 animate-spin text-[#236BCE] shrink-0" />
-                    ) : (
-                      <Music2 className="w-4 h-4 text-[#236BCE] shrink-0" />
-                    )}
-                    <span>MP3 – Download Audio</span>
-                  </span>
-                  <span className="text-xs font-mono text-[#1D5EC2] tabular-nums shrink-0">
-                    {activeMp3Quality?.estimatedBytes
-                      ? formatBytes(activeMp3Quality.estimatedBytes)
-                      : activeMp3Quality
-                        ? `${activeMp3Quality.bitrateKbps || 192} kbps`
-                        : 'Unavailable'}
-                  </span>
-                </button>
-              </div>
+                  {activeMp3Quality && (
+                    <button
+                      type="button"
+                      data-zedvevo-download-cta="true"
+                      disabled={isBusy}
+                      onClick={() => void handleDownloadFormat('mp3')}
+                      className="w-full min-h-[50px] px-4 py-3 rounded-2xl bg-[#EDF3FC] hover:bg-[#DCE8FA] disabled:opacity-45 disabled:cursor-not-allowed border border-[#B9D2F5] text-[#071B3A] text-sm font-extrabold flex items-center justify-between gap-2 transition-all"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        {isBusy && activeFormatJob === 'mp3' ? (
+                          <Loader2 className="w-4 h-4 animate-spin text-[#236BCE] shrink-0" />
+                        ) : (
+                          <Music2 className="w-4 h-4 text-[#236BCE] shrink-0" />
+                        )}
+                        <span>MP3 – Download Audio</span>
+                      </span>
+                      <span className="text-xs font-mono text-[#1D5EC2] tabular-nums shrink-0">
+                        {activeMp3Quality.estimatedBytes
+                          ? formatBytes(activeMp3Quality.estimatedBytes)
+                          : `${activeMp3Quality.bitrateKbps || 192} kbps`}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              )}
 
               {/* Real-time Processing & Download Progress */}
               {job && (job.status === 'queued' || job.status === 'processing' || savingToDevice) && (

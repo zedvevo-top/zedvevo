@@ -81,6 +81,36 @@ export interface UserPrivate {
   updatedAt?: unknown;
 }
 
+export interface ArtworkClaimRequest {
+  id: string;
+  title: string;
+  projectType: 'single' | 'ep' | 'album' | 'video' | 'promo';
+  description: string;
+  status: 'pending' | 'in_progress' | 'completed';
+  submittedAt: string;
+  notes?: string;
+}
+
+export interface ArtistMembershipRecord {
+  userId: string;
+  email: string;
+  displayName: string;
+  plan: 'annual_k250';
+  status: 'active' | 'expired' | 'revoked';
+  amountPaidZmw: number;
+  paymentReference: string;
+  providerTransactionId?: string;
+  startedAt: string;
+  expiresAt: string;
+  freeUploadsEnabled: boolean;
+  freePromotionEnabled: boolean;
+  freeArtworksTotal: number;
+  freeArtworksUsed: number;
+  artworkRequests: ArtworkClaimRequest[];
+  updatedAt: string;
+  updatedBy?: string;
+}
+
 export interface ThumbnailVariants {
   cover1000?: string;
   thumb1280?: string;

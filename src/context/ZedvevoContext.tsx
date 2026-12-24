@@ -1,5 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useMemo } from 'react';
 import { broadcastLiveDataSync, clearStaleLocalDataCaches, purgeStaleBrowserCaches } from '../utils/refreshHelper';
+import { triggerPushEventApi } from '../services/pushService';
+import { recordAdminLogToServer } from '../services/auditLogService';
 import {
   User,
   onAuthStateChanged,
@@ -551,7 +553,7 @@ export function getEffectiveUploadFee(
 const DEFAULT_SETTINGS: AdminSettings = {
   songPublishFeeZmw: 12,
   videoPublishFeeZmw: 12,
-  annualPlanFeeZmw: 100,
+  annualPlanFeeZmw: 250,
   platformCommissionPct: 20,
   adsterraPopunderUrl: '',
   appName: 'Zedvevo',
@@ -5118,6 +5120,12 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
 
       // Immediately update UI session state so the newly created user sees themselves logged in right away
+      void triggerPushEventApi({
+        category: 'registration',
+        title: `New ${params.role === 'listener' ? 'User' : params.role.charAt(0).toUpperCase() + params.role.slice(1)} Registered`,
+        body: `${chosenName} (${cleanEmail}) joined Zedvevo.`,
+        url: '/admin',
+      });
       const immediateProfile: PublicProfile = {
         uid: credUser.uid,
         displayName: chosenName,
@@ -6282,6 +6290,13 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setAllTracksAdmin((prev) => [localTrackRecord, ...prev.filter((t) => t.id !== id)]);
     if (data.isPublished) {
       setRawPublicTracks((prev) => [localTrackRecord, ...prev.filter((t) => t.id !== id)]);
+      void triggerPushEventApi({
+        category: 'song',
+        title: `New Song: ${data.title.trim()}`,
+        body: `${resolvedArtistName} just dropped a new track on Zedvevo. Tap to stream!`,
+        url: `/song/${slug || id}`,
+        image: /^https:\/\//i.test(validatedCover || '') ? validatedCover : undefined,
+      });
     }
 
     if (FIRESTORE_CATALOG_DISCONNECTED) {
@@ -7004,6 +7019,13 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     } as unknown as VideoItem;
     setMyVideos((prev) => [localVideo, ...prev.filter((v) => v.id !== id)]);
     setRawPublicVideos((prev) => [localVideo, ...prev.filter((v) => v.id !== id)]);
+    void triggerPushEventApi({
+      category: 'video',
+      title: `New Video: ${data.title.trim()}`,
+      body: `${resolvedArtistName} just published a new video on Zedvevo. Tap to watch!`,
+      url: `/video/${slug || id}`,
+      image: /^https:\/\//i.test(data.thumbnailUrl || '') ? data.thumbnailUrl : undefined,
+    });
     if (FIRESTORE_CATALOG_DISCONNECTED) {
       const syncRes = await syncOwnItemToSupabase('videos', {
         ...fullPayload,
@@ -10163,7 +10185,21 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       details,
       createdAt: new Date().toISOString(),
     };
-    setAdminLogs((prev) => [localLog, ...prev.filter((l) => l.id !== id)].slice(0, 120));
+    setAdminLogs((prev) => [localLog, ...prev.filter((l) => l.id !== id)].slice(0, 200));
+    const mirroredActivity: ActivityLog = {
+      id: `act_${id}`,
+      userId: firebaseUser.uid,
+      adminId: firebaseUser.uid,
+      adminEmail: firebaseUser.email || 'admin',
+      actionType: 'admin_settings_updated',
+      targetType,
+      affectedRecordId: targetId || id,
+      details: `${action}${details ? ` · ${details}` : ''}`,
+      timestamp: typeof localLog.createdAt === 'string' ? localLog.createdAt : new Date().toISOString(),
+    };
+    setActivityLogs((prev) => [mirroredActivity, ...prev.filter((a) => a.id !== mirroredActivity.id)].slice(0, 400));
+    // Persist durably in Supabase via server audit-log endpoint (always runs even when Firestore catalog is disconnected)
+    void recordAdminLogToServer({ action, targetType, targetId, details }).catch(() => {});
     if (FIRESTORE_CATALOG_DISCONNECTED) return;
     const payload = cleanObject({
       id,
@@ -10224,11 +10260,37 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           if (resp?.access_token) {
             resolve(resp.access_token);
           } else {
-            reject(new Error(resp?.error_description || resp?.error || 'Google did not grant YouTube OAuth permission.'));
+            const rawErr = resp?.error_description || resp?.error || 'Google did not grant YouTube OAuth permission.';
+            const origin = window.location.origin;
+            if (/origin_mismatch|redirect_uri_mismatch/i.test(rawErr)) {
+              reject(
+                new Error(
+                  `Google OAuth origin mismatch: add "${origin}" under Authorized JavaScript origins for your OAuth Client ID in Google Cloud Console, then wait a few minutes and retry.`
+                )
+              );
+            } else {
+              reject(new Error(rawErr));
+            }
           }
         },
         error_callback: (err) => {
-          reject(new Error(err?.message || err?.type || 'YouTube OAuth popup was closed or blocked.'));
+          const rawErr = err?.message || err?.type || 'YouTube OAuth popup was closed or blocked.';
+          const origin = window.location.origin;
+          if (/origin_mismatch/i.test(rawErr)) {
+            reject(
+              new Error(
+                `Google OAuth origin mismatch: add "${origin}" under Authorized JavaScript origins for your OAuth Client ID in Google Cloud Console.`
+              )
+            );
+          } else if (err?.type === 'popup_closed') {
+            reject(
+              new Error(
+                `YouTube OAuth popup closed. If Google showed "Error 400: origin_mismatch", add "${origin}" to Authorized JavaScript origins in Google Cloud Console.`
+              )
+            );
+          } else {
+            reject(new Error(rawErr));
+          }
         },
       });
       client.requestAccessToken({ prompt: 'select_account consent' });
@@ -12708,7 +12770,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         {
           songPublishFeeZmw: Number.isFinite(rawSongFee) && rawSongFee >= 0 ? Math.round(rawSongFee * 100) / 100 : 12,
           videoPublishFeeZmw: Number.isFinite(rawVideoFee) && rawVideoFee >= 0 ? Math.round(rawVideoFee * 100) / 100 : (Number.isFinite(rawSongFee) && rawSongFee >= 0 ? Math.round(rawSongFee * 100) / 100 : 12),
-          annualPlanFeeZmw: Number.isFinite(rawAnnualFee) && rawAnnualFee >= 0 ? rawAnnualFee : 100,
+          annualPlanFeeZmw: Number.isFinite(rawAnnualFee) && rawAnnualFee >= 0 ? rawAnnualFee : 250,
           platformCommissionPct:
             Number.isFinite(rawCommission) && rawCommission >= 0
               ? Math.min(100, rawCommission)
@@ -13701,6 +13763,14 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       });
       if (!res.ok) throw new Error(res.error || 'Could not save award nominee to Supabase.');
       logAdminAction(isEdit ? 'Updated Award Nominee' : 'Added Award Nominee', 'award_nominee', id, data.name);
+      if (!isEdit) {
+        void triggerPushEventApi({
+          category: 'nominee',
+          title: `New Award Nominee: ${data.name}`,
+          body: `${data.name} has been nominated in Zedvevo Local Awards! Tap to view & vote.`,
+          url: '/awards',
+        });
+      }
       return id;
     }
     try {

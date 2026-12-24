@@ -53,18 +53,48 @@ export async function probeDownloadMedia(params: {
     type: params.mediaType,
     mediaId: params.mediaId,
   });
-  const res = await fetch(`/api/downloads/probe?${qs.toString()}`, { cache: 'no-store' });
+  const headers = await getAuthHeaders();
+  const res = await fetch(`/api/downloads/probe?${qs.toString()}`, { headers, cache: 'no-store' });
   const data = (await res.json().catch(() => ({}))) as MediaProbeResponse;
   return data;
+}
+
+export interface AuthorizedAlternativeItem {
+  id: string;
+  provider: 'internet_archive' | 'audius' | 'jamendo';
+  providerLabel: string;
+  title: string;
+  artistName: string;
+  thumbnailUrl?: string;
+  duration?: string;
+  durationSec?: number;
+  mediaKind: 'audio' | 'video';
+  format: string;
+  license: string;
+  downloadUrl: string;
+  sourcePageUrl: string;
+  sizeBytes?: number;
 }
 
 export interface ResolvedVideoDownloadPayload {
   ok: boolean;
   recognized: boolean;
   authorized: boolean;
+  previewAvailable?: boolean;
+  provider?: string;
+  authorizationStatus?:
+    | 'authorized_zedvevo'
+    | 'authorized_direct'
+    | 'licensed_provider'
+    | 'preview_only'
+    | 'disabled_by_creator'
+    | 'missing_source'
+    | 'not_supported';
+  license?: string;
   reason?: string;
   error?: string;
   canonicalUrl?: string;
+  alternatives?: AuthorizedAlternativeItem[];
   video?: {
     id: string;
     slug?: string;
@@ -89,12 +119,22 @@ export async function resolveVideoDownloadUrl(params: {
   const qs = new URLSearchParams();
   if (params.url?.trim()) qs.set('url', params.url.trim());
   if (params.id?.trim()) qs.set('id', params.id.trim());
-  const res = await fetch(`/api/downloads/resolve-video?${qs.toString()}`, { cache: 'no-store' });
+  const headers = await getAuthHeaders();
+  const res = await fetch(`/api/downloads/resolve-video?${qs.toString()}`, { headers, cache: 'no-store' });
   const data = (await res.json().catch(() => ({}))) as ResolvedVideoDownloadPayload;
   if (!data || typeof data !== 'object') {
     throw new Error('Unable to resolve video link.');
   }
   return data;
+}
+
+export async function searchAuthorizedAlternatives(query: string, limit = 6): Promise<AuthorizedAlternativeItem[]> {
+  const q = query.trim();
+  if (!q) return [];
+  const qs = new URLSearchParams({ q, limit: String(limit) });
+  const res = await fetch(`/api/downloads/alternatives?${qs.toString()}`, { cache: 'no-store' });
+  const data = (await res.json().catch(() => ({}))) as { ok?: boolean; alternatives?: AuthorizedAlternativeItem[] };
+  return Array.isArray(data.alternatives) ? data.alternatives : [];
 }
 
 export async function fetchPublicDownloadSettings(): Promise<Partial<DownloadSettingsConfig>> {
@@ -134,7 +174,8 @@ export async function startDownloadConversionJob(payload: {
 }
 
 export async function fetchDownloadJobStatus(jobId: string): Promise<DownloadJobInfo> {
-  const res = await fetch(`/api/downloads/jobs/${encodeURIComponent(jobId)}`, { cache: 'no-store' });
+  const headers = await getAuthHeaders();
+  const res = await fetch(`/api/downloads/jobs/${encodeURIComponent(jobId)}`, { headers, cache: 'no-store' });
   const data = (await res.json().catch(() => ({}))) as { ok?: boolean; job?: DownloadJobInfo; error?: string };
   if (!res.ok || !data.job) {
     throw new Error(data.error || 'Unable to check conversion status.');
@@ -143,7 +184,8 @@ export async function fetchDownloadJobStatus(jobId: string): Promise<DownloadJob
 }
 
 export async function retryDownloadJob(jobId: string): Promise<DownloadJobInfo> {
-  const res = await fetch(`/api/downloads/jobs/${encodeURIComponent(jobId)}/retry`, { method: 'POST' });
+  const headers = await getAuthHeaders();
+  const res = await fetch(`/api/downloads/jobs/${encodeURIComponent(jobId)}/retry`, { method: 'POST', headers });
   const data = (await res.json().catch(() => ({}))) as { ok?: boolean; job?: DownloadJobInfo; error?: string };
   if (!res.ok || !data.job) {
     throw new Error(data.error || 'Unable to retry conversion.');

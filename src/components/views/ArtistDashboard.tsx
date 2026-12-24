@@ -49,9 +49,12 @@ import {
   fetchMyLipilaTransactionsApi,
   MyLipilaTransactionItem,
 } from '../../services/uploadService';
-import { AccountRole, MusicTrack, PublicProfile, VideoItem, YouTubeChannelVideo } from '../../types';
+import { AccountRole, ArtistMembershipRecord, MusicTrack, PublicProfile, VideoItem, YouTubeChannelVideo } from '../../types';
 import { extractVideoThumbnailFile } from '../../utils/mediaMetadata';
 import { FailedUploadPaymentInfo, PaymentModal, VerifiedUploadPaymentProof } from '../PaymentModal';
+import { ArtistMembershipBanner } from '../ArtistMembershipBanner';
+import { MembershipPaymentModal } from '../MembershipPaymentModal';
+import { fetchMyMembershipApi } from '../../services/membershipService';
 import { SmartImage } from '../SmartImage';
 import heroStudioImg from '../../assets/images/hero_zedvevo_studio_1797167435758.jpg';
 import {
@@ -150,8 +153,40 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
     }
   }, [defaultTab]);
 
-  const songFeeZmw = isAdmin ? 0 : getEffectiveUploadFee(adminSettings, 'song');
-  const videoFeeZmw = isAdmin ? 0 : getEffectiveUploadFee(adminSettings, 'video');
+  // 1-Year K250 Artist Membership state
+  const [myMembership, setMyMembership] = useState<ArtistMembershipRecord | null>(null);
+  const [membershipActive, setMembershipActive] = useState(false);
+  const [freeArtworksRemaining, setFreeArtworksRemaining] = useState(0);
+  const [showMembershipModal, setShowMembershipModal] = useState(false);
+
+  const refreshMyMembership = async () => {
+    if (!firebaseUser) {
+      setMyMembership(null);
+      setMembershipActive(false);
+      setFreeArtworksRemaining(0);
+      return;
+    }
+    try {
+      const res = await fetchMyMembershipApi();
+      setMyMembership(res.membership);
+      setMembershipActive(Boolean(res.active));
+      setFreeArtworksRemaining(res.freeArtworksRemaining || 0);
+    } catch {
+      // Non-blocking
+    }
+  };
+
+  useEffect(() => {
+    void refreshMyMembership();
+  }, [firebaseUser?.uid]);
+
+  const annualMembershipFeeZmw =
+    Number.isFinite(Number(adminSettings.annualPlanFeeZmw)) && Number(adminSettings.annualPlanFeeZmw) > 0
+      ? Number(adminSettings.annualPlanFeeZmw)
+      : 250;
+
+  const songFeeZmw = isAdmin || membershipActive ? 0 : getEffectiveUploadFee(adminSettings, 'song');
+  const videoFeeZmw = isAdmin || membershipActive ? 0 : getEffectiveUploadFee(adminSettings, 'video');
 
   // Payment Checkout Modal state
   const [activeCheckout, setActiveCheckout] = useState<{
@@ -2407,10 +2442,27 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                   ? 'Upload & Publish Song Free (Admin)'
                   : verifiedSongProof
                     ? 'Retry Upload (Already Paid)'
-                    : songFeeZmw <= 0
-                      ? 'Continue Free & Upload Song'
-                      : `Continue to K${songFeeZmw} Mobile Money Payment`}
+                    : membershipActive
+                      ? 'Upload & Publish Song Free (1-Year Member)'
+                      : songFeeZmw <= 0
+                        ? 'Continue Free & Upload Song'
+                        : `Continue to K${songFeeZmw} Mobile Money Payment`}
             </button>
+
+            {!isAdmin && (
+              <ArtistMembershipBanner
+                feeZmw={annualMembershipFeeZmw}
+                membership={myMembership}
+                membershipActive={membershipActive}
+                freeArtworksRemaining={freeArtworksRemaining}
+                onOpenCheckout={() => setShowMembershipModal(true)}
+                onMembershipUpdated={(updated) => {
+                  setMyMembership(updated);
+                  setMembershipActive(updated.status === 'active');
+                  setFreeArtworksRemaining(Math.max(0, updated.freeArtworksTotal - updated.freeArtworksUsed));
+                }}
+              />
+            )}
           </form>
         </div>
       )}
@@ -2744,10 +2796,27 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                     ? 'Upload & Publish Video Free (Admin)'
                     : verifiedVideoProof
                       ? 'Retry Upload (Already Paid)'
-                      : videoFeeZmw <= 0
-                        ? 'Continue Free & Upload Video'
-                        : `Continue to K${videoFeeZmw} Mobile Money Payment`}
+                      : membershipActive
+                        ? 'Upload & Publish Video Free (1-Year Member)'
+                        : videoFeeZmw <= 0
+                          ? 'Continue Free & Upload Video'
+                          : `Continue to K${videoFeeZmw} Mobile Money Payment`}
               </button>
+
+              {!isAdmin && (
+                <ArtistMembershipBanner
+                  feeZmw={annualMembershipFeeZmw}
+                  membership={myMembership}
+                  membershipActive={membershipActive}
+                  freeArtworksRemaining={freeArtworksRemaining}
+                  onOpenCheckout={() => setShowMembershipModal(true)}
+                  onMembershipUpdated={(updated) => {
+                    setMyMembership(updated);
+                    setMembershipActive(updated.status === 'active');
+                    setFreeArtworksRemaining(Math.max(0, updated.freeArtworksTotal - updated.freeArtworksUsed));
+                  }}
+                />
+              )}
             </form>
           </div>
         </div>
@@ -3971,6 +4040,23 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
               setActiveCheckout(null);
             }
           }}
+        />
+      )}
+
+      {/* K250 1-Year Artist Membership Checkout Modal */}
+      {showMembershipModal && (
+        <MembershipPaymentModal
+          feeZmw={annualMembershipFeeZmw}
+          displayName={currentProfile?.displayName || firebaseUser?.email || 'Artist'}
+          onActivated={(membership) => {
+            if (membership) {
+              setMyMembership(membership);
+              setMembershipActive(true);
+              setFreeArtworksRemaining(Math.max(0, membership.freeArtworksTotal - membership.freeArtworksUsed));
+            }
+            void refreshMyMembership();
+          }}
+          onClose={() => setShowMembershipModal(false)}
         />
       )}
 

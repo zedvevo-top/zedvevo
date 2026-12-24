@@ -64,6 +64,7 @@ import { AdminFacebookPagesSection } from '../admin/AdminFacebookPagesSection';
 import { AdminSharingSection } from '../admin/AdminSharingSection';
 import { AdminSupabaseSection } from '../admin/AdminSupabaseSection';
 import { AdminContentManagementSection } from '../admin/AdminContentManagementSection';
+import { AdminMembershipAndPushSection } from '../admin/AdminMembershipAndPushSection';
 import heroStageImg from '../../assets/images/hero_zedvevo_stage_1797167434927.jpg';
 import {
   uploadDeviceFile,
@@ -113,7 +114,10 @@ import {
   VideoItem,
   WeeklyTopSongEntry,
   YouTubeAdminConfig,
+  ActivityLog,
+  AdminLog,
 } from '../../types';
+import { fetchServerAuditLogs } from '../../services/auditLogService';
 
 export const AdminDashboard: React.FC = () => {
   const {
@@ -377,6 +381,23 @@ export const AdminDashboard: React.FC = () => {
   const [logsSearch, setLogsSearch] = useState('');
   const [logsActionFilter, setLogsActionFilter] = useState('all');
   const [syncingAdminDb, setSyncingAdminDb] = useState(false);
+  const [serverActivityLogs, setServerActivityLogs] = useState<ActivityLog[]>([]);
+  const [serverAdminLogs, setServerAdminLogs] = useState<AdminLog[]>([]);
+  const [refreshingAuditLogs, setRefreshingAuditLogs] = useState(false);
+
+  const loadServerAuditLogs = async (silent = false) => {
+    if (!isAdmin) return;
+    if (!silent) setRefreshingAuditLogs(true);
+    try {
+      const data = await fetchServerAuditLogs();
+      if (data) {
+        setServerActivityLogs(data.activityLogs);
+        setServerAdminLogs(data.adminLogs);
+      }
+    } finally {
+      if (!silent) setRefreshingAuditLogs(false);
+    }
+  };
 
   useEffect(() => {
     if (!isAdmin || tab !== 'overview') return;
@@ -386,6 +407,17 @@ export const AdminDashboard: React.FC = () => {
     }, 8000);
     return () => window.clearInterval(timer);
   }, [isAdmin, tab, refreshSiteMetrics]);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    void loadServerAuditLogs(true);
+    if (tab !== 'logs') return;
+    const timer = window.setInterval(() => {
+      void loadServerAuditLogs(true);
+    }, 8000);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAdmin, tab]);
 
   // System Operations Control state
   const [sysMaintenanceMode, setSysMaintenanceMode] = useState(Boolean(adminSettings.maintenanceMode));
@@ -2419,7 +2451,7 @@ export const AdminDashboard: React.FC = () => {
                   announcementText: announcementText.trim(),
                   songPublishFeeZmw: parseFiniteNumber(songFee, 12, 0),
                   videoPublishFeeZmw: parseFiniteNumber(videoFee, 12, 0),
-                  annualPlanFeeZmw: parseFiniteNumber(annualFee, 100, 0),
+                  annualPlanFeeZmw: parseFiniteNumber(annualFee, 250, 0),
                   platformCommissionPct: parseFiniteNumber(commission, 20, 0, 100),
                 });
                 showSuccess('System operations configuration saved and applied live across Zedvevo.');
@@ -2835,6 +2867,51 @@ export const AdminDashboard: React.FC = () => {
                 />
               </div>
             </div>
+
+            {typeof window !== 'undefined' && (
+              <div className="rounded-xl bg-[#EDF3FC]/70 border border-[#DCE6F2] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-bold text-[#071B3A]">
+                    Authorized JavaScript Origin (fixes Error 400: origin_mismatch)
+                  </p>
+                  <p className="text-[11px] text-[#5A6B82] mt-0.5 break-all">
+                    In Google Cloud Console → APIs &amp; Services → Credentials → your OAuth 2.0 Web Client ID, add{' '}
+                    <code className="font-mono font-bold text-[#071B3A] bg-white px-1.5 py-0.5 rounded border border-[#DCE6F2]">
+                      {window.location.origin}
+                    </code>
+                    {window.location.origin !== 'https://zedvevo.xyz' ? (
+                      <>
+                        {' '}
+                        (and{' '}
+                        <code className="font-mono font-bold text-[#071B3A] bg-white px-1.5 py-0.5 rounded border border-[#DCE6F2]">
+                          https://zedvevo.xyz
+                        </code>
+                        )
+                      </>
+                    ) : null}{' '}
+                    with no trailing slash.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const origin = window.location.origin;
+                    if (navigator.clipboard?.writeText) {
+                      navigator.clipboard
+                        .writeText(origin)
+                        .then(() => showSuccess(`Copied origin: ${origin}`))
+                        .catch(() => showSuccess(`Copy this origin: ${origin}`));
+                    } else {
+                      showSuccess(`Copy this origin: ${origin}`);
+                    }
+                  }}
+                  className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#F5F7FA] border border-[#DCE6F2] text-[11px] font-bold text-[#071B3A]"
+                >
+                  <Copy className="w-3.5 h-3.5 text-[#236BCE]" />
+                  Copy Origin
+                </button>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div>
@@ -5988,6 +6065,20 @@ export const AdminDashboard: React.FC = () => {
             )}
           </div>
 
+          <AdminMembershipAndPushSection
+            users={directoryUsers.map((u) => ({
+              uid: u.uid,
+              displayName: u.displayName,
+              email: u.email,
+              role: u.role,
+            }))}
+            onSetUserRole={adminSetUserRole}
+            onNotify={(type, msg) => {
+              if (type === 'success') showSuccess(msg);
+              else showError(new Error(msg), msg);
+            }}
+          />
+
           <div className="ios-card p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -6696,7 +6787,7 @@ export const AdminDashboard: React.FC = () => {
                   await adminSaveSettings({
                     songPublishFeeZmw: parseFiniteNumber(songFee, 12, 0),
                     videoPublishFeeZmw: parseFiniteNumber(videoFee, 12, 0),
-                    annualPlanFeeZmw: parseFiniteNumber(annualFee, 100, 0),
+                    annualPlanFeeZmw: parseFiniteNumber(annualFee, 250, 0),
                     platformCommissionPct: parseFiniteNumber(commission, 20, 0, 100),
                     requireUploadFee: sysRequireUploadFee,
                     adsterraPopunderUrl: popunderUrl.trim(),
@@ -6812,8 +6903,25 @@ export const AdminDashboard: React.FC = () => {
 
       {/* PLATFORM ACTIVITY & ADMIN AUDIT LOGS */}
       {tab === 'logs' && (() => {
+        const mergedActivityMap = new Map<string, ActivityLog>();
+        for (const l of serverActivityLogs) mergedActivityMap.set(l.id, l);
+        for (const l of activityLogs) {
+          if (!mergedActivityMap.has(l.id)) mergedActivityMap.set(l.id, l);
+        }
+        const mergedActivityLogs = Array.from(mergedActivityMap.values()).sort(
+          (a, b) => (toMillis(b.timestamp) || 0) - (toMillis(a.timestamp) || 0)
+        );
+        const mergedAdminMap = new Map<string, AdminLog>();
+        for (const l of serverAdminLogs) mergedAdminMap.set(l.id, l);
+        for (const l of adminLogs) {
+          if (!mergedAdminMap.has(l.id)) mergedAdminMap.set(l.id, l);
+        }
+        const mergedAdminLogs = Array.from(mergedAdminMap.values()).sort(
+          (a, b) => (toMillis(b.createdAt) || 0) - (toMillis(a.createdAt) || 0)
+        );
+
         const q = logsSearch.trim().toLowerCase();
-        const filteredActivity = activityLogs.filter((entry) => {
+        const filteredActivity = mergedActivityLogs.filter((entry) => {
           if (logsActionFilter !== 'all' && entry.actionType !== logsActionFilter) return false;
           if (!q) return true;
           return (
@@ -6824,7 +6932,7 @@ export const AdminDashboard: React.FC = () => {
             (entry.details || '').toLowerCase().includes(q)
           );
         });
-        const uniqueActions = Array.from(new Set(activityLogs.map((l) => l.actionType))).sort();
+        const uniqueActions = Array.from(new Set(mergedActivityLogs.map((l) => l.actionType))).sort();
         return (
           <div className="space-y-6">
             <div className="ios-card p-6 space-y-4">
@@ -6834,7 +6942,7 @@ export const AdminDashboard: React.FC = () => {
                     Platform Database Activity &amp; Audit History ({filteredActivity.length})
                   </h3>
                   <p className="text-xs text-[#5A6B82]">
-                    Every user registration, role switch, upload, edit, permanent deletion, like, follow, play, comment, payment, and admin setting change recorded in production storage.
+                    Every user registration, role switch, upload, edit, permanent deletion, like, follow, play, comment, payment, membership, contribution, and admin setting change recorded live in production storage.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -6860,6 +6968,15 @@ export const AdminDashboard: React.FC = () => {
                       </option>
                     ))}
                   </select>
+                  <button
+                    type="button"
+                    onClick={() => void loadServerAuditLogs(false)}
+                    disabled={refreshingAuditLogs}
+                    className="inline-flex items-center gap-1.5 bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] border border-[#DCE6F2] rounded-xl px-3 py-1.5 text-xs font-bold disabled:opacity-60"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 text-[#236BCE] ${refreshingAuditLogs ? 'animate-spin' : ''}`} />
+                    Refresh Logs
+                  </button>
                 </div>
               </div>
 
@@ -6913,20 +7030,25 @@ export const AdminDashboard: React.FC = () => {
             </div>
 
             <div className="ios-card p-6 space-y-3">
-              <h3 className="font-bold text-base text-[#071B3A]">Administrator Action Logs ({adminLogs.length})</h3>
-              {adminLogs.length === 0 ? (
+              <h3 className="font-bold text-base text-[#071B3A]">Administrator Action Logs ({mergedAdminLogs.length})</h3>
+              {mergedAdminLogs.length === 0 ? (
                 <p className="text-xs text-[#5A6B82]">No administrative actions logged yet.</p>
               ) : (
-                <div className="divide-y divide-[#DCE6F2]">
-                  {adminLogs.map((log) => (
-                    <div key={log.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
+                <div className="divide-y divide-[#DCE6F2] max-h-[420px] overflow-y-auto pr-1">
+                  {mergedAdminLogs.map((log) => (
+                    <div key={log.id} className="py-2.5 flex items-start justify-between gap-3 text-xs">
                       <div className="min-w-0">
                         <p className="font-bold text-[#071B3A]">{log.action}</p>
-                        <p className="text-[#5A6B82] truncate">
+                        <p className="text-[#5A6B82] break-words">
                           {log.targetType} {log.targetId ? `(${log.targetId})` : ''} {log.details ? `· ${log.details}` : ''}
                         </p>
                       </div>
-                      <span className="text-[11px] text-[#5A6B82] shrink-0">{log.adminEmail}</span>
+                      <div className="text-right shrink-0 space-y-0.5">
+                        <span className="block text-[11px] font-semibold text-[#071B3A]">{log.adminEmail}</span>
+                        <span className="block text-[10px] text-[#5A6B82]">
+                          {new Date(toMillis(log.createdAt) || Date.now()).toLocaleString()}
+                        </span>
+                      </div>
                     </div>
                   ))}
                 </div>

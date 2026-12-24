@@ -25,6 +25,7 @@ import {
   Check,
   ExternalLink,
   Youtube,
+  Heart,
 } from 'lucide-react';
 import { useZedvevo, SUPER_ADMIN_EMAILS, makeContentSlug, getEffectiveUploadFee } from '../../context/ZedvevoContext';
 import { uploadDeviceFile } from '../../services/uploadService';
@@ -227,6 +228,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
               <UserPlus className="w-4 h-4" /> Create Account
             </button>
           </div>
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new CustomEvent('zedvevo:open-contribute'))}
+            className="w-full bg-rose-600 hover:bg-rose-700 text-white font-bold px-6 py-2.5 rounded-2xl text-xs inline-flex items-center justify-center gap-2 shadow-sm transition-colors"
+          >
+            <Heart className="w-4 h-4 fill-white/80" /> Contribute to Zedvevo
+          </button>
         </div>
       </div>
     );
@@ -509,6 +517,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
               >
                 {profileShareCopied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Share2 className="w-3.5 h-3.5 text-[#236BCE]" />}
                 {profileShareCopied ? 'Link Copied' : 'Share Profile'}
+              </button>
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new CustomEvent('zedvevo:open-contribute'))}
+                className="px-3 py-1 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold inline-flex items-center gap-1 shadow-sm transition-colors"
+              >
+                <Heart className="w-3.5 h-3.5 fill-white/80" /> Contribute
               </button>
             </div>
             <p className="text-xs text-[#5A6B82] mt-1">

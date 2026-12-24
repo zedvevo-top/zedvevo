@@ -2282,6 +2282,8 @@ export interface LipilaStatusResponse {
   uploadAuthToken?: string;
   message?: string;
   error?: string;
+  gatewayLookupFailed?: boolean;
+  gatewayHttpStatus?: number;
 }
 
 export interface MyLipilaTransactionItem {

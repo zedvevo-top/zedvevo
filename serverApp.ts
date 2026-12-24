@@ -27,6 +27,15 @@ import {
   type DownloadSettingsConfig,
 } from './server/mediaConverter.ts';
 import {
+  detectProviderFromUrl,
+  downloadAuthorizedRemoteMediaToDir,
+  hasDirectMediaExtension,
+  isRestrictedDrmHost,
+  logDownloaderEvent,
+  resolveExternalAuthorizedSource,
+  searchAuthorizedDownloadAlternatives,
+} from './server/authorizedMediaProviders.ts';
+import {
   clearOgImageCache,
   generateBrandedOgCard,
   getOgImageCacheStats,
@@ -108,6 +117,31 @@ import {
   writeEncryptedServerConfigToSupabase,
   type SupabaseTableName,
 } from './server/supabaseService.ts';
+import {
+  activateArtistMembership,
+  adminUpdateArtistMembership,
+  claimFreeArtwork,
+  ensureVapidKeys,
+  getArtistMembership,
+  getMembershipTransaction,
+  getPushStats,
+  isMembershipRecordActive,
+  listAllMemberships,
+  removePushSubscription,
+  saveMembershipTransaction,
+  savePushSubscription,
+  sendWebPushToTopic,
+  type PushTopic,
+} from './server/pushAndMembership.ts';
+import {
+  getAllServerAuditLogs,
+  getContributionsSummary,
+  getContributionTx,
+  initiateLipilaCardCheckout,
+  recordServerActivityLog,
+  recordServerAdminLog,
+  saveContributionTx,
+} from './server/activityAndPayments.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -175,12 +209,14 @@ const FIRESTORE_COL_TO_SUPABASE_TABLE: Record<string, SupabaseTableName> = {
 };
 
 const DEFAULT_UPLOAD_FEE_ZMW = 12;
+const DEFAULT_ANNUAL_MEMBERSHIP_FEE_ZMW = 250;
 const ALLOWED_MOBILE_MONEY_METHODS = ['MTN Mobile Money', 'Airtel Money', 'Zamtel Money'] as const;
 type MobileMoneyMethod = (typeof ALLOWED_MOBILE_MONEY_METHODS)[number];
 
 interface DynamicUploadPricing {
   songPublishFeeZmw: number;
   videoPublishFeeZmw: number;
+  annualPlanFeeZmw: number;
   requireUploadFee: boolean;
   effectiveSongFeeZmw: number;
   effectiveVideoFeeZmw: number;
@@ -197,6 +233,7 @@ async function getDynamicUploadPricing(sbToken?: string, forceRefresh = false): 
   }
   const fallbackSongFee = cachedUploadPricing?.songPublishFeeZmw ?? DEFAULT_UPLOAD_FEE_ZMW;
   const fallbackVideoFee = cachedUploadPricing?.videoPublishFeeZmw ?? fallbackSongFee;
+  const fallbackAnnualFee = cachedUploadPricing?.annualPlanFeeZmw ?? DEFAULT_ANNUAL_MEMBERSHIP_FEE_ZMW;
   const fallbackRequire = cachedUploadPricing?.requireUploadFee ?? true;
   try {
     const readOpts = sbToken ? { userAccessToken: sbToken } : undefined;
@@ -208,10 +245,14 @@ async function getDynamicUploadPricing(sbToken?: string, forceRefresh = false): 
       const rawVideo = Number((settings as Record<string, unknown>).videoPublishFeeZmw);
       const videoPublishFeeZmw =
         Number.isFinite(rawVideo) && rawVideo >= 0 ? Math.round(rawVideo * 100) / 100 : songPublishFeeZmw;
+      const rawAnnual = Number((settings as Record<string, unknown>).annualPlanFeeZmw);
+      const annualPlanFeeZmw =
+        Number.isFinite(rawAnnual) && rawAnnual >= 0 ? Math.round(rawAnnual * 100) / 100 : fallbackAnnualFee;
       const requireUploadFee = (settings as Record<string, unknown>).requireUploadFee !== false;
       cachedUploadPricing = {
         songPublishFeeZmw,
         videoPublishFeeZmw,
+        annualPlanFeeZmw,
         requireUploadFee,
         effectiveSongFeeZmw: requireUploadFee ? songPublishFeeZmw : 0,
         effectiveVideoFeeZmw: requireUploadFee ? videoPublishFeeZmw : 0,
@@ -225,6 +266,7 @@ async function getDynamicUploadPricing(sbToken?: string, forceRefresh = false): 
   cachedUploadPricing = {
     songPublishFeeZmw: fallbackSongFee,
     videoPublishFeeZmw: fallbackVideoFee,
+    annualPlanFeeZmw: fallbackAnnualFee,
     requireUploadFee: fallbackRequire,
     effectiveSongFeeZmw: fallbackRequire ? fallbackSongFee : 0,
     effectiveVideoFeeZmw: fallbackRequire ? fallbackVideoFee : 0,
@@ -1397,24 +1439,43 @@ function mapMethodToLipilaType(method: MobileMoneyMethod): string {
   return 'ZAMTEL';
 }
 
-function classifyLipilaGatewayStatus(rawStatus: unknown, rawMessage: unknown): LipilaPaymentStatus {
-  const statusStr = String(rawStatus || '').trim().toLowerCase();
-  const msgStr = String(rawMessage || '').trim().toLowerCase();
-  const combined = `${statusStr} ${msgStr}`;
+function classifyLipilaGatewayStatus(
+  rawStatus: unknown,
+  rawMessage: unknown,
+  extra?: { responseCode?: unknown; successFlag?: unknown; httpStatus?: number }
+): LipilaPaymentStatus {
+  const statusStr = String(rawStatus ?? '').trim().toLowerCase();
+  const msgStr = String(rawMessage ?? '').trim().toLowerCase();
+  const codeStr = String(extra?.responseCode ?? '').trim().toLowerCase();
+  const combined = `${statusStr} ${msgStr} ${codeStr}`;
 
   if (
     combined.includes('insufficient') ||
     combined.includes('low balance') ||
     combined.includes('not enough funds') ||
     combined.includes('not enough balance') ||
-    combined.includes('balance too low')
+    combined.includes('balance too low') ||
+    combined.includes('insufficient_funds') ||
+    extra?.httpStatus === 402
   ) {
     return 'insufficient_funds';
   }
-  if (combined.includes('cancel') || combined.includes('aborted')) {
+  if (
+    combined.includes('cancel') ||
+    combined.includes('aborted') ||
+    combined.includes('user_cancelled') ||
+    combined.includes('stopped') ||
+    combined.includes('terminated')
+  ) {
     return 'cancelled';
   }
-  if (combined.includes('timeout') || combined.includes('timed out') || combined.includes('expired')) {
+  if (
+    combined.includes('timeout') ||
+    combined.includes('timed out') ||
+    combined.includes('time out') ||
+    combined.includes('expired') ||
+    combined.includes('expire')
+  ) {
     return 'timeout';
   }
   if (
@@ -1423,11 +1484,17 @@ function classifyLipilaGatewayStatus(rawStatus: unknown, rawMessage: unknown): L
     combined.includes('invalid pin') ||
     combined.includes('pin error') ||
     combined.includes('pin failed') ||
-    combined.includes('wrong secret')
+    combined.includes('wrong secret') ||
+    combined.includes('declin') ||
+    combined.includes('reject') ||
+    combined.includes('denied') ||
+    combined.includes('refused') ||
+    combined.includes('not permitted') ||
+    combined.includes('not allowed') ||
+    combined.includes('blocked') ||
+    combined.includes('limit exceeded') ||
+    combined.includes('exceeds limit')
   ) {
-    return 'declined';
-  }
-  if (combined.includes('declin') || combined.includes('reject') || combined.includes('denied')) {
     return 'declined';
   }
   if (
@@ -1437,23 +1504,68 @@ function classifyLipilaGatewayStatus(rawStatus: unknown, rawMessage: unknown): L
     statusStr === 'completed' ||
     statusStr === 'complete' ||
     statusStr === 'settled' ||
-    statusStr === 'approved'
+    statusStr === 'approved' ||
+    statusStr === 'confirmed'
   ) {
     return 'paid';
   }
   if (
+    statusStr === 'failed' ||
+    statusStr === 'fail' ||
+    statusStr === 'failure' ||
+    statusStr === 'error' ||
+    statusStr === 'errored' ||
+    statusStr === 'unsuccessful' ||
+    statusStr === 'unpaid' ||
+    statusStr === 'reversed' ||
+    statusStr === 'reversal' ||
+    statusStr === 'void' ||
+    statusStr === 'voided' ||
+    statusStr === 'invalid' ||
+    statusStr === 'not_found' ||
+    statusStr === 'not found' ||
+    statusStr === 'chargeback' ||
+    combined.includes('fail') ||
+    combined.includes('unsuccessful') ||
+    combined.includes('invalid account') ||
+    combined.includes('invalid number') ||
+    combined.includes('invalid msisdn') ||
+    combined.includes('no subscriber') ||
+    combined.includes('unknown subscriber') ||
+    combined.includes('subscriber not found') ||
+    combined.includes('unable to process') ||
+    combined.includes('cannot process') ||
+    combined.includes('transaction error') ||
+    combined.includes('system error') ||
+    combined.includes('payment error') ||
+    combined.includes('not completed') ||
+    extra?.successFlag === false
+  ) {
+    return 'failed';
+  }
+  // Treat HTTP 4xx/5xx responses with no explicit paid/pending status as failed rather than infinite pending
+  if (extra?.httpStatus && extra.httpStatus >= 400) {
+    return 'failed';
+  }
+  if (
+    !statusStr ||
     statusStr === 'pending' ||
     statusStr === 'processing' ||
     statusStr === 'initiated' ||
     statusStr === 'created' ||
-    statusStr === 'queued'
+    statusStr === 'queued' ||
+    statusStr === 'in_progress' ||
+    statusStr === 'in progress' ||
+    statusStr === 'awaiting' ||
+    statusStr === 'awaiting_payment' ||
+    statusStr === 'awaiting confirmation' ||
+    statusStr === 'open' ||
+    statusStr === 'new' ||
+    statusStr === 'sent'
   ) {
     return 'pending';
   }
-  if (statusStr === 'failed' || statusStr === 'error' || combined.includes('fail')) {
-    return 'failed';
-  }
-  return 'pending';
+  return 'failed';
 }
 
 // Load Firebase projectId (Admin SDK + REST token verification)
@@ -4039,17 +4151,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         /^10\./.test(host) ||
         /^192\.168\./.test(host) ||
         /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
-        /^169\.254\./.test(host)
+        /^169\.254\./.test(host) ||
+        /^0\./.test(host)
       ) {
         return false;
       }
-      if (
-        host.includes('youtube.com') ||
-        host.includes('youtu.be') ||
-        host.includes('tiktok.com') ||
-        host.includes('facebook.com') ||
-        host.includes('instagram.com')
-      ) {
+      if (isRestrictedDrmHost(host)) {
         return false;
       }
       return true;
@@ -4060,7 +4167,13 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
   function isAuthorizedZedvevoMediaUrl(mediaUrl: unknown, allowAuthorizedRemote = false): boolean {
     if (extractCleanUploadFilename(mediaUrl)) return true;
-    if (allowAuthorizedRemote && isSafeExternalMediaUrl(mediaUrl)) return true;
+    const raw = typeof mediaUrl === 'string' ? mediaUrl.trim() : '';
+    if (!raw) return false;
+    const provider = detectProviderFromUrl(raw);
+    if (provider === 'supabase' || provider === 'internet_archive' || provider === 'audius' || provider === 'jamendo') {
+      return isSafeExternalMediaUrl(raw);
+    }
+    if (allowAuthorizedRemote && isSafeExternalMediaUrl(raw)) return true;
     return false;
   }
 
@@ -4080,7 +4193,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
   async function ensureUploadFileOnDisk(
     mediaUrl: unknown,
-    opts?: { allowAuthorizedRemote?: boolean }
+    opts?: { allowAuthorizedRemote?: boolean; provider?: string; mediaId?: string }
   ): Promise<string | null> {
     const existing = resolveUploadUrlPath(mediaUrl);
     if (existing) return existing;
@@ -4096,45 +4209,35 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         await fs.promises.rename(tmpPath, resolved);
         return resolved;
       }
+      logDownloaderEvent('warn', { provider: 'zedvevo', url: String(mediaUrl || ''), status: 404, reason: 'Upload not found in local or cloud storage', mediaId: opts?.mediaId });
     }
 
     const rawUrl = typeof mediaUrl === 'string' ? mediaUrl.trim() : '';
-    const isSupabaseHttpsUrl = /^https:\/\/[a-z0-9-]+\.supabase\.co\/storage\/v1\/object\//i.test(rawUrl);
-    if ((isSupabaseHttpsUrl || (opts?.allowAuthorizedRemote && isSafeExternalMediaUrl(rawUrl))) && rawUrl) {
-      try {
-        const res = await fetch(rawUrl, { signal: AbortSignal.timeout(45_000) });
-        if (res.ok) {
-          const ct = (res.headers.get('content-type') || '').toLowerCase();
-          if (ct.includes('text/html') || ct.includes('application/json')) return null;
-          const contentLen = Number(res.headers.get('content-length') || 0);
-          if (contentLen > 190 * 1024 * 1024) return null;
-          const buf = Buffer.from(await res.arrayBuffer());
-          if (buf.length > 0 && buf.length <= 190 * 1024 * 1024) {
-            const extMatch = rawUrl.split('?')[0].match(/\.(mp3|wav|m4a|aac|ogg|flac|mp4|webm|mov)$/i);
-            const fallbackExt = ct.includes('wav')
-              ? '.wav'
-              : ct.includes('mp4')
-              ? '.mp4'
-              : ct.includes('webm')
-              ? '.webm'
-              : ct.includes('aac') || ct.includes('m4a')
-              ? '.m4a'
-              : '.mp3';
-            const cacheName =
-              filename ||
-              `remote_${crypto.createHash('sha1').update(rawUrl).digest('hex').slice(0, 16)}${extMatch ? extMatch[0].toLowerCase() : fallbackExt}`;
-            const resolved = path.resolve(UPLOADS_DIR, cacheName);
-            if (!resolved.startsWith(UPLOADS_DIR + path.sep)) return null;
-            fs.mkdirSync(UPLOADS_DIR, { recursive: true });
-            const tmpPath = `${resolved}.${process.pid}.${Date.now()}.tmp`;
-            await fs.promises.writeFile(tmpPath, buf);
-            await fs.promises.rename(tmpPath, resolved);
-            return resolved;
-          }
-        }
-      } catch {
-        // Non-fatal fallback
+    if (!rawUrl) return null;
+    const detectedProvider = opts?.provider || detectProviderFromUrl(rawUrl);
+    const isAutoAuthorizedProvider =
+      detectedProvider === 'supabase' ||
+      detectedProvider === 'internet_archive' ||
+      detectedProvider === 'audius' ||
+      detectedProvider === 'jamendo';
+
+    if (isAutoAuthorizedProvider || (opts?.allowAuthorizedRemote && isSafeExternalMediaUrl(rawUrl))) {
+      const downloaded = await downloadAuthorizedRemoteMediaToDir({
+        url: rawUrl,
+        targetDir: UPLOADS_DIR,
+        provider: detectedProvider,
+        mediaId: opts?.mediaId,
+      });
+      if (downloaded.ok && downloaded.filePath) {
+        return downloaded.filePath;
       }
+      logDownloaderEvent('warn', {
+        provider: detectedProvider,
+        url: rawUrl,
+        status: downloaded.httpStatus || 'error',
+        reason: downloaded.error || 'Remote authorized media download failed',
+        mediaId: opts?.mediaId,
+      });
     }
     return null;
   }
@@ -6178,6 +6281,32 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
   }));
 
+  app.get('/api/downloads/alternatives', safeAsync(async (req: Request, res: Response) => {
+    const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 100) : '';
+    if (!q) {
+      res.status(400).json({ ok: false, error: 'Search query parameter q is required.', alternatives: [] });
+      return;
+    }
+    const rawLimit = Number(req.query.limit || 6);
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(12, Math.round(rawLimit))) : 6;
+    const alternatives = await searchAuthorizedDownloadAlternatives(q, limit);
+    logDownloaderEvent('info', {
+      provider: 'alternatives',
+      status: 200,
+      reason: `q="${q}" returned ${alternatives.length} licensed downloadable item(s)`,
+    });
+    res.json({
+      ok: true,
+      query: q,
+      providersActive: {
+        audius: true,
+        internetArchive: true,
+        jamendo: Boolean((process.env.JAMENDO_CLIENT_ID || '').trim()),
+      },
+      alternatives,
+    });
+  }));
+
   app.get('/api/downloads/resolve-video', safeAsync(async (req: Request, res: Response) => {
     const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim().slice(0, 600) : '';
     const rawId = typeof req.query.id === 'string' ? req.query.id.trim().slice(0, 160) : '';
@@ -6238,14 +6367,41 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         ? matchedDoc.youtubeId
         : null);
 
-    const downloadPermitted = matchedDoc ? matchedDoc.downloadPermitted !== false : Boolean(directUploadPath);
+    // Check legitimate external licensed providers (Audius, Internet Archive) or direct creator-authorized HTTPS media URLs
+    const urlProvider = rawUrl ? detectProviderFromUrl(rawUrl) : 'unsupported';
+    let externalSource: Awaited<ReturnType<typeof resolveExternalAuthorizedSource>> = null;
+    if (!matchedDoc && !ytId && !directUploadPath && rawUrl && /^https:\/\//i.test(rawUrl)) {
+      if (urlProvider === 'audius' || urlProvider === 'internet_archive' || urlProvider === 'direct_url' || urlProvider === 'supabase') {
+        externalSource = await resolveExternalAuthorizedSource(rawUrl);
+        if (externalSource && !externalSource.ok) {
+          logDownloaderEvent('warn', {
+            provider: externalSource.provider,
+            url: rawUrl,
+            status: externalSource.httpStatus || 403,
+            reason: externalSource.reason || 'External source rejected',
+          });
+        }
+      }
+    }
+
+    const downloadPermitted = matchedDoc
+      ? matchedDoc.downloadPermitted !== false
+      : Boolean(directUploadPath || (externalSource?.ok && externalSource.downloadUrl));
+
     const candidateUrls = Array.from(
       new Set(
         [
           typeof matchedDoc?.allowedDownloadUrl === 'string' ? matchedDoc.allowedDownloadUrl.trim() : '',
           typeof matchedDoc?.videoUrl === 'string' ? matchedDoc.videoUrl.trim() : '',
           directUploadPath,
-        ].filter((u) => u && isAuthorizedZedvevoMediaUrl(u, Boolean(matchedDoc && downloadPermitted)))
+          externalSource?.ok && externalSource.downloadUrl ? externalSource.downloadUrl : '',
+        ].filter((u) => {
+          if (!u) return false;
+          if (isAuthorizedZedvevoMediaUrl(u, Boolean((matchedDoc && downloadPermitted) || externalSource?.ok))) {
+            return true;
+          }
+          return false;
+        })
       )
     );
 
@@ -6253,8 +6409,11 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     let diskPath: string | null = null;
     if (downloadPermitted) {
       for (const candidate of candidateUrls) {
+        const candProvider = detectProviderFromUrl(candidate);
         const found = await ensureUploadFileOnDisk(candidate, {
-          allowAuthorizedRemote: Boolean(matchedDoc),
+          allowAuthorizedRemote: Boolean(matchedDoc || externalSource?.ok),
+          provider: candProvider,
+          mediaId: typeof matchedDoc?.id === 'string' ? matchedDoc.id : undefined,
         });
         if (found) {
           diskPath = found;
@@ -6314,6 +6473,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
               viewCount: Number(item.statistics?.viewCount || 0) || undefined,
               likeCount: Number(item.statistics?.likeCount || 0) || undefined,
             };
+          } else if (!apiRes.ok) {
+            logDownloaderEvent('warn', { provider: 'youtube_api', status: apiRes.status, reason: `Metadata lookup failed for ${ytId}` });
           }
         } catch {
           // Fallback to real watch-page + oEmbed resolver below
@@ -6335,13 +6496,17 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
     }
 
-    const recognized = Boolean(matchedDoc || ytId || directUploadPath);
+    const recognized = Boolean(matchedDoc || ytId || directUploadPath || externalSource);
     if (!recognized) {
+      logDownloaderEvent('warn', { provider: urlProvider, url: rawUrl, status: 400, reason: 'Unrecognized media link' });
       res.json({
         ok: false,
         recognized: false,
         authorized: false,
-        error: 'Could not recognize a valid YouTube or Zedvevo video link.',
+        previewAvailable: false,
+        provider: urlProvider,
+        authorizationStatus: 'not_supported',
+        error: 'Could not recognize a valid YouTube, Zedvevo, Internet Archive, Audius, or direct HTTPS MP3/MP4 link.',
       });
       return;
     }
@@ -6365,39 +6530,80 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
     const title =
       (typeof matchedDoc?.title === 'string' && matchedDoc.title) ||
+      externalSource?.title ||
       ytMeta?.title ||
-      (ytId ? `YouTube Video (${ytId})` : 'Zedvevo Video');
+      (ytId ? `YouTube Video (${ytId})` : 'Zedvevo Media');
     const artistName =
       (typeof matchedDoc?.artistName === 'string' && matchedDoc.artistName) ||
       (typeof matchedDoc?.channelName === 'string' && matchedDoc.channelName) ||
+      externalSource?.artistName ||
       ytMeta?.channelTitle ||
       'Zedvevo Creator';
     const thumbnailUrl =
       (typeof matchedDoc?.thumbnailUrl === 'string' && matchedDoc.thumbnailUrl) ||
+      externalSource?.thumbnailUrl ||
       ytMeta?.thumbnailUrl ||
       (ytId ? `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg` : '');
     const duration =
       (typeof matchedDoc?.duration === 'string' && matchedDoc.duration) ||
+      externalSource?.duration ||
       ytMeta?.duration ||
       (typeof probe?.durationFormatted === 'string' ? probe.durationFormatted : '') ||
       '';
 
     const authorized = Boolean(diskPath && resolvedFileUrl && downloadPermitted);
+    const previewAvailable = Boolean(ytId || diskPath || (matchedDoc && matchedDoc.videoUrl) || externalSource?.downloadUrl);
+    const provider: string = authorized
+      ? externalSource?.provider || detectProviderFromUrl(resolvedFileUrl)
+      : ytId
+        ? 'youtube'
+        : externalSource?.provider || urlProvider;
+
+    const authorizationStatus = authorized
+      ? externalSource?.authorizationStatus || (provider === 'zedvevo' || provider === 'supabase' ? 'authorized_zedvevo' : 'authorized_direct')
+      : matchedDoc && matchedDoc.downloadPermitted === false
+        ? 'disabled_by_creator'
+        : externalSource && !externalSource.ok
+          ? externalSource.authorizationStatus
+          : ytId
+            ? 'preview_only'
+            : candidateUrls.length > 0 && !diskPath
+              ? 'missing_source'
+              : 'not_supported';
+
     const canonicalUrl = ytId
       ? `https://www.youtube.com/watch?v=${ytId}`
-      : resolvedFileUrl || rawUrl;
+      : externalSource?.sourcePageUrl || resolvedFileUrl || rawUrl;
 
     let reason = '';
     if (!authorized) {
-      if (matchedDoc && matchedDoc.downloadPermitted === false) {
+      if (externalSource && !externalSource.ok && externalSource.reason) {
+        reason = externalSource.reason;
+      } else if (matchedDoc && matchedDoc.downloadPermitted === false) {
         reason = 'Downloads have been disabled by the rights holder for this video.';
       } else if (ytId && !resolvedFileUrl) {
         reason =
-          'Streaming & preview are available. Direct MP4/MP3 file downloads are only permitted when the creator or rights holder uploads the authorized source video file on Zedvevo.';
+          'Preview & streaming are available. YouTube does not permit direct third-party file extraction here. Choose an authorized alternative below, or paste a creator-authorized MP3/MP4, Audius, or Internet Archive link.';
       } else if (candidateUrls.length > 0 && !diskPath) {
-        reason = 'The authorized video source file is missing from Zedvevo cloud storage.';
+        reason = 'The authorized media source file could not be retrieved from storage.';
       } else {
-        reason = 'No authorized downloadable source file is attached to this video yet.';
+        reason = 'No authorized downloadable source file is attached to this item yet.';
+      }
+      logDownloaderEvent('info', {
+        provider,
+        url: rawUrl || canonicalUrl,
+        status: authorizationStatus,
+        reason,
+      });
+    }
+
+    // Fetch real, legitimate downloadable alternatives when a video is preview-only
+    let alternatives: Awaited<ReturnType<typeof searchAuthorizedDownloadAlternatives>> = [];
+    if (!authorized && (ytId || title)) {
+      const searchSeed =
+        ytMeta?.title || (typeof matchedDoc?.title === 'string' ? matchedDoc.title : '') || '';
+      if (searchSeed && !searchSeed.startsWith('YouTube Video (')) {
+        alternatives = await searchAuthorizedDownloadAlternatives(searchSeed, 5).catch(() => []);
       }
     }
 
@@ -6405,10 +6611,15 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       ok: true,
       recognized: true,
       authorized,
+      previewAvailable,
+      provider,
+      authorizationStatus,
+      license: externalSource?.license || (authorized && (provider === 'zedvevo' || provider === 'supabase') ? 'Creator-authorized Zedvevo release' : undefined),
       reason: reason || undefined,
       canonicalUrl,
+      alternatives,
       video: {
-        id: (typeof matchedDoc?.id === 'string' && matchedDoc.id) || (ytId ? `yt_${ytId}` : rawId || 'video'),
+        id: (typeof matchedDoc?.id === 'string' && matchedDoc.id) || (ytId ? `yt_${ytId}` : rawId || `${provider}_media`),
         slug: typeof matchedDoc?.slug === 'string' ? matchedDoc.slug : undefined,
         title,
         artistName,
@@ -6416,6 +6627,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         duration,
         description:
           (typeof matchedDoc?.description === 'string' && matchedDoc.description) ||
+          externalSource?.description ||
           ytMeta?.description ||
           '',
         youtubeId: ytId || undefined,
@@ -6452,7 +6664,15 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
     }
 
-    const allowRemoteAuthorized = Boolean(fsDoc && fsDoc.downloadPermitted !== false);
+    const fileProvider = detectProviderFromUrl(fileUrl);
+    const allowRemoteAuthorized = Boolean(
+      (fsDoc && fsDoc.downloadPermitted !== false) ||
+        fileProvider === 'audius' ||
+        fileProvider === 'internet_archive' ||
+        fileProvider === 'jamendo' ||
+        fileProvider === 'supabase' ||
+        (fileProvider === 'direct_url' && hasDirectMediaExtension(fileUrl))
+    );
     if (fsDoc && !isAuthorizedZedvevoMediaUrl(fileUrl, allowRemoteAuthorized)) {
       const candidates =
         mediaType === 'video'
@@ -6467,10 +6687,16 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
 
     if (!fileUrl || !isAuthorizedZedvevoMediaUrl(fileUrl, allowRemoteAuthorized)) {
-      res.json({
+      logDownloaderEvent('warn', { provider: fileProvider, url: fileUrl, status: 403, reason: 'Probe rejected unauthorized source', mediaId });
+      res.status(403).json({
         ok: false,
         authorized: false,
-        error: 'Streaming available — Download is only authorized for files uploaded directly to Zedvevo or explicitly cleared by the rights holder.',
+        provider: fileProvider,
+        authorizationStatus: fileProvider === 'youtube' ? 'preview_only' : 'not_supported',
+        error:
+          fileProvider === 'youtube'
+            ? 'Streaming available — YouTube videos are preview-only. Use an authorized Zedvevo upload, Audius/Internet Archive track, or direct creator-authorized MP3/MP4 URL.'
+            : 'Download is only authorized for Zedvevo uploads, licensed media providers (Audius/Internet Archive), or direct creator-authorized HTTPS MP3/MP4 files.',
         qualities: [],
       });
       return;
@@ -6479,6 +6705,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     let resolvedFileUrl = fileUrl;
     let diskPath = await ensureUploadFileOnDisk(resolvedFileUrl, {
       allowAuthorizedRemote: allowRemoteAuthorized,
+      provider: detectProviderFromUrl(resolvedFileUrl),
+      mediaId,
     });
     if (!diskPath && fsDoc) {
       const altUrls =
@@ -6493,6 +6721,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         ) {
           const found = await ensureUploadFileOnDisk(alt.trim(), {
             allowAuthorizedRemote: allowRemoteAuthorized,
+            provider: detectProviderFromUrl(alt.trim()),
+            mediaId,
           });
           if (found) {
             diskPath = found;
@@ -6503,11 +6733,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
     }
     if (!diskPath) {
+      logDownloaderEvent('warn', { provider: detectProviderFromUrl(resolvedFileUrl), url: resolvedFileUrl, status: 404, reason: 'Source media missing or rejected upstream', mediaId });
       res.status(404).json({
         ok: false,
         authorized: false,
         missingFile: true,
-        error: 'The source media file is missing from Zedvevo storage. Please ask the artist or admin to re-upload it.',
+        error: 'The source media file could not be fetched from storage or the upstream provider.',
         qualities: [],
       });
       return;
@@ -6594,8 +6825,16 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
     }
 
-    const allowRemoteAuthorized = Boolean(fsDocForJob && fsDocForJob.downloadPermitted !== false);
     let fileUrl = typeof body.fileUrl === 'string' ? body.fileUrl.trim() : '';
+    const jobUrlProvider = detectProviderFromUrl(fileUrl);
+    const allowRemoteAuthorized = Boolean(
+      (fsDocForJob && fsDocForJob.downloadPermitted !== false) ||
+        jobUrlProvider === 'audius' ||
+        jobUrlProvider === 'internet_archive' ||
+        jobUrlProvider === 'jamendo' ||
+        jobUrlProvider === 'supabase' ||
+        (jobUrlProvider === 'direct_url' && hasDirectMediaExtension(fileUrl))
+    );
     if ((!fileUrl || !isAuthorizedZedvevoMediaUrl(fileUrl, allowRemoteAuthorized)) && fsDocForJob) {
       const docCandidates =
         mediaType === 'video'
@@ -6610,7 +6849,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
 
     if (!fileUrl || !isAuthorizedZedvevoMediaUrl(fileUrl, allowRemoteAuthorized)) {
-      res.status(403).json({ error: 'Only authorized Zedvevo uploads can be converted and downloaded.' });
+      const rejectProvider = detectProviderFromUrl(fileUrl);
+      logDownloaderEvent('warn', { provider: rejectProvider, url: fileUrl, status: 403, reason: 'Job rejected unauthorized source URL', mediaId });
+      res.status(403).json({
+        error:
+          rejectProvider === 'youtube'
+            ? 'Direct YouTube extraction is not permitted. Please select an authorized alternative or creator-hosted MP3/MP4 URL.'
+            : 'Only authorized Zedvevo uploads, licensed media providers (Audius / Internet Archive), or direct creator-authorized HTTPS MP3/MP4 URLs can be downloaded.',
+      });
       return;
     }
 
@@ -6626,6 +6872,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     let resolvedJobFileUrl = fileUrl;
     let sourceFilePath = await ensureUploadFileOnDisk(resolvedJobFileUrl, {
       allowAuthorizedRemote: allowRemoteAuthorized,
+      provider: detectProviderFromUrl(resolvedJobFileUrl),
+      mediaId,
     });
     if (!sourceFilePath && fsDocForJob) {
       const altUrls =
@@ -6640,6 +6888,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         ) {
           const found = await ensureUploadFileOnDisk(alt.trim(), {
             allowAuthorizedRemote: allowRemoteAuthorized,
+            provider: detectProviderFromUrl(alt.trim()),
+            mediaId,
           });
           if (found) {
             sourceFilePath = found;
@@ -6650,7 +6900,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
     }
     if (!sourceFilePath) {
-      res.status(404).json({ error: 'Source file is missing from Zedvevo storage. Please re-upload the audio file.' });
+      logDownloaderEvent('warn', { provider: detectProviderFromUrl(resolvedJobFileUrl), url: resolvedJobFileUrl, status: 404, reason: 'Job source file unavailable', mediaId });
+      res.status(404).json({ error: 'Source file could not be downloaded from storage or the authorized provider.' });
       return;
     }
 
@@ -7871,7 +8122,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
   async function queryLipilaGatewayTransaction(
     referenceId: string,
-    expectedFallbackAmount = 0
+    expectedFallbackAmount = 0,
+    providerTransactionIdHint?: string
   ): Promise<{
     ok: boolean;
     httpStatus: number;
@@ -7887,15 +8139,30 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const apiSecret = lipilaCfg.apiSecret;
     const baseUrl = normalizeLipilaApiUrl(lipilaCfg.apiUrl);
 
-    const candidates = [
-      `${baseUrl}/collections/check-status?referenceId=${encodeURIComponent(referenceId)}`,
-      `${baseUrl}/transactions/${encodeURIComponent(referenceId)}`,
-      `${baseUrl}/collections/status/${encodeURIComponent(referenceId)}`,
-      `${baseUrl}/collections/${encodeURIComponent(referenceId)}`,
-    ];
+    const lookupIds = Array.from(
+      new Set([referenceId, (providerTransactionIdHint || '').trim()].filter(Boolean))
+    );
+    const candidates: string[] = [];
+    for (const id of lookupIds) {
+      candidates.push(
+        `${baseUrl}/collections/check-status?referenceId=${encodeURIComponent(id)}`,
+        `${baseUrl}/transactions/${encodeURIComponent(id)}`,
+        `${baseUrl}/collections/status/${encodeURIComponent(id)}`,
+        `${baseUrl}/collections/${encodeURIComponent(id)}`
+      );
+    }
 
     let lastHttpStatus = 502;
     let lastData: Record<string, unknown> = {};
+    let lastFailureMsg = '';
+    let explicitFailureResult: {
+      httpStatus: number;
+      status: LipilaPaymentStatus;
+      providerTransactionId: string;
+      message: string;
+      raw: Record<string, unknown>;
+    } | null = null;
+
     for (const url of candidates) {
       try {
         const res = await fetch(url, {
@@ -7910,16 +8177,60 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         lastHttpStatus = res.status;
         const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
         lastData = data;
+
+        const dataInner = data?.data && typeof data.data === 'object' ? (data.data as Record<string, unknown>) : null;
+        const txInner =
+          dataInner?.transaction && typeof dataInner.transaction === 'object'
+            ? (dataInner.transaction as Record<string, unknown>)
+            : data?.transaction && typeof data.transaction === 'object'
+              ? (data.transaction as Record<string, unknown>)
+              : null;
+        const resultInner =
+          data?.result && typeof data.result === 'object' ? (data.result as Record<string, unknown>) : null;
+        const payloadObj = txInner || dataInner || resultInner || data || {};
+
+        const rawStatus =
+          payloadObj.status ||
+          payloadObj.transactionStatus ||
+          payloadObj.paymentStatus ||
+          payloadObj.collectionStatus ||
+          payloadObj.state ||
+          dataInner?.status ||
+          data?.status ||
+          '';
+        const rawMsg =
+          payloadObj.failureReason ||
+          payloadObj.reason ||
+          payloadObj.statusReason ||
+          payloadObj.errorMessage ||
+          payloadObj.message ||
+          payloadObj.description ||
+          dataInner?.message ||
+          data?.message ||
+          data?.error ||
+          '';
+        const rawCode =
+          payloadObj.responseCode ||
+          payloadObj.resultCode ||
+          payloadObj.errorCode ||
+          data?.responseCode ||
+          data?.code;
+        const successFlag =
+          typeof payloadObj.success === 'boolean'
+            ? payloadObj.success
+            : typeof data?.success === 'boolean'
+              ? data.success
+              : undefined;
+        const providerTransactionId = String(
+          payloadObj.transactionId || payloadObj.externalId || payloadObj.id || payloadObj.referenceId || ''
+        );
+
         if (res.ok && data && typeof data === 'object') {
-          const payloadObj =
-            data.data && typeof data.data === 'object' ? (data.data as Record<string, unknown>) : data;
-          const rawStatus = payloadObj.status || payloadObj.transactionStatus || data.status || '';
-          const rawMsg =
-            payloadObj.message || payloadObj.reason || payloadObj.statusReason || data.message || '';
-          const mapped = classifyLipilaGatewayStatus(rawStatus, rawMsg);
-          const providerTransactionId = String(
-            payloadObj.transactionId || payloadObj.externalId || payloadObj.id || payloadObj.referenceId || ''
-          );
+          const mapped = classifyLipilaGatewayStatus(rawStatus, rawMsg, {
+            responseCode: rawCode,
+            successFlag,
+            httpStatus: res.status,
+          });
           const parsedAmount = Number(payloadObj.amount ?? payloadObj.totalAmount ?? expectedFallbackAmount ?? 0);
           const verifiedAmount = Number.isFinite(parsedAmount) ? parsedAmount : 0;
           const verifiedCurrency = String(payloadObj.currency || lipilaCfg.currency || 'ZMW').toUpperCase();
@@ -7934,12 +8245,63 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             raw: data,
           };
         }
+
+        // Parse explicit Lipila rejection/failure payloads (400, 402, 422, 404 with terminal payment message)
+        if (rawMsg || rawStatus) {
+          lastFailureMsg = String(rawMsg || rawStatus);
+          const nonOkMapped = classifyLipilaGatewayStatus(rawStatus || (res.status === 402 ? 'insufficient_funds' : ''), rawMsg, {
+            responseCode: rawCode,
+            successFlag,
+            httpStatus: res.status,
+          });
+          if (
+            nonOkMapped === 'insufficient_funds' ||
+            nonOkMapped === 'declined' ||
+            nonOkMapped === 'cancelled' ||
+            nonOkMapped === 'timeout' ||
+            (nonOkMapped === 'failed' && res.status !== 404 && res.status !== 405 && res.status !== 401 && res.status !== 403)
+          ) {
+            explicitFailureResult = {
+              httpStatus: res.status,
+              status: nonOkMapped,
+              providerTransactionId,
+              message: String(rawMsg || `Lipila returned ${nonOkMapped} (HTTP ${res.status}).`),
+              raw: data,
+            };
+            // Return immediately on definitive payment failures (402 insufficient funds, declined, cancelled, timeout)
+            if (nonOkMapped !== 'failed' || res.status === 400 || res.status === 422) {
+              return {
+                ok: true,
+                httpStatus: res.status,
+                status: nonOkMapped,
+                providerTransactionId,
+                amount: expectedFallbackAmount,
+                currency: lipilaCfg.currency || 'ZMW',
+                message: explicitFailureResult.message,
+                raw: data,
+              };
+            }
+          }
+        }
         if (res.status === 404 || res.status === 405) {
           continue;
         }
       } catch {
         // try next endpoint candidate
       }
+    }
+
+    if (explicitFailureResult) {
+      return {
+        ok: true,
+        httpStatus: explicitFailureResult.httpStatus,
+        status: explicitFailureResult.status,
+        providerTransactionId: explicitFailureResult.providerTransactionId,
+        amount: expectedFallbackAmount,
+        currency: lipilaCfg.currency || 'ZMW',
+        message: explicitFailureResult.message,
+        raw: explicitFailureResult.raw,
+      };
     }
 
     return {
@@ -7949,7 +8311,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       providerTransactionId: '',
       amount: 0,
       currency: lipilaCfg.currency || 'ZMW',
-      message: String(lastData?.message || 'Unable to verify payment status with Lipila at this moment.'),
+      message: String(lastFailureMsg || lastData?.message || 'Unable to verify payment status with Lipila at this moment.'),
       raw: lastData,
     };
   }
@@ -8005,6 +8367,39 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         method: 'Admin Free Access',
         uploadAuthToken,
         message: 'Admin free upload access verified. Publishing now.',
+      });
+      return;
+    }
+
+    // Active 1-year Artist Members upload free for 1 year
+    const activeMembership = req.uid ? await getArtistMembership(req.uid).catch(() => null) : null;
+    if (activeMembership && isMembershipRecordActive(activeMembership) && activeMembership.freeUploadsEnabled !== false) {
+      const nowIso = new Date().toISOString();
+      const paymentReference = `ZED-MEMBER-FREE-${uploadType.toUpperCase()}-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+      const uploadAuthToken = mintUploadAuthToken({
+        paymentReference,
+        uploadId: uploadId.trim(),
+        uploadType,
+        userId: req.uid || '',
+        providerTransactionId: `MEMBER-${activeMembership.paymentReference.slice(0, 24)}`,
+        amount: 0,
+        currency: 'ZMW',
+        verifiedAt: nowIso,
+        freeUpload: true,
+      });
+      res.json({
+        configured: true,
+        free: true,
+        membershipBypass: true,
+        status: 'paid',
+        workflowStatus: 'PAYMENT_SUCCESSFUL',
+        amount: 0,
+        currency: 'ZMW',
+        paymentReference,
+        providerTransactionId: 'ANNUAL-MEMBER-FREE',
+        method: '1-Year Artist Membership',
+        uploadAuthToken,
+        message: `1-Year Membership active (expires ${new Date(activeMembership.expiresAt).toLocaleDateString()}). Publishing free!`,
       });
       return;
     }
@@ -8512,28 +8907,56 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
 
-    const gw = await queryLipilaGatewayTransaction(referenceId, expectedTxAmount);
+    const gw = await queryLipilaGatewayTransaction(referenceId, expectedTxAmount, tx.providerTransactionId);
     const nowIso = new Date().toISOString();
 
     if (!gw.ok) {
-      const wf = derivePaymentWorkflowStatus(tx);
       const isTxFailed =
         tx.status === 'insufficient_funds' ||
         tx.status === 'declined' ||
         tx.status === 'cancelled' ||
         tx.status === 'timeout' ||
         tx.status === 'failed';
+      // Persist terminal timeout if the prompt expired while Lipila lookup failed
+      if (!isTxFailed && expiredPrompt) {
+        const timeoutMsg = 'Payment prompt timed out before PIN approval. Upload cancelled — please try again.';
+        tx.status = 'timeout';
+        tx.workflowStatus = 'PAYMENT_FAILED';
+        tx.failureReason = timeoutMsg;
+        tx.statusMessage = timeoutMsg;
+        tx.updatedAt = nowIso;
+        ledger.transactions[referenceId] = tx;
+        writeLedger(ledger);
+        await saveLipilaTxToSupabase(tx, undefined, req.authToken).catch(() => {});
+        await persistLipilaTxToFirestore(tx, req.authToken).catch(() => {});
+        broadcastPaymentSync(tx);
+        res.json({
+          status: 'timeout',
+          workflowStatus: 'PAYMENT_FAILED',
+          failureReason: timeoutMsg,
+          verified: false,
+          expiredPrompt: true,
+          paymentReference: tx.paymentReference,
+          amount: expectedTxAmount,
+          currency: tx.currency,
+          method: tx.paymentMethod,
+          message: timeoutMsg,
+          error: timeoutMsg,
+        });
+        return;
+      }
+      const wf = derivePaymentWorkflowStatus(tx);
       const fallbackMsg = isTxFailed
         ? tx.failureReason || tx.statusMessage || 'Payment failed.'
-        : expiredPrompt
-          ? 'Payment prompt timed out before PIN approval. Upload cancelled — please try again.'
-          : gw.message || 'Waiting for Mobile Money confirmation from Lipila.';
+        : gw.message || 'Waiting for Mobile Money confirmation from Lipila.';
       res.json({
         status: tx.status,
         workflowStatus: wf,
         failureReason: isTxFailed ? fallbackMsg : tx.failureReason,
         verified: false,
-        expiredPrompt: !isTxFailed && expiredPrompt,
+        expiredPrompt: false,
+        gatewayLookupFailed: !isTxFailed,
+        gatewayHttpStatus: gw.httpStatus,
         paymentReference: tx.paymentReference,
         amount: expectedTxAmount,
         currency: tx.currency,
@@ -8592,6 +9015,21 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       await saveLipilaTxToSupabase(tx, undefined, req.authToken);
       await persistLipilaTxToFirestore(tx, req.authToken);
       broadcastPaymentSync(tx);
+      void sendWebPushToTopic('admin', {
+        title: `Payment Received: K${expectedTxAmount} ZMW`,
+        body: `${tx.userEmail || 'Artist'} paid for ${tx.uploadType}${tx.title ? ` "${tx.title}"` : ''} via ${tx.paymentMethod}.`,
+        url: '/admin',
+        category: 'payment',
+        tag: `pay-${tx.paymentReference}`,
+      }).catch(() => {});
+      void recordServerActivityLog({
+        actionType: 'payment_confirmed',
+        userId: tx.userId,
+        targetType: tx.uploadType,
+        affectedRecordId: tx.paymentReference,
+        details: `${tx.userEmail || 'Artist'} paid K${expectedTxAmount} ZMW for ${tx.uploadType}${tx.title ? ` "${tx.title}"` : ''} via ${tx.paymentMethod}.`,
+        newValues: JSON.stringify({ amount: expectedTxAmount, currency: tx.currency, method: tx.paymentMethod, status: 'paid' }),
+      }).catch(() => {});
 
       res.json({
         status: 'paid',
@@ -8641,15 +9079,24 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           ? 'Payment prompt timed out before PIN approval. Upload cancelled — please try again.'
           : gw.message;
 
-    tx.status = effectiveStatus;
-    tx.workflowStatus = effectiveTerminalFail ? 'PAYMENT_FAILED' : 'PENDING_PAYMENT';
-    tx.failureReason = effectiveTerminalFail ? failMsg : undefined;
+    // Persist terminal timeout when gateway still reports pending after 3 minutes
+    const finalStatus: LipilaPaymentStatus =
+      !effectiveTerminalFail && expiredPrompt ? 'timeout' : effectiveStatus;
+    const finalTerminalFail = effectiveTerminalFail || finalStatus === 'timeout';
+    const finalMsg =
+      !effectiveTerminalFail && expiredPrompt
+        ? 'Payment prompt timed out before PIN approval. Upload cancelled — please try again.'
+        : failMsg;
+
+    tx.status = finalStatus;
+    tx.workflowStatus = finalTerminalFail ? 'PAYMENT_FAILED' : 'PENDING_PAYMENT';
+    tx.failureReason = finalTerminalFail ? finalMsg : undefined;
     tx.providerTransactionId = gw.providerTransactionId || tx.providerTransactionId;
-    tx.statusMessage = failMsg;
+    tx.statusMessage = finalMsg;
     tx.gatewayResponse = gw.raw;
     tx.updatedAt = nowIso;
     writeLedger(ledger);
-    if ((isTerminalFail && prevStatus !== effectiveStatus) || (!keepPrevFailure && prevStatus !== effectiveStatus)) {
+    if ((finalTerminalFail && prevStatus !== finalStatus) || (!keepPrevFailure && prevStatus !== finalStatus)) {
       await saveLipilaTxToSupabase(tx, undefined, req.authToken);
       await persistLipilaTxToFirestore(tx, req.authToken);
       broadcastPaymentSync(tx);
@@ -8660,14 +9107,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       workflowStatus: tx.workflowStatus,
       failureReason: tx.failureReason,
       verified: false,
-      expiredPrompt: !effectiveTerminalFail && expiredPrompt,
+      expiredPrompt: finalStatus === 'timeout',
       paymentReference: tx.paymentReference,
       providerTransactionId: tx.providerTransactionId,
       amount: expectedTxAmount,
       currency: tx.currency,
       method: tx.paymentMethod,
-      message: failMsg,
-      error: effectiveTerminalFail ? failMsg : undefined,
+      message: finalMsg,
+      error: finalTerminalFail ? finalMsg : undefined,
     });
   }));
 
@@ -9007,7 +9454,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     if (referenceId && ledger.transactions[referenceId]) {
       const tx = ledger.transactions[referenceId];
       if (tx.status !== 'paid' && lipilaCfg.apiKey) {
-        const gw = await queryLipilaGatewayTransaction(referenceId, tx.amount);
+        const gw = await queryLipilaGatewayTransaction(referenceId, tx.amount, tx.providerTransactionId || providerTxId);
         if (gw.ok && gw.status === 'paid' && gw.currency === 'ZMW' && gw.amount >= tx.amount && gw.providerTransactionId) {
           tx.status = 'paid';
           tx.workflowStatus = 'PAYMENT_SUCCESSFUL';
@@ -9051,6 +9498,26 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             tx.gatewayResponse = gw.raw;
             updatedUploadTx = tx;
           }
+        } else {
+          // Verified webhook payload may report a terminal failure even if Lipila status lookup is temporarily unreachable
+          const whMsg = String(payload.failureReason || payload.reason || payload.message || body.message || '');
+          const whStatus = classifyLipilaGatewayStatus(rawStatus, whMsg);
+          const whIsTerminalFail =
+            whStatus === 'insufficient_funds' ||
+            whStatus === 'declined' ||
+            whStatus === 'cancelled' ||
+            whStatus === 'timeout' ||
+            whStatus === 'failed';
+          if (whIsTerminalFail) {
+            tx.status = whStatus;
+            tx.workflowStatus = 'PAYMENT_FAILED';
+            tx.failureReason = whMsg || `Payment ${whStatus} (reported by Lipila webhook).`;
+            tx.providerTransactionId = providerTxId || tx.providerTransactionId;
+            tx.statusMessage = tx.failureReason;
+            tx.updatedAt = nowIso;
+            tx.gatewayResponse = body;
+            updatedUploadTx = tx;
+          }
         }
       }
     }
@@ -9068,11 +9535,115 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
     }
 
+    // 2.5. 1-Year Artist Membership fulfillment (always re-verify via Lipila API)
+    if (referenceId && referenceId.startsWith('ZED-MEM-') && lipilaCfg.apiKey) {
+      try {
+        const memTx = await getMembershipTransaction(referenceId);
+        if (memTx && memTx.status !== 'paid') {
+          const gw = await queryLipilaGatewayTransaction(referenceId, memTx.amount, memTx.providerTransactionId || providerTxId);
+          if (gw.ok && gw.status === 'paid' && gw.amount >= memTx.amount) {
+            memTx.status = 'paid';
+            memTx.providerTransactionId = gw.providerTransactionId || providerTxId;
+            memTx.verifiedAt = nowIso;
+            memTx.updatedAt = nowIso;
+            memTx.statusMessage = 'Membership payment confirmed via webhook.';
+            await saveMembershipTransaction(memTx);
+            await activateArtistMembership({
+              userId: memTx.userId,
+              email: memTx.email,
+              displayName: memTx.displayName,
+              amountPaidZmw: memTx.amount,
+              paymentReference: memTx.paymentReference,
+              providerTransactionId: memTx.providerTransactionId,
+              durationDays: 365,
+              freeArtworksTotal: 3,
+            });
+            void sendWebPushToTopic('admin', {
+              title: `New 1-Year Member: K${memTx.amount} ZMW`,
+              body: `${memTx.displayName || memTx.email} activated 1-Year Artist Membership via ${memTx.method}.`,
+              url: '/admin',
+              category: 'membership',
+              tag: `mem-${memTx.paymentReference}`,
+            }).catch(() => {});
+            void recordServerActivityLog({
+              actionType: 'membership_activated',
+              userId: memTx.userId,
+              targetType: 'membership',
+              affectedRecordId: memTx.paymentReference,
+              details: `${memTx.displayName || memTx.email} activated 1-Year Artist Membership (K${memTx.amount} ZMW) via ${memTx.method}.`,
+              newValues: JSON.stringify({ amount: memTx.amount, method: memTx.method, status: 'paid' }),
+            }).catch(() => {});
+          }
+        }
+      } catch (err) {
+        console.warn('[lipila-webhook] Membership fulfillment check failed:', err);
+      }
+    }
+
+    // 2.6. Real-time contribution fulfillment (always re-verify via Lipila API)
+    if (referenceId && referenceId.startsWith('ZED-CONTRIB-') && lipilaCfg.apiKey) {
+      try {
+        const contribTx = await getContributionTx(referenceId);
+        if (contribTx && contribTx.status !== 'paid') {
+          const gw = await queryLipilaGatewayTransaction(referenceId, contribTx.localAmount, contribTx.providerTransactionId || providerTxId);
+          if (gw.ok && gw.status === 'paid' && gw.amount >= Math.min(contribTx.localAmount, contribTx.amountZmw)) {
+            contribTx.status = 'paid';
+            contribTx.providerTransactionId = gw.providerTransactionId || providerTxId;
+            contribTx.verifiedAt = nowIso;
+            contribTx.updatedAt = nowIso;
+            contribTx.statusMessage = 'Contribution confirmed via webhook.';
+            await saveContributionTx(contribTx);
+            void sendWebPushToTopic('admin', {
+              title: `New Contribution: ${contribTx.currency} ${contribTx.localAmount}`,
+              body: `${contribTx.supporterName} contributed via ${contribTx.method} (${contribTx.countryName}).`,
+              url: '/admin',
+              category: 'payment',
+              tag: `contrib-${contribTx.paymentReference}`,
+            }).catch(() => {});
+            void recordServerActivityLog({
+              actionType: 'contribution_received',
+              userId: contribTx.userId || 'supporter',
+              targetType: 'contribution',
+              affectedRecordId: contribTx.paymentReference,
+              details: `${contribTx.supporterName} contributed ${contribTx.currency} ${contribTx.localAmount} (≈ K${contribTx.amountZmw} ZMW) via ${contribTx.method} from ${contribTx.countryName}.`,
+              newValues: JSON.stringify({
+                amountZmw: contribTx.amountZmw,
+                localAmount: contribTx.localAmount,
+                currency: contribTx.currency,
+                method: contribTx.method,
+                country: contribTx.countryName,
+                status: 'paid',
+              }),
+            }).catch(() => {});
+          }
+        }
+      } catch (err) {
+        console.warn('[lipila-webhook] Contribution fulfillment check failed:', err);
+      }
+    }
+
     writeLedger(ledger);
     await saveLipilaTxToSupabase(updatedUploadTx, webhookEntry).catch(() => {});
     if (updatedUploadTx) {
       await persistLipilaTxToFirestore(updatedUploadTx).catch(() => {});
       broadcastPaymentSync(updatedUploadTx);
+      if (updatedUploadTx.status === 'paid') {
+        void sendWebPushToTopic('admin', {
+          title: `Payment Received: K${updatedUploadTx.amount} ZMW`,
+          body: `${updatedUploadTx.userEmail || 'Artist'} paid for ${updatedUploadTx.uploadType}${updatedUploadTx.title ? ` "${updatedUploadTx.title}"` : ''} via ${updatedUploadTx.paymentMethod}.`,
+          url: '/admin',
+          category: 'payment',
+          tag: `pay-${updatedUploadTx.paymentReference}`,
+        }).catch(() => {});
+        void recordServerActivityLog({
+          actionType: 'payment_confirmed',
+          userId: updatedUploadTx.userId,
+          targetType: updatedUploadTx.uploadType,
+          affectedRecordId: updatedUploadTx.paymentReference,
+          details: `${updatedUploadTx.userEmail || 'Artist'} paid K${updatedUploadTx.amount} ZMW for ${updatedUploadTx.uploadType} via ${updatedUploadTx.paymentMethod} (webhook).`,
+          newValues: JSON.stringify({ amount: updatedUploadTx.amount, currency: updatedUploadTx.currency, method: updatedUploadTx.paymentMethod, status: 'paid' }),
+        }).catch(() => {});
+      }
     }
     res.json({ received: true });
   }));
@@ -9475,7 +10046,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         : tx.uploadType === 'video'
           ? pricing.effectiveVideoFeeZmw
           : pricing.effectiveSongFeeZmw;
-    const gw = await queryLipilaGatewayTransaction(referenceId, expectedTxAmount);
+    const gw = await queryLipilaGatewayTransaction(referenceId, expectedTxAmount, tx.providerTransactionId);
     const nowIso = new Date().toISOString();
     if (!gw.ok) {
       res.status(502).json({ error: gw.message || 'Lipila gateway query failed.' });
@@ -19282,6 +19853,19 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     };
 
     appendServerActivityLogLocal(entry);
+    void recordServerActivityLog({
+      id: entry.id,
+      actionType: entry.actionType,
+      userId: entry.userId,
+      adminId: entry.adminId,
+      adminEmail: params.adminEmail,
+      targetType: entry.targetType,
+      affectedRecordId: entry.affectedRecordId,
+      details: entry.details,
+      previousValues: entry.previousValues,
+      newValues: entry.newValues,
+      timestamp: entry.timestamp,
+    }).catch(() => {});
 
     if (DISABLE_FIRESTORE_DB) {
       // Persist latest audit entries inside Supabase app_settings ('activity_logs') best-effort
@@ -20420,6 +21004,1126 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       profile: mergedPublicForSb,
       artistProfile: updatedArtistDoc ? { ...baseArtist, ...updatedArtistDoc, id: targetUid, updatedAt: nowIso } : null,
       propagatedCount,
+    });
+  }));
+
+  // ============================================================
+  // WEB PUSH NOTIFICATIONS (ADMIN ALERTS + VISITOR/USER ALERTS)
+  // ============================================================
+
+  app.get('/api/push/public-key', safeAsync(async (req: Request, res: Response) => {
+    const keys = await ensureVapidKeys(extractSupabaseToken(req));
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ publicKey: keys.publicKey });
+  }));
+
+  app.post('/api/push/subscribe', safeAsync(async (req: Request, res: Response) => {
+    const body = (req.body || {}) as {
+      endpoint?: string;
+      keys?: { p256dh?: string; auth?: string };
+      topic?: string;
+      deviceLabel?: string;
+    };
+    const requestedTopic: PushTopic = body.topic === 'admin' ? 'admin' : 'content';
+    let userId: string | undefined;
+    let userEmail: string | undefined;
+
+    // Optional Firebase auth extraction — MANDATORY for admin topic
+    const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+    const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (bearerToken) {
+      try {
+        const verified = await verifyFirebaseIdToken(bearerToken);
+        if (verified) {
+          userId = verified.uid;
+          userEmail = verified.email;
+        }
+      } catch {
+        // Leave anonymous for public content topic
+      }
+    }
+
+    if (requestedTopic === 'admin') {
+      if (!userEmail || !isAdminEmail(userEmail)) {
+        res.status(403).json({ error: 'Only verified administrators can subscribe to admin push alerts.' });
+        return;
+      }
+    }
+
+    const result = await savePushSubscription({
+      endpoint: String(body.endpoint || ''),
+      keys: {
+        p256dh: String(body.keys?.p256dh || ''),
+        auth: String(body.keys?.auth || ''),
+      },
+      topic: requestedTopic,
+      userId,
+      userEmail,
+      deviceLabel: typeof body.deviceLabel === 'string' ? body.deviceLabel : undefined,
+    });
+    if (!result.ok) {
+      res.status(400).json({ error: result.error || 'Failed to save push subscription.' });
+      return;
+    }
+    res.json({ ok: true, id: result.id, topic: requestedTopic });
+  }));
+
+  app.post('/api/push/unsubscribe', safeAsync(async (req: Request, res: Response) => {
+    const { endpoint, topic } = (req.body || {}) as { endpoint?: string; topic?: PushTopic };
+    const removed = await removePushSubscription(String(endpoint || ''), topic === 'admin' || topic === 'content' ? topic : undefined);
+    res.json({ ok: true, removed });
+  }));
+
+  app.get('/api/push/recent', safeAsync(async (req: Request, res: Response) => {
+    const stats = await getPushStats();
+    let isAdminCaller = false;
+    const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+    const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (bearerToken) {
+      try {
+        const verified = await verifyFirebaseIdToken(bearerToken);
+        if (verified?.email && isAdminEmail(verified.email)) {
+          isAdminCaller = true;
+        }
+      } catch {
+        // Public caller
+      }
+    }
+    const alerts = isAdminCaller ? stats.recentAlerts : stats.recentAlerts.filter((a) => a.topic === 'content');
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ alerts: alerts.slice(0, 20) });
+  }));
+
+  app.post('/api/push/notify-event', safeAsync(async (req: Request, res: Response) => {
+    const body = (req.body || {}) as {
+      category?: string;
+      title?: string;
+      body?: string;
+      url?: string;
+      image?: string;
+      topic?: PushTopic;
+    };
+    const category = String(body.category || '').toLowerCase();
+    const title = String(body.title || '').trim().slice(0, 120);
+    const message = String(body.body || '').trim().slice(0, 260);
+    const rawUrl = typeof body.url === 'string' && body.url.startsWith('/') ? body.url.slice(0, 300) : '/';
+    const rawImage =
+      typeof body.image === 'string' && /^https:\/\//i.test(body.image) ? body.image.slice(0, 500) : undefined;
+
+    if (!title || !message) {
+      res.status(400).json({ error: 'Notification title and message are required.' });
+      return;
+    }
+
+    const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+    const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    let callerUid = '';
+    let callerEmail = '';
+    if (bearerToken) {
+      try {
+        const verified = await verifyFirebaseIdToken(bearerToken);
+        if (verified) {
+          callerUid = verified.uid;
+          callerEmail = verified.email || '';
+        }
+      } catch {
+        // Unauthorized
+      }
+    }
+
+    if (!callerUid) {
+      res.status(401).json({ error: 'Sign-in required to trigger push notifications.' });
+      return;
+    }
+
+    const isAdminCaller = isAdminEmail(callerEmail);
+    if (category === 'broadcast' && !isAdminCaller) {
+      res.status(403).json({ error: 'Only administrators can broadcast custom push alerts.' });
+      return;
+    }
+
+    const targetTopic: PushTopic =
+      category === 'registration' || category === 'payment' || category === 'membership' || category === 'artwork'
+        ? 'admin'
+        : category === 'broadcast' && body.topic === 'admin' && isAdminCaller
+          ? 'admin'
+          : 'content';
+
+    const allowedCategories = new Set([
+      'song',
+      'video',
+      'nominee',
+      'registration',
+      'payment',
+      'membership',
+      'artwork',
+      'broadcast',
+    ]);
+    const safeCategory = (allowedCategories.has(category) ? category : 'broadcast') as
+      | 'song'
+      | 'video'
+      | 'nominee'
+      | 'registration'
+      | 'payment'
+      | 'membership'
+      | 'artwork'
+      | 'broadcast';
+
+    const outcome = await sendWebPushToTopic(targetTopic, {
+      title,
+      body: message,
+      url: rawUrl,
+      image: rawImage,
+      category: safeCategory,
+      tag: `zedvevo-${safeCategory}-${Date.now()}`,
+    });
+    res.json({ ok: true, topic: targetTopic, ...outcome });
+  }));
+
+  app.get('/api/admin/push/stats', requireFirebaseAuth, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Administrator access required.' });
+      return;
+    }
+    const stats = await getPushStats();
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(stats);
+  }));
+
+  app.post('/api/admin/push/test', requireFirebaseAuth, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Administrator access required.' });
+      return;
+    }
+    const topic: PushTopic = req.body?.topic === 'content' ? 'content' : 'admin';
+    const outcome = await sendWebPushToTopic(topic, {
+      title: topic === 'admin' ? 'Zedvevo Admin Alert Test' : 'Zedvevo Notification Test',
+      body:
+        topic === 'admin'
+          ? 'Real-time WhatsApp-style alerts are working on this device for registrations & payments!'
+          : 'New songs, videos & nominees will appear right here on your device panel.',
+      url: topic === 'admin' ? '/admin' : '/',
+      category: 'test',
+      tag: `zedvevo-test-${Date.now()}`,
+    });
+    res.json({ ok: true, topic, ...outcome });
+  }));
+
+  // ============================================================
+  // 1-YEAR K250 ARTIST MEMBERSHIP
+  // ============================================================
+
+  app.get('/api/membership/me', requireFirebaseAuth, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!req.uid) {
+      res.status(401).json({ error: 'Sign in required.' });
+      return;
+    }
+    const membership = await getArtistMembership(req.uid);
+    const active = isMembershipRecordActive(membership);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      active,
+      membership,
+      freeArtworksRemaining: membership && active ? Math.max(0, membership.freeArtworksTotal - membership.freeArtworksUsed) : 0,
+    });
+  }));
+
+  app.post('/api/membership/claim-artwork', requireFirebaseAuth, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!req.uid) {
+      res.status(401).json({ error: 'Sign in required.' });
+      return;
+    }
+    const { title, projectType, description } = (req.body || {}) as {
+      title?: string;
+      projectType?: 'single' | 'ep' | 'album' | 'video' | 'promo';
+      description?: string;
+    };
+    const allowedTypes = new Set(['single', 'ep', 'album', 'video', 'promo']);
+    const safeType = allowedTypes.has(String(projectType)) ? (projectType as 'single' | 'ep' | 'album' | 'video' | 'promo') : 'single';
+    const result = await claimFreeArtwork(req.uid, {
+      title: String(title || ''),
+      projectType: safeType,
+      description: String(description || ''),
+    });
+    if (!result.ok) {
+      res.status(400).json({ error: result.error || 'Could not claim free artwork.' });
+      return;
+    }
+    void sendWebPushToTopic('admin', {
+      title: 'Free Artwork Claimed (1-Year Member)',
+      body: `${result.membership?.displayName || req.userEmail || 'Artist'} requested ${safeType} artwork: "${result.request?.title}".`,
+      url: '/admin',
+      category: 'artwork',
+      tag: `art-${result.request?.id}`,
+    }).catch(() => {});
+    res.json({
+      ok: true,
+      membership: result.membership,
+      request: result.request,
+      freeArtworksRemaining: result.membership
+        ? Math.max(0, result.membership.freeArtworksTotal - result.membership.freeArtworksUsed)
+        : 0,
+    });
+  }));
+
+  app.post('/api/payments/lipila/initiate-membership', requireFirebaseAuth, paymentRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!req.uid) {
+      res.status(401).json({ error: 'Sign in required.' });
+      return;
+    }
+    const { phoneNumber, method, displayName } = (req.body || {}) as {
+      phoneNumber?: string;
+      method?: MobileMoneyMethod;
+      displayName?: string;
+    };
+    if (!method || !ALLOWED_MOBILE_MONEY_METHODS.includes(method)) {
+      res.status(400).json({ error: 'Select MTN Mobile Money, Airtel Money, or Zamtel Money.' });
+      return;
+    }
+    const normalizedPhone = typeof phoneNumber === 'string' ? normalizeZambianMobile(phoneNumber) : null;
+    if (!normalizedPhone) {
+      res.status(400).json({ error: 'Enter a valid Zambian Mobile Money number (097/096/095).' });
+      return;
+    }
+
+    const sbToken = extractSupabaseToken(req);
+    const pricing = await getDynamicUploadPricing(sbToken || req.authToken, true);
+    const feeZmw = Number.isFinite(pricing.annualPlanFeeZmw) && pricing.annualPlanFeeZmw > 0
+      ? pricing.annualPlanFeeZmw
+      : DEFAULT_ANNUAL_MEMBERSHIP_FEE_ZMW;
+    const lipilaCfg = getEffectiveLipilaConfig();
+    if (!lipilaCfg.enabled || !lipilaCfg.apiKey) {
+      res.status(503).json({
+        configured: false,
+        error: 'Lipila Mobile Money payments are not currently configured. Please contact administration.',
+      });
+      return;
+    }
+
+    const paymentReference = `ZED-MEM-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const appUrl = (process.env.APP_URL || '').replace(/\/$/, '');
+    const callbackUrl = lipilaCfg.webhookUrl || (appUrl ? `${appUrl}/api/payments/lipila/webhook` : undefined);
+    const nowIso = new Date().toISOString();
+    const safeName = typeof displayName === 'string' && displayName.trim() ? displayName.trim().slice(0, 120) : (req.userEmail || 'Artist').split('@')[0];
+
+    try {
+      const response = await fetch(`${lipilaCfg.apiUrl}/collections/mobile-money`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': lipilaCfg.apiKey,
+          ...(lipilaCfg.apiSecret ? { 'x-api-secret': lipilaCfg.apiSecret } : {}),
+        },
+        body: JSON.stringify({
+          currency: lipilaCfg.currency || 'ZMW',
+          amount: feeZmw,
+          accountNumber: normalizedPhone,
+          paymentType: mapMethodToLipilaType(method),
+          referenceId: paymentReference,
+          ...(callbackUrl ? { callbackUrl } : {}),
+          ...(lipilaCfg.merchantId ? { merchantId: lipilaCfg.merchantId } : {}),
+          ...(lipilaCfg.merchantChatId ? { merchantChatId: lipilaCfg.merchantChatId } : {}),
+          narration: `Zedvevo 1-Year Artist Membership (K${feeZmw})`,
+        }),
+        signal: AbortSignal.timeout(12_000),
+      });
+      const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+      const inner = data.data && typeof data.data === 'object' ? (data.data as Record<string, unknown>) : data;
+      const gatewayMsg = String(inner?.message || data?.message || '');
+      const providerTxId = String(inner?.transactionId || inner?.externalId || inner?.id || '');
+
+      if (!response.ok) {
+        const classified = classifyLipilaGatewayStatus('failed', gatewayMsg, { httpStatus: response.status });
+        const failStatus = classified === 'pending' ? 'failed' : classified;
+        await saveMembershipTransaction({
+          paymentReference,
+          userId: req.uid,
+          email: req.userEmail || '',
+          displayName: safeName,
+          amount: feeZmw,
+          currency: 'ZMW',
+          phoneNumber: normalizedPhone,
+          method,
+          status: failStatus,
+          providerTransactionId: providerTxId || undefined,
+          failureReason: gatewayMsg || 'Payment request was rejected by Lipila.',
+          statusMessage: gatewayMsg || 'Payment request was rejected by Lipila.',
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        });
+        res.status(response.status === 402 ? 402 : response.status).json({
+          status: failStatus,
+          error: gatewayMsg || 'Lipila rejected the membership payment request.',
+          paymentReference,
+        });
+        return;
+      }
+
+      await saveMembershipTransaction({
+        paymentReference,
+        userId: req.uid,
+        email: req.userEmail || '',
+        displayName: safeName,
+        amount: feeZmw,
+        currency: 'ZMW',
+        phoneNumber: normalizedPhone,
+        method,
+        status: 'pending',
+        providerTransactionId: providerTxId || undefined,
+        statusMessage: String(inner?.instructions || inner?.ussdPrompt || gatewayMsg || 'Approve the Mobile Money prompt on your phone.'),
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+
+      res.json({
+        configured: true,
+        status: 'pending',
+        amount: feeZmw,
+        currency: 'ZMW',
+        paymentReference,
+        providerTransactionId: providerTxId,
+        merchantInstructions: String(inner?.instructions || inner?.ussdPrompt || gatewayMsg || 'Approve the Mobile Money prompt on your phone.'),
+        message: 'Check your phone and enter your Mobile Money PIN to activate your 1-Year Artist Membership.',
+      });
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Unable to reach Lipila payment gateway.',
+      });
+    }
+  }));
+
+  app.get('/api/payments/lipila/membership/status/:referenceId', requireFirebaseAuth, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const referenceId = String(req.params.referenceId || '').trim();
+    const tx = await getMembershipTransaction(referenceId);
+    if (!tx) {
+      res.status(404).json({ error: 'Membership payment reference not found.' });
+      return;
+    }
+    if (tx.userId !== req.uid && !isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Not authorized to inspect this membership payment.' });
+      return;
+    }
+
+    if (tx.status === 'paid') {
+      const membership = await getArtistMembership(tx.userId);
+      res.json({ status: 'paid', verified: true, amount: tx.amount, membership, paymentReference: tx.paymentReference });
+      return;
+    }
+    if (tx.status !== 'pending') {
+      res.json({
+        status: tx.status,
+        verified: false,
+        failureReason: tx.failureReason || tx.statusMessage || `Payment ${tx.status}.`,
+        paymentReference: tx.paymentReference,
+      });
+      return;
+    }
+
+    const gw = await queryLipilaGatewayTransaction(referenceId, tx.amount, tx.providerTransactionId);
+    const nowIso = new Date().toISOString();
+    if (gw.ok && gw.status === 'paid' && gw.amount >= tx.amount) {
+      tx.status = 'paid';
+      tx.providerTransactionId = gw.providerTransactionId || tx.providerTransactionId;
+      tx.verifiedAt = nowIso;
+      tx.updatedAt = nowIso;
+      tx.statusMessage = 'Membership payment confirmed!';
+      await saveMembershipTransaction(tx);
+      const membership = await activateArtistMembership({
+        userId: tx.userId,
+        email: tx.email,
+        displayName: tx.displayName,
+        amountPaidZmw: tx.amount,
+        paymentReference: tx.paymentReference,
+        providerTransactionId: tx.providerTransactionId,
+        durationDays: 365,
+        freeArtworksTotal: 3,
+      });
+      void sendWebPushToTopic('admin', {
+        title: `New 1-Year Member: K${tx.amount} ZMW`,
+        body: `${tx.displayName || tx.email} activated 1-Year Artist Membership (Free uploads, Free promo, 3 Artworks).`,
+        url: '/admin',
+        category: 'membership',
+        tag: `mem-${tx.paymentReference}`,
+      }).catch(() => {});
+      void recordServerActivityLog({
+        actionType: 'membership_activated',
+        userId: tx.userId,
+        targetType: 'membership',
+        affectedRecordId: tx.paymentReference,
+        details: `${tx.displayName || tx.email} activated 1-Year Artist Membership (K${tx.amount} ZMW) via ${tx.method}.`,
+        newValues: JSON.stringify({ amount: tx.amount, method: tx.method, status: 'paid' }),
+      }).catch(() => {});
+      res.json({
+        status: 'paid',
+        verified: true,
+        amount: tx.amount,
+        membership,
+        paymentReference: tx.paymentReference,
+        message: '1-Year Artist Membership activated!',
+      });
+      return;
+    }
+
+    if (gw.ok && gw.status !== 'pending') {
+      tx.status = gw.status;
+      tx.failureReason = gw.message || `Payment ${gw.status}.`;
+      tx.statusMessage = tx.failureReason;
+      tx.updatedAt = nowIso;
+      await saveMembershipTransaction(tx);
+      res.json({
+        status: tx.status,
+        verified: false,
+        failureReason: tx.failureReason,
+        paymentReference: tx.paymentReference,
+      });
+      return;
+    }
+
+    res.json({
+      status: 'pending',
+      verified: false,
+      gatewayLookupFailed: !gw.ok,
+      gatewayHttpStatus: gw.httpStatus,
+      message: gw.message || 'Waiting for Mobile Money PIN approval...',
+      paymentReference: tx.paymentReference,
+    });
+  }));
+
+  app.get('/api/admin/memberships', requireFirebaseAuth, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Administrator access required.' });
+      return;
+    }
+    const memberships = await listAllMemberships();
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ memberships });
+  }));
+
+  app.post('/api/admin/memberships/:uid', requireFirebaseAuth, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Administrator access required.' });
+      return;
+    }
+    const targetUid = String(req.params.uid || '').trim();
+    if (!targetUid) {
+      res.status(400).json({ error: 'Valid user UID is required.' });
+      return;
+    }
+    const body = (req.body || {}) as {
+      status?: 'active' | 'expired' | 'revoked';
+      email?: string;
+      displayName?: string;
+      extendDays?: number;
+      freeUploadsEnabled?: boolean;
+      freePromotionEnabled?: boolean;
+      freeArtworksTotal?: number;
+      freeArtworksUsed?: number;
+      artworkRequestId?: string;
+      artworkStatus?: 'pending' | 'in_progress' | 'completed';
+    };
+    const updated = await adminUpdateArtistMembership(targetUid, {
+      ...body,
+      updatedBy: req.userEmail || 'admin',
+    });
+    res.json({ ok: true, membership: updated });
+  }));
+
+  // --- Geo Detection (All African Countries & Currency Auto-Detect) ---
+  app.get('/api/geo/detect', (req: Request, res: Response) => {
+    const raw =
+      String(
+        req.headers['x-vercel-ip-country'] ||
+          req.headers['cf-ipcountry'] ||
+          req.headers['x-country-code'] ||
+          req.headers['x-appengine-country'] ||
+          ''
+      )
+        .trim()
+        .toUpperCase();
+    const valid = /^[A-Z]{2}$/.test(raw) && raw !== 'XX' && raw !== 'T1' ? raw : '';
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ countryCode: valid || null });
+  });
+
+  // --- Real-Time Platform Activity & Administrator Action Audit Logs ---
+  app.get('/api/admin/audit-logs', requireFirebaseAuth, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Administrator access required.' });
+      return;
+    }
+    const serverLogs = await getAllServerAuditLogs();
+    const localRecent = readServerActivityLogs().slice(0, 150);
+    const mergedActivityMap = new Map<string, (typeof serverLogs.activityLogs)[number]>();
+    for (const item of serverLogs.activityLogs) {
+      mergedActivityMap.set(item.id, item);
+    }
+    for (const item of localRecent) {
+      if (!mergedActivityMap.has(item.id)) {
+        mergedActivityMap.set(item.id, {
+          id: item.id,
+          actionType: item.actionType,
+          userId: item.userId,
+          adminId: item.adminId,
+          targetType: item.targetType,
+          affectedRecordId: item.affectedRecordId,
+          details: item.details,
+          previousValues: item.previousValues,
+          newValues: item.newValues,
+          timestamp: item.timestamp,
+        });
+      }
+    }
+    const activityLogs = Array.from(mergedActivityMap.values())
+      .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp))
+      .slice(0, 250);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      activityLogs,
+      adminLogs: serverLogs.adminLogs,
+    });
+  }));
+
+  app.post('/api/audit-logs/record', requireFirebaseAuth, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!req.uid) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const body = (req.body || {}) as Record<string, unknown>;
+    const kind = body.kind === 'admin' ? 'admin' : 'activity';
+    const isAdminCaller = isVerifiedAdminRequest(req);
+
+    if (kind === 'admin') {
+      if (!isAdminCaller) {
+        res.status(403).json({ error: 'Administrator access required.' });
+        return;
+      }
+      const action = typeof body.action === 'string' ? body.action.trim() : '';
+      const targetType = typeof body.targetType === 'string' ? body.targetType.trim() : 'system';
+      if (!action) {
+        res.status(400).json({ error: 'action is required.' });
+        return;
+      }
+      const saved = await recordServerAdminLog({
+        adminId: req.uid,
+        adminEmail: req.userEmail || 'admin',
+        action,
+        targetType,
+        targetId: typeof body.targetId === 'string' ? body.targetId.trim() : undefined,
+        details: typeof body.details === 'string' ? body.details.trim() : undefined,
+      });
+      await recordServerActivityLog({
+        actionType: 'admin_action',
+        userId: req.uid,
+        adminId: req.uid,
+        adminEmail: req.userEmail || 'admin',
+        targetType,
+        affectedRecordId: saved.targetId || saved.id,
+        details: `${action}${saved.details ? ` · ${saved.details}` : ''}`,
+      });
+      res.json({ ok: true, entry: saved });
+      return;
+    }
+
+    const actionType = typeof body.actionType === 'string' ? body.actionType.trim() : '';
+    const affectedRecordId = typeof body.affectedRecordId === 'string' ? body.affectedRecordId.trim() : '';
+    if (!actionType || !affectedRecordId) {
+      res.status(400).json({ error: 'actionType and affectedRecordId are required.' });
+      return;
+    }
+    const ADMIN_ONLY_ACTIONS = new Set(['admin_settings_updated', 'admin_user_updated', 'advertisement_updated', 'payment_status_updated', 'report_updated']);
+    if (!isAdminCaller && ADMIN_ONLY_ACTIONS.has(actionType)) {
+      res.status(403).json({ error: 'Administrator privileges required for this action type.' });
+      return;
+    }
+    const serialize = (v: unknown): string | undefined => {
+      if (v === undefined || v === null) return undefined;
+      try {
+        return typeof v === 'string' ? v : JSON.stringify(v);
+      } catch {
+        return undefined;
+      }
+    };
+    const saved = await recordServerActivityLog({
+      actionType,
+      userId: isAdminCaller && typeof body.userId === 'string' && body.userId.trim() ? body.userId.trim() : req.uid,
+      adminId: isAdminCaller ? req.uid : undefined,
+      adminEmail: isAdminCaller ? req.userEmail : undefined,
+      targetType: typeof body.targetType === 'string' ? body.targetType.trim() : undefined,
+      affectedRecordId,
+      details: typeof body.details === 'string' ? body.details.trim() : undefined,
+      previousValues: serialize(body.previousValues),
+      newValues: serialize(body.newValues),
+    });
+    res.json({ ok: true, entry: saved });
+  }));
+
+  // --- Lipila Hosted Visa / Mastercard Card Checkout (never handles raw PAN/CVV) ---
+  app.post('/api/payments/lipila/initiate-card', requireFirebaseAuth, paymentRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!req.uid) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const body = (req.body || {}) as {
+      purpose?: 'song' | 'video' | 'membership';
+      uploadId?: string;
+      title?: string;
+      countryCode?: string;
+      countryName?: string;
+      currency?: string;
+      customerName?: string;
+    };
+    const purpose = body.purpose;
+    if (purpose !== 'song' && purpose !== 'video' && purpose !== 'membership') {
+      res.status(400).json({ error: 'Valid purpose (song, video, or membership) is required.' });
+      return;
+    }
+
+    const lipilaCfg = getEffectiveLipilaConfig();
+    if (!lipilaCfg.enabled || !lipilaCfg.apiKey) {
+      res.status(503).json({
+        configured: false,
+        error: 'Lipila payments are not currently configured. Please contact administration.',
+      });
+      return;
+    }
+
+    const sbToken = extractSupabaseToken(req);
+    const pricing = await getDynamicUploadPricing(sbToken || req.authToken, true);
+    const amountZmw =
+      purpose === 'membership'
+        ? Number.isFinite(pricing.annualPlanFeeZmw) && pricing.annualPlanFeeZmw > 0
+          ? pricing.annualPlanFeeZmw
+          : DEFAULT_ANNUAL_MEMBERSHIP_FEE_ZMW
+        : purpose === 'song'
+        ? pricing.songPublishFeeZmw
+        : pricing.videoPublishFeeZmw;
+
+    if (!Number.isFinite(amountZmw) || amountZmw <= 0) {
+      res.status(400).json({ error: 'Selected item has no payment fee due.' });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const safeCountryCode = String(body.countryCode || 'ZM').trim().toUpperCase().slice(0, 8);
+    const safeCurrency = String(body.currency || 'ZMW').trim().toUpperCase().slice(0, 8) || 'ZMW';
+    const appBase =
+      (process.env.APP_URL || '').replace(/\/$/, '') ||
+      `${req.protocol === 'https' || req.get('x-forwarded-proto') === 'https' ? 'https' : 'http'}://${req.get('host')}`;
+    const callbackUrl = lipilaCfg.webhookUrl || (appBase ? `${appBase}/api/payments/lipila/webhook` : undefined);
+    const paymentReference =
+      purpose === 'membership'
+        ? `ZED-MEM-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`
+        : `ZED-${purpose.toUpperCase()}-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const safeTitle = String(body.title || (purpose === 'membership' ? '1-Year Artist Membership' : `${purpose} upload`)).trim().slice(0, 120);
+    const safeName = String(body.customerName || req.userEmail || 'Artist').trim().slice(0, 120);
+
+    const cardRes = await initiateLipilaCardCheckout({
+      apiUrl: lipilaCfg.apiUrl,
+      apiKey: lipilaCfg.apiKey,
+      apiSecret: lipilaCfg.apiSecret,
+      merchantId: lipilaCfg.merchantId,
+      callbackUrl,
+      redirectUrl: `${appBase}/?paymentRef=${encodeURIComponent(paymentReference)}`,
+      currency: 'ZMW',
+      amount: amountZmw,
+      referenceId: paymentReference,
+      customerEmail: req.userEmail || 'artist@zedvevo.xyz',
+      customerName: safeName,
+      narration: `Zedvevo ${safeTitle} (K${amountZmw} ZMW · ${safeCountryCode}/${safeCurrency})`,
+    });
+
+    if (!cardRes.ok) {
+      res.status(cardRes.status >= 400 && cardRes.status < 600 ? cardRes.status : 502).json({
+        configured: true,
+        status: 'failed',
+        paymentReference,
+        error: cardRes.message || 'Visa/Mastercard checkout could not be initialized on Lipila.',
+      });
+      return;
+    }
+
+    if (purpose === 'membership') {
+      await saveMembershipTransaction({
+        paymentReference,
+        userId: req.uid,
+        email: req.userEmail || '',
+        displayName: safeName,
+        amount: amountZmw,
+        currency: 'ZMW',
+        phoneNumber: '',
+        method: 'Visa / Mastercard',
+        status: 'pending',
+        providerTransactionId: cardRes.providerTransactionId,
+        statusMessage: cardRes.message,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+    } else {
+      const uploadId = String(body.uploadId || `card_${Date.now()}`).trim().slice(0, 128);
+      const tx: LipilaLedgerTransaction = {
+        id: paymentReference,
+        paymentReference,
+        uploadId,
+        uploadType: purpose,
+        title: safeTitle,
+        userId: req.uid,
+        userEmail: req.userEmail || '',
+        paymentMethod: 'Visa / Mastercard' as MobileMoneyMethod,
+        phoneNumber: '',
+        amount: amountZmw,
+        currency: 'ZMW',
+        status: 'pending',
+        workflowStatus: 'PENDING_PAYMENT',
+        providerTransactionId: cardRes.providerTransactionId,
+        statusMessage: cardRes.message,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      const ledger = readLedger();
+      ledger.transactions[paymentReference] = tx;
+      writeLedger(ledger);
+      await saveLipilaTxToSupabase(tx, undefined, req.authToken).catch(() => {});
+    }
+
+    res.json({
+      ok: true,
+      status: 'pending',
+      paymentReference,
+      amount: amountZmw,
+      currency: 'ZMW',
+      checkoutUrl: cardRes.checkoutUrl,
+      providerTransactionId: cardRes.providerTransactionId,
+      message: cardRes.message,
+    });
+  }));
+
+  // --- Public & Authenticated Real-Time Contributions (Mobile Money ZM / Visa & Mastercard Everywhere) ---
+  app.get('/api/contributions/summary', safeAsync(async (_req: Request, res: Response) => {
+    const summary = await getContributionsSummary();
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(summary);
+  }));
+
+  app.post('/api/payments/lipila/initiate-contribution', paymentRateLimiter, safeAsync(async (req: Request, res: Response) => {
+    const body = (req.body || {}) as {
+      amountLocal?: number;
+      amountZmw?: number;
+      countryCode?: string;
+      countryName?: string;
+      currency?: string;
+      method?: string;
+      phoneNumber?: string;
+      supporterName?: string;
+      supporterEmail?: string;
+      message?: string;
+      userId?: string;
+    };
+
+    const countryCode = String(body.countryCode || 'ZM').trim().toUpperCase();
+    const countryName = String(body.countryName || (countryCode === 'ZM' ? 'Zambia' : countryCode)).trim().slice(0, 80);
+    const currency = String(body.currency || (countryCode === 'ZM' ? 'ZMW' : 'USD')).trim().toUpperCase().slice(0, 8);
+    const method = String(body.method || '').trim();
+    const isZm = countryCode === 'ZM';
+    const isCard = method.toLowerCase().includes('visa') || method.toLowerCase().includes('mastercard') || method.toLowerCase() === 'card';
+
+    if (!isZm && !isCard) {
+      res.status(400).json({
+        error: 'Outside Zambia, contributions must be completed using Visa / Mastercard.',
+      });
+      return;
+    }
+
+    const localAmount = Number(body.amountLocal);
+    const amountZmw = Number(body.amountZmw);
+    if (!Number.isFinite(localAmount) || localAmount <= 0 || !Number.isFinite(amountZmw) || amountZmw < 1) {
+      res.status(400).json({ error: 'Enter a valid contribution amount (minimum equivalent of K1 ZMW).' });
+      return;
+    }
+    if (amountZmw > 500_000) {
+      res.status(400).json({ error: 'Single contribution exceeds the maximum allowed limit.' });
+      return;
+    }
+
+    const lipilaCfg = getEffectiveLipilaConfig();
+    if (!lipilaCfg.enabled || !lipilaCfg.apiKey) {
+      res.status(503).json({
+        configured: false,
+        error: 'Lipila payments are not currently configured. Please contact administration.',
+      });
+      return;
+    }
+
+    const safeName = String(body.supporterName || 'Supporter').trim().slice(0, 80) || 'Supporter';
+    const safeEmail = typeof body.supporterEmail === 'string' ? body.supporterEmail.trim().slice(0, 120) : '';
+    const safeMsg = typeof body.message === 'string' ? body.message.trim().slice(0, 240) : '';
+    const safeUid = typeof body.userId === 'string' ? body.userId.trim().slice(0, 128) : undefined;
+    const paymentReference = `ZED-CONTRIB-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const appBase =
+      (process.env.APP_URL || '').replace(/\/$/, '') ||
+      `${req.protocol === 'https' || req.get('x-forwarded-proto') === 'https' ? 'https' : 'http'}://${req.get('host')}`;
+    const callbackUrl = lipilaCfg.webhookUrl || (appBase ? `${appBase}/api/payments/lipila/webhook` : undefined);
+    const nowIso = new Date().toISOString();
+
+    if (isCard) {
+      const cardRes = await initiateLipilaCardCheckout({
+        apiUrl: lipilaCfg.apiUrl,
+        apiKey: lipilaCfg.apiKey,
+        apiSecret: lipilaCfg.apiSecret,
+        merchantId: lipilaCfg.merchantId,
+        callbackUrl,
+        redirectUrl: `${appBase}/?contributionRef=${encodeURIComponent(paymentReference)}`,
+        currency: isZm ? 'ZMW' : currency,
+        amount: Math.max(1, Math.round(localAmount * 100) / 100),
+        referenceId: paymentReference,
+        customerEmail: safeEmail || 'supporter@zedvevo.xyz',
+        customerName: safeName,
+        narration: `Zedvevo Contribution from ${safeName} (${countryName})`,
+      });
+
+      if (!cardRes.ok) {
+        res.status(cardRes.status >= 400 && cardRes.status < 600 ? cardRes.status : 502).json({
+          status: 'failed',
+          paymentReference,
+          error: cardRes.message || 'Visa/Mastercard checkout could not be initialized on Lipila.',
+        });
+        return;
+      }
+
+      await saveContributionTx({
+        paymentReference,
+        userId: safeUid,
+        supporterName: safeName,
+        supporterEmail: safeEmail || undefined,
+        message: safeMsg || undefined,
+        countryCode,
+        countryName,
+        currency: isZm ? 'ZMW' : currency,
+        localAmount: Math.round(localAmount * 100) / 100,
+        amountZmw: Math.round(amountZmw * 100) / 100,
+        method: 'Visa / Mastercard',
+        status: 'pending',
+        providerTransactionId: cardRes.providerTransactionId,
+        checkoutUrl: cardRes.checkoutUrl,
+        statusMessage: cardRes.message,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+
+      res.json({
+        ok: true,
+        status: 'pending',
+        paymentReference,
+        method: 'Visa / Mastercard',
+        checkoutUrl: cardRes.checkoutUrl,
+        providerTransactionId: cardRes.providerTransactionId,
+        localAmount: Math.round(localAmount * 100) / 100,
+        amountZmw: Math.round(amountZmw * 100) / 100,
+        currency: isZm ? 'ZMW' : currency,
+        message: cardRes.message,
+      });
+      return;
+    }
+
+    // Zambia Mobile Money contribution
+    const normalizedPhone = typeof body.phoneNumber === 'string' ? normalizeZambianMobile(body.phoneNumber) : null;
+    if (!normalizedPhone) {
+      res.status(400).json({ error: 'Enter a valid Zambian Mobile Money number (097/096/095).' });
+      return;
+    }
+    const mmMethod: MobileMoneyMethod =
+      method === 'Airtel Money' || method === 'Zamtel Money' ? method : 'MTN Mobile Money';
+    const chargeZmw = Math.max(1, Math.round(amountZmw * 100) / 100);
+
+    try {
+      const response = await fetch(`${lipilaCfg.apiUrl}/collections/mobile-money`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': lipilaCfg.apiKey,
+          ...(lipilaCfg.apiSecret ? { 'x-api-secret': lipilaCfg.apiSecret } : {}),
+        },
+        body: JSON.stringify({
+          currency: 'ZMW',
+          amount: chargeZmw,
+          accountNumber: normalizedPhone,
+          paymentType: mapMethodToLipilaType(mmMethod),
+          referenceId: paymentReference,
+          ...(callbackUrl ? { callbackUrl } : {}),
+          ...(lipilaCfg.merchantId ? { merchantId: lipilaCfg.merchantId } : {}),
+          ...(lipilaCfg.merchantChatId ? { merchantChatId: lipilaCfg.merchantChatId } : {}),
+          narration: `Zedvevo Contribution from ${safeName} (K${chargeZmw})`,
+        }),
+        signal: AbortSignal.timeout(12_000),
+      });
+      const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+      const inner = data.data && typeof data.data === 'object' ? (data.data as Record<string, unknown>) : data;
+      const gatewayMsg = String(inner?.message || data?.message || '');
+      const providerTxId = String(inner?.transactionId || inner?.externalId || inner?.id || '');
+
+      if (!response.ok) {
+        const classified = classifyLipilaGatewayStatus('failed', gatewayMsg, { httpStatus: response.status });
+        const failStatus = classified === 'pending' ? 'failed' : classified;
+        await saveContributionTx({
+          paymentReference,
+          userId: safeUid,
+          supporterName: safeName,
+          supporterEmail: safeEmail || undefined,
+          message: safeMsg || undefined,
+          countryCode: 'ZM',
+          countryName: 'Zambia',
+          currency: 'ZMW',
+          localAmount: chargeZmw,
+          amountZmw: chargeZmw,
+          method: mmMethod,
+          phoneNumber: normalizedPhone,
+          status: failStatus,
+          providerTransactionId: providerTxId || undefined,
+          failureReason: gatewayMsg || 'Contribution prompt rejected by Lipila.',
+          statusMessage: gatewayMsg || 'Contribution prompt rejected by Lipila.',
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        });
+        res.status(response.status === 402 ? 402 : response.status).json({
+          status: failStatus,
+          paymentReference,
+          error: gatewayMsg || 'Lipila rejected the contribution request.',
+        });
+        return;
+      }
+
+      await saveContributionTx({
+        paymentReference,
+        userId: safeUid,
+        supporterName: safeName,
+        supporterEmail: safeEmail || undefined,
+        message: safeMsg || undefined,
+        countryCode: 'ZM',
+        countryName: 'Zambia',
+        currency: 'ZMW',
+        localAmount: chargeZmw,
+        amountZmw: chargeZmw,
+        method: mmMethod,
+        phoneNumber: normalizedPhone,
+        status: 'pending',
+        providerTransactionId: providerTxId || undefined,
+        statusMessage: String(inner?.instructions || inner?.ussdPrompt || gatewayMsg || 'Approve the Mobile Money prompt on your phone.'),
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+
+      res.json({
+        ok: true,
+        status: 'pending',
+        paymentReference,
+        method: mmMethod,
+        localAmount: chargeZmw,
+        amountZmw: chargeZmw,
+        currency: 'ZMW',
+        providerTransactionId: providerTxId,
+        merchantInstructions: String(inner?.instructions || inner?.ussdPrompt || gatewayMsg || 'Approve the Mobile Money prompt on your phone.'),
+        message: 'Check your phone and enter your Mobile Money PIN to complete your contribution.',
+      });
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Unable to reach Lipila payment gateway.',
+      });
+    }
+  }));
+
+  app.get('/api/payments/lipila/contribution/status/:referenceId', safeAsync(async (req: Request, res: Response) => {
+    const referenceId = String(req.params.referenceId || '').trim();
+    const tx = await getContributionTx(referenceId);
+    if (!tx) {
+      res.status(404).json({ error: 'Contribution reference not found.' });
+      return;
+    }
+    if (tx.status === 'paid') {
+      res.json({
+        status: 'paid',
+        verified: true,
+        paymentReference: tx.paymentReference,
+        amountZmw: tx.amountZmw,
+        localAmount: tx.localAmount,
+        currency: tx.currency,
+        method: tx.method,
+      });
+      return;
+    }
+    if (tx.status !== 'pending') {
+      res.json({
+        status: tx.status,
+        verified: false,
+        failureReason: tx.failureReason || `Contribution ${tx.status}.`,
+        paymentReference: tx.paymentReference,
+      });
+      return;
+    }
+
+    const gw = await queryLipilaGatewayTransaction(referenceId, tx.localAmount, tx.providerTransactionId);
+    const nowIso = new Date().toISOString();
+    if (gw.ok && gw.status === 'paid' && gw.amount >= Math.min(tx.localAmount, tx.amountZmw)) {
+      tx.status = 'paid';
+      tx.providerTransactionId = gw.providerTransactionId || tx.providerTransactionId;
+      tx.verifiedAt = nowIso;
+      tx.updatedAt = nowIso;
+      tx.statusMessage = 'Thank you! Your contribution has been received.';
+      await saveContributionTx(tx);
+      void sendWebPushToTopic('admin', {
+        title: `New Contribution: ${tx.currency} ${tx.localAmount}`,
+        body: `${tx.supporterName} contributed via ${tx.method} (${tx.countryName}).`,
+        url: '/admin',
+        category: 'payment',
+        tag: `contrib-${tx.paymentReference}`,
+      }).catch(() => {});
+      void recordServerActivityLog({
+        actionType: 'contribution_received',
+        userId: tx.userId || 'supporter',
+        targetType: 'contribution',
+        affectedRecordId: tx.paymentReference,
+        details: `${tx.supporterName} contributed ${tx.currency} ${tx.localAmount} (≈ K${tx.amountZmw} ZMW) via ${tx.method} from ${tx.countryName}.`,
+        newValues: JSON.stringify({
+          amountZmw: tx.amountZmw,
+          localAmount: tx.localAmount,
+          currency: tx.currency,
+          method: tx.method,
+          country: tx.countryName,
+          status: 'paid',
+        }),
+      }).catch(() => {});
+      res.json({
+        status: 'paid',
+        verified: true,
+        paymentReference: tx.paymentReference,
+        amountZmw: tx.amountZmw,
+        localAmount: tx.localAmount,
+        currency: tx.currency,
+        method: tx.method,
+        message: 'Thank you! Your contribution was confirmed in real time.',
+      });
+      return;
+    }
+
+    if (gw.ok && gw.status !== 'pending') {
+      tx.status = gw.status;
+      tx.failureReason = gw.message || `Contribution ${gw.status}.`;
+      tx.statusMessage = tx.failureReason;
+      tx.updatedAt = nowIso;
+      await saveContributionTx(tx);
+      res.json({
+        status: tx.status,
+        verified: false,
+        failureReason: tx.failureReason,
+        paymentReference: tx.paymentReference,
+      });
+      return;
+    }
+
+    res.json({
+      status: 'pending',
+      verified: false,
+      gatewayLookupFailed: !gw.ok,
+      message: gw.message || (tx.method === 'Visa / Mastercard' ? 'Waiting for card checkout confirmation...' : 'Waiting for Mobile Money PIN approval...'),
+      paymentReference: tx.paymentReference,
     });
   }));
 

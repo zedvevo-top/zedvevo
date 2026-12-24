@@ -1,0 +1,328 @@
+import crypto from 'crypto';
+import {
+  fetchExistingSupabasePayload,
+  getSupabaseWriteClient,
+} from './supabaseService.ts';
+
+export interface ServerActivityLogEntry {
+  id: string;
+  actionType: string;
+  userId: string;
+  adminId?: string;
+  adminEmail?: string;
+  targetType?: string;
+  affectedRecordId: string;
+  details?: string;
+  previousValues?: string;
+  newValues?: string;
+  timestamp: string;
+}
+
+export interface ServerAdminLogEntry {
+  id: string;
+  adminId: string;
+  adminEmail: string;
+  action: string;
+  targetType: string;
+  targetId?: string;
+  details?: string;
+  createdAt: string;
+}
+
+export interface ContributionTransaction {
+  paymentReference: string;
+  userId?: string;
+  supporterName: string;
+  supporterEmail?: string;
+  message?: string;
+  countryCode: string;
+  countryName: string;
+  currency: string;
+  localAmount: number;
+  amountZmw: number;
+  method: string; // 'MTN Mobile Money' | 'Airtel Money' | 'Zamtel Money' | 'Visa / Mastercard'
+  phoneNumber?: string;
+  status: 'pending' | 'paid' | 'insufficient_funds' | 'declined' | 'cancelled' | 'timeout' | 'failed';
+  providerTransactionId?: string;
+  checkoutUrl?: string;
+  failureReason?: string;
+  statusMessage?: string;
+  createdAt: string;
+  updatedAt: string;
+  verifiedAt?: string;
+}
+
+const SUPABASE_ACTIVITY_LOGS_KEY = 'platform_activity_logs_v1';
+const SUPABASE_ADMIN_LOGS_KEY = 'platform_admin_logs_v1';
+const SUPABASE_CONTRIBUTIONS_KEY = 'contributions_ledger_v1';
+
+const MAX_ACTIVITY_LOGS = 250;
+const MAX_ADMIN_LOGS = 200;
+const MAX_CONTRIBUTIONS = 300;
+
+let activityHydrated = false;
+let adminLogsHydrated = false;
+let contributionsHydrated = false;
+
+let activityLogs: ServerActivityLogEntry[] = [];
+let adminLogs: ServerAdminLogEntry[] = [];
+let contributions: Record<string, ContributionTransaction> = {};
+
+async function upsertAppSetting(id: string, payload: Record<string, unknown>): Promise<boolean> {
+  const writer = getSupabaseWriteClient();
+  if (!writer) return false;
+  try {
+    const nowIso = new Date().toISOString();
+    const { error } = await writer.from('app_settings').upsert(
+      [{ id, payload: { ...payload, id, updatedAt: nowIso }, updated_at: nowIso }],
+      { onConflict: 'id' }
+    );
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+async function hydrateActivityLogs(): Promise<void> {
+  if (activityHydrated) return;
+  activityHydrated = true;
+  try {
+    const row = await fetchExistingSupabasePayload('app_settings', SUPABASE_ACTIVITY_LOGS_KEY);
+    if (row && Array.isArray(row.logs)) {
+      activityLogs = (row.logs as ServerActivityLogEntry[]).slice(0, MAX_ACTIVITY_LOGS);
+    }
+  } catch {
+    // Keep memory store
+  }
+}
+
+async function hydrateAdminLogs(): Promise<void> {
+  if (adminLogsHydrated) return;
+  adminLogsHydrated = true;
+  try {
+    const row = await fetchExistingSupabasePayload('app_settings', SUPABASE_ADMIN_LOGS_KEY);
+    if (row && Array.isArray(row.logs)) {
+      adminLogs = (row.logs as ServerAdminLogEntry[]).slice(0, MAX_ADMIN_LOGS);
+    }
+  } catch {
+    // Keep memory store
+  }
+}
+
+async function hydrateContributions(): Promise<void> {
+  if (contributionsHydrated) return;
+  contributionsHydrated = true;
+  try {
+    const row = await fetchExistingSupabasePayload('app_settings', SUPABASE_CONTRIBUTIONS_KEY);
+    if (row && row.transactions && typeof row.transactions === 'object') {
+      contributions = row.transactions as Record<string, ContributionTransaction>;
+    }
+  } catch {
+    // Keep memory store
+  }
+}
+
+export async function recordServerActivityLog(input: Omit<ServerActivityLogEntry, 'id' | 'timestamp'> & { id?: string; timestamp?: string }): Promise<ServerActivityLogEntry> {
+  await hydrateActivityLogs();
+  const entry: ServerActivityLogEntry = {
+    id: input.id || `act_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+    actionType: String(input.actionType || 'activity').slice(0, 80),
+    userId: String(input.userId || 'guest').slice(0, 128),
+    adminId: input.adminId ? String(input.adminId).slice(0, 128) : undefined,
+    adminEmail: input.adminEmail ? String(input.adminEmail).slice(0, 160) : undefined,
+    targetType: input.targetType ? String(input.targetType).slice(0, 64) : undefined,
+    affectedRecordId: String(input.affectedRecordId || '').slice(0, 160),
+    details: input.details ? String(input.details).slice(0, 400) : undefined,
+    previousValues: input.previousValues ? String(input.previousValues).slice(0, 400) : undefined,
+    newValues: input.newValues ? String(input.newValues).slice(0, 400) : undefined,
+    timestamp: input.timestamp || new Date().toISOString(),
+  };
+  activityLogs = [entry, ...activityLogs.filter((l) => l.id !== entry.id)].slice(0, MAX_ACTIVITY_LOGS);
+  await upsertAppSetting(SUPABASE_ACTIVITY_LOGS_KEY, { logs: activityLogs }).catch(() => {});
+  return entry;
+}
+
+export async function recordServerAdminLog(input: Omit<ServerAdminLogEntry, 'id' | 'createdAt'> & { id?: string; createdAt?: string }): Promise<ServerAdminLogEntry> {
+  await hydrateAdminLogs();
+  const entry: ServerAdminLogEntry = {
+    id: input.id || `adm_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+    adminId: String(input.adminId || 'admin').slice(0, 128),
+    adminEmail: String(input.adminEmail || 'admin').slice(0, 160),
+    action: String(input.action || 'Admin Action').slice(0, 160),
+    targetType: String(input.targetType || 'system').slice(0, 80),
+    targetId: input.targetId ? String(input.targetId).slice(0, 160) : undefined,
+    details: input.details ? String(input.details).slice(0, 400) : undefined,
+    createdAt: input.createdAt || new Date().toISOString(),
+  };
+  adminLogs = [entry, ...adminLogs.filter((l) => l.id !== entry.id)].slice(0, MAX_ADMIN_LOGS);
+  await upsertAppSetting(SUPABASE_ADMIN_LOGS_KEY, { logs: adminLogs }).catch(() => {});
+  return entry;
+}
+
+export async function getAllServerAuditLogs(): Promise<{
+  activityLogs: ServerActivityLogEntry[];
+  adminLogs: ServerAdminLogEntry[];
+}> {
+  await Promise.all([hydrateActivityLogs(), hydrateAdminLogs()]);
+  return {
+    activityLogs: activityLogs.slice(0, MAX_ACTIVITY_LOGS),
+    adminLogs: adminLogs.slice(0, MAX_ADMIN_LOGS),
+  };
+}
+
+export async function saveContributionTx(tx: ContributionTransaction): Promise<void> {
+  await hydrateContributions();
+  contributions[tx.paymentReference] = tx;
+  const entries = Object.entries(contributions).slice(-MAX_CONTRIBUTIONS);
+  contributions = Object.fromEntries(entries);
+  await upsertAppSetting(SUPABASE_CONTRIBUTIONS_KEY, { transactions: contributions }).catch(() => {});
+}
+
+export async function getContributionTx(ref: string): Promise<ContributionTransaction | null> {
+  if (!ref) return null;
+  await hydrateContributions();
+  return contributions[ref] || null;
+}
+
+export async function getContributionsSummary(): Promise<{
+  totalCount: number;
+  totalZmw: number;
+  recent: Array<{
+    paymentReference: string;
+    supporterName: string;
+    message?: string;
+    countryName: string;
+    currency: string;
+    localAmount: number;
+    amountZmw: number;
+    method: string;
+    verifiedAt?: string;
+  }>;
+}> {
+  await hydrateContributions();
+  const paid = Object.values(contributions)
+    .filter((c) => c.status === 'paid')
+    .sort((a, b) => Date.parse(b.verifiedAt || b.createdAt) - Date.parse(a.verifiedAt || a.createdAt));
+  return {
+    totalCount: paid.length,
+    totalZmw: Math.round(paid.reduce((sum, c) => sum + (Number(c.amountZmw) || 0), 0) * 100) / 100,
+    recent: paid.slice(0, 20).map((c) => ({
+      paymentReference: c.paymentReference,
+      supporterName: c.supporterName || 'Supporter',
+      message: c.message,
+      countryName: c.countryName,
+      currency: c.currency,
+      localAmount: c.localAmount,
+      amountZmw: c.amountZmw,
+      method: c.method,
+      verifiedAt: c.verifiedAt,
+    })),
+  };
+}
+
+/**
+ * Initiates a hosted Visa/Mastercard card collection via Lipila.
+ * Never handles or stores raw PAN/CVV numbers — returns Lipila's hosted checkout URL when available.
+ */
+export async function initiateLipilaCardCheckout(params: {
+  apiUrl: string;
+  apiKey: string;
+  apiSecret?: string;
+  merchantId?: string;
+  callbackUrl?: string;
+  redirectUrl: string;
+  currency: string;
+  amount: number;
+  referenceId: string;
+  customerEmail?: string;
+  customerName?: string;
+  narration: string;
+}): Promise<{
+  ok: boolean;
+  status: number;
+  checkoutUrl?: string;
+  providerTransactionId?: string;
+  message: string;
+  raw?: unknown;
+}> {
+  const cleanUrl = params.apiUrl.replace(/\/$/, '');
+  const payload = {
+    currency: params.currency || 'ZMW',
+    amount: Math.max(1, Math.round(params.amount * 100) / 100),
+    referenceId: params.referenceId,
+    paymentType: 'card',
+    narration: params.narration.slice(0, 120),
+    email: params.customerEmail || 'customer@zedvevo.xyz',
+    customerName: params.customerName || 'Zedvevo Customer',
+    redirectUrl: params.redirectUrl,
+    returnUrl: params.redirectUrl,
+    ...(params.callbackUrl ? { callbackUrl: params.callbackUrl } : {}),
+    ...(params.merchantId ? { merchantId: params.merchantId } : {}),
+  };
+
+  const candidates = [`${cleanUrl}/collections/card`, `${cleanUrl}/payments/card`];
+  let lastStatus = 502;
+  let lastMsg = 'Visa/Mastercard checkout is not currently enabled on the configured Lipila merchant account.';
+  let lastRaw: unknown = null;
+
+  for (const endpoint of candidates) {
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': params.apiKey,
+          ...(params.apiSecret ? { 'x-api-secret': params.apiSecret } : {}),
+        },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(12_000),
+      });
+      const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      lastStatus = res.status;
+      lastRaw = data;
+      const inner = data.data && typeof data.data === 'object' ? (data.data as Record<string, unknown>) : data;
+      const checkoutUrl = String(
+        inner?.cardRedirectUrl || inner?.redirectUrl || inner?.checkoutUrl || inner?.paymentUrl || inner?.url || ''
+      ).trim();
+      const providerTransactionId = String(inner?.transactionId || inner?.externalId || inner?.id || '').trim();
+      const msg = String(inner?.message || data?.message || '');
+
+      if (res.ok && checkoutUrl && /^https:\/\//i.test(checkoutUrl)) {
+        return {
+          ok: true,
+          status: res.status,
+          checkoutUrl,
+          providerTransactionId: providerTransactionId || undefined,
+          message: msg || 'Card checkout ready. Complete your Visa/Mastercard payment securely.',
+          raw: data,
+        };
+      }
+      if (res.ok && providerTransactionId) {
+        return {
+          ok: true,
+          status: res.status,
+          providerTransactionId,
+          message: msg || 'Card payment initiated. Waiting for confirmation.',
+          raw: data,
+        };
+      }
+      if (msg) lastMsg = msg;
+      if (res.status === 404 || res.status === 405) continue;
+      return {
+        ok: false,
+        status: res.status,
+        message: lastMsg,
+        raw: data,
+      };
+    } catch (err) {
+      lastMsg = err instanceof Error ? err.message : 'Unable to reach card payment gateway.';
+    }
+  }
+
+  return {
+    ok: false,
+    status: lastStatus,
+    message: lastMsg,
+    raw: lastRaw,
+  };
+}

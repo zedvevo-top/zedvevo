@@ -10,6 +10,7 @@ import { HomeView } from './components/views/HomeView';
 import type { VideoDownloadNavParams } from './components/views/VideosView';
 import { AdsterraGlobalScripts } from './components/AdsterraGlobalScripts';
 import { HelpWhatsAppButton } from './components/HelpWhatsAppButton';
+import { PushNotificationPrompt } from './components/PushNotificationPrompt';
 
 const MusicView = lazy(() => import('./components/views/MusicView').then((m) => ({ default: m.MusicView })));
 const VideosView = lazy(() => import('./components/views/VideosView').then((m) => ({ default: m.VideosView })));
@@ -25,6 +26,7 @@ const LocalAwardsView = lazy(() => import('./components/views/LocalAwardsView').
 const SearchView = lazy(() => import('./components/SearchView').then((m) => ({ default: m.SearchView })));
 const DownloadCenterModal = lazy(() => import('./components/DownloadCenterModal').then((m) => ({ default: m.DownloadCenterModal })));
 const FacebookShareModal = lazy(() => import('./components/FacebookShareModal').then((m) => ({ default: m.FacebookShareModal })));
+const ContributeModal = lazy(() => import('./components/ContributeModal').then((m) => ({ default: m.ContributeModal })));
 
 const ViewFallback = () => (
   <div className="max-w-5xl mx-auto px-4 py-10 space-y-4 animate-pulse">
@@ -182,6 +184,13 @@ function ZedvevoAppContent() {
   const [selectedPodcastId, setSelectedPodcastId] = useState<string | null>(null);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [initialSearchQuery, setInitialSearchQuery] = useState('');
+  const [showContribute, setShowContribute] = useState(false);
+
+  useEffect(() => {
+    const onOpenContribute = () => setShowContribute(true);
+    window.addEventListener('zedvevo:open-contribute', onOpenContribute);
+    return () => window.removeEventListener('zedvevo:open-contribute', onOpenContribute);
+  }, []);
 
   const setActiveTab = (nextTab: string, opts?: { skipHistory?: boolean }) => {
     setActiveTabState(nextTab);
@@ -478,9 +487,11 @@ function ZedvevoAppContent() {
 
         <DownloadCenterModal />
         <FacebookShareModal />
+        {showContribute && <ContributeModal onClose={() => setShowContribute(false)} />}
       </Suspense>
       <AuthModal />
       <HelpWhatsAppButton />
+      <PushNotificationPrompt />
       <AdsterraGlobalScripts activeTab={activeTab} />
     </div>
   );
