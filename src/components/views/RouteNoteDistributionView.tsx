@@ -91,6 +91,15 @@ function statusBadgeStyle(status: string): string {
   return 'bg-rose-500/20 text-rose-200 border-rose-400/35';
 }
 
+function detectZambianNetwork(raw: string): MobileMoneyNetwork | null {
+  const digits = raw.replace(/[\s\-().+]/g, '');
+  const local = digits.startsWith('260') ? digits.slice(3) : digits.startsWith('0') ? digits.slice(1) : digits;
+  if (/^(96|76)/.test(local)) return 'MTN Mobile Money';
+  if (/^(97|77)/.test(local)) return 'Airtel Money';
+  if (/^(95|75)/.test(local)) return 'Zamtel Money';
+  return null;
+}
+
 export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps> = ({ setActiveTab }) => {
   const { firebaseUser, currentProfile, openAuthModal } = useZedvevo();
 
@@ -199,7 +208,7 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
       if (!refId || unlockedRef.current) return;
       if (manual) setManualChecking(true);
       try {
-        const res = await pollRouteNotePaymentStatusApi(refId);
+        const res = await pollRouteNotePaymentStatusApi(refId, manual);
         if (res.status === 'paid' && res.verified) {
           unlockedRef.current = true;
           setPhase('paid');
@@ -212,6 +221,13 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
           setPaymentMessage(res.failureReason || `Payment ${res.status}. No access was unlocked.`);
           await loadStatus();
           return;
+        }
+        if (res.status === 'pending' && manual) {
+          setActiveRef(refId);
+          setPhase('polling');
+          setInstructions(res.message || 'Your K150 payment is waiting for confirmation from Lipila.');
+          setPaymentMessage('');
+          await loadStatus();
         }
         if (res.gatewayLookupFailed) {
           failCountRef.current += 1;
@@ -264,9 +280,14 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
 
     setPhase('initiating');
     try {
+      const detectedNet = effectiveMode === 'mobile_money' ? detectZambianNetwork(phoneNumber) : null;
+      const effectiveNetwork = detectedNet || network;
+      if (detectedNet && detectedNet !== network) {
+        setNetwork(detectedNet);
+      }
       const res = await initiateRouteNotePaymentApi({
         paymentMode: effectiveMode,
-        method: effectiveMode === 'mobile_money' ? network : 'Visa / Mastercard',
+        method: effectiveMode === 'mobile_money' ? effectiveNetwork : 'Visa / Mastercard',
         phoneNumber: phoneNumber.trim() || undefined,
         countryCode: selectedCountry.code,
         countryName: selectedCountry.name,
@@ -290,7 +311,7 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
       setCheckoutUrl(res.checkoutUrl || '');
       setInstructions(
         res.checkoutUrl
-          ? 'Open the secure Lipila Visa / Mastercard checkout page below to pay K150 ZMW.'
+          ? 'Open the secure Lipila / ZynlePay card checkout below to enter your card number, expiry date (MM/YY), CVV, and OTP. This page updates automatically in real time.'
           : res.merchantInstructions || res.message || 'Approve the K150 Mobile Money prompt on your phone.'
       );
       setElapsedSec(0);
@@ -629,9 +650,11 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
                       href={checkoutUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-[#236BCE] hover:bg-[#1D5BB3] text-white text-xs font-extrabold transition-colors"
+                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-3.5 rounded-xl bg-gradient-to-r from-[#236BCE] to-[#3B82F6] hover:from-[#1D5BB3] hover:to-[#2563EB] text-white text-xs font-extrabold shadow-lg transition-all"
                     >
-                      Open Visa / Mastercard Checkout <ExternalLink className="w-4 h-4" />
+                      <CreditCard className="w-4 h-4 shrink-0" />
+                      <span>Enter Card Number, Expiry &amp; CVV — Open Secure Checkout</span>
+                      <ExternalLink className="w-4 h-4 shrink-0" />
                     </a>
                   )}
 
@@ -743,10 +766,20 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
                           type="tel"
                           required
                           value={phoneNumber}
-                          onChange={(e) => setPhoneNumber(e.target.value)}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setPhoneNumber(val);
+                            const detected = detectZambianNetwork(val);
+                            if (detected) setNetwork(detected);
+                          }}
                           placeholder="e.g. 0977123456"
                           className="w-full rounded-xl bg-[#071B3A]/85 border border-white/20 px-3.5 py-3 text-sm text-white placeholder:text-blue-200/40 focus:outline-none focus:border-[#4B92FF]"
                         />
+                        {detectZambianNetwork(phoneNumber) && (
+                          <p className="text-[11px] text-[#7AB3FF] mt-1 font-semibold">
+                            Detected network: {detectZambianNetwork(phoneNumber)}
+                          </p>
+                        )}
                       </div>
                     </>
                   ) : (
@@ -792,6 +825,11 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
                           placeholder="Lusaka"
                           className="w-full rounded-xl bg-[#071B3A]/85 border border-white/20 px-3 py-2.5 text-xs text-white placeholder:text-blue-200/40 focus:outline-none focus:border-[#4B92FF]"
                         />
+                      </div>
+                      <div className="sm:col-span-2 rounded-xl border border-[#4B92FF]/30 bg-[#071B3A]/75 px-3 py-2.5 text-[11px] text-blue-100/85 leading-relaxed">
+                        <strong className="text-white">Next step:</strong> Tap{' '}
+                        <strong>Pay K{feeZmw} with Lipila</strong> to open Lipila&apos;s encrypted ZynlePay card page where you enter your{' '}
+                        <strong>card number, expiry date (MM/YY), CVV, and 3D Secure OTP</strong>. For your security, card details are never entered on or stored by Zedvevo.
                       </div>
                     </div>
                   )}
@@ -917,7 +955,8 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
                     <th className="py-2.5 pr-4">Amount</th>
                     <th className="py-2.5 pr-4">Method</th>
                     <th className="py-2.5 pr-4">Status</th>
-                    <th className="py-2.5">Date</th>
+                    <th className="py-2.5 pr-4">Date</th>
+                    <th className="py-2.5 text-right">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/10">
@@ -935,7 +974,21 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
                           {tx.status}
                         </span>
                       </td>
-                      <td className="py-3 text-blue-200/75 whitespace-nowrap">{formatDate(tx.verifiedAt || tx.createdAt)}</td>
+                      <td className="py-3 pr-4 text-blue-200/75 whitespace-nowrap">{formatDate(tx.verifiedAt || tx.createdAt)}</td>
+                      <td className="py-3 text-right whitespace-nowrap">
+                        {tx.status !== 'paid' && !accessGranted ? (
+                          <button
+                            type="button"
+                            disabled={manualChecking}
+                            onClick={() => void verifyReferenceNow(tx.paymentReference, true)}
+                            className="px-2.5 py-1 rounded-lg bg-[#236BCE]/30 hover:bg-[#236BCE]/50 border border-[#6BA8FF]/40 text-blue-100 text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-50"
+                          >
+                            <RefreshCw className={`w-3 h-3 ${manualChecking ? 'animate-spin' : ''}`} /> Verify
+                          </button>
+                        ) : (
+                          <span className="text-[11px] text-blue-200/40">—</span>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

@@ -186,11 +186,11 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
   const handleVerifyPending = async (referenceId: string) => {
     setBusyAction(`verify_${referenceId}`);
     try {
-      const res = await pollRouteNotePaymentStatusApi(referenceId);
+      const res = await pollRouteNotePaymentStatusApi(referenceId, true);
       if (res.status === 'paid' && res.verified) {
         onSuccess(`Payment ${referenceId} verified by Lipila! Permanent RouteNote access unlocked.`);
       } else {
-        onSuccess(`Lipila status for ${referenceId}: ${res.status}${res.failureReason ? ` (${res.failureReason})` : ''}.`);
+        onSuccess(`Lipila status for ${referenceId}: ${res.status}${res.failureReason ? ` (${res.failureReason})` : res.message ? ` (${res.message})` : ''}.`);
       }
       await loadOverview();
     } catch (err) {
@@ -517,7 +517,7 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
                       {fmtDate(tx.verifiedAt || tx.createdAt)}
                     </td>
                     <td className="py-3 text-right whitespace-nowrap">
-                      {tx.status === 'pending' ? (
+                      {tx.status !== 'paid' ? (
                         <button
                           type="button"
                           disabled={busyAction === `verify_${tx.paymentReference}`}

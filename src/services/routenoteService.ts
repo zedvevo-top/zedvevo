@@ -96,7 +96,10 @@ export async function initiateRouteNotePaymentApi(params: {
   };
 }
 
-export async function pollRouteNotePaymentStatusApi(referenceId: string): Promise<{
+export async function pollRouteNotePaymentStatusApi(
+  referenceId: string,
+  recheck = false
+): Promise<{
   status: RouteNotePaymentStatus;
   verified: boolean;
   amount?: number;
@@ -109,7 +112,8 @@ export async function pollRouteNotePaymentStatusApi(referenceId: string): Promis
   gatewayHttpStatus?: number;
 }> {
   const headers = await getAuthHeaders();
-  const res = await fetch(`/api/payments/lipila/routenote/status/${encodeURIComponent(referenceId)}`, {
+  const qs = recheck ? '?recheck=1' : '';
+  const res = await fetch(`/api/payments/lipila/routenote/status/${encodeURIComponent(referenceId)}${qs}`, {
     headers,
     cache: 'no-store',
   });

@@ -1472,6 +1472,34 @@ function mapMethodToLipilaType(method: MobileMoneyMethod): string {
   return 'ZAMTEL';
 }
 
+function hasLipilaSerializerError(data: unknown): boolean {
+  if (!data || typeof data !== 'object') return false;
+  const errors = (data as Record<string, unknown>).errors;
+  if (!errors || typeof errors !== 'object') return false;
+  const ser = (errors as Record<string, unknown>).serializerErrors;
+  return Array.isArray(ser) && ser.length > 0;
+}
+
+function extractLipilaErrorDetail(data: Record<string, unknown>, fallback?: string): string {
+  const parts: string[] = [];
+  const errors = data?.errors;
+  if (errors && typeof errors === 'object') {
+    for (const [key, val] of Object.entries(errors as Record<string, unknown>)) {
+      if (Array.isArray(val)) {
+        const msgs = val.map((item) => String(item ?? '').trim()).filter(Boolean);
+        if (msgs.length > 0) {
+          parts.push(key === 'generalErrors' || key === 'serializerErrors' ? msgs.join(' ') : `${key}: ${msgs.join(' ')}`);
+        }
+      } else if (typeof val === 'string' && val.trim()) {
+        parts.push(val.trim());
+      }
+    }
+  }
+  if (parts.length > 0) return parts.join(' | ');
+  const fb = String(fallback || data?.message || data?.error || '').trim();
+  return fb;
+}
+
 function classifyLipilaGatewayStatus(
   rawStatus: unknown,
   rawMessage: unknown,
@@ -1503,6 +1531,8 @@ function classifyLipilaGatewayStatus(
   if (
     combined.includes('insufficient') ||
     combined.includes('low balance') ||
+    combined.includes('balance is low') ||
+    combined.includes('daily limit reached') ||
     combined.includes('not enough funds') ||
     combined.includes('not enough balance') ||
     combined.includes('balance too low') ||
@@ -8215,7 +8245,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         const res = await fetch(url, {
           method: 'GET',
           headers: {
-            'Content-Type': 'application/json',
+            Accept: 'application/json',
             'x-api-key': apiKey,
             ...(apiSecret ? { 'x-api-secret': apiSecret } : {}),
           },
@@ -8273,7 +8303,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
                   ? data.isSuccess
                   : undefined;
         const rawProviderId = String(
-          payloadObj.transactionId ||
+          payloadObj.identifier ||
+            payloadObj.transactionId ||
             payloadObj.externalId ||
             payloadObj.providerReference ||
             payloadObj.gatewayReference ||
@@ -8312,13 +8343,29 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         const providerTransactionId = rawProviderId;
 
         // Parse explicit Lipila rejection/failure payloads (400, 402, 422, 404 with terminal payment message)
-        if (rawMsg || rawStatus) {
-          lastFailureMsg = String(rawMsg || rawStatus);
-          const nonOkMapped = classifyLipilaGatewayStatus(rawStatus || (res.status === 402 ? 'insufficient_funds' : ''), rawMsg, {
-            responseCode: rawCode,
-            successFlag,
-            httpStatus: res.status,
-          });
+        const detailedErrorMsg = extractLipilaErrorDetail(data, String(rawMsg || ''));
+        const isGenericLookupValidationError =
+          res.status >= 400 &&
+          (hasLipilaSerializerError(data) ||
+            (!String(rawStatus || '').trim() &&
+              /one or more errors occurred/i.test(String(rawMsg || data?.message || ''))));
+
+        if (isGenericLookupValidationError) {
+          lastFailureMsg = detailedErrorMsg || 'Gateway status lookup returned a validation error.';
+          continue;
+        }
+
+        if (detailedErrorMsg || rawStatus) {
+          lastFailureMsg = String(detailedErrorMsg || rawStatus);
+          const nonOkMapped = classifyLipilaGatewayStatus(
+            rawStatus || (res.status === 402 ? 'insufficient_funds' : ''),
+            detailedErrorMsg || rawMsg,
+            {
+              responseCode: rawCode,
+              successFlag,
+              httpStatus: res.status,
+            }
+          );
           if (
             nonOkMapped === 'insufficient_funds' ||
             nonOkMapped === 'declined' ||
@@ -8330,7 +8377,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
               httpStatus: res.status,
               status: nonOkMapped,
               providerTransactionId,
-              message: String(rawMsg || `Lipila returned ${nonOkMapped} (HTTP ${res.status}).`),
+              message: String(detailedErrorMsg || rawMsg || `Lipila returned ${nonOkMapped} (HTTP ${res.status}).`),
               raw: data,
             };
             // Return immediately on definitive payment failures (402 insufficient funds, declined, cancelled, timeout)
@@ -8616,7 +8663,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
       const inner = data.data && typeof data.data === 'object' ? (data.data as Record<string, unknown>) : data;
       const gatewayMsg = String(inner?.message || data?.message || '');
-      const providerTxId = String(inner?.transactionId || inner?.externalId || inner?.id || '');
+      const detailedErrorMsg = extractLipilaErrorDetail(data, gatewayMsg);
+      const providerTxId = String(inner?.identifier || inner?.transactionId || inner?.externalId || inner?.id || '');
       const merchantAccount = String(
         inner?.merchantAccount || inner?.tillNumber || inner?.merchantCode || lipilaCfg.merchantId || ''
       );
@@ -8625,7 +8673,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       );
 
       if (!response.ok) {
-        const classifiedFailure = classifyLipilaGatewayStatus('failed', gatewayMsg);
+        const classifiedFailure = classifyLipilaGatewayStatus('failed', detailedErrorMsg || gatewayMsg, {
+          httpStatus: response.status,
+        });
         const finalStatus: LipilaPaymentStatus =
           classifiedFailure === 'insufficient_funds' ||
           classifiedFailure === 'declined' ||
@@ -8633,7 +8683,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           classifiedFailure === 'timeout'
             ? classifiedFailure
             : 'failed';
-        const failReason = gatewayMsg || 'Lipila.io rejected the payment request.';
+        const failReason = detailedErrorMsg || gatewayMsg || 'Lipila.io rejected the payment request.';
 
         const txRecord: LipilaLedgerTransaction = {
           id: paymentReference,
@@ -17628,14 +17678,15 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
     const inner = data.data && typeof data.data === 'object' ? (data.data as Record<string, unknown>) : data;
     const gatewayMsg = String(inner?.message || data?.message || '');
-    const providerTxId = String(inner?.transactionId || inner?.externalId || inner?.id || '');
+    const detailedErrorMsg = extractLipilaErrorDetail(data, gatewayMsg);
+    const providerTxId = String(inner?.identifier || inner?.transactionId || inner?.externalId || inner?.id || '');
     const merchantAccount = String(inner?.merchantAccount || inner?.tillNumber || lipilaCfg.merchantId || '');
     const merchantInstructions = String(
       inner?.instructions || inner?.ussdPrompt || inner?.message || 'Approve the Mobile Money PIN prompt on your phone to complete your nomination.'
     );
 
     const initialStatus: LipilaPaymentStatus = !response.ok
-      ? classifyLipilaGatewayStatus('failed', gatewayMsg)
+      ? classifyLipilaGatewayStatus('failed', detailedErrorMsg || gatewayMsg, { httpStatus: response.status })
       : 'pending';
 
     let savedPendingInDb = false;
@@ -18210,13 +18261,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
     const inner = data.data && typeof data.data === 'object' ? (data.data as Record<string, unknown>) : data;
     const gatewayMsg = String(inner?.message || data?.message || '');
-    const providerTxId = String(inner?.transactionId || inner?.externalId || inner?.id || '');
+    const detailedErrorMsg = extractLipilaErrorDetail(data, gatewayMsg);
+    const providerTxId = String(inner?.identifier || inner?.transactionId || inner?.externalId || inner?.id || '');
     const merchantAccount = String(inner?.merchantAccount || inner?.tillNumber || lipilaCfg.merchantId || '');
     const merchantInstructions = String(
       inner?.instructions || inner?.ussdPrompt || inner?.message || 'Approve the Mobile Money PIN prompt on your handset to count your votes.'
     );
     const initialStatus: LipilaPaymentStatus = !response.ok
-      ? classifyLipilaGatewayStatus('failed', gatewayMsg)
+      ? classifyLipilaGatewayStatus('failed', detailedErrorMsg || gatewayMsg, { httpStatus: response.status })
       : 'pending';
 
     let savedPendingVoteInDb = false;
@@ -22381,10 +22433,13 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
       const inner = data.data && typeof data.data === 'object' ? (data.data as Record<string, unknown>) : data;
       const gatewayMsg = String(inner?.message || data?.message || '');
-      const providerTxId = String(inner?.transactionId || inner?.externalId || inner?.id || '');
+      const detailedErrorMsg = extractLipilaErrorDetail(data, gatewayMsg);
+      const providerTxId = String(inner?.identifier || inner?.transactionId || inner?.externalId || inner?.id || '');
 
       if (!response.ok) {
-        const classified = classifyLipilaGatewayStatus('failed', gatewayMsg, { httpStatus: response.status });
+        const classified = classifyLipilaGatewayStatus('failed', detailedErrorMsg || gatewayMsg, {
+          httpStatus: response.status,
+        });
         const failStatus = classified === 'pending' ? 'failed' : classified;
         await saveMembershipTransaction({
           paymentReference,
@@ -22397,14 +22452,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           method,
           status: failStatus,
           providerTransactionId: providerTxId || undefined,
-          failureReason: gatewayMsg || 'Payment request was rejected by Lipila.',
-          statusMessage: gatewayMsg || 'Payment request was rejected by Lipila.',
+          failureReason: detailedErrorMsg || gatewayMsg || 'Payment request was rejected by Lipila.',
+          statusMessage: detailedErrorMsg || gatewayMsg || 'Payment request was rejected by Lipila.',
           createdAt: nowIso,
           updatedAt: nowIso,
         });
         res.status(response.status === 402 ? 402 : response.status).json({
           status: failStatus,
-          error: gatewayMsg || 'Lipila rejected the membership payment request.',
+          error: detailedErrorMsg || gatewayMsg || 'Lipila rejected the membership payment request.',
           paymentReference,
         });
         return;
@@ -22587,10 +22642,81 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
     const sbToken = extractSupabaseToken(req);
-    const [entitlement, transactions] = await Promise.all([
+    let [entitlement, transactions] = await Promise.all([
       getRouteNoteEntitlement(req.uid, sbToken),
       listUserRouteNoteTransactions(req.uid, sbToken),
     ]);
+
+    // Auto-recheck any RouteNote payment that was previously marked failed by the old generic ASP.NET GET header error
+    const recoverableTxs = !(entitlement && entitlement.accessGranted)
+      ? transactions
+          .filter(
+            (t) =>
+              t.status === 'failed' &&
+              /one or more errors occurred|serializererrors|does not contain any json tokens/i.test(
+                `${t.failureReason || ''} ${t.statusMessage || ''}`
+              )
+          )
+          .slice(0, 3)
+      : [];
+
+    if (recoverableTxs.length > 0) {
+      let updatedAny = false;
+      for (const tx of recoverableTxs) {
+        const gw = await queryLipilaGatewayTransaction(
+          tx.paymentReference,
+          ROUTENOTE_ACCESS_FEE_ZMW,
+          tx.providerTransactionId
+        ).catch(() => null);
+        if (!gw || !gw.ok) continue;
+        const nowIso = new Date().toISOString();
+        if (
+          gw.status === 'paid' &&
+          gw.amount >= ROUTENOTE_ACCESS_FEE_ZMW &&
+          tx.currency.toUpperCase() === ROUTENOTE_CURRENCY &&
+          (!gw.currency || gw.currency.toUpperCase() === ROUTENOTE_CURRENCY)
+        ) {
+          tx.status = 'paid';
+          tx.providerTransactionId = gw.providerTransactionId || tx.providerTransactionId;
+          tx.failureReason = undefined;
+          tx.verifiedAt = nowIso;
+          tx.updatedAt = nowIso;
+          tx.statusMessage = 'RouteNote K150 payment verified by Lipila. Permanent access unlocked!';
+          await saveRouteNoteTransaction(tx, sbToken);
+          const grantRes = await grantPermanentRouteNoteAccessFromVerifiedPayment({
+            tx,
+            providerTransactionId: tx.providerTransactionId,
+            sbToken,
+          });
+          if (grantRes.ok && grantRes.entitlement) {
+            entitlement = grantRes.entitlement;
+          }
+          updatedAny = true;
+        } else if (gw.status === 'pending') {
+          tx.status = 'pending';
+          tx.providerTransactionId = gw.providerTransactionId || tx.providerTransactionId;
+          tx.failureReason = undefined;
+          tx.statusMessage = gw.message || 'Transaction in pending state on Lipila. Approve the prompt or check again.';
+          tx.updatedAt = nowIso;
+          await saveRouteNoteTransaction(tx, sbToken);
+          updatedAny = true;
+        } else if (gw.status !== tx.status || (gw.message && gw.message !== tx.failureReason)) {
+          tx.status = gw.status;
+          tx.providerTransactionId = gw.providerTransactionId || tx.providerTransactionId;
+          tx.failureReason = gw.message || `Payment ${gw.status}.`;
+          tx.statusMessage = tx.failureReason;
+          tx.updatedAt = nowIso;
+          await saveRouteNoteTransaction(tx, sbToken);
+          updatedAny = true;
+        }
+      }
+      if (updatedAny) {
+        [entitlement, transactions] = await Promise.all([
+          getRouteNoteEntitlement(req.uid, sbToken),
+          listUserRouteNoteTransactions(req.uid, sbToken),
+        ]);
+      }
+    }
 
     const accessGranted = Boolean(entitlement && entitlement.accessGranted);
     const pendingTransaction = !accessGranted
@@ -22795,6 +22921,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           accountNumber: normalizedPhone,
           paymentType: mapMethodToLipilaType(mmMethod),
           referenceId: paymentReference,
+          ...(safeEmail ? { email: safeEmail } : {}),
           ...(callbackUrl ? { callbackUrl } : {}),
           ...(lipilaCfg.merchantId ? { merchantId: lipilaCfg.merchantId } : {}),
           ...(lipilaCfg.merchantChatId ? { merchantChatId: lipilaCfg.merchantChatId } : {}),
@@ -22806,10 +22933,11 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
       const inner = data.data && typeof data.data === 'object' ? (data.data as Record<string, unknown>) : data;
       const gatewayMsg = String(inner?.message || data?.message || '');
-      const providerTxId = String(inner?.transactionId || inner?.externalId || inner?.id || '');
+      const detailedErrorMsg = extractLipilaErrorDetail(data, gatewayMsg);
+      const providerTxId = String(inner?.identifier || inner?.transactionId || inner?.externalId || inner?.id || '');
 
       if (!response.ok) {
-        const classified = classifyLipilaGatewayStatus('failed', gatewayMsg, { httpStatus: response.status });
+        const classified = classifyLipilaGatewayStatus('failed', detailedErrorMsg || gatewayMsg, { httpStatus: response.status });
         const failStatus = classified === 'pending' ? 'failed' : classified;
         await saveRouteNoteTransaction(
           {
@@ -22827,8 +22955,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             phoneNumber: normalizedPhone,
             status: failStatus,
             providerTransactionId: providerTxId || undefined,
-            failureReason: gatewayMsg || 'Payment request was rejected by Lipila.',
-            statusMessage: gatewayMsg || 'Payment request was rejected by Lipila.',
+            failureReason: detailedErrorMsg || gatewayMsg || 'Payment request was rejected by Lipila.',
+            statusMessage: detailedErrorMsg || gatewayMsg || 'Payment request was rejected by Lipila.',
             createdAt: nowIso,
             updatedAt: nowIso,
           },
@@ -22837,7 +22965,40 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         res.status(response.status === 402 ? 402 : response.status).json({
           status: failStatus,
           paymentReference,
-          error: gatewayMsg || 'Lipila rejected the K150 RouteNote payment request.',
+          error: detailedErrorMsg || gatewayMsg || 'Lipila rejected the K150 RouteNote payment request.',
+        });
+        return;
+      }
+
+      const initialStatus = classifyLipilaGatewayStatus(inner?.status || data?.status || 'pending', gatewayMsg);
+      if (initialStatus !== 'pending' && initialStatus !== 'paid') {
+        await saveRouteNoteTransaction(
+          {
+            id: crypto.randomUUID(),
+            paymentReference,
+            userId: req.uid,
+            artistId: req.uid,
+            userEmail: safeEmail,
+            displayName: safeName,
+            purpose: ROUTENOTE_PAYMENT_PURPOSE,
+            description: ROUTENOTE_PAYMENT_DESCRIPTION,
+            amount: ROUTENOTE_ACCESS_FEE_ZMW,
+            currency: ROUTENOTE_CURRENCY,
+            paymentMethod: mmMethod,
+            phoneNumber: normalizedPhone,
+            status: initialStatus,
+            providerTransactionId: providerTxId || undefined,
+            failureReason: gatewayMsg || `Lipila returned ${initialStatus}.`,
+            statusMessage: gatewayMsg || `Lipila returned ${initialStatus}.`,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          },
+          sbToken
+        );
+        res.status(402).json({
+          status: initialStatus,
+          paymentReference,
+          error: gatewayMsg || `Lipila returned ${initialStatus}.`,
         });
         return;
       }
@@ -22911,7 +23072,15 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
 
-    if (tx.status !== 'pending') {
+    const forceRecheck =
+      req.query.recheck === '1' ||
+      req.query.recheck === 'true' ||
+      (tx.status === 'failed' &&
+        /one or more errors occurred|serializererrors|does not contain any json tokens/i.test(
+          `${tx.failureReason || ''} ${tx.statusMessage || ''}`
+        ));
+
+    if (tx.status !== 'pending' && !forceRecheck) {
       res.json({
         status: tx.status,
         verified: false,
@@ -22942,6 +23111,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
       tx.status = 'paid';
       tx.providerTransactionId = gw.providerTransactionId || tx.providerTransactionId;
+      tx.failureReason = undefined;
       tx.verifiedAt = nowIso;
       tx.updatedAt = nowIso;
       tx.statusMessage = 'RouteNote K150 payment verified by Lipila. Permanent access unlocked!';
@@ -22998,6 +23168,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
     if (gw.ok && gw.status !== 'pending') {
       tx.status = gw.status;
+      tx.providerTransactionId = gw.providerTransactionId || tx.providerTransactionId;
       tx.failureReason = gw.message || `Payment ${gw.status}.`;
       tx.statusMessage = tx.failureReason;
       tx.updatedAt = nowIso;
@@ -23013,14 +23184,28 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
 
+    if (gw.ok && gw.status === 'pending') {
+      const recoveredFromFailure = tx.status !== 'pending';
+      const gotNewProviderId = Boolean(gw.providerTransactionId && !tx.providerTransactionId);
+      if (recoveredFromFailure || gotNewProviderId) {
+        tx.status = 'pending';
+        tx.providerTransactionId = gw.providerTransactionId || tx.providerTransactionId;
+        tx.failureReason = undefined;
+        tx.statusMessage = gw.message || 'Transaction in pending state on Lipila. Waiting for confirmation.';
+        tx.updatedAt = nowIso;
+        await saveRouteNoteTransaction(tx, sbToken);
+      }
+    }
+
     res.json({
-      status: 'pending',
+      status: gw.ok ? 'pending' : tx.status,
       verified: false,
       gatewayLookupFailed: !gw.ok,
       gatewayHttpStatus: gw.httpStatus,
       amount: tx.amount,
       currency: tx.currency,
       message: gw.message || 'Waiting for payment confirmation from Lipila...',
+      failureReason: !gw.ok && tx.status !== 'pending' ? tx.failureReason : undefined,
       paymentReference: tx.paymentReference,
     });
   }));
@@ -23610,10 +23795,13 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
       const inner = data.data && typeof data.data === 'object' ? (data.data as Record<string, unknown>) : data;
       const gatewayMsg = String(inner?.message || data?.message || '');
-      const providerTxId = String(inner?.transactionId || inner?.externalId || inner?.id || '');
+      const detailedErrorMsg = extractLipilaErrorDetail(data, gatewayMsg);
+      const providerTxId = String(inner?.identifier || inner?.transactionId || inner?.externalId || inner?.id || '');
 
       if (!response.ok) {
-        const classified = classifyLipilaGatewayStatus('failed', gatewayMsg, { httpStatus: response.status });
+        const classified = classifyLipilaGatewayStatus('failed', detailedErrorMsg || gatewayMsg, {
+          httpStatus: response.status,
+        });
         const failStatus = classified === 'pending' ? 'failed' : classified;
         await saveContributionTx({
           paymentReference,
@@ -23630,15 +23818,15 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           phoneNumber: normalizedPhone,
           status: failStatus,
           providerTransactionId: providerTxId || undefined,
-          failureReason: gatewayMsg || 'Contribution prompt rejected by Lipila.',
-          statusMessage: gatewayMsg || 'Contribution prompt rejected by Lipila.',
+          failureReason: detailedErrorMsg || gatewayMsg || 'Contribution prompt rejected by Lipila.',
+          statusMessage: detailedErrorMsg || gatewayMsg || 'Contribution prompt rejected by Lipila.',
           createdAt: nowIso,
           updatedAt: nowIso,
         });
         res.status(response.status === 402 ? 402 : response.status).json({
           status: failStatus,
           paymentReference,
-          error: gatewayMsg || 'Lipila rejected the contribution request.',
+          error: detailedErrorMsg || gatewayMsg || 'Lipila rejected the contribution request.',
         });
         return;
       }

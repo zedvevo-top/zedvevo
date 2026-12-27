@@ -503,7 +503,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         setCardCheckoutUrl(cardRes.checkoutUrl || '');
         setMerchantInstructions(
           cardRes.checkoutUrl
-            ? 'Open the secure Visa/Mastercard checkout page below to pay and automatically continue your upload.'
+            ? 'Open the secure Lipila / ZynlePay card checkout below to enter your card number, expiry date (MM/YY), CVV, and OTP. Your upload continues automatically once confirmed.'
             : cardRes.message || 'Complete your card payment to publish your upload.'
         );
         await createOrUpdateUploadPayment({
@@ -896,7 +896,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                       />
                     </div>
                     <p className="text-[10px] text-[#5A6B82] leading-snug">
-                      For security, card number, expiry, and CVV are entered only on Lipila&apos;s encrypted checkout page—never stored on Zedvevo.
+                      For your security, <strong>card number, expiry date (MM/YY), CVV, and OTP</strong> are entered on Lipila / ZynlePay&apos;s encrypted checkout page—never entered on or stored by Zedvevo.
                     </p>
                   </div>
                 )}
@@ -975,9 +975,11 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                   href={cardCheckoutUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center justify-center gap-2 w-full bg-[#236BCE] hover:bg-[#1D5BB3] text-white font-extrabold py-2.5 rounded-xl text-xs"
+                  className="inline-flex items-center justify-center gap-2 w-full bg-[#236BCE] hover:bg-[#1D5BB3] text-white font-extrabold py-3 px-3 rounded-xl text-xs"
                 >
-                  Open Secure Card Checkout <ExternalLink className="w-3.5 h-3.5" />
+                  <CreditCard className="w-3.5 h-3.5 shrink-0" />
+                  <span>Enter Card Number, Expiry &amp; CVV</span>
+                  <ExternalLink className="w-3.5 h-3.5 shrink-0" />
                 </a>
               )}
               {merchantInstructions && (

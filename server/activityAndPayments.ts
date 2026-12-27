@@ -310,27 +310,37 @@ export async function initiateLipilaCardCheckout(params: {
   const nameParts = (params.customerName || 'Zedvevo Customer').trim().split(/\s+/);
   const firstName = nameParts[0] || 'Zedvevo';
   const lastName = nameParts.slice(1).join(' ') || 'Customer';
+  const normalizedPhone = (params.phoneNumber || '').replace(/[^\d+]/g, '') || '260970000000';
+  const normalizedCountry = (params.countryCode || 'ZM').trim().toUpperCase().slice(0, 2) || 'ZM';
+  const city = (params.city || '').trim() || 'Lusaka';
+  const address = `${city}, ${(params.countryName || normalizedCountry || 'Zambia').trim()}`;
+  const roundedAmount = Math.max(1, Math.round(params.amount * 100) / 100);
+
+  // Lipila CardCollectionRequest DTO expects nested customerInfo + collectionRequest objects
   const payload = {
-    currency: params.currency || 'ZMW',
-    amount: Math.max(1, Math.round(params.amount * 100) / 100),
-    referenceId: params.referenceId,
-    paymentType: 'card',
-    narration: params.narration.slice(0, 120),
-    email: params.customerEmail || 'customer@zedvevo.xyz',
-    customerName: params.customerName || 'Zedvevo Customer',
-    firstName,
-    lastName,
-    ...(params.phoneNumber ? { phoneNumber: params.phoneNumber, accountNumber: params.phoneNumber } : {}),
-    ...(params.countryCode ? { country: params.countryCode } : {}),
-    ...(params.countryName ? { countryName: params.countryName } : {}),
-    ...(params.city ? { city: params.city } : {}),
-    redirectUrl: params.redirectUrl,
-    returnUrl: params.redirectUrl,
-    ...(params.callbackUrl ? { callbackUrl: params.callbackUrl } : {}),
-    ...(params.merchantId ? { merchantId: params.merchantId } : {}),
+    customerInfo: {
+      firstName,
+      lastName,
+      phoneNumber: normalizedPhone,
+      city,
+      country: normalizedCountry,
+      address,
+      zip: '10101',
+      email: params.customerEmail || 'customer@zedvevo.xyz',
+    },
+    collectionRequest: {
+      referenceId: params.referenceId,
+      amount: roundedAmount,
+      narration: params.narration.slice(0, 120),
+      accountNumber: normalizedPhone,
+      currency: params.currency || 'ZMW',
+      backUrl: params.redirectUrl,
+      redirectUrl: params.redirectUrl,
+      ...(params.callbackUrl ? { callbackUrl: params.callbackUrl } : {}),
+    },
   };
 
-  const candidates = [`${cleanUrl}/collections/card`, `${cleanUrl}/payments/card`];
+  const candidates = [`${cleanUrl}/collections/card`];
   let lastStatus = 502;
   let lastMsg = 'Visa/Mastercard checkout is not currently enabled on the configured Lipila merchant account.';
   let lastRaw: unknown = null;
@@ -341,6 +351,7 @@ export async function initiateLipilaCardCheckout(params: {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          Accept: 'application/json',
           'x-api-key': params.apiKey,
           ...(params.apiSecret ? { 'x-api-secret': params.apiSecret } : {}),
         },
@@ -352,10 +363,34 @@ export async function initiateLipilaCardCheckout(params: {
       lastRaw = data;
       const inner = data.data && typeof data.data === 'object' ? (data.data as Record<string, unknown>) : data;
       const checkoutUrl = String(
-        inner?.cardRedirectUrl || inner?.redirectUrl || inner?.checkoutUrl || inner?.paymentUrl || inner?.url || ''
+        inner?.cardRedirectionUrl ||
+          inner?.redirectionUrl ||
+          inner?.cardRedirectUrl ||
+          inner?.redirectUrl ||
+          inner?.checkoutUrl ||
+          inner?.paymentUrl ||
+          inner?.url ||
+          ''
       ).trim();
-      const providerTransactionId = String(inner?.transactionId || inner?.externalId || inner?.id || '').trim();
-      const msg = String(inner?.message || data?.message || '');
+      const providerTransactionId = String(
+        inner?.identifier || inner?.transactionId || inner?.externalId || inner?.id || ''
+      ).trim();
+      let msg = String(inner?.message || data?.message || '');
+      const errorsObj = data?.errors;
+      if (!res.ok && errorsObj && typeof errorsObj === 'object') {
+        const parts: string[] = [];
+        for (const [k, v] of Object.entries(errorsObj as Record<string, unknown>)) {
+          if (Array.isArray(v)) {
+            const items = v.map((item) => String(item ?? '').trim()).filter(Boolean);
+            if (items.length > 0) {
+              parts.push(k === 'generalErrors' || k === 'serializerErrors' ? items.join(' ') : `${k}: ${items.join(' ')}`);
+            }
+          } else if (typeof v === 'string' && v.trim()) {
+            parts.push(v.trim());
+          }
+        }
+        if (parts.length > 0) msg = parts.join(' | ');
+      }
 
       if (res.ok && checkoutUrl && /^https:\/\//i.test(checkoutUrl)) {
         return {
@@ -363,24 +398,21 @@ export async function initiateLipilaCardCheckout(params: {
           status: res.status,
           checkoutUrl,
           providerTransactionId: providerTransactionId || undefined,
-          message: msg || 'Card checkout ready. Complete your Visa/Mastercard payment securely.',
-          raw: data,
-        };
-      }
-      if (res.ok && providerTransactionId) {
-        return {
-          ok: true,
-          status: res.status,
-          providerTransactionId,
-          message: msg || 'Card payment initiated. Waiting for confirmation.',
+          message:
+            msg ||
+            'Secure card checkout ready. Open the link to enter your card number, expiry date, CVV, and OTP on Lipila / ZynlePay.',
           raw: data,
         };
       }
       if (msg) lastMsg = msg;
+      else if (res.ok && !checkoutUrl) {
+        lastMsg = 'Lipila did not return a secure hosted card checkout URL. Please try again or use Mobile Money.';
+      }
       if (res.status === 404 || res.status === 405) continue;
       return {
         ok: false,
-        status: res.status,
+        status: res.ok ? 502 : res.status,
+        providerTransactionId: providerTransactionId || undefined,
         message: lastMsg,
         raw: data,
       };
