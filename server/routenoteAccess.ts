@@ -8,7 +8,7 @@ import {
 export const ROUTENOTE_ACCESS_FEE_ZMW = 150;
 export const ROUTENOTE_CURRENCY = 'ZMW';
 export const ROUTENOTE_PAYMENT_PURPOSE = 'routenote_permanent_access';
-export const ROUTENOTE_PAYMENT_DESCRIPTION = 'Zedvevo RouteNote Permanent Distribution Access';
+export const ROUTENOTE_PAYMENT_DESCRIPTION = 'Zedvevo Permanent Music Distribution Access';
 export const ROUTENOTE_PORTAL_URL = 'https://www.routenote.com/';
 
 const SUPABASE_RN_ACCESS_KEY = 'routenote_access_v1';
@@ -550,3 +550,114 @@ export async function adminSetRouteNoteAccess(params: {
 export async function isNativeRouteNoteTableAvailable(sbToken?: string): Promise<boolean> {
   return hasNativeRouteNoteTable(sbToken);
 }
+
+// --- Supabase-backed Music Distribution Release Packages ---
+const SUPABASE_DIST_RELEASES_KEY = 'distribution_releases_v1';
+
+export type DistributionReleaseStatus = 'draft' | 'submitted' | 'in_review' | 'live' | 'needs_changes';
+
+export interface DistributionReleaseRecord {
+  id: string;
+  userId: string;
+  artistName: string;
+  userEmail: string;
+  title: string;
+  releaseType: 'Single' | 'EP' | 'Album';
+  featuredArtists?: string;
+  genre: string;
+  subGenre?: string;
+  language: string;
+  releaseDate: string;
+  recordLabel?: string;
+  copyrightLine: string;
+  upc?: string;
+  isrc?: string;
+  explicit: boolean;
+  coverArtUrl?: string;
+  trackIds: string[];
+  trackTitles: string[];
+  stores: string[];
+  status: DistributionReleaseStatus;
+  adminNote?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+let distReleasesStore: Record<string, DistributionReleaseRecord> = {};
+let distReleasesHydrated = false;
+let lastDistReleasesSyncAt = 0;
+
+async function hydrateDistributionReleases(force = false, sbToken?: string): Promise<void> {
+  const now = Date.now();
+  if (distReleasesHydrated && !force && now - lastDistReleasesSyncAt < SYNC_TTL_MS) return;
+  try {
+    const payload = await fetchExistingSupabasePayload(
+      'app_settings',
+      SUPABASE_DIST_RELEASES_KEY,
+      sbToken ? { userAccessToken: sbToken } : undefined
+    ).catch(() => null);
+    if (payload && payload.releases && typeof payload.releases === 'object') {
+      distReleasesStore = {
+        ...distReleasesStore,
+        ...(payload.releases as Record<string, DistributionReleaseRecord>),
+      };
+    }
+    distReleasesHydrated = true;
+    lastDistReleasesSyncAt = now;
+  } catch {
+    distReleasesHydrated = true;
+  }
+}
+
+export async function listUserDistributionReleases(
+  userId: string,
+  sbToken?: string
+): Promise<DistributionReleaseRecord[]> {
+  await hydrateDistributionReleases(false, sbToken);
+  return Object.values(distReleasesStore)
+    .filter((r) => r.userId === userId)
+    .sort((a, b) => (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt));
+}
+
+export async function listAllDistributionReleases(sbToken?: string): Promise<DistributionReleaseRecord[]> {
+  await hydrateDistributionReleases(true, sbToken);
+  return Object.values(distReleasesStore).sort((a, b) =>
+    (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt)
+  );
+}
+
+export async function saveDistributionRelease(
+  release: DistributionReleaseRecord,
+  sbToken?: string
+): Promise<DistributionReleaseRecord> {
+  await hydrateDistributionReleases(true, sbToken);
+  distReleasesStore[release.id] = release;
+  await upsertSupabaseAppSetting(
+    SUPABASE_DIST_RELEASES_KEY,
+    { releases: distReleasesStore },
+    sbToken
+  );
+  lastDistReleasesSyncAt = Date.now();
+  return release;
+}
+
+export async function deleteDistributionRelease(
+  id: string,
+  userId: string,
+  isAdmin: boolean,
+  sbToken?: string
+): Promise<boolean> {
+  await hydrateDistributionReleases(true, sbToken);
+  const existing = distReleasesStore[id];
+  if (!existing) return false;
+  if (existing.userId !== userId && !isAdmin) return false;
+  delete distReleasesStore[id];
+  await upsertSupabaseAppSetting(
+    SUPABASE_DIST_RELEASES_KEY,
+    { releases: distReleasesStore },
+    sbToken
+  );
+  lastDistReleasesSyncAt = Date.now();
+  return true;
+}
+

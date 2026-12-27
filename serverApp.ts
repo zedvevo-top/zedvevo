@@ -172,6 +172,12 @@ import {
   listRouteNoteEntitlements,
   listUserRouteNoteTransactions,
   saveRouteNoteTransaction,
+  listUserDistributionReleases,
+  listAllDistributionReleases,
+  saveDistributionRelease,
+  deleteDistributionRelease,
+  type DistributionReleaseRecord,
+  type DistributionReleaseStatus,
 } from './server/routenoteAccess.ts';
 
 const execFileAsync = promisify(execFile);
@@ -22763,8 +22769,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         alreadyUnlocked: true,
         entitlement: existingEntitlement,
         status: 'paid',
-        error: 'Your Zedvevo RouteNote permanent access is already active. No second payment is required.',
-        message: 'Your Zedvevo RouteNote permanent access is already active.',
+        error: 'Your Zedvevo Music Distribution permanent access is already active. No second payment is required.',
+        message: 'Your Zedvevo Music Distribution permanent access is already active.',
       });
       return;
     }
@@ -22813,7 +22819,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         apiSecret: lipilaCfg.apiSecret,
         merchantId: lipilaCfg.merchantId,
         callbackUrl,
-        redirectUrl: `${appBase}/routenote?rnRef=${encodeURIComponent(paymentReference)}`,
+        redirectUrl: `${appBase}/distribution?rnRef=${encodeURIComponent(paymentReference)}`,
         currency: ROUTENOTE_CURRENCY,
         amount: ROUTENOTE_ACCESS_FEE_ZMW,
         referenceId: paymentReference,
@@ -22875,7 +22881,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           status: 'pending',
           providerTransactionId: cardRes.providerTransactionId,
           checkoutUrl: cardRes.checkoutUrl,
-          statusMessage: cardRes.message || 'Complete your card payment on Lipila to unlock RouteNote access.',
+          statusMessage: cardRes.message || 'Complete your card payment on Lipila to unlock Music Distribution access.',
           createdAt: nowIso,
           updatedAt: nowIso,
         },
@@ -22890,7 +22896,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         paymentReference,
         providerTransactionId: cardRes.providerTransactionId,
         checkoutUrl: cardRes.checkoutUrl,
-        message: 'Complete your K150 Visa/Mastercard checkout to permanently unlock RouteNote Distribution access.',
+        message: 'Complete your K150 Visa/Mastercard checkout to permanently unlock Music Distribution access.',
       });
       return;
     }
@@ -22965,7 +22971,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         res.status(response.status === 402 ? 402 : response.status).json({
           status: failStatus,
           paymentReference,
-          error: detailedErrorMsg || gatewayMsg || 'Lipila rejected the K150 RouteNote payment request.',
+          error: detailedErrorMsg || gatewayMsg || 'Lipila rejected the K150 Music Distribution payment request.',
         });
         return;
       }
@@ -23037,7 +23043,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         paymentReference,
         providerTransactionId: providerTxId || undefined,
         merchantInstructions,
-        message: 'Check your phone and enter your Mobile Money PIN to pay K150 and permanently unlock RouteNote access.',
+        message: 'Check your phone and enter your Mobile Money PIN to pay K150 and permanently unlock Music Distribution access.',
       });
     } catch (err) {
       res.status(502).json({
@@ -23051,11 +23057,11 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const sbToken = extractSupabaseToken(req);
     const tx = await getRouteNoteTransaction(referenceId, sbToken);
     if (!tx) {
-      res.status(404).json({ error: 'RouteNote payment reference not found.' });
+      res.status(404).json({ error: 'Distribution payment reference not found.' });
       return;
     }
     if (tx.userId !== req.uid && !isVerifiedAdminRequest(req)) {
-      res.status(403).json({ error: 'Not authorized to verify this RouteNote payment.' });
+      res.status(403).json({ error: 'Not authorized to verify this distribution payment.' });
       return;
     }
 
@@ -23114,7 +23120,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       tx.failureReason = undefined;
       tx.verifiedAt = nowIso;
       tx.updatedAt = nowIso;
-      tx.statusMessage = 'RouteNote K150 payment verified by Lipila. Permanent access unlocked!';
+      tx.statusMessage = 'Music Distribution K150 payment verified by Lipila. Permanent access unlocked!';
       await saveRouteNoteTransaction(tx, sbToken);
 
       const grantRes = await grantPermanentRouteNoteAccessFromVerifiedPayment({
@@ -23133,8 +23139,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
 
       void sendWebPushToTopic('admin', {
-        title: `RouteNote Unlocked: K${ROUTENOTE_ACCESS_FEE_ZMW} ZMW`,
-        body: `${tx.displayName || tx.userEmail} permanently unlocked RouteNote Distribution access via ${tx.paymentMethod}.`,
+        title: `Distribution Unlocked: K${ROUTENOTE_ACCESS_FEE_ZMW} ZMW`,
+        body: `${tx.displayName || tx.userEmail} permanently unlocked Music Distribution access via ${tx.paymentMethod}.`,
         url: '/admin',
         category: 'payment',
         tag: `rn-${tx.paymentReference}`,
@@ -23145,7 +23151,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         userId: tx.userId,
         targetType: 'routenote_access',
         affectedRecordId: tx.paymentReference,
-        details: `${tx.displayName || tx.userEmail} permanently unlocked RouteNote Distribution access (K${ROUTENOTE_ACCESS_FEE_ZMW} ZMW) via ${tx.paymentMethod}.`,
+        details: `${tx.displayName || tx.userEmail} permanently unlocked Music Distribution access (K${ROUTENOTE_ACCESS_FEE_ZMW} ZMW) via ${tx.paymentMethod}.`,
         newValues: JSON.stringify({
           amount: ROUTENOTE_ACCESS_FEE_ZMW,
           currency: ROUTENOTE_CURRENCY,
@@ -23161,7 +23167,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         currency: tx.currency,
         entitlement: grantRes.entitlement,
         paymentReference: tx.paymentReference,
-        message: 'Payment verified! Permanent RouteNote Distribution access is now active.',
+        message: 'Payment verified! Permanent Music Distribution access is now active.',
       });
       return;
     }
@@ -23243,6 +23249,136 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       entitlements,
       transactions,
     });
+  }));
+
+  // --- Distribution Release Packages (Unlocked artists prepare, save & export real release packages in Supabase) ---
+  app.get('/api/distribution/releases', requireFirebaseAuth, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!req.uid) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const sbToken = extractSupabaseToken(req);
+    const entitlement = await getRouteNoteEntitlement(req.uid, sbToken);
+    if (!entitlement?.accessGranted && !isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Active K150 Distribution access is required.' });
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    const releases = await listUserDistributionReleases(req.uid, sbToken);
+    res.json({ ok: true, releases });
+  }));
+
+  app.post('/api/distribution/releases', requireFirebaseAuth, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!req.uid) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const sbToken = extractSupabaseToken(req);
+    const entitlement = await getRouteNoteEntitlement(req.uid, sbToken);
+    if (!entitlement?.accessGranted && !isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Unlock Music Distribution access (K150 one-time) before saving releases.' });
+      return;
+    }
+    const body = (req.body || {}) as Partial<DistributionReleaseRecord>;
+    const title = String(body.title || '').trim().slice(0, 140);
+    const artistName = String(body.artistName || entitlement?.displayName || '').trim().slice(0, 120);
+    if (!title || !artistName) {
+      res.status(400).json({ error: 'Release title and primary artist name are required.' });
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    const id = body.id && /^[a-zA-Z0-9_-]{6,80}$/.test(String(body.id)) ? String(body.id) : `rel_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+    const existingList = await listUserDistributionReleases(req.uid, sbToken);
+    const existing = existingList.find((r) => r.id === id);
+    const requestedStatus: DistributionReleaseStatus =
+      body.status === 'submitted' ? 'submitted' : 'draft';
+    const record: DistributionReleaseRecord = {
+      id,
+      userId: req.uid,
+      artistName,
+      userEmail: String(body.userEmail || req.userEmail || '').trim().slice(0, 160),
+      title,
+      releaseType: body.releaseType === 'EP' || body.releaseType === 'Album' ? body.releaseType : 'Single',
+      featuredArtists: String(body.featuredArtists || '').trim().slice(0, 180) || undefined,
+      genre: String(body.genre || 'Afrobeats').trim().slice(0, 80),
+      subGenre: String(body.subGenre || '').trim().slice(0, 80) || undefined,
+      language: String(body.language || 'English').trim().slice(0, 60),
+      releaseDate: String(body.releaseDate || nowIso.slice(0, 10)).trim().slice(0, 20),
+      recordLabel: String(body.recordLabel || 'Independent').trim().slice(0, 120),
+      copyrightLine: String(body.copyrightLine || `${new Date().getFullYear()} ${artistName}`).trim().slice(0, 160),
+      upc: String(body.upc || '').trim().slice(0, 40) || undefined,
+      isrc: String(body.isrc || '').trim().slice(0, 40) || undefined,
+      explicit: Boolean(body.explicit),
+      coverArtUrl: String(body.coverArtUrl || '').trim().slice(0, 500) || undefined,
+      trackIds: Array.isArray(body.trackIds) ? body.trackIds.map((t) => String(t).slice(0, 120)).slice(0, 30) : [],
+      trackTitles: Array.isArray(body.trackTitles) ? body.trackTitles.map((t) => String(t).slice(0, 140)).slice(0, 30) : [],
+      stores: Array.isArray(body.stores) && body.stores.length > 0
+        ? body.stores.map((s) => String(s).slice(0, 60)).slice(0, 25)
+        : ['Spotify', 'Apple Music', 'Boomplay', 'Audiomack', 'YouTube Music', 'TikTok'],
+      status: existing?.status === 'live' || existing?.status === 'in_review' ? existing.status : requestedStatus,
+      adminNote: existing?.adminNote,
+      createdAt: existing?.createdAt || nowIso,
+      updatedAt: nowIso,
+    };
+    const saved = await saveDistributionRelease(record, sbToken);
+    if (requestedStatus === 'submitted' && existing?.status !== 'submitted') {
+      void sendWebPushToTopic('admin', {
+        title: `New Distribution Release: ${record.title}`,
+        body: `${record.artistName} submitted a ${record.releaseType} (${record.trackTitles.length || 1} track(s)) for global delivery.`,
+        url: '/admin',
+        category: 'song',
+        tag: `dist-${record.id}`,
+      }).catch(() => {});
+    }
+    res.json({ ok: true, release: saved });
+  }));
+
+  app.delete('/api/distribution/releases/:id', requireFirebaseAuth, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!req.uid) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const sbToken = extractSupabaseToken(req);
+    const deleted = await deleteDistributionRelease(String(req.params.id || ''), req.uid, isVerifiedAdminRequest(req), sbToken);
+    if (!deleted) {
+      res.status(404).json({ error: 'Release package not found.' });
+      return;
+    }
+    res.json({ ok: true });
+  }));
+
+  app.get('/api/admin/distribution/releases', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Administrator access required.' });
+      return;
+    }
+    const sbToken = extractSupabaseToken(req);
+    const releases = await listAllDistributionReleases(sbToken);
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    res.json({ ok: true, releases });
+  }));
+
+  app.post('/api/admin/distribution/releases/:id/status', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Administrator access required.' });
+      return;
+    }
+    const sbToken = extractSupabaseToken(req);
+    const all = await listAllDistributionReleases(sbToken);
+    const target = all.find((r) => r.id === String(req.params.id || ''));
+    if (!target) {
+      res.status(404).json({ error: 'Release package not found.' });
+      return;
+    }
+    const body = (req.body || {}) as { status?: DistributionReleaseStatus; adminNote?: string; upc?: string; isrc?: string };
+    const allowed: DistributionReleaseStatus[] = ['draft', 'submitted', 'in_review', 'live', 'needs_changes'];
+    if (body.status && allowed.includes(body.status)) target.status = body.status;
+    if (typeof body.adminNote === 'string') target.adminNote = body.adminNote.trim().slice(0, 400);
+    if (typeof body.upc === 'string' && body.upc.trim()) target.upc = body.upc.trim().slice(0, 40);
+    if (typeof body.isrc === 'string' && body.isrc.trim()) target.isrc = body.isrc.trim().slice(0, 40);
+    target.updatedAt = new Date().toISOString();
+    await saveDistributionRelease(target, sbToken);
+    res.json({ ok: true, release: target });
   }));
 
   app.post('/api/admin/routenote/:userId/access', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
@@ -23698,15 +23834,17 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const nowIso = new Date().toISOString();
 
     if (isCard) {
+      // Charge Lipila in ZMW so Visa/Mastercard cards from ALL 60+ supported countries succeed and auto-convert via the cardholder's bank.
+      const chargeZmwAmount = Math.max(1, Math.round(amountZmw * 100) / 100);
       const cardRes = await initiateLipilaCardCheckout({
         apiUrl: lipilaCfg.apiUrl,
         apiKey: lipilaCfg.apiKey,
         apiSecret: lipilaCfg.apiSecret,
         merchantId: lipilaCfg.merchantId,
         callbackUrl,
-        redirectUrl: `${appBase}/?contributionRef=${encodeURIComponent(paymentReference)}`,
-        currency: isZm ? 'ZMW' : currency,
-        amount: Math.max(1, Math.round(localAmount * 100) / 100),
+        redirectUrl: `${appBase}/contribute?contributionRef=${encodeURIComponent(paymentReference)}`,
+        currency: 'ZMW',
+        amount: chargeZmwAmount,
         referenceId: paymentReference,
         customerEmail: safeEmail || 'supporter@zedvevo.xyz',
         customerName: safeName,
@@ -23899,9 +24037,13 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
 
-    const gw = await queryLipilaGatewayTransaction(referenceId, tx.localAmount, tx.providerTransactionId);
+    const isCardContribution = /visa|mastercard|card/i.test(String(tx.method || ''));
+    const expectedChargeAmount = isCardContribution
+      ? Math.max(1, Math.round(tx.amountZmw * 100) / 100)
+      : tx.localAmount;
+    const gw = await queryLipilaGatewayTransaction(referenceId, expectedChargeAmount, tx.providerTransactionId);
     const nowIso = new Date().toISOString();
-    if (gw.ok && gw.status === 'paid' && gw.amount >= Math.min(tx.localAmount, tx.amountZmw)) {
+    if (gw.ok && gw.status === 'paid' && gw.amount >= (isCardContribution ? expectedChargeAmount : Math.min(tx.localAmount, tx.amountZmw))) {
       tx.status = 'paid';
       tx.providerTransactionId = gw.providerTransactionId || tx.providerTransactionId;
       tx.verifiedAt = nowIso;

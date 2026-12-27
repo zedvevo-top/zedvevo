@@ -1,11 +1,13 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
+  Check,
   CheckCircle2,
   CreditCard,
   ExternalLink,
   Globe,
   Heart,
   RefreshCw,
+  Share2,
   ShieldCheck,
   Smartphone,
   X,
@@ -57,6 +59,7 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({ onClose }) => 
   const [errorMsg, setErrorMsg] = useState('');
   const [elapsedSec, setElapsedSec] = useState(0);
   const [summary, setSummary] = useState<{ totalCount: number; totalZmw: number } | null>(null);
+  const [linkCopied, setLinkCopied] = useState(false);
 
   const pollStartRef = useRef(0);
   const failCountRef = useRef(0);
@@ -255,11 +258,32 @@ export const ContributeModal: React.FC<ContributeModalProps> = ({ onClose }) => 
           <p className="text-xs text-white/85 mt-1">
             Enter any custom amount to support African music, creators, and platform growth.
           </p>
-          {summary && summary.totalCount > 0 && (
-            <p className="mt-2.5 text-[11px] font-bold text-emerald-200 tabular-nums">
-              {summary.totalCount} supporters · K{summary.totalZmw.toLocaleString()} ZMW raised
-            </p>
-          )}
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+            {summary && summary.totalCount > 0 ? (
+              <p className="text-[11px] font-bold text-emerald-200 tabular-nums">
+                {summary.totalCount} supporters · K{summary.totalZmw.toLocaleString()} ZMW raised
+              </p>
+            ) : (
+              <span />
+            )}
+            <button
+              type="button"
+              onClick={async () => {
+                const url = `${window.location.origin}/contribute`;
+                try {
+                  await navigator.clipboard.writeText(url);
+                  setLinkCopied(true);
+                  window.setTimeout(() => setLinkCopied(false), 2000);
+                } catch {
+                  // Ignore clipboard errors
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-white/15 hover:bg-white/25 px-2.5 py-1 text-[11px] font-bold text-white transition-colors"
+            >
+              {linkCopied ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <Share2 className="w-3.5 h-3.5" />}
+              {linkCopied ? 'Link Copied' : 'Share /contribute'}
+            </button>
+          </div>
         </div>
 
         <div className="p-6 space-y-4">

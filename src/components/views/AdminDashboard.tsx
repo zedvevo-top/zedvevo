@@ -1906,7 +1906,7 @@ export const AdminDashboard: React.FC = () => {
     { id: 'sharing', label: 'WhatsApp & Previews', icon: Globe },
     { id: 'content', label: 'Music, Videos & Feed', icon: Music },
     { id: 'finance', label: 'Payments & Lipila', icon: DollarSign },
-    { id: 'routenote', label: 'RouteNote Access', icon: Globe },
+    { id: 'routenote', label: 'Music Distribution', icon: Globe },
     { id: 'appcreator24', label: 'AppCreator24 & Phone', icon: Smartphone },
     { id: 'supabase', label: 'Supabase Sync', icon: Database },
     { id: 'logs', label: 'Audit Logs', icon: History },
@@ -2976,18 +2976,22 @@ export const AdminDashboard: React.FC = () => {
                     Authorized JavaScript Origin (fixes Error 400: origin_mismatch)
                   </p>
                   <p className="text-[11px] text-[#5A6B82] mt-0.5 break-all">
-                    In Google Cloud Console → APIs &amp; Services → Credentials → your OAuth 2.0 Web Client ID, add{' '}
+                    In Google Cloud Console → APIs &amp; Services → Credentials → your OAuth 2.0 Web Client ID, add BOTH{' '}
                     <code className="font-mono font-bold text-[#071B3A] bg-white px-1.5 py-0.5 rounded border border-[#DCE6F2]">
-                      {window.location.origin}
+                      https://www.zedvevo.xyz
+                    </code>{' '}
+                    and{' '}
+                    <code className="font-mono font-bold text-[#071B3A] bg-white px-1.5 py-0.5 rounded border border-[#DCE6F2]">
+                      https://zedvevo.xyz
                     </code>
-                    {window.location.origin !== 'https://zedvevo.xyz' ? (
+                    {window.location.origin !== 'https://www.zedvevo.xyz' &&
+                    window.location.origin !== 'https://zedvevo.xyz' ? (
                       <>
                         {' '}
-                        (and{' '}
+                        plus{' '}
                         <code className="font-mono font-bold text-[#071B3A] bg-white px-1.5 py-0.5 rounded border border-[#DCE6F2]">
-                          https://zedvevo.xyz
+                          {window.location.origin}
                         </code>
-                        )
                       </>
                     ) : null}{' '}
                     with no trailing slash.

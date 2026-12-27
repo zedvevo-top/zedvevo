@@ -673,7 +673,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ setActiveTab }) => {
             onClick={() => setActiveTab('routenote')}
             className="bg-gradient-to-r from-[#0B254D] to-[#236BCE] hover:from-[#103063] hover:to-[#1D5BB3] text-white font-bold px-4 py-2.5 rounded-xl text-xs inline-flex items-center gap-1.5 shadow-sm"
           >
-            <Disc3 className="w-3.5 h-3.5 text-[#93C5FD]" /> RouteNote Distribution
+            <Disc3 className="w-3.5 h-3.5 text-[#93C5FD]" /> Music Distribution
           </button>
           <button
             type="button"

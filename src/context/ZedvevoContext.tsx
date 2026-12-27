@@ -1057,6 +1057,7 @@ interface ZedvevoContextType {
     | 'video_download'
     | 'profile'
     | 'routenote'
+    | 'contribute'
     | 'admin_dashboard'
     | null;
   sharedRouteEntity: { type: ShareContentType; id: string } | null;
@@ -1849,6 +1850,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     | 'video_download'
     | 'profile'
     | 'routenote'
+    | 'contribute'
     | 'admin_dashboard'
     | null
   >(null);
@@ -3564,8 +3566,15 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           setSharedRouteTab('video_download');
         } else if (cleanPath === '/profile' || tabParam === 'profile') {
           setSharedRouteTab('profile');
-        } else if (cleanPath === '/routenote' || tabParam === 'routenote') {
+        } else if (
+          cleanPath === '/distribution' ||
+          cleanPath === '/routenote' ||
+          tabParam === 'distribution' ||
+          tabParam === 'routenote'
+        ) {
           setSharedRouteTab('routenote');
+        } else if (cleanPath === '/contribute' || tabParam === 'contribute') {
+          setSharedRouteTab('contribute');
         } else if (cleanPath === '/admin' || tabParam === 'admin_dashboard' || tabParam === 'admin') {
           setSharedRouteTab('admin_dashboard');
         }
@@ -10268,7 +10277,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             if (/origin_mismatch|redirect_uri_mismatch/i.test(rawErr)) {
               reject(
                 new Error(
-                  `Google OAuth origin mismatch: add "${origin}" under Authorized JavaScript origins for your OAuth Client ID in Google Cloud Console, then wait a few minutes and retry.`
+                  `Google OAuth origin mismatch: add "${origin}", "https://www.zedvevo.xyz", and "https://zedvevo.xyz" under Authorized JavaScript origins in Google Cloud Console, then wait a few minutes and retry.`
                 )
               );
             } else {
@@ -10282,13 +10291,13 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           if (/origin_mismatch/i.test(rawErr)) {
             reject(
               new Error(
-                `Google OAuth origin mismatch: add "${origin}" under Authorized JavaScript origins for your OAuth Client ID in Google Cloud Console.`
+                `Google OAuth origin mismatch: add "${origin}", "https://www.zedvevo.xyz", and "https://zedvevo.xyz" under Authorized JavaScript origins in Google Cloud Console.`
               )
             );
           } else if (err?.type === 'popup_closed') {
             reject(
               new Error(
-                `YouTube OAuth popup closed. If Google showed "Error 400: origin_mismatch", add "${origin}" to Authorized JavaScript origins in Google Cloud Console.`
+                `YouTube OAuth popup closed. If Google showed "Error 400: origin_mismatch", add "${origin}" and "https://www.zedvevo.xyz" to Authorized JavaScript origins in Google Cloud Console.`
               )
             );
           } else {
@@ -10304,6 +10313,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (!firebaseUser || !isAdmin) throw new Error('Administrator sign-in required.');
     let ytAccessToken: string | undefined;
 
+    let gisError: Error | null = null;
     try {
       const ytCfg = await fetchAdminYouTubeConfig().catch(() => null);
       const effectiveClientId =
@@ -10317,25 +10327,30 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }
       }
     } catch (gisErr) {
-      const msg = gisErr instanceof Error ? gisErr.message : '';
-      if (msg && !msg.includes('Failed to load Google Identity Services')) {
-        throw gisErr;
+      gisError = gisErr instanceof Error ? gisErr : new Error(String(gisErr || 'YouTube OAuth failed.'));
+    }
+
+    // Automatically fall back to Firebase GoogleAuthProvider popup (often already authorized for www.zedvevo.xyz)
+    if (!ytAccessToken) {
+      try {
+        const ytProvider = new GoogleAuthProvider();
+        ytProvider.addScope('https://www.googleapis.com/auth/youtube.readonly');
+        ytProvider.addScope('https://www.googleapis.com/auth/youtube.upload');
+        ytProvider.setCustomParameters({ prompt: 'select_account consent' });
+
+        const result = await signInWithPopup(auth, ytProvider);
+        const credential = GoogleAuthProvider.credentialFromResult(result);
+        ytAccessToken = credential?.accessToken;
+      } catch (fbErr) {
+        if (gisError) {
+          throw gisError;
+        }
+        throw fbErr;
       }
     }
 
     if (!ytAccessToken) {
-      const ytProvider = new GoogleAuthProvider();
-      ytProvider.addScope('https://www.googleapis.com/auth/youtube.readonly');
-      ytProvider.addScope('https://www.googleapis.com/auth/youtube.upload');
-      ytProvider.setCustomParameters({ prompt: 'select_account consent' });
-
-      const result = await signInWithPopup(auth, ytProvider);
-      const credential = GoogleAuthProvider.credentialFromResult(result);
-      ytAccessToken = credential?.accessToken;
-    }
-
-    if (!ytAccessToken) {
-      throw new Error('Google did not grant YouTube OAuth access permission.');
+      throw gisError || new Error('Google did not grant YouTube OAuth access permission.');
     }
 
     const verifiedStatus = await authorizeOfficialYouTubeChannel(ytAccessToken);

@@ -33,6 +33,7 @@ const DownloadCenterModal = lazy(() => import('./components/DownloadCenterModal'
 const FacebookShareModal = lazy(() => import('./components/FacebookShareModal').then((m) => ({ default: m.FacebookShareModal })));
 const ContributeModal = lazy(() => import('./components/ContributeModal').then((m) => ({ default: m.ContributeModal })));
 const RouteNoteDistributionView = lazy(() => import('./components/views/RouteNoteDistributionView').then((m) => ({ default: m.RouteNoteDistributionView })));
+const ContributePageView = lazy(() => import('./components/views/ContributePageView').then((m) => ({ default: m.ContributePageView })));
 
 const ViewFallback = () => (
   <div className="max-w-5xl mx-auto px-4 py-10 space-y-4 animate-pulse">
@@ -66,7 +67,8 @@ const TAB_TO_PATH: Record<string, string> = {
   library: '/library',
   video_download: '/video-download',
   profile: '/profile',
-  routenote: '/routenote',
+  routenote: '/distribution',
+  contribute: '/contribute',
   admin_dashboard: '/admin',
 };
 
@@ -83,17 +85,21 @@ const TAB_PAGE_TITLES: Record<string, string> = {
   library: 'My Library & Downloads — Zedvevo',
   video_download: 'Zedvevo Video Download Center',
   profile: 'Profile & Account — Zedvevo',
-  routenote: 'RouteNote Distribution Access — Zedvevo',
+  routenote: 'Music Distribution — Zedvevo',
+  contribute: 'Support & Contribute — Zedvevo',
   admin_dashboard: 'Zedvevo Admin Control Panel',
 };
 
-const PATH_TO_TAB: Record<string, string> = Object.entries(TAB_TO_PATH).reduce(
-  (acc, [tab, path]) => {
-    acc[path] = tab;
-    return acc;
-  },
-  {} as Record<string, string>
-);
+const PATH_TO_TAB: Record<string, string> = {
+  ...Object.entries(TAB_TO_PATH).reduce(
+    (acc, [tab, path]) => {
+      acc[path] = tab;
+      return acc;
+    },
+    {} as Record<string, string>
+  ),
+  '/routenote': 'routenote',
+};
 
 const ENTITY_PATH_PREFIXES = [
   '/song/',
@@ -145,7 +151,12 @@ function getTabFromLocation(): string | null {
     return PATH_TO_TAB[cleanPath];
   }
   const qs = new URLSearchParams(window.location.search);
+  if (qs.get('rnRef')) return 'routenote';
+  if (qs.get('contributionRef')) return 'contribute';
   const paymentRefParam = (qs.get('paymentRef') || '').trim();
+  if (paymentRefParam.startsWith('ZED-RN-')) {
+    return 'routenote';
+  }
   if (
     paymentRefParam &&
     (paymentRefParam.startsWith('ZED-SONG-') ||
@@ -157,6 +168,8 @@ function getTabFromLocation(): string | null {
   const tabParam = (qs.get('tab') || '').trim();
   const pageParam = (qs.get('page') || '').trim();
   if (tabParam === 'video_download' || pageParam === 'download') return 'video_download';
+  if (tabParam === 'distribution' || tabParam === 'routenote') return 'routenote';
+  if (tabParam === 'contribute') return 'contribute';
   if (tabParam && TAB_TO_PATH[tabParam]) return tabParam;
   if (cleanPath === '/' && !isEntityDeepLinkLocation()) return 'home';
   return null;
@@ -239,25 +252,40 @@ function ZedvevoAppContent() {
     if (typeof window !== 'undefined') {
       const pagePath = TAB_TO_PATH[activeTab] || window.location.pathname || '/';
       const shortLabel = (TAB_PAGE_TITLES[activeTab] || activeTab).split('—')[0].replace(/^Zedvevo\s+/i, '').trim() || 'Home';
+      const DEDUPE_MS = 30 * 60 * 1000;
+      const now = Date.now();
       let visitorId = '';
-      let alreadyTrackedInSession = false;
+      let recentlyTracked = false;
       try {
         visitorId = localStorage.getItem('zedvevo_visitor_id') || '';
-        const rawSet = sessionStorage.getItem('zedvevo_tracked_pages_v1');
-        const trackedList = rawSet ? (JSON.parse(rawSet) as string[]) : [];
-        if (Array.isArray(trackedList) && trackedList.includes(pagePath)) {
-          alreadyTrackedInSession = true;
+        if (!visitorId) {
+          visitorId =
+            typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+              ? `v_${crypto.randomUUID()}`
+              : `v_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+          localStorage.setItem('zedvevo_visitor_id', visitorId);
+        }
+        const rawMap = sessionStorage.getItem('zedvevo_tracked_pages_v2');
+        const parsed = rawMap ? (JSON.parse(rawMap) as Record<string, number>) : {};
+        const trackedMap: Record<string, number> = parsed && typeof parsed === 'object' ? parsed : {};
+        const lastTs = Number(trackedMap[pagePath] || 0);
+        if (lastTs > 0 && now - lastTs < DEDUPE_MS) {
+          recentlyTracked = true;
         } else {
-          const nextList = Array.isArray(trackedList) ? [...trackedList, pagePath].slice(-50) : [pagePath];
-          sessionStorage.setItem('zedvevo_tracked_pages_v1', JSON.stringify(nextList));
+          trackedMap[pagePath] = now;
+          const entries = Object.entries(trackedMap)
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 60);
+          sessionStorage.setItem('zedvevo_tracked_pages_v2', JSON.stringify(Object.fromEntries(entries)));
         }
       } catch {
-        const lastKey = '__zedvevoLastTrackedPath';
-        const win = window as unknown as Record<string, string | undefined>;
-        if (win[lastKey] === pagePath) alreadyTrackedInSession = true;
-        win[lastKey] = pagePath;
+        const lastKey = '__zedvevoLastTrackedPathTs';
+        const win = window as unknown as Record<string, { path: string; ts: number } | undefined>;
+        const prev = win[lastKey];
+        if (prev && prev.path === pagePath && now - prev.ts < DEDUPE_MS) recentlyTracked = true;
+        win[lastKey] = { path: pagePath, ts: now };
       }
-      if (!alreadyTrackedInSession) {
+      if (!recentlyTracked) {
         void (async () => {
           const sbToken = await getSupabaseAccessToken().catch(() => null);
           const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -528,6 +556,7 @@ function ZedvevoAppContent() {
         {activeTab === 'artist_dashboard' && <ArtistDashboard setActiveTab={setActiveTab} defaultTab="overview" />}
         {activeTab === 'admin_dashboard' && isAdmin && <AdminDashboard />}
         {activeTab === 'routenote' && <RouteNoteDistributionView setActiveTab={setActiveTab} />}
+        {activeTab === 'contribute' && <ContributePageView />}
         {activeTab === 'profile' && <ProfileView setActiveTab={setActiveTab} />}
         </Suspense>
       </main>

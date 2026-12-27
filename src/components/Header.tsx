@@ -570,7 +570,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                           onClick={() => navigateTo('routenote')}
                           className="w-full text-left px-4 py-2.5 text-xs font-bold text-[#93C5FD] hover:bg-[#236BCE]/25 flex items-center gap-2.5"
                         >
-                          <Disc3 className="w-4 h-4 text-[#6BA8FF]" /> RouteNote Distribution
+                          <Disc3 className="w-4 h-4 text-[#6BA8FF]" /> Music Distribution
                         </button>
                         <button
                           type="button"
@@ -740,7 +740,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                   }`}
                 >
                   <Disc3 className="w-4 h-4 text-[#6BA8FF]" />
-                  <span>RouteNote Distribution</span>
+                  <span>Music Distribution</span>
                 </button>
 
                 <button
@@ -756,11 +756,12 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
 
                 <button
                   type="button"
-                  onClick={() => {
-                    setDrawerOpen(false);
-                    window.dispatchEvent(new CustomEvent('zedvevo:open-contribute'));
-                  }}
-                  className="w-full text-left px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-3 bg-rose-500/20 text-rose-100 hover:bg-rose-500/35 transition-colors"
+                  onClick={() => navigateTo('contribute')}
+                  className={`w-full text-left px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-3 transition-colors ${
+                    activeTab === 'contribute'
+                      ? 'bg-rose-600 text-white'
+                      : 'bg-rose-500/20 text-rose-100 hover:bg-rose-500/35'
+                  }`}
                 >
                   <Heart className="w-4 h-4 text-rose-300 fill-rose-300/70" />
                   <span>Contribute</span>

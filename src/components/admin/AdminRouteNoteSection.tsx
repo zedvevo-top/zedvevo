@@ -3,6 +3,7 @@ import {
   AlertCircle,
   CheckCircle2,
   Clock,
+  Disc3,
   ExternalLink,
   Globe,
   RefreshCw,
@@ -14,9 +15,13 @@ import {
 } from 'lucide-react';
 import type { RouteNoteAdminOverview } from '../../types';
 import {
+  adminUpdateDistributionReleaseApi,
   adminUpdateRouteNoteAccessApi,
+  fetchAdminDistributionReleasesApi,
   fetchAdminRouteNoteOverviewApi,
   pollRouteNotePaymentStatusApi,
+  type DistributionReleaseRecord,
+  type DistributionReleaseStatus,
 } from '../../services/routenoteService';
 
 interface AdminUserDirectoryItem {
@@ -51,6 +56,10 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
   onError,
 }) => {
   const [data, setData] = useState<RouteNoteAdminOverview | null>(null);
+  const [releases, setReleases] = useState<DistributionReleaseRecord[]>([]);
+  const [releaseDrafts, setReleaseDrafts] = useState<
+    Record<string, { status: DistributionReleaseStatus; adminNote: string }>
+  >({});
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'paid' | 'pending' | 'failed'>('all');
@@ -65,10 +74,23 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
   const loadOverview = useCallback(async () => {
     setLoading(true);
     try {
-      const overview = await fetchAdminRouteNoteOverviewApi();
+      const [overview, releaseList] = await Promise.all([
+        fetchAdminRouteNoteOverviewApi(),
+        fetchAdminDistributionReleasesApi().catch(() => [] as DistributionReleaseRecord[]),
+      ]);
       setData(overview);
+      setReleases(releaseList);
+      setReleaseDrafts((prev) => {
+        const next: Record<string, { status: DistributionReleaseStatus; adminNote: string }> = { ...prev };
+        for (const rel of releaseList) {
+          if (!next[rel.id]) {
+            next[rel.id] = { status: rel.status, adminNote: rel.adminNote || '' };
+          }
+        }
+        return next;
+      });
     } catch (err) {
-      onError(err, 'Failed to load RouteNote distribution records.');
+      onError(err, 'Failed to load music distribution records.');
     } finally {
       setLoading(false);
     }
@@ -77,6 +99,27 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
   useEffect(() => {
     void loadOverview();
   }, [loadOverview]);
+
+  const handleUpdateReleaseStatus = async (rel: DistributionReleaseRecord) => {
+    const draft = releaseDrafts[rel.id] || { status: rel.status, adminNote: rel.adminNote || '' };
+    setBusyAction(`rel_${rel.id}`);
+    try {
+      const updated = await adminUpdateDistributionReleaseApi(rel.id, {
+        status: draft.status,
+        adminNote: draft.adminNote.trim() || undefined,
+      });
+      setReleases((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      setReleaseDrafts((prev) => ({
+        ...prev,
+        [updated.id]: { status: updated.status, adminNote: updated.adminNote || '' },
+      }));
+      onSuccess(`Updated "${updated.title}" to ${updated.status.replace('_', ' ')}.`);
+    } catch (err) {
+      onError(err, 'Could not update release status.');
+    } finally {
+      setBusyAction('');
+    }
+  };
 
   const q = search.trim().toLowerCase();
 
@@ -114,6 +157,18 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
     });
   }, [data?.transactions, q, statusFilter]);
 
+  const filteredReleases = useMemo(() => {
+    if (!q) return releases;
+    return releases.filter(
+      (r) =>
+        (r.title || '').toLowerCase().includes(q) ||
+        (r.artistName || '').toLowerCase().includes(q) ||
+        (r.userEmail || '').toLowerCase().includes(q) ||
+        (r.genre || '').toLowerCase().includes(q) ||
+        (r.status || '').toLowerCase().includes(q)
+    );
+  }, [releases, q]);
+
   const handleManualGrantSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const uid = manualUserId.trim();
@@ -142,10 +197,10 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
       setManualUserId('');
       setManualEmail('');
       setManualName('');
-      onSuccess('RouteNote portal access granted and logged in audit history (unverified payment status preserved).');
+      onSuccess('Distribution portal access granted and logged in audit history (unverified payment status preserved).');
       await loadOverview();
     } catch (err) {
-      onError(err, 'Could not grant RouteNote access.');
+      onError(err, 'Could not grant distribution access.');
     } finally {
       setBusyAction('');
     }
@@ -159,8 +214,8 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
   ) => {
     const defaultReason =
       action === 'revoke'
-        ? 'Admin revoked Zedvevo RouteNote portal access from control panel'
-        : 'Admin restored Zedvevo RouteNote portal access from control panel';
+        ? 'Admin revoked Zedvevo distribution portal access from control panel'
+        : 'Admin restored Zedvevo distribution portal access from control panel';
     setBusyAction(`${action}_${userId}`);
     try {
       await adminUpdateRouteNoteAccessApi({
@@ -172,12 +227,12 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
       });
       onSuccess(
         action === 'grant'
-          ? `Restored RouteNote portal access for ${displayName || userEmail || userId}.`
-          : `Revoked RouteNote portal access for ${displayName || userEmail || userId}.`
+          ? `Restored distribution portal access for ${displayName || userEmail || userId}.`
+          : `Revoked distribution portal access for ${displayName || userEmail || userId}.`
       );
       await loadOverview();
     } catch (err) {
-      onError(err, `Failed to ${action} RouteNote access.`);
+      onError(err, `Failed to ${action} distribution access.`);
     } finally {
       setBusyAction('');
     }
@@ -188,7 +243,7 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
     try {
       const res = await pollRouteNotePaymentStatusApi(referenceId, true);
       if (res.status === 'paid' && res.verified) {
-        onSuccess(`Payment ${referenceId} verified by Lipila! Permanent RouteNote access unlocked.`);
+        onSuccess(`Payment ${referenceId} verified by Lipila! Permanent distribution access unlocked.`);
       } else {
         onSuccess(`Lipila status for ${referenceId}: ${res.status}${res.failureReason ? ` (${res.failureReason})` : res.message ? ` (${res.message})` : ''}.`);
       }
@@ -208,10 +263,10 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
       <div className="ios-card p-6 flex flex-wrap items-center justify-between gap-4">
         <div className="space-y-1">
           <h3 className="font-display text-lg font-extrabold text-[#071B3A] flex items-center gap-2">
-            <Globe className="w-5 h-5 text-[#236BCE]" /> RouteNote Distribution Access Management
+            <Globe className="w-5 h-5 text-[#236BCE]" /> Music Distribution Access Management
           </h3>
           <p className="text-xs text-[#5A6B82]">
-            Track K150 one-time Lipila payments, permanent artist entitlements, and audited manual portal access overrides.
+            Track K150 one-time Lipila payments, permanent artist entitlements, submitted releases, and audited manual portal access overrides.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -221,7 +276,7 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
             rel="noopener noreferrer"
             className="px-3.5 py-2 rounded-xl bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] text-xs font-bold inline-flex items-center gap-1.5"
           >
-            RouteNote Official <ExternalLink className="w-3.5 h-3.5" />
+            Delivery Portal <ExternalLink className="w-3.5 h-3.5" />
           </a>
           <button
             type="button"
@@ -242,9 +297,7 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
           <div>
             <p className="font-bold">Running on Supabase persistent app_settings store</p>
             <p className="text-[11px] mt-0.5 leading-relaxed">
-              Entitlements and transactions are saved permanently in Supabase right now. To enable the dedicated relational{' '}
-              <code className="font-mono bg-amber-100 px-1 rounded">public.routenote_access</code> table with SQL RLS policies, run{' '}
-              <code className="font-mono bg-amber-100 px-1 rounded">supabase/migrations/20261227_routenote_access.sql</code> in your Supabase SQL Editor — the backend will sync into it automatically.
+              Entitlements and transactions are saved permanently in Supabase right now. To enable the dedicated relational table with SQL RLS policies, run the distribution access migration in your Supabase SQL Editor — the backend will sync into it automatically.
             </p>
           </div>
         </div>
@@ -325,7 +378,7 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
               <ShieldCheck className="w-4 h-4 text-[#236BCE]" /> Manual Portal Access Grant (Audited)
             </h4>
             <p className="text-[11px] text-[#5A6B82] mt-0.5">
-              Grants Zedvevo RouteNote portal access only. Never marks unverified payments as paid. Every action is logged permanently.
+              Grants Zedvevo Music Distribution studio access only. Never marks unverified payments as paid. Every action is logged permanently.
             </p>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
@@ -381,7 +434,7 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
           Permanent Artist Entitlements ({filteredEntitlements.length})
         </h4>
         {filteredEntitlements.length === 0 ? (
-          <p className="text-xs text-[#5A6B82] py-6 text-center">No RouteNote entitlements recorded yet.</p>
+          <p className="text-xs text-[#5A6B82] py-6 text-center">No distribution entitlements recorded yet.</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -464,10 +517,10 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
       {/* Transactions Table */}
       <div className="ios-card p-6 space-y-4">
         <h4 className="font-display text-sm font-extrabold text-[#071B3A]">
-          Lipila RouteNote Payment Transactions ({filteredTransactions.length})
+          Lipila Distribution Payment Transactions ({filteredTransactions.length})
         </h4>
         {filteredTransactions.length === 0 ? (
-          <p className="text-xs text-[#5A6B82] py-6 text-center">No matching RouteNote transactions found.</p>
+          <p className="text-xs text-[#5A6B82] py-6 text-center">No matching distribution transactions found.</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -535,6 +588,106 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
                 ))}
               </tbody>
             </table>
+          </div>
+        )}
+      </div>
+
+      {/* Submitted Distribution Releases */}
+      <div className="ios-card p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h4 className="font-display text-sm font-extrabold text-[#071B3A] flex items-center gap-2">
+            <Disc3 className="w-4 h-4 text-[#236BCE]" /> Submitted Distribution Releases ({filteredReleases.length})
+          </h4>
+          <span className="text-[11px] font-semibold text-[#5A6B82]">
+            Synced directly from Zedvevo Distribution Studio
+          </span>
+        </div>
+        {filteredReleases.length === 0 ? (
+          <p className="text-xs text-[#5A6B82] py-6 text-center">No artist releases submitted yet.</p>
+        ) : (
+          <div className="space-y-3">
+            {filteredReleases.map((rel) => {
+              const draft = releaseDrafts[rel.id] || { status: rel.status, adminNote: rel.adminNote || '' };
+              return (
+                <div
+                  key={rel.id}
+                  className="rounded-2xl border border-[#DCE6F2] bg-[#F8FAFD] p-4 flex flex-col lg:flex-row lg:items-center gap-4"
+                >
+                  <div className="flex items-start gap-3 min-w-0 flex-1">
+                    {rel.coverArtUrl ? (
+                      <img
+                        src={rel.coverArtUrl}
+                        alt={rel.title}
+                        className="w-14 h-14 rounded-xl object-cover shrink-0 border border-[#DCE6F2]"
+                      />
+                    ) : (
+                      <div className="w-14 h-14 rounded-xl bg-[#EDF3FC] flex items-center justify-center shrink-0">
+                        <Disc3 className="w-6 h-6 text-[#236BCE]" />
+                      </div>
+                    )}
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="font-extrabold text-sm text-[#071B3A] truncate">
+                        {rel.title}{' '}
+                        <span className="text-[11px] font-bold text-[#236BCE]">({rel.releaseType})</span>
+                      </p>
+                      <p className="text-[11px] text-[#5A6B82]">
+                        {rel.artistName} · {rel.userEmail || rel.userId}
+                      </p>
+                      <p className="text-[11px] text-[#5A6B82]">
+                        Genre: <strong className="text-[#142238]">{rel.genre}</strong> · Release: {rel.releaseDate || 'TBD'} ·{' '}
+                        {rel.trackTitles.length} track{rel.trackTitles.length === 1 ? '' : 's'}
+                      </p>
+                      {rel.stores.length > 0 && (
+                        <p className="text-[10px] text-[#5A6B82] truncate">
+                          Stores: {rel.stores.join(', ')}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 lg:w-[430px]">
+                    <select
+                      value={draft.status}
+                      onChange={(e) =>
+                        setReleaseDrafts((prev) => ({
+                          ...prev,
+                          [rel.id]: {
+                            ...draft,
+                            status: e.target.value as DistributionReleaseStatus,
+                          },
+                        }))
+                      }
+                      className="bg-white border border-[#DCE6F2] rounded-xl px-2.5 py-2 text-xs font-bold text-[#071B3A]"
+                    >
+                      <option value="draft">Draft</option>
+                      <option value="submitted">Submitted</option>
+                      <option value="in_review">In Review</option>
+                      <option value="live">Live</option>
+                      <option value="needs_changes">Needs Changes</option>
+                    </select>
+                    <input
+                      type="text"
+                      value={draft.adminNote}
+                      onChange={(e) =>
+                        setReleaseDrafts((prev) => ({
+                          ...prev,
+                          [rel.id]: { ...draft, adminNote: e.target.value },
+                        }))
+                      }
+                      placeholder="Optional note to artist..."
+                      className="flex-1 bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs text-[#142238]"
+                    />
+                    <button
+                      type="button"
+                      disabled={busyAction === `rel_${rel.id}`}
+                      onClick={() => void handleUpdateReleaseStatus(rel)}
+                      className="px-3.5 py-2 rounded-xl bg-[#071B3A] hover:bg-[#102D52] text-white text-xs font-bold whitespace-nowrap disabled:opacity-50"
+                    >
+                      {busyAction === `rel_${rel.id}` ? 'Saving...' : 'Update'}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
       </div>

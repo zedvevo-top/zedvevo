@@ -311,10 +311,14 @@ export async function initiateLipilaCardCheckout(params: {
   const firstName = nameParts[0] || 'Zedvevo';
   const lastName = nameParts.slice(1).join(' ') || 'Customer';
   const normalizedPhone = (params.phoneNumber || '').replace(/[^\d+]/g, '') || '260970000000';
-  const normalizedCountry = (params.countryCode || 'ZM').trim().toUpperCase().slice(0, 2) || 'ZM';
+  const rawCountry = (params.countryCode || 'ZM').trim().toUpperCase();
+  const normalizedCountry =
+    rawCountry === 'EU' ? 'DE' : rawCountry === 'OTHER' || rawCountry.length !== 2 ? 'ZM' : rawCountry;
   const city = (params.city || '').trim() || 'Lusaka';
   const address = `${city}, ${(params.countryName || normalizedCountry || 'Zambia').trim()}`;
   const roundedAmount = Math.max(1, Math.round(params.amount * 100) / 100);
+  // Lipila's live merchant card processor currently accepts ZMW and automatically lets Visa/Mastercard convert from any cardholder currency worldwide.
+  const effectiveCurrency = 'ZMW';
 
   // Lipila CardCollectionRequest DTO expects nested customerInfo + collectionRequest objects
   const payload = {
@@ -333,7 +337,7 @@ export async function initiateLipilaCardCheckout(params: {
       amount: roundedAmount,
       narration: params.narration.slice(0, 120),
       accountNumber: normalizedPhone,
-      currency: params.currency || 'ZMW',
+      currency: effectiveCurrency,
       backUrl: params.redirectUrl,
       redirectUrl: params.redirectUrl,
       ...(params.callbackUrl ? { callbackUrl: params.callbackUrl } : {}),
@@ -459,6 +463,8 @@ const KNOWN_PAGE_LABELS: Record<string, string> = {
   '/studio': 'Artist Studio',
   '/library': 'Library',
   '/video-download': 'Video Downloader',
+  '/distribution': 'Music Distribution',
+  '/contribute': 'Contribute',
   '/profile': 'Profile',
   '/admin': 'Admin Dashboard',
 };

@@ -4,9 +4,9 @@ import {
   CheckCircle2,
   Clock,
   CreditCard,
+  Disc3,
   ExternalLink,
   Globe,
-  HelpCircle,
   Infinity as InfinityIcon,
   Lock,
   Mail,
@@ -33,9 +33,9 @@ import {
   formatZmwWithLocal,
   isZambiaCountry,
 } from '../../utils/africanCountries';
+import { DistributionStudioPanel } from './DistributionStudioPanel';
 
-const ROUTENOTE_OFFICIAL_URL = 'https://www.routenote.com/';
-const ROUTENOTE_SUPPORT_URL = 'https://support.routenote.com/';
+const DELIVERY_PORTAL_URL = 'https://www.routenote.com/';
 
 const MOBILE_NETWORKS: Array<{ name: MobileMoneyNetwork; hint: string }> = [
   { name: 'MTN Mobile Money', hint: '096 / 076' },
@@ -47,7 +47,7 @@ interface RouteNoteDistributionViewProps {
   setActiveTab: (tab: string) => void;
 }
 
-const RouteNoteBrandMark: React.FC<{ size?: 'sm' | 'lg' }> = ({ size = 'lg' }) => (
+const DistributionBrandMark: React.FC<{ size?: 'sm' | 'lg' }> = ({ size = 'lg' }) => (
   <div className="inline-flex items-center gap-3">
     <div
       className={`${
@@ -55,19 +55,13 @@ const RouteNoteBrandMark: React.FC<{ size?: 'sm' | 'lg' }> = ({ size = 'lg' }) =
       } bg-gradient-to-br from-[#2D7FF9] via-[#1C5EC9] to-[#0E3B8A] border border-white/25 shadow-[0_10px_28px_-10px_rgba(75,146,255,0.7)] flex items-center justify-center shrink-0`}
       aria-hidden="true"
     >
-      <svg viewBox="0 0 36 36" className={size === 'lg' ? 'w-7 h-7' : 'w-5 h-5'} fill="none">
-        <path
-          d="M9 27V11.5C9 10.12 10.12 9 11.5 9H18.5C22.37 9 25.5 11.69 25.5 15C25.5 17.75 23.38 20.06 20.5 20.77L26.5 27H21.2L15.9 21H13.3V27H9Z"
-          fill="#FFFFFF"
-        />
-        <circle cx="25.5" cy="10.5" r="3" fill="#7AB3FF" />
-      </svg>
+      <Disc3 className={size === 'lg' ? 'w-6 h-6 text-white' : 'w-5 h-5 text-white'} />
     </div>
     <div>
       <p className={`font-display font-extrabold tracking-tight text-white leading-none ${size === 'lg' ? 'text-2xl' : 'text-lg'}`}>
-        Route<span className="text-[#6BA8FF]">Note</span>
+        Zedvevo <span className="text-[#6BA8FF]">Distribution</span>
       </p>
-      <p className="text-[11px] font-semibold text-blue-200/80 mt-0.5">Official External Distribution Partner Portal</p>
+      <p className="text-[11px] font-semibold text-blue-200/80 mt-0.5">Global Music Delivery Hub</p>
     </div>
   </div>
 );
@@ -182,7 +176,7 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
         setPhase((prev) => (prev === 'failed' ? 'failed' : 'idle'));
       }
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : 'Unable to verify your RouteNote access status.');
+      setLoadError(err instanceof Error ? err.message : 'Unable to verify your Distribution access status.');
     } finally {
       setLoading(false);
     }
@@ -212,7 +206,7 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
         if (res.status === 'paid' && res.verified) {
           unlockedRef.current = true;
           setPhase('paid');
-          setPaymentMessage('Payment verified! Your permanent RouteNote Distribution access is now active.');
+          setPaymentMessage('Payment verified! Your permanent Music Distribution access is now active.');
           await loadStatus();
           return;
         }
@@ -347,7 +341,7 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
           <div className="relative z-10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
             <div className="space-y-4 max-w-2xl">
               <div className="flex flex-wrap items-center gap-3">
-                <RouteNoteBrandMark size="lg" />
+                <DistributionBrandMark size="lg" />
               </div>
 
               <div
@@ -371,13 +365,13 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
 
               <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight leading-tight text-white">
                 {accessGranted
-                  ? 'ROUTENOTE DISTRIBUTION PORTAL'
-                  : 'ROUTENOTE MUSIC DISTRIBUTION ACCESS'}
+                  ? 'GLOBAL MUSIC DISTRIBUTION HUB'
+                  : 'MUSIC DISTRIBUTION ACCESS'}
               </h1>
               <p className="text-sm sm:text-base text-blue-100/85 leading-relaxed">
                 {accessGranted
-                  ? 'Your Zedvevo RouteNote access is active. Continue to RouteNote to register or sign in, upload your music and manage your releases.'
-                  : 'Unlock your music distribution access through RouteNote.'}
+                  ? 'Your Zedvevo Distribution Studio is unlocked. Prepare releases from your catalog, target global streaming stores, and manage deliveries right inside Zedvevo.'
+                  : 'Unlock permanent access to Zedvevo Music Distribution and deliver your releases to Spotify, Apple Music, Boomplay, Audiomack, YouTube Music, TikTok, and more.'}
               </p>
             </div>
 
@@ -393,12 +387,12 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
                     Bound permanently to your Zedvevo artist account across logins and devices. No recurring Zedvevo access fee.
                   </p>
                   <a
-                    href={ROUTENOTE_OFFICIAL_URL}
+                    href={statusData?.portalUrl || DELIVERY_PORTAL_URL}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-gradient-to-r from-[#236BCE] to-[#3B82F6] hover:from-[#1D5BB3] hover:to-[#2563EB] text-white text-xs font-extrabold tracking-wide shadow-[0_10px_28px_-10px_rgba(35,107,206,0.85)] transition-all"
                   >
-                    OPEN ROUTENOTE <ExternalLink className="w-4 h-4" />
+                    Open Delivery Portal <ExternalLink className="w-4 h-4" />
                   </a>
                 </>
               ) : (
@@ -435,7 +429,7 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
                 <Lock className="w-5 h-5 text-[#6BA8FF]" /> Sign in to check or unlock your access
               </h2>
               <p className="text-sm text-blue-100/80 leading-relaxed">
-                Permanent RouteNote Distribution access is tied securely to your authenticated Zedvevo artist account so it stays unlocked across every device.
+                Permanent Music Distribution access is tied securely to your authenticated Zedvevo artist account so it stays unlocked across every device.
               </p>
             </div>
             <div className="flex flex-wrap gap-2.5 shrink-0">
@@ -462,7 +456,7 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
           <div className="rounded-3xl border border-white/10 bg-white/[0.04] p-10 text-center space-y-3">
             <RefreshCw className="w-6 h-6 text-[#6BA8FF] animate-spin mx-auto" />
             <p className="text-sm font-semibold text-blue-100/85">
-              Verifying your permanent RouteNote entitlement...
+              Verifying your permanent distribution entitlement...
             </p>
           </div>
         )}
@@ -482,131 +476,13 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
           </div>
         )}
 
-        {/* UNLOCKED DISTRIBUTION HUB */}
+        {/* UNLOCKED IN-APP DISTRIBUTION STUDIO (NO REDIRECT) */}
         {firebaseUser && accessGranted && (
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            {/* Main Official RouteNote Portal Card */}
-            <div className="lg:col-span-2 rounded-3xl border border-emerald-400/35 bg-gradient-to-br from-emerald-500/[0.09] via-[#0B254D]/90 to-[#071B3A]/95 backdrop-blur-xl p-6 sm:p-8 space-y-6">
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <RouteNoteBrandMark size="sm" />
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[11px] font-extrabold">
-                  <ShieldCheck className="w-3.5 h-3.5" /> VERIFIED — PERMANENT ACCESS ACTIVE
-                </span>
-              </div>
-
-              <div className="space-y-2">
-                <h2 className="font-display text-2xl font-extrabold text-white">
-                  Launch the Official RouteNote Website
-                </h2>
-                <p className="text-sm text-blue-100/85 leading-relaxed">
-                  Your Zedvevo portal access fee has been verified. Click below to open RouteNote directly in a secure new browser tab. No private passwords, API secrets, or payment data are ever passed in the URL.
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-3">
-                <a
-                  href={ROUTENOTE_OFFICIAL_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center justify-center gap-2.5 px-7 py-4 rounded-2xl bg-gradient-to-r from-emerald-500 to-emerald-600 hover:from-emerald-400 hover:to-emerald-500 text-[#041127] font-extrabold text-sm shadow-[0_14px_34px_-12px_rgba(16,185,129,0.75)] transition-all w-full sm:w-auto"
-                >
-                  OPEN ROUTENOTE <ExternalLink className="w-4 h-4" />
-                </a>
-                <a
-                  href={ROUTENOTE_SUPPORT_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center justify-center gap-2 px-5 py-4 rounded-2xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/15 text-blue-100 font-bold text-xs transition-colors w-full sm:w-auto"
-                >
-                  <HelpCircle className="w-4 h-4" /> Already Have a RouteNote Account?
-                </a>
-              </div>
-
-              {/* Distribution Instructions */}
-              <div className="border-t border-white/10 pt-5 space-y-3">
-                <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#93C5FD]">
-                  Distribution Instructions
-                </h3>
-                <ol className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs text-blue-100/85">
-                  {[
-                    { step: '1', text: 'Click OPEN ROUTENOTE to visit the official https://www.routenote.com/ website.' },
-                    { step: '2', text: 'Sign in to your existing RouteNote account or register a new artist account directly on RouteNote.' },
-                    { step: '3', text: 'Upload lossless audio (WAV/FLAC), high-res cover artwork, metadata, and release credits.' },
-                    { step: '4', text: 'Submit for RouteNote moderation and track your releases to Spotify, Apple Music, Boomplay, and more.' },
-                  ].map((item) => (
-                    <li
-                      key={item.step}
-                      className="flex items-start gap-2.5 rounded-2xl bg-white/[0.05] border border-white/10 p-3.5"
-                    >
-                      <span className="w-5 h-5 rounded-lg bg-[#236BCE]/40 text-white font-extrabold text-[11px] flex items-center justify-center shrink-0">
-                        {item.step}
-                      </span>
-                      <span className="leading-relaxed">{item.text}</span>
-                    </li>
-                  ))}
-                </ol>
-                <p className="text-[11px] text-blue-200/70 leading-relaxed">
-                  Note: Zedvevo provides this verified access gateway and does not embed or scrape RouteNote&apos;s internal dashboard. RouteNote account approval, revenue splits, and store distribution terms are managed directly by RouteNote.
-                </p>
-              </div>
-            </div>
-
-            {/* Payment Confirmation & Entitlement Details Card */}
-            <aside className="rounded-3xl border border-[#4B92FF]/30 bg-white/[0.06] backdrop-blur-xl p-6 space-y-5">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="font-display text-base font-extrabold text-white flex items-center gap-2">
-                  <Receipt className="w-4 h-4 text-[#6BA8FF]" /> Payment Confirmation
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => void loadStatus()}
-                  title="Refresh access status"
-                  className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-blue-100 transition-colors"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-                </button>
-              </div>
-
-              <dl className="space-y-3 text-xs">
-                <div className="rounded-2xl bg-[#071B3A]/70 border border-white/10 p-3.5">
-                  <dt className="text-blue-200/70 font-semibold">Access Status</dt>
-                  <dd className="text-emerald-300 font-extrabold mt-0.5 flex items-center gap-1.5">
-                    <CheckCircle2 className="w-3.5 h-3.5" /> Permanent Access Active
-                  </dd>
-                </div>
-                <div className="rounded-2xl bg-[#071B3A]/70 border border-white/10 p-3.5">
-                  <dt className="text-blue-200/70 font-semibold">Amount Paid</dt>
-                  <dd className="text-white font-extrabold mt-0.5 tabular-nums">
-                    {entitlement?.paymentStatus === 'admin_grant'
-                      ? 'Admin Portal Grant (Zedvevo Access)'
-                      : `K${entitlement?.amount ?? 150} ${entitlement?.currency || 'ZMW'} (Once-Off)`}
-                  </dd>
-                </div>
-                <div className="rounded-2xl bg-[#071B3A]/70 border border-white/10 p-3.5">
-                  <dt className="text-blue-200/70 font-semibold">Transaction Reference</dt>
-                  <dd className="text-blue-100 font-mono text-[11px] break-all mt-0.5">
-                    {entitlement?.paymentReference || '—'}
-                  </dd>
-                </div>
-                <div className="rounded-2xl bg-[#071B3A]/70 border border-white/10 p-3.5">
-                  <dt className="text-blue-200/70 font-semibold">Unlocked On</dt>
-                  <dd className="text-white font-semibold mt-0.5">
-                    {formatDate(entitlement?.accessGrantedAt || entitlement?.updatedAt)}
-                  </dd>
-                </div>
-                <div className="rounded-2xl bg-[#071B3A]/70 border border-white/10 p-3.5">
-                  <dt className="text-blue-200/70 font-semibold">Payment Method</dt>
-                  <dd className="text-white font-semibold mt-0.5">
-                    {entitlement?.paymentMethod || 'Lipila Verified'}
-                  </dd>
-                </div>
-              </dl>
-
-              <p className="text-[11px] text-blue-200/70 leading-relaxed">
-                This entitlement never expires and follows your Zedvevo account ({firebaseUser.email || currentProfile?.displayName}). You will never be charged again.
-              </p>
-            </aside>
-          </div>
+          <DistributionStudioPanel
+            entitlement={entitlement}
+            portalUrl={statusData?.portalUrl || DELIVERY_PORTAL_URL}
+            onRefreshStatus={() => void loadStatus()}
+          />
         )}
 
         {/* UNPAID / PAYMENT PROCESSING SECTION */}
@@ -620,7 +496,7 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
                     Pay K{feeZmw} with Lipila
                   </h2>
                   <p className="text-xs text-blue-200/75 mt-0.5">
-                    Verified server-side before unlocking permanent RouteNote access.
+                    Verified server-side before unlocking your permanent Distribution Studio.
                   </p>
                 </div>
                 <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-emerald-200 text-[11px] font-bold">
@@ -858,7 +734,7 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
                   </button>
 
                   <p className="text-[11px] text-center text-blue-200/70">
-                    Access unlocks only after official Lipila server-side confirmation of <strong>ZMW {feeZmw}.00</strong>. RouteNote is never opened before payment verification.
+                    Access unlocks only after official Lipila server-side confirmation of <strong>ZMW {feeZmw}.00</strong>. The Distribution Studio never opens before payment verification.
                   </p>
                 </form>
               )}
@@ -881,13 +757,13 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
                   </li>
                   <li className="flex items-start gap-2">
                     <CheckCircle2 className="w-4 h-4 text-[#6BA8FF] shrink-0 mt-0.5" />
-                    <span>Once verified server-side, your account permanently unlocks the official RouteNote Distribution Portal button.</span>
+                    <span>Once verified server-side, your account permanently unlocks the in-app Zedvevo Distribution Studio right on this page.</span>
                   </li>
                 </ul>
 
                 <div className="rounded-2xl border border-[#4B92FF]/25 bg-[#071B3A]/70 p-3.5 text-[11px] text-blue-100/80 leading-relaxed">
-                  <strong className="text-white block mb-1">Important Transparency Notice</strong>
-                  K{feeZmw} is a one-time <strong>Zedvevo Distribution Access Fee</strong>. It does not guarantee RouteNote account approval or replace RouteNote&apos;s own platform terms. You will register or sign in directly on the official RouteNote website after verification.
+                  <strong className="text-white block mb-1">Important Notice</strong>
+                  K{feeZmw} is a one-time <strong>Zedvevo Distribution Access Fee</strong> tied permanently to your artist account. External store approvals and streaming royalties follow each store&apos;s distribution terms.
                 </div>
               </div>
 
@@ -903,13 +779,13 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
                 {showTerms && (
                   <div className="text-[11px] text-blue-100/75 leading-relaxed space-y-2 pt-1 border-t border-white/10">
                     <p>
-                      The K{feeZmw} ZMW fee is a once-off access fee charged by Zedvevo to permanently unlock the RouteNote Distribution Hub link on your authenticated artist account.
+                      The K{feeZmw} ZMW fee is a once-off access fee charged by Zedvevo to permanently unlock the Music Distribution Studio on your authenticated artist account.
                     </p>
                     <p>
                       Entitlements are tied to one Zedvevo artist account and cannot be transferred or shared. Verified access survives logout, login, and device changes and does not expire.
                     </p>
                     <p>
-                      External music distribution, store deliveries, royalties, and account verification are handled solely by RouteNote under RouteNote&apos;s own terms and policies.
+                      Store deliveries, moderation, and streaming royalties follow the applicable distribution partner and store policies.
                     </p>
                   </div>
                 )}
@@ -937,7 +813,7 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
           <section className="rounded-3xl border border-white/15 bg-white/[0.05] backdrop-blur-xl p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="font-display text-base font-extrabold text-white flex items-center gap-2">
-                <Receipt className="w-4 h-4 text-[#6BA8FF]" /> Your RouteNote Payment History ({transactions.length})
+                <Receipt className="w-4 h-4 text-[#6BA8FF]" /> Your Distribution Payment History ({transactions.length})
               </h3>
               <button
                 type="button"

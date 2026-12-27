@@ -33,7 +33,7 @@ export async function fetchMyRouteNoteStatusApi(): Promise<RouteNoteStatusRespon
   const res = await fetch('/api/routenote/status', { headers, cache: 'no-store' });
   const data = (await res.json().catch(() => ({}))) as RouteNoteStatusResponse & { error?: string };
   if (!res.ok) {
-    throw new Error(data.error || 'Failed to verify RouteNote access status.');
+    throw new Error(data.error || 'Failed to verify Distribution access status.');
   }
   return data;
 }
@@ -76,7 +76,7 @@ export async function initiateRouteNotePaymentApi(params: {
         status: 'paid',
         amount: 150,
         currency: 'ZMW',
-        message: String(data.message || 'Your permanent RouteNote access is already active.'),
+        message: String(data.message || 'Your permanent Music Distribution access is already active.'),
       };
     }
     throw new Error(String(data.error || data.message || 'Could not start K150 Lipila payment.'));
@@ -119,7 +119,7 @@ export async function pollRouteNotePaymentStatusApi(
   });
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (!res.ok) {
-    throw new Error(String(data.error || 'Unable to verify RouteNote payment status.'));
+    throw new Error(String(data.error || 'Unable to verify Distribution payment status.'));
   }
   return {
     status: (String(data.status || 'pending') as RouteNotePaymentStatus),
@@ -140,7 +140,7 @@ export async function fetchAdminRouteNoteOverviewApi(): Promise<RouteNoteAdminOv
   const res = await fetch('/api/admin/routenote', { headers, cache: 'no-store' });
   const data = (await res.json().catch(() => ({}))) as RouteNoteAdminOverview & { error?: string };
   if (!res.ok) {
-    throw new Error(data.error || 'Failed to load RouteNote admin management records.');
+    throw new Error(data.error || 'Failed to load Music Distribution admin records.');
   }
   return data;
 }
@@ -165,7 +165,102 @@ export async function adminUpdateRouteNoteAccessApi(params: {
     error?: string;
   };
   if (!res.ok || !data.entitlement) {
-    throw new Error(data.error || 'Could not update RouteNote access.');
+    throw new Error(data.error || 'Could not update Distribution access.');
   }
   return data.entitlement;
 }
+
+export type DistributionReleaseStatus = 'draft' | 'submitted' | 'in_review' | 'live' | 'needs_changes';
+
+export interface DistributionReleaseRecord {
+  id: string;
+  userId: string;
+  artistName: string;
+  userEmail: string;
+  title: string;
+  releaseType: 'Single' | 'EP' | 'Album';
+  featuredArtists?: string;
+  genre: string;
+  subGenre?: string;
+  language: string;
+  releaseDate: string;
+  recordLabel?: string;
+  copyrightLine: string;
+  upc?: string;
+  isrc?: string;
+  explicit: boolean;
+  coverArtUrl?: string;
+  trackIds: string[];
+  trackTitles: string[];
+  stores: string[];
+  status: DistributionReleaseStatus;
+  adminNote?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export async function fetchMyDistributionReleasesApi(): Promise<DistributionReleaseRecord[]> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/distribution/releases', { headers, cache: 'no-store' });
+  const data = (await res.json().catch(() => ({}))) as { releases?: DistributionReleaseRecord[]; error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || 'Failed to load your distribution releases.');
+  }
+  return data.releases || [];
+}
+
+export async function saveDistributionReleaseApi(
+  release: Partial<DistributionReleaseRecord>
+): Promise<DistributionReleaseRecord> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/distribution/releases', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify(release),
+  });
+  const data = (await res.json().catch(() => ({}))) as { release?: DistributionReleaseRecord; error?: string };
+  if (!res.ok || !data.release) {
+    throw new Error(data.error || 'Could not save release package.');
+  }
+  return data.release;
+}
+
+export async function deleteDistributionReleaseApi(id: string): Promise<void> {
+  const headers = await getAuthHeaders();
+  const res = await fetch(`/api/distribution/releases/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers,
+  });
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(data.error || 'Could not delete release package.');
+  }
+}
+
+export async function fetchAdminDistributionReleasesApi(): Promise<DistributionReleaseRecord[]> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/admin/distribution/releases', { headers, cache: 'no-store' });
+  const data = (await res.json().catch(() => ({}))) as { releases?: DistributionReleaseRecord[]; error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || 'Failed to load submitted distribution releases.');
+  }
+  return data.releases || [];
+}
+
+export async function adminUpdateDistributionReleaseApi(
+  id: string,
+  payload: { status?: DistributionReleaseStatus; adminNote?: string; upc?: string; isrc?: string }
+): Promise<DistributionReleaseRecord> {
+  const headers = await getAuthHeaders();
+  const res = await fetch(`/api/admin/distribution/releases/${encodeURIComponent(id)}/status`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json().catch(() => ({}))) as { release?: DistributionReleaseRecord; error?: string };
+  if (!res.ok || !data.release) {
+    throw new Error(data.error || 'Could not update release status.');
+  }
+  return data.release;
+}
+
