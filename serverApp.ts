@@ -130,6 +130,7 @@ import {
   getPushStats,
   isMembershipRecordActive,
   listAllMemberships,
+  listAllMembershipTxs,
   removePushSubscription,
   saveMembershipTransaction,
   savePushSubscription,
@@ -156,6 +157,22 @@ import {
   updateAppCreator24Config,
   verifyAppCreator24OptionalKey,
 } from './server/appCreator24Service.ts';
+import {
+  ROUTENOTE_ACCESS_FEE_ZMW,
+  ROUTENOTE_CURRENCY,
+  ROUTENOTE_PAYMENT_DESCRIPTION,
+  ROUTENOTE_PAYMENT_PURPOSE,
+  ROUTENOTE_PORTAL_URL,
+  adminSetRouteNoteAccess,
+  getRouteNoteEntitlement,
+  getRouteNoteTransaction,
+  grantPermanentRouteNoteAccessFromVerifiedPayment,
+  isNativeRouteNoteTableAvailable,
+  listAllRouteNoteTransactions,
+  listRouteNoteEntitlements,
+  listUserRouteNoteTransactions,
+  saveRouteNoteTransaction,
+} from './server/routenoteAccess.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -2500,7 +2517,8 @@ async function resolveIsAdminStatus(
   uid: string,
   email: string | undefined,
   idToken: string,
-  decoded: Record<string, unknown>
+  decoded: Record<string, unknown>,
+  sbToken?: string
 ): Promise<boolean> {
   if (isAdminEmail(email)) return true;
   if (decoded.admin === true || decoded.role === 'admin') return true;
@@ -2513,7 +2531,11 @@ async function resolveIsAdminStatus(
 
   if (DISABLE_FIRESTORE_DB) {
     try {
-      const sbProfile = await fetchExistingSupabasePayload('public_profiles', uid);
+      const sbProfile = await fetchExistingSupabasePayload(
+        'public_profiles',
+        uid,
+        sbToken ? { userAccessToken: sbToken } : undefined
+      );
       const isSbAdmin = Boolean(sbProfile && sbProfile.role === 'admin' && sbProfile.verified === true);
       firestoreAdminUidCache.set(uid, {
         isAdmin: isSbAdmin,
@@ -2559,7 +2581,8 @@ async function extractOptionalAuth(req: AuthenticatedRequest): Promise<void> {
         decoded.uid,
         decoded.email,
         match[1],
-        decoded as unknown as Record<string, unknown>
+        decoded as unknown as Record<string, unknown>,
+        extractSupabaseToken(req)
       );
     }
   } catch {
@@ -2618,7 +2641,8 @@ const requireFirebaseAuth = safeAsync(async (req: AuthenticatedRequest, res: Res
       decoded.uid,
       decoded.email,
       match[1],
-      decoded as unknown as Record<string, unknown>
+      decoded as unknown as Record<string, unknown>,
+      extractSupabaseToken(req)
     );
     verified = true;
   } catch {
@@ -9676,6 +9700,68 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
     }
 
+    // 2.7. RouteNote Permanent Distribution Access (K150 once-off) — always re-verify via Lipila API
+    if (referenceId && referenceId.startsWith('ZED-RN-') && lipilaCfg.apiKey) {
+      try {
+        const rnTx = await getRouteNoteTransaction(referenceId);
+        if (rnTx && rnTx.status !== 'paid') {
+          const gw = await queryLipilaGatewayTransaction(
+            referenceId,
+            ROUTENOTE_ACCESS_FEE_ZMW,
+            rnTx.providerTransactionId || providerTxId
+          );
+          if (
+            gw.ok &&
+            gw.status === 'paid' &&
+            gw.amount >= ROUTENOTE_ACCESS_FEE_ZMW &&
+            (!gw.currency || gw.currency.toUpperCase() === ROUTENOTE_CURRENCY)
+          ) {
+            rnTx.status = 'paid';
+            rnTx.providerTransactionId = gw.providerTransactionId || providerTxId || rnTx.providerTransactionId;
+            rnTx.verifiedAt = nowIso;
+            rnTx.updatedAt = nowIso;
+            rnTx.statusMessage = 'RouteNote K150 permanent access verified via Lipila webhook.';
+            await saveRouteNoteTransaction(rnTx);
+            const grantRes = await grantPermanentRouteNoteAccessFromVerifiedPayment({
+              tx: rnTx,
+              providerTransactionId: rnTx.providerTransactionId,
+            });
+            if (grantRes.ok) {
+              void sendWebPushToTopic('admin', {
+                title: `RouteNote Unlocked: K${ROUTENOTE_ACCESS_FEE_ZMW} ZMW`,
+                body: `${rnTx.displayName || rnTx.userEmail} permanently unlocked RouteNote Distribution access via ${rnTx.paymentMethod}.`,
+                url: '/admin',
+                category: 'payment',
+                tag: `rn-${rnTx.paymentReference}`,
+              }).catch(() => {});
+              void recordServerActivityLog({
+                actionType: 'routenote_access_unlocked',
+                userId: rnTx.userId,
+                targetType: 'routenote_access',
+                affectedRecordId: rnTx.paymentReference,
+                details: `${rnTx.displayName || rnTx.userEmail} unlocked permanent RouteNote access (K${ROUTENOTE_ACCESS_FEE_ZMW} ZMW) via ${rnTx.paymentMethod}.`,
+                newValues: JSON.stringify({
+                  amount: ROUTENOTE_ACCESS_FEE_ZMW,
+                  currency: ROUTENOTE_CURRENCY,
+                  paymentMethod: rnTx.paymentMethod,
+                  accessGranted: true,
+                  verifiedVia: 'webhook',
+                }),
+              }).catch(() => {});
+            }
+          } else if (gw.ok && gw.status !== 'pending') {
+            rnTx.status = gw.status;
+            rnTx.failureReason = gw.message || `Payment ${gw.status}.`;
+            rnTx.statusMessage = rnTx.failureReason;
+            rnTx.updatedAt = nowIso;
+            await saveRouteNoteTransaction(rnTx);
+          }
+        }
+      } catch (err) {
+        console.warn('[lipila-webhook] RouteNote fulfillment check failed:', err);
+      }
+    }
+
     writeLedger(ledger);
     await saveLipilaTxToSupabase(updatedUploadTx, webhookEntry).catch(() => {});
     if (updatedUploadTx) {
@@ -10036,13 +10122,103 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
     await hydrateSupabaseSecretConfig(req.authToken);
     const sbToken = extractSupabaseToken(req);
-    const merged = await mergeLedgerWithSupabase(req.authToken, sbToken);
-    const transactions = Object.values(merged.transactions)
-      .map((t) => ({
-        ...t,
-        workflowStatus: derivePaymentWorkflowStatus(t),
-        gatewayResponse: undefined,
-      }))
+    const [merged, memTxs, contribTxs, rnTxs] = await Promise.all([
+      mergeLedgerWithSupabase(req.authToken, sbToken),
+      listAllMembershipTxs(sbToken).catch(() => []),
+      listAllContributionTxs(sbToken).catch(() => []),
+      listAllRouteNoteTransactions(sbToken).catch(() => []),
+    ]);
+    const uploadRows = Object.values(merged.transactions).map((t) => ({
+      ...t,
+      workflowStatus: derivePaymentWorkflowStatus(t),
+      gatewayResponse: undefined,
+    }));
+    const memRows = memTxs.map((m) => ({
+      id: m.paymentReference,
+      paymentReference: m.paymentReference,
+      providerTransactionId: m.providerTransactionId,
+      userId: m.userId,
+      userEmail: m.email,
+      uploadId: 'membership_1y',
+      uploadType: 'membership' as const,
+      title: `1-Year Membership · ${m.displayName || m.email || 'Artist'}`,
+      amount: m.amount,
+      currency: m.currency || 'ZMW',
+      paymentMethod: m.method || 'Mobile Money',
+      phoneNumber: m.phoneNumber || '',
+      status: m.status,
+      statusMessage: m.statusMessage,
+      failureReason: m.failureReason,
+      verifiedAt: m.verifiedAt,
+      createdAt: m.createdAt,
+      updatedAt: m.updatedAt,
+      workflowStatus:
+        m.status === 'paid'
+          ? 'UPLOAD_COMPLETED'
+          : m.status === 'pending'
+            ? 'PENDING_PAYMENT'
+            : 'PAYMENT_FAILED',
+    }));
+    const contribRows = contribTxs.map((c) => ({
+      id: c.paymentReference,
+      paymentReference: c.paymentReference,
+      providerTransactionId: c.providerTransactionId,
+      userId: c.userId || '',
+      userEmail: c.supporterEmail || '',
+      uploadId: 'contribution',
+      uploadType: 'contribution' as const,
+      title: `Contribution · ${c.supporterName || 'Supporter'}`,
+      amount: c.amountZmw || c.localAmount || 0,
+      currency: c.currency || 'ZMW',
+      paymentMethod: c.method || 'Mobile Money',
+      phoneNumber: c.phoneNumber || '',
+      status: c.status,
+      statusMessage: c.statusMessage,
+      failureReason: c.failureReason,
+      verifiedAt: c.verifiedAt,
+      createdAt: c.createdAt,
+      updatedAt: c.updatedAt,
+      workflowStatus:
+        c.status === 'paid'
+          ? 'UPLOAD_COMPLETED'
+          : c.status === 'pending'
+            ? 'PENDING_PAYMENT'
+            : 'PAYMENT_FAILED',
+    }));
+    const rnRows = rnTxs.map((r) => ({
+      id: r.paymentReference,
+      paymentReference: r.paymentReference,
+      providerTransactionId: r.providerTransactionId,
+      userId: r.userId || '',
+      userEmail: r.userEmail || '',
+      uploadId: 'routenote_access',
+      uploadType: 'routenote' as const,
+      title: `RouteNote Access · ${r.displayName || r.userEmail || 'Artist'}`,
+      amount: r.amount,
+      currency: r.currency || 'ZMW',
+      paymentMethod: r.paymentMethod || 'Mobile Money',
+      phoneNumber: r.phoneNumber || '',
+      status: r.status,
+      statusMessage: r.statusMessage,
+      failureReason: r.failureReason,
+      verifiedAt: r.verifiedAt,
+      createdAt: r.createdAt,
+      updatedAt: r.updatedAt,
+      workflowStatus:
+        r.status === 'paid'
+          ? 'UPLOAD_COMPLETED'
+          : r.status === 'pending'
+            ? 'PENDING_PAYMENT'
+            : 'PAYMENT_FAILED',
+    }));
+    const seenRefs = new Set<string>();
+    const transactions = [...uploadRows, ...memRows, ...contribRows, ...rnRows]
+      .filter((row) => {
+        const ref = String(row.paymentReference || row.id || '');
+        if (!ref || seenRefs.has(ref)) return false;
+        seenRefs.add(ref);
+        return true;
+      })
       .sort((a, b) => Date.parse(b.updatedAt || b.createdAt || '') - Date.parse(a.updatedAt || a.createdAt || ''));
 
     const summary = {
@@ -10055,13 +10231,15 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       awaitingProcessing: transactions.filter(
         (t) =>
           t.status === 'paid' &&
-          !t.consumedByMedia &&
-          !t.mediaProcessingFailed &&
+          !('consumedByMedia' in t && t.consumedByMedia) &&
+          !('mediaProcessingFailed' in t && t.mediaProcessingFailed) &&
           t.workflowStatus !== 'UPLOAD_COMPLETED'
       ).length,
       completedUploads: transactions.filter((t) => t.workflowStatus === 'UPLOAD_COMPLETED').length,
       failedUploads: transactions.filter(
-        (t) => t.status === 'paid' && (t.mediaProcessingFailed || t.workflowStatus === 'UPLOAD_FAILED')
+        (t) =>
+          t.status === 'paid' &&
+          (('mediaProcessingFailed' in t && t.mediaProcessingFailed) || t.workflowStatus === 'UPLOAD_FAILED')
       ).length,
     };
 
@@ -10141,7 +10319,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
       ledger.transactions[referenceId] = tx;
       writeLedger(ledger);
-      await saveLipilaTxToSupabase(tx, undefined, req.authToken).catch(() => {});
+      await saveLipilaTxToSupabase(tx, undefined, req.authToken, extractSupabaseToken(req)).catch(() => {});
       await persistLipilaTxToFirestore(tx, req.authToken).catch(() => {});
       broadcastPaymentSync(tx);
     }
@@ -11138,7 +11316,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           }
 
           if (formattedAll.length > 0) {
-            officialVideosCache.expiresAt = Date.now() + 3 * 60 * 1000;
+            officialVideosCache.expiresAt = Date.now() + 45 * 1000;
             officialVideosCache.videos = formattedAll;
             res.json({
               channelHandle: activeHandle,
@@ -11153,24 +11331,73 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       const chPageRes = await fetch(`https://www.youtube.com/@${handleBare}/videos?hl=en`, {
         headers: {
           'User-Agent':
-            'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
           'Accept-Language': 'en-US,en;q=0.9',
+          Cookie: 'CONSENT=YES+cb.20210328-17-p0.en+FX+471',
         },
-        signal: AbortSignal.timeout(7_000),
+        signal: AbortSignal.timeout(8_000),
       });
       if (chPageRes.ok) {
         const html = await chPageRes.text();
+        const ogTitleMatch = html.match(/<meta\s+(?:property="og:title"|name="title")\s+content="([^"]+)"/i);
+        const resolvedTitle = ogTitleMatch?.[1] ? decodeBasicHtmlEntities(ogTitleMatch[1]) : channelTitle;
+        const extIdMatch =
+          html.match(/"externalId"\s*:\s*"(UC[a-zA-Z0-9_-]{16,36})"/) ||
+          html.match(/"channelId"\s*:\s*"(UC[a-zA-Z0-9_-]{16,36})"/) ||
+          html.match(/itemprop=["']identifier["']\s+content=["'](UC[a-zA-Z0-9_-]{16,36})["']/i);
+        const resolvedChannelId = extIdMatch?.[1] || '';
+
         const initialData = extractYtInitialData(html);
         const discovered: DiscoveredYouTubeVideo[] = [];
+        const seen = new Set<string>();
         if (initialData) {
-          collectVideoRenderers(initialData, discovered, new Set<string>(), 250);
+          collectVideoRenderers(initialData, discovered, seen, 250);
         }
-        officialVideosCache.expiresAt = Date.now() + 3 * 60 * 1000;
-        officialVideosCache.videos = discovered;
+        // Enrich with YouTube RSS feed so newly uploaded videos appear immediately
+        if (resolvedChannelId) {
+          try {
+            const feedRes = await fetch(
+              `https://www.youtube.com/feeds/videos.xml?channel_id=${encodeURIComponent(resolvedChannelId)}`,
+              { signal: AbortSignal.timeout(6_000) }
+            );
+            if (feedRes.ok) {
+              const xml = await feedRes.text();
+              const entries = xml.split('<entry>').slice(1, 51);
+              for (const entry of entries) {
+                const ytId = entry.match(/<yt:videoId>([a-zA-Z0-9_-]{11})<\/yt:videoId>/i)?.[1];
+                if (!ytId || seen.has(ytId)) continue;
+                seen.add(ytId);
+                const tMatch = entry.match(/<title>([\s\S]*?)<\/title>/i);
+                const pubMatch = entry.match(/<published>([^<]+)<\/published>/i);
+                const viewsMatch = entry.match(/statistics\s+views=["'](\d+)["']/i);
+                discovered.unshift({
+                  youtubeId: ytId,
+                  title: tMatch?.[1] ? decodeBasicHtmlEntities(tMatch[1]) : 'Zedvevo Video',
+                  description: '',
+                  thumbnailUrl: `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`,
+                  channelTitle: resolvedTitle,
+                  publishedAt: pubMatch?.[1] ? pubMatch[1].slice(0, 10) : '',
+                  duration: '',
+                  viewCount: viewsMatch?.[1] ? Number(viewsMatch[1]) || 0 : 0,
+                  likeCount: 0,
+                  privacyStatus: 'public',
+                });
+              }
+            }
+          } catch {
+            // Non-fatal RSS enrichment
+          }
+        }
+        const normalizedVideos = discovered.map((v) => ({
+          ...v,
+          channelTitle: v.channelTitle && v.channelTitle !== 'YouTube' ? v.channelTitle : resolvedTitle,
+        }));
+        officialVideosCache.expiresAt = Date.now() + 45 * 1000;
+        officialVideosCache.videos = normalizedVideos;
         res.json({
           channelHandle: activeHandle,
           source: 'official_channel_live',
-          videos: discovered,
+          videos: normalizedVideos,
         });
         return;
       }
@@ -11689,6 +11916,213 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         videos: [],
       });
     }
+  }));
+
+  // ============================================================
+  // REAL-TIME CONNECTED YOUTUBE CHANNELS FOR PODCASTS
+  // ============================================================
+  const PODCAST_YT_CHANNELS_ID = 'podcast_youtube_channels_v1';
+  interface ConnectedPodcastYouTubeChannel {
+    id: string;
+    channelUrl: string;
+    channelId?: string;
+    title: string;
+    avatarUrl?: string;
+    category?: string;
+    videoCount: number;
+    lastSyncedAt: string;
+    createdAt: string;
+  }
+  let cachedPodcastChannels: ConnectedPodcastYouTubeChannel[] = [];
+  let cachedPodcastChannelsAt = 0;
+
+  async function readPodcastYouTubeChannels(sbToken?: string): Promise<ConnectedPodcastYouTubeChannel[]> {
+    try {
+      const payload = await fetchExistingSupabasePayload(
+        'app_settings',
+        PODCAST_YT_CHANNELS_ID,
+        sbToken ? { userAccessToken: sbToken } : undefined
+      );
+      if (payload && Array.isArray(payload.channels)) {
+        const valid = (payload.channels as ConnectedPodcastYouTubeChannel[]).filter(
+          (c) => c && typeof c.id === 'string' && typeof c.channelUrl === 'string' && c.channelUrl
+        );
+        cachedPodcastChannels = valid;
+        cachedPodcastChannelsAt = Date.now();
+        return valid;
+      }
+    } catch {
+      // Return in-memory cache on transient error
+    }
+    return cachedPodcastChannels;
+  }
+
+  async function writePodcastYouTubeChannels(
+    channels: ConnectedPodcastYouTubeChannel[],
+    sbToken?: string
+  ): Promise<boolean> {
+    cachedPodcastChannels = channels;
+    cachedPodcastChannelsAt = Date.now();
+    const res = await pushBatchToSupabase(
+      {
+        app_settings: [
+          {
+            id: PODCAST_YT_CHANNELS_ID,
+            channels,
+            updatedAt: new Date().toISOString(),
+          },
+        ],
+      },
+      sbToken ? { userAccessToken: sbToken } : undefined
+    ).catch(() => ({ ok: false }));
+    return Boolean(res.ok);
+  }
+
+  async function fetchVideosForConnectedPodcastChannels(
+    channels: ConnectedPodcastYouTubeChannel[],
+    bypassCache = false
+  ): Promise<{
+    channels: ConnectedPodcastYouTubeChannel[];
+    videos: Array<DiscoveredYouTubeVideo & { connectedChannelId: string; connectedChannelCategory: string }>;
+  }> {
+    const videos: Array<DiscoveredYouTubeVideo & { connectedChannelId: string; connectedChannelCategory: string }> = [];
+    const updatedChannels: ConnectedPodcastYouTubeChannel[] = [];
+    const results = await Promise.allSettled(
+      channels.map((ch) =>
+        fetchYouTubeChannelVideos(ch.channelUrl, {
+          bypassCache,
+          maxResults: 24,
+          fallbackTitle: ch.title,
+        })
+      )
+    );
+    const nowIso = new Date().toISOString();
+    const seenVideoIds = new Set<string>();
+    for (let i = 0; i < channels.length; i++) {
+      const ch = channels[i];
+      const res = results[i];
+      if (res.status === 'fulfilled') {
+        const fetched = res.value;
+        const nextCh: ConnectedPodcastYouTubeChannel = {
+          ...ch,
+          channelId: fetched.channel.id || ch.channelId,
+          title: fetched.channel.title && fetched.channel.title !== 'YouTube' ? fetched.channel.title : ch.title,
+          avatarUrl: fetched.channel.avatarUrl || ch.avatarUrl,
+          videoCount: fetched.videos.length,
+          lastSyncedAt: nowIso,
+        };
+        updatedChannels.push(nextCh);
+        for (const vid of fetched.videos) {
+          if (!vid.youtubeId || seenVideoIds.has(vid.youtubeId)) continue;
+          seenVideoIds.add(vid.youtubeId);
+          videos.push({
+            ...vid,
+            channelTitle: vid.channelTitle && vid.channelTitle !== 'YouTube' ? vid.channelTitle : nextCh.title,
+            connectedChannelId: nextCh.id,
+            connectedChannelCategory: nextCh.category || 'Podcasts',
+          });
+        }
+      } else {
+        updatedChannels.push(ch);
+      }
+    }
+    return { channels: updatedChannels, videos };
+  }
+
+  app.get('/api/podcasts/youtube-channels', safeAsync(async (req: Request, res: Response) => {
+    const forceRefresh = req.query.refresh === 'true' || req.query.refresh === '1';
+    const sbToken = extractSupabaseToken(req);
+    const channels =
+      !forceRefresh && cachedPodcastChannels.length > 0 && Date.now() - cachedPodcastChannelsAt < 45_000
+        ? cachedPodcastChannels
+        : await readPodcastYouTubeChannels(sbToken);
+    const data = await fetchVideosForConnectedPodcastChannels(channels, forceRefresh);
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    res.json({
+      ok: true,
+      channels: data.channels,
+      videos: data.videos,
+      fetchedAt: new Date().toISOString(),
+    });
+  }));
+
+  app.post('/api/admin/podcasts/youtube-channels', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ ok: false, error: 'Only verified administrators can connect podcast YouTube channels.' });
+      return;
+    }
+    const rawUrl = typeof req.body?.channelUrl === 'string' ? req.body.channelUrl.trim() : '';
+    const category = typeof req.body?.category === 'string' && req.body.category.trim() ? req.body.category.trim().slice(0, 60) : 'Music Talk';
+    if (!rawUrl) {
+      res.status(400).json({ ok: false, error: 'Please enter a valid YouTube channel URL or @handle.' });
+      return;
+    }
+    const sbToken = extractSupabaseToken(req);
+    try {
+      const live = await fetchYouTubeChannelVideos(rawUrl, { bypassCache: true, maxResults: 24 });
+      const existing = await readPodcastYouTubeChannels(sbToken);
+      const idSource = (live.channel.id || live.channel.url || rawUrl).toLowerCase();
+      const chId = `ytpod_${crypto.createHash('sha1').update(idSource).digest('hex').slice(0, 12)}`;
+      const nowIso = new Date().toISOString();
+      const newChannel: ConnectedPodcastYouTubeChannel = {
+        id: chId,
+        channelUrl: live.channel.url || rawUrl,
+        channelId: live.channel.id,
+        title: live.channel.title || rawUrl,
+        avatarUrl: live.channel.avatarUrl,
+        category,
+        videoCount: live.videos.length,
+        lastSyncedAt: nowIso,
+        createdAt: nowIso,
+      };
+      const nextChannels = [newChannel, ...existing.filter((c) => c.id !== chId && c.channelUrl !== newChannel.channelUrl)];
+      await writePodcastYouTubeChannels(nextChannels, sbToken);
+      res.json({
+        ok: true,
+        channel: newChannel,
+        channels: nextChannels,
+        videos: live.videos.map((v) => ({
+          ...v,
+          connectedChannelId: chId,
+          connectedChannelCategory: category,
+        })),
+      });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Could not verify this YouTube channel link.',
+      });
+    }
+  }));
+
+  app.post('/api/admin/podcasts/youtube-channels/sync', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ ok: false, error: 'Only verified administrators can sync podcast YouTube channels.' });
+      return;
+    }
+    const sbToken = extractSupabaseToken(req);
+    const channels = await readPodcastYouTubeChannels(sbToken);
+    const data = await fetchVideosForConnectedPodcastChannels(channels, true);
+    await writePodcastYouTubeChannels(data.channels, sbToken);
+    res.json({
+      ok: true,
+      channels: data.channels,
+      videos: data.videos,
+      fetchedAt: new Date().toISOString(),
+    });
+  }));
+
+  app.delete('/api/admin/podcasts/youtube-channels/:id', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ ok: false, error: 'Only verified administrators can remove podcast YouTube channels.' });
+      return;
+    }
+    const targetId = String(req.params.id || '').trim();
+    const sbToken = extractSupabaseToken(req);
+    const existing = await readPodcastYouTubeChannels(sbToken);
+    const nextChannels = existing.filter((c) => c.id !== targetId);
+    await writePodcastYouTubeChannels(nextChannels, sbToken);
+    res.json({ ok: true, channels: nextChannels });
   }));
 
   const centralVideoUpload = multer({
@@ -20579,9 +21013,11 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       })
       .filter((u): u is NonNullable<typeof u> => Boolean(u));
 
-    const [lipilaLedger, contributionTxs] = await Promise.all([
+    const [lipilaLedger, contributionTxs, membershipTxs, routeNoteTxs] = await Promise.all([
       mergeLedgerWithSupabase(req.authToken, sbToken),
       listAllContributionTxs(sbToken).catch(() => []),
+      listAllMembershipTxs(sbToken).catch(() => []),
+      listAllRouteNoteTransactions(sbToken).catch(() => []),
     ]);
     const lipilaPaymentRows = Object.values(lipilaLedger.transactions || {}).map((t) => ({
       id: t.paymentReference || t.id,
@@ -20646,7 +21082,74 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       createdAt: c.createdAt,
       updatedAt: c.updatedAt,
     }));
-    const ledgerTransactions = [...lipilaPaymentRows, ...contributionPaymentRows].sort(
+    const membershipPaymentRows = membershipTxs.map((m) => ({
+      id: m.paymentReference,
+      paymentReference: m.paymentReference,
+      providerTransactionId: m.providerTransactionId,
+      userId: m.userId || '',
+      userEmail: m.email || '',
+      type: 'subscription',
+      uploadId: 'membership_1y',
+      uploadType: 'membership',
+      title: `1-Year Membership · ${m.displayName || m.email || 'Artist'}`,
+      trackId: '',
+      amount: m.amount || 250,
+      currency: m.currency || 'ZMW',
+      method: m.method || 'Mobile Money',
+      paymentMethod: m.method || 'Mobile Money',
+      accountRef: m.phoneNumber || '',
+      phoneNumber: m.phoneNumber || '',
+      gatewayRef: m.providerTransactionId || m.paymentReference,
+      failureReason: m.failureReason,
+      status:
+        m.status === 'paid'
+          ? 'verified'
+          : m.status === 'pending'
+            ? 'pending'
+            : 'failed',
+      rawStatus: m.status,
+      statusMessage: m.statusMessage,
+      verifiedAt: m.verifiedAt,
+      createdAt: m.createdAt,
+      updatedAt: m.updatedAt,
+    }));
+    const routeNotePaymentRows = routeNoteTxs.map((r) => ({
+      id: r.paymentReference,
+      paymentReference: r.paymentReference,
+      providerTransactionId: r.providerTransactionId,
+      userId: r.userId || '',
+      userEmail: r.userEmail || '',
+      type: 'routenote_access',
+      uploadId: 'routenote_access',
+      uploadType: 'routenote',
+      title: `RouteNote Access · ${r.displayName || r.userEmail || 'Artist'}`,
+      trackId: '',
+      amount: r.amount || ROUTENOTE_ACCESS_FEE_ZMW,
+      currency: r.currency || 'ZMW',
+      method: r.paymentMethod || 'Mobile Money',
+      paymentMethod: r.paymentMethod || 'Mobile Money',
+      accountRef: r.phoneNumber || '',
+      phoneNumber: r.phoneNumber || '',
+      gatewayRef: r.providerTransactionId || r.paymentReference,
+      failureReason: r.failureReason,
+      status:
+        r.status === 'paid'
+          ? 'verified'
+          : r.status === 'pending'
+            ? 'pending'
+            : 'failed',
+      rawStatus: r.status,
+      statusMessage: r.statusMessage,
+      verifiedAt: r.verifiedAt,
+      createdAt: r.createdAt,
+      updatedAt: r.updatedAt,
+    }));
+    const ledgerTransactions = [
+      ...lipilaPaymentRows,
+      ...membershipPaymentRows,
+      ...contributionPaymentRows,
+      ...routeNotePaymentRows,
+    ].sort(
       (a, b) => new Date(String(b.createdAt || 0)).getTime() - new Date(String(a.createdAt || 0)).getTime()
     );
 
@@ -21524,6 +22027,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   }));
 
   app.post('/api/push/subscribe', safeAsync(async (req: Request, res: Response) => {
+    const sbToken = extractSupabaseToken(req);
     const body = (req.body || {}) as {
       endpoint?: string;
       keys?: { p256dh?: string; auth?: string };
@@ -21533,6 +22037,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const requestedTopic: PushTopic = body.topic === 'admin' ? 'admin' : 'content';
     let userId: string | undefined;
     let userEmail: string | undefined;
+    let isVerifiedAdmin = false;
 
     // Optional Firebase auth extraction — MANDATORY for admin topic
     const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
@@ -21543,17 +22048,22 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         if (verified) {
           userId = verified.uid;
           userEmail = verified.email;
+          isVerifiedAdmin = await resolveIsAdminStatus(
+            verified.uid,
+            verified.email,
+            bearerToken,
+            verified as unknown as Record<string, unknown>,
+            sbToken
+          );
         }
       } catch {
         // Leave anonymous for public content topic
       }
     }
 
-    if (requestedTopic === 'admin') {
-      if (!userEmail || !isAdminEmail(userEmail)) {
-        res.status(403).json({ error: 'Only verified administrators can subscribe to admin push alerts.' });
-        return;
-      }
+    if (requestedTopic === 'admin' && !isVerifiedAdmin) {
+      res.status(403).json({ error: 'Only verified administrators can subscribe to admin push alerts.' });
+      return;
     }
 
     const result = await savePushSubscription({
@@ -21566,30 +22076,43 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       userId,
       userEmail,
       deviceLabel: typeof body.deviceLabel === 'string' ? body.deviceLabel : undefined,
+      sbToken,
     });
     if (!result.ok) {
       res.status(400).json({ error: result.error || 'Failed to save push subscription.' });
       return;
     }
-    res.json({ ok: true, id: result.id, topic: requestedTopic });
+    res.json({ ok: true, id: result.id, topic: requestedTopic, persistedToDb: Boolean(result.persistedToDb) });
   }));
 
   app.post('/api/push/unsubscribe', safeAsync(async (req: Request, res: Response) => {
+    const sbToken = extractSupabaseToken(req);
     const { endpoint, topic } = (req.body || {}) as { endpoint?: string; topic?: PushTopic };
-    const removed = await removePushSubscription(String(endpoint || ''), topic === 'admin' || topic === 'content' ? topic : undefined);
+    const removed = await removePushSubscription(
+      String(endpoint || ''),
+      topic === 'admin' || topic === 'content' ? topic : undefined,
+      sbToken
+    );
     res.json({ ok: true, removed });
   }));
 
   app.get('/api/push/recent', safeAsync(async (req: Request, res: Response) => {
-    const stats = await getPushStats();
+    const sbToken = extractSupabaseToken(req);
+    const stats = await getPushStats(sbToken);
     let isAdminCaller = false;
     const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
     const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
     if (bearerToken) {
       try {
         const verified = await verifyFirebaseIdToken(bearerToken);
-        if (verified?.email && isAdminEmail(verified.email)) {
-          isAdminCaller = true;
+        if (verified) {
+          isAdminCaller = await resolveIsAdminStatus(
+            verified.uid,
+            verified.email,
+            bearerToken,
+            verified as unknown as Record<string, unknown>,
+            sbToken
+          );
         }
       } catch {
         // Public caller
@@ -21601,6 +22124,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   }));
 
   app.post('/api/push/notify-event', safeAsync(async (req: Request, res: Response) => {
+    const sbToken = extractSupabaseToken(req);
     const body = (req.body || {}) as {
       category?: string;
       title?: string;
@@ -21624,13 +22148,19 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
     const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
     let callerUid = '';
-    let callerEmail = '';
+    let isAdminCaller = false;
     if (bearerToken) {
       try {
         const verified = await verifyFirebaseIdToken(bearerToken);
         if (verified) {
           callerUid = verified.uid;
-          callerEmail = verified.email || '';
+          isAdminCaller = await resolveIsAdminStatus(
+            verified.uid,
+            verified.email,
+            bearerToken,
+            verified as unknown as Record<string, unknown>,
+            sbToken
+          );
         }
       } catch {
         // Unauthorized
@@ -21642,7 +22172,6 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
 
-    const isAdminCaller = isAdminEmail(callerEmail);
     if (category === 'broadcast' && !isAdminCaller) {
       res.status(403).json({ error: 'Only administrators can broadcast custom push alerts.' });
       return;
@@ -21675,14 +22204,18 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       | 'artwork'
       | 'broadcast';
 
-    const outcome = await sendWebPushToTopic(targetTopic, {
-      title,
-      body: message,
-      url: rawUrl,
-      image: rawImage,
-      category: safeCategory,
-      tag: `zedvevo-${safeCategory}-${Date.now()}`,
-    });
+    const outcome = await sendWebPushToTopic(
+      targetTopic,
+      {
+        title,
+        body: message,
+        url: rawUrl,
+        image: rawImage,
+        category: safeCategory,
+        tag: `zedvevo-${safeCategory}-${Date.now()}`,
+      },
+      sbToken
+    );
     if (targetTopic === 'content') {
       void dispatchAppCreatorWebhookEvent({
         type: safeCategory,
@@ -21699,7 +22232,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.status(403).json({ error: 'Administrator access required.' });
       return;
     }
-    const stats = await getPushStats();
+    const stats = await getPushStats(extractSupabaseToken(req));
     res.setHeader('Cache-Control', 'no-store');
     res.json(stats);
   }));
@@ -21710,16 +22243,20 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
     const topic: PushTopic = req.body?.topic === 'content' ? 'content' : 'admin';
-    const outcome = await sendWebPushToTopic(topic, {
-      title: topic === 'admin' ? 'Zedvevo Admin Alert Test' : 'Zedvevo Notification Test',
-      body:
-        topic === 'admin'
-          ? 'Real-time WhatsApp-style alerts are working on this device for registrations & payments!'
-          : 'New songs, videos & nominees will appear right here on your device panel.',
-      url: topic === 'admin' ? '/admin' : '/',
-      category: 'test',
-      tag: `zedvevo-test-${Date.now()}`,
-    });
+    const outcome = await sendWebPushToTopic(
+      topic,
+      {
+        title: topic === 'admin' ? 'Zedvevo Admin Alert Test' : 'Zedvevo Notification Test',
+        body:
+          topic === 'admin'
+            ? 'Real-time WhatsApp-style alerts are working on this device for registrations & payments!'
+            : 'New songs, videos & nominees will appear right here on your device panel.',
+        url: topic === 'admin' ? '/admin' : '/',
+        category: 'test',
+        tag: `zedvevo-test-${Date.now()}`,
+      },
+      extractSupabaseToken(req)
+    );
     res.json({ ok: true, topic, ...outcome });
   }));
 
@@ -22040,6 +22577,555 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       updatedBy: req.userEmail || 'admin',
     });
     res.json({ ok: true, membership: updated });
+  }));
+
+  // --- RouteNote Distribution Access Portal (K150 Once-Off, Permanent Access) ---
+  app.get('/api/routenote/status', requireFirebaseAuth, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!req.uid) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+    const sbToken = extractSupabaseToken(req);
+    const [entitlement, transactions] = await Promise.all([
+      getRouteNoteEntitlement(req.uid, sbToken),
+      listUserRouteNoteTransactions(req.uid, sbToken),
+    ]);
+
+    const accessGranted = Boolean(entitlement && entitlement.accessGranted);
+    const pendingTransaction = !accessGranted
+      ? transactions.find((t) => t.status === 'pending') || null
+      : null;
+
+    const accessState: 'VERIFIED' | 'PENDING' | 'UNPAID' = accessGranted
+      ? 'VERIFIED'
+      : pendingTransaction
+        ? 'PENDING'
+        : 'UNPAID';
+
+    const statusLabel =
+      accessState === 'VERIFIED'
+        ? 'VERIFIED — PERMANENT ACCESS ACTIVE'
+        : accessState === 'PENDING'
+          ? 'PAYMENT PROCESSING — PLEASE WAIT'
+          : 'PAYMENT REQUIRED — K150 ONCE';
+
+    res.json({
+      accessState,
+      statusLabel,
+      accessGranted,
+      feeZmw: ROUTENOTE_ACCESS_FEE_ZMW,
+      currency: ROUTENOTE_CURRENCY,
+      portalUrl: ROUTENOTE_PORTAL_URL,
+      entitlement,
+      pendingTransaction,
+      transactions,
+    });
+  }));
+
+  app.post('/api/payments/lipila/initiate-routenote', requireFirebaseAuth, paymentRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!req.uid) {
+      res.status(401).json({ error: 'Sign in required.' });
+      return;
+    }
+    const sbToken = extractSupabaseToken(req);
+
+    // Block double charging when permanent entitlement is already active
+    const existingEntitlement = await getRouteNoteEntitlement(req.uid, sbToken);
+    if (existingEntitlement?.accessGranted) {
+      res.status(409).json({
+        alreadyUnlocked: true,
+        entitlement: existingEntitlement,
+        status: 'paid',
+        error: 'Your Zedvevo RouteNote permanent access is already active. No second payment is required.',
+        message: 'Your Zedvevo RouteNote permanent access is already active.',
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      paymentMode?: 'mobile_money' | 'card';
+      method?: MobileMoneyMethod;
+      phoneNumber?: string;
+      countryCode?: string;
+      countryName?: string;
+      customerName?: string;
+      customerEmail?: string;
+      city?: string;
+    };
+
+    const lipilaCfg = getEffectiveLipilaConfig();
+    if (!lipilaCfg.enabled || !lipilaCfg.apiKey) {
+      res.status(503).json({
+        configured: false,
+        error: 'Lipila payments are not currently configured. Please contact administration.',
+      });
+      return;
+    }
+
+    const paymentMode = body.paymentMode === 'card' ? 'card' : 'mobile_money';
+    const paymentReference = `ZED-RN-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const appBase =
+      (process.env.APP_URL || '').replace(/\/$/, '') ||
+      `${req.protocol === 'https' || req.get('x-forwarded-proto') === 'https' ? 'https' : 'http'}://${req.get('host')}`;
+    const callbackUrl = lipilaCfg.webhookUrl || (appBase ? `${appBase}/api/payments/lipila/webhook` : undefined);
+    const nowIso = new Date().toISOString();
+    const safeEmail = String(body.customerEmail || req.userEmail || '').trim().slice(0, 160);
+    const safeName =
+      String(body.customerName || '').trim().slice(0, 120) ||
+      (safeEmail ? safeEmail.split('@')[0] : 'Artist');
+    const safeCountryCode = String(body.countryCode || 'ZM').trim().toUpperCase().slice(0, 8);
+    const safeCountryName = String(body.countryName || (safeCountryCode === 'ZM' ? 'Zambia' : safeCountryCode)).trim().slice(0, 80);
+    const safeCity = String(body.city || '').trim().slice(0, 80);
+
+    // Visa / Mastercard via existing Lipila card checkout
+    if (paymentMode === 'card') {
+      const cardPhone = String(body.phoneNumber || '').trim().slice(0, 32);
+      const cardRes = await initiateLipilaCardCheckout({
+        apiUrl: lipilaCfg.apiUrl,
+        apiKey: lipilaCfg.apiKey,
+        apiSecret: lipilaCfg.apiSecret,
+        merchantId: lipilaCfg.merchantId,
+        callbackUrl,
+        redirectUrl: `${appBase}/routenote?rnRef=${encodeURIComponent(paymentReference)}`,
+        currency: ROUTENOTE_CURRENCY,
+        amount: ROUTENOTE_ACCESS_FEE_ZMW,
+        referenceId: paymentReference,
+        customerEmail: safeEmail || 'artist@zedvevo.xyz',
+        customerName: safeName,
+        phoneNumber: cardPhone || undefined,
+        countryCode: safeCountryCode,
+        countryName: safeCountryName,
+        city: safeCity || undefined,
+        narration: `${ROUTENOTE_PAYMENT_DESCRIPTION} (K${ROUTENOTE_ACCESS_FEE_ZMW} ZMW · Artist ${req.uid})`,
+      });
+
+      if (!cardRes.ok) {
+        await saveRouteNoteTransaction(
+          {
+            id: crypto.randomUUID(),
+            paymentReference,
+            userId: req.uid,
+            artistId: req.uid,
+            userEmail: safeEmail,
+            displayName: safeName,
+            purpose: ROUTENOTE_PAYMENT_PURPOSE,
+            description: ROUTENOTE_PAYMENT_DESCRIPTION,
+            amount: ROUTENOTE_ACCESS_FEE_ZMW,
+            currency: ROUTENOTE_CURRENCY,
+            paymentMethod: 'Visa / Mastercard',
+            phoneNumber: cardPhone,
+            status: 'failed',
+            providerTransactionId: cardRes.providerTransactionId,
+            failureReason: cardRes.message || 'Visa/Mastercard checkout could not be initialized on Lipila.',
+            statusMessage: cardRes.message || 'Visa/Mastercard checkout could not be initialized on Lipila.',
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          },
+          sbToken
+        );
+        res.status(cardRes.status >= 400 && cardRes.status < 600 ? cardRes.status : 502).json({
+          status: 'failed',
+          paymentReference,
+          error: cardRes.message || 'Visa/Mastercard checkout could not be initialized on Lipila.',
+        });
+        return;
+      }
+
+      await saveRouteNoteTransaction(
+        {
+          id: crypto.randomUUID(),
+          paymentReference,
+          userId: req.uid,
+          artistId: req.uid,
+          userEmail: safeEmail,
+          displayName: safeName,
+          purpose: ROUTENOTE_PAYMENT_PURPOSE,
+          description: ROUTENOTE_PAYMENT_DESCRIPTION,
+          amount: ROUTENOTE_ACCESS_FEE_ZMW,
+          currency: ROUTENOTE_CURRENCY,
+          paymentMethod: 'Visa / Mastercard',
+          phoneNumber: cardPhone,
+          status: 'pending',
+          providerTransactionId: cardRes.providerTransactionId,
+          checkoutUrl: cardRes.checkoutUrl,
+          statusMessage: cardRes.message || 'Complete your card payment on Lipila to unlock RouteNote access.',
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+        sbToken
+      );
+
+      res.json({
+        configured: true,
+        status: 'pending',
+        amount: ROUTENOTE_ACCESS_FEE_ZMW,
+        currency: ROUTENOTE_CURRENCY,
+        paymentReference,
+        providerTransactionId: cardRes.providerTransactionId,
+        checkoutUrl: cardRes.checkoutUrl,
+        message: 'Complete your K150 Visa/Mastercard checkout to permanently unlock RouteNote Distribution access.',
+      });
+      return;
+    }
+
+    // Zambian Mobile Money via existing Lipila collection endpoint
+    const mmMethod = body.method;
+    if (!mmMethod || !ALLOWED_MOBILE_MONEY_METHODS.includes(mmMethod)) {
+      res.status(400).json({ error: 'Select MTN Mobile Money, Airtel Money, or Zamtel Money.' });
+      return;
+    }
+    const normalizedPhone = typeof body.phoneNumber === 'string' ? normalizeZambianMobile(body.phoneNumber) : null;
+    if (!normalizedPhone) {
+      res.status(400).json({ error: 'Enter a valid Zambian Mobile Money number (097/096/095).' });
+      return;
+    }
+
+    try {
+      const response = await fetch(`${lipilaCfg.apiUrl}/collections/mobile-money`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': lipilaCfg.apiKey,
+          ...(lipilaCfg.apiSecret ? { 'x-api-secret': lipilaCfg.apiSecret } : {}),
+        },
+        body: JSON.stringify({
+          currency: ROUTENOTE_CURRENCY,
+          amount: ROUTENOTE_ACCESS_FEE_ZMW,
+          accountNumber: normalizedPhone,
+          paymentType: mapMethodToLipilaType(mmMethod),
+          referenceId: paymentReference,
+          ...(callbackUrl ? { callbackUrl } : {}),
+          ...(lipilaCfg.merchantId ? { merchantId: lipilaCfg.merchantId } : {}),
+          ...(lipilaCfg.merchantChatId ? { merchantChatId: lipilaCfg.merchantChatId } : {}),
+          narration: `${ROUTENOTE_PAYMENT_DESCRIPTION} (K${ROUTENOTE_ACCESS_FEE_ZMW})`,
+        }),
+        signal: AbortSignal.timeout(12_000),
+      });
+
+      const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+      const inner = data.data && typeof data.data === 'object' ? (data.data as Record<string, unknown>) : data;
+      const gatewayMsg = String(inner?.message || data?.message || '');
+      const providerTxId = String(inner?.transactionId || inner?.externalId || inner?.id || '');
+
+      if (!response.ok) {
+        const classified = classifyLipilaGatewayStatus('failed', gatewayMsg, { httpStatus: response.status });
+        const failStatus = classified === 'pending' ? 'failed' : classified;
+        await saveRouteNoteTransaction(
+          {
+            id: crypto.randomUUID(),
+            paymentReference,
+            userId: req.uid,
+            artistId: req.uid,
+            userEmail: safeEmail,
+            displayName: safeName,
+            purpose: ROUTENOTE_PAYMENT_PURPOSE,
+            description: ROUTENOTE_PAYMENT_DESCRIPTION,
+            amount: ROUTENOTE_ACCESS_FEE_ZMW,
+            currency: ROUTENOTE_CURRENCY,
+            paymentMethod: mmMethod,
+            phoneNumber: normalizedPhone,
+            status: failStatus,
+            providerTransactionId: providerTxId || undefined,
+            failureReason: gatewayMsg || 'Payment request was rejected by Lipila.',
+            statusMessage: gatewayMsg || 'Payment request was rejected by Lipila.',
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          },
+          sbToken
+        );
+        res.status(response.status === 402 ? 402 : response.status).json({
+          status: failStatus,
+          paymentReference,
+          error: gatewayMsg || 'Lipila rejected the K150 RouteNote payment request.',
+        });
+        return;
+      }
+
+      const merchantInstructions = String(
+        inner?.instructions || inner?.ussdPrompt || gatewayMsg || 'Approve the K150 Mobile Money prompt on your phone.'
+      );
+      await saveRouteNoteTransaction(
+        {
+          id: crypto.randomUUID(),
+          paymentReference,
+          userId: req.uid,
+          artistId: req.uid,
+          userEmail: safeEmail,
+          displayName: safeName,
+          purpose: ROUTENOTE_PAYMENT_PURPOSE,
+          description: ROUTENOTE_PAYMENT_DESCRIPTION,
+          amount: ROUTENOTE_ACCESS_FEE_ZMW,
+          currency: ROUTENOTE_CURRENCY,
+          paymentMethod: mmMethod,
+          phoneNumber: normalizedPhone,
+          status: 'pending',
+          providerTransactionId: providerTxId || undefined,
+          statusMessage: merchantInstructions,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+        sbToken
+      );
+
+      res.json({
+        configured: true,
+        status: 'pending',
+        amount: ROUTENOTE_ACCESS_FEE_ZMW,
+        currency: ROUTENOTE_CURRENCY,
+        paymentReference,
+        providerTransactionId: providerTxId || undefined,
+        merchantInstructions,
+        message: 'Check your phone and enter your Mobile Money PIN to pay K150 and permanently unlock RouteNote access.',
+      });
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Unable to reach Lipila payment gateway.',
+      });
+    }
+  }));
+
+  app.get('/api/payments/lipila/routenote/status/:referenceId', requireFirebaseAuth, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    const referenceId = String(req.params.referenceId || '').trim();
+    const sbToken = extractSupabaseToken(req);
+    const tx = await getRouteNoteTransaction(referenceId, sbToken);
+    if (!tx) {
+      res.status(404).json({ error: 'RouteNote payment reference not found.' });
+      return;
+    }
+    if (tx.userId !== req.uid && !isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Not authorized to verify this RouteNote payment.' });
+      return;
+    }
+
+    if (tx.status === 'paid') {
+      const entitlement = await getRouteNoteEntitlement(tx.userId, sbToken);
+      res.json({
+        status: 'paid',
+        verified: true,
+        amount: tx.amount,
+        currency: tx.currency,
+        entitlement,
+        paymentReference: tx.paymentReference,
+      });
+      return;
+    }
+
+    if (tx.status !== 'pending') {
+      res.json({
+        status: tx.status,
+        verified: false,
+        amount: tx.amount,
+        currency: tx.currency,
+        failureReason: tx.failureReason || tx.statusMessage || `Payment ${tx.status}.`,
+        paymentReference: tx.paymentReference,
+      });
+      return;
+    }
+
+    const gw = await queryLipilaGatewayTransaction(referenceId, ROUTENOTE_ACCESS_FEE_ZMW, tx.providerTransactionId);
+    const nowIso = new Date().toISOString();
+
+    if (gw.ok && gw.status === 'paid' && gw.amount >= ROUTENOTE_ACCESS_FEE_ZMW) {
+      if (
+        tx.currency.toUpperCase() !== ROUTENOTE_CURRENCY ||
+        (gw.currency && gw.currency.toUpperCase() !== ROUTENOTE_CURRENCY)
+      ) {
+        res.status(400).json({
+          status: 'failed',
+          verified: false,
+          failureReason: `Currency mismatch. Expected ${ROUTENOTE_CURRENCY}.`,
+          paymentReference: tx.paymentReference,
+        });
+        return;
+      }
+
+      tx.status = 'paid';
+      tx.providerTransactionId = gw.providerTransactionId || tx.providerTransactionId;
+      tx.verifiedAt = nowIso;
+      tx.updatedAt = nowIso;
+      tx.statusMessage = 'RouteNote K150 payment verified by Lipila. Permanent access unlocked!';
+      await saveRouteNoteTransaction(tx, sbToken);
+
+      const grantRes = await grantPermanentRouteNoteAccessFromVerifiedPayment({
+        tx,
+        providerTransactionId: tx.providerTransactionId,
+        sbToken,
+      });
+      if (!grantRes.ok) {
+        res.status(409).json({
+          status: 'failed',
+          verified: false,
+          failureReason: grantRes.error || 'Could not bind payment to artist account.',
+          paymentReference: tx.paymentReference,
+        });
+        return;
+      }
+
+      void sendWebPushToTopic('admin', {
+        title: `RouteNote Unlocked: K${ROUTENOTE_ACCESS_FEE_ZMW} ZMW`,
+        body: `${tx.displayName || tx.userEmail} permanently unlocked RouteNote Distribution access via ${tx.paymentMethod}.`,
+        url: '/admin',
+        category: 'payment',
+        tag: `rn-${tx.paymentReference}`,
+      }).catch(() => {});
+
+      void recordServerActivityLog({
+        actionType: 'routenote_access_unlocked',
+        userId: tx.userId,
+        targetType: 'routenote_access',
+        affectedRecordId: tx.paymentReference,
+        details: `${tx.displayName || tx.userEmail} permanently unlocked RouteNote Distribution access (K${ROUTENOTE_ACCESS_FEE_ZMW} ZMW) via ${tx.paymentMethod}.`,
+        newValues: JSON.stringify({
+          amount: ROUTENOTE_ACCESS_FEE_ZMW,
+          currency: ROUTENOTE_CURRENCY,
+          method: tx.paymentMethod,
+          accessGranted: true,
+        }),
+      }).catch(() => {});
+
+      res.json({
+        status: 'paid',
+        verified: true,
+        amount: tx.amount,
+        currency: tx.currency,
+        entitlement: grantRes.entitlement,
+        paymentReference: tx.paymentReference,
+        message: 'Payment verified! Permanent RouteNote Distribution access is now active.',
+      });
+      return;
+    }
+
+    if (gw.ok && gw.status !== 'pending') {
+      tx.status = gw.status;
+      tx.failureReason = gw.message || `Payment ${gw.status}.`;
+      tx.statusMessage = tx.failureReason;
+      tx.updatedAt = nowIso;
+      await saveRouteNoteTransaction(tx, sbToken);
+      res.json({
+        status: tx.status,
+        verified: false,
+        amount: tx.amount,
+        currency: tx.currency,
+        failureReason: tx.failureReason,
+        paymentReference: tx.paymentReference,
+      });
+      return;
+    }
+
+    res.json({
+      status: 'pending',
+      verified: false,
+      gatewayLookupFailed: !gw.ok,
+      gatewayHttpStatus: gw.httpStatus,
+      amount: tx.amount,
+      currency: tx.currency,
+      message: gw.message || 'Waiting for payment confirmation from Lipila...',
+      paymentReference: tx.paymentReference,
+    });
+  }));
+
+  app.get('/api/admin/routenote', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Administrator access required.' });
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    const sbToken = extractSupabaseToken(req);
+    const [entitlements, transactions, nativeTableConnected] = await Promise.all([
+      listRouteNoteEntitlements(sbToken),
+      listAllRouteNoteTransactions(sbToken),
+      isNativeRouteNoteTableAvailable(sbToken),
+    ]);
+
+    const paidTxs = transactions.filter((t) => t.status === 'paid');
+    const pendingTxs = transactions.filter((t) => t.status === 'pending');
+    const failedTxs = transactions.filter((t) =>
+      ['failed', 'insufficient_funds', 'declined', 'cancelled', 'timeout'].includes(t.status)
+    );
+
+    res.json({
+      nativeTableConnected,
+      feeZmw: ROUTENOTE_ACCESS_FEE_ZMW,
+      summary: {
+        totalUnlockedArtists: entitlements.filter((e) => e.accessGranted).length,
+        totalPaidPayments: paidTxs.length,
+        totalRevenueZmw: paidTxs.reduce((sum, t) => sum + (Number(t.amount) || 0), 0),
+        pendingTransactions: pendingTxs.length,
+        failedTransactions: failedTxs.length,
+        manualGrants: entitlements.filter((e) => e.accessGranted && e.paymentStatus === 'admin_grant').length,
+      },
+      entitlements,
+      transactions,
+    });
+  }));
+
+  app.post('/api/admin/routenote/:userId/access', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Administrator access required.' });
+      return;
+    }
+    const targetUserId = String(req.params.userId || '').trim();
+    if (!targetUserId || targetUserId.length > 160) {
+      res.status(400).json({ error: 'Valid target artist user ID is required.' });
+      return;
+    }
+    const body = (req.body || {}) as {
+      action?: 'grant' | 'revoke';
+      reason?: string;
+      artistId?: string;
+      userEmail?: string;
+      displayName?: string;
+    };
+    const action = body.action === 'revoke' ? 'revoke' : body.action === 'grant' ? 'grant' : null;
+    if (!action) {
+      res.status(400).json({ error: 'Action must be "grant" or "revoke".' });
+      return;
+    }
+    const reason = String(body.reason || '').trim();
+    if (reason.length < 4) {
+      res.status(400).json({ error: 'Please provide an audit reason (at least 4 characters).' });
+      return;
+    }
+
+    const sbToken = extractSupabaseToken(req);
+    const updated = await adminSetRouteNoteAccess({
+      userId: targetUserId,
+      artistId: body.artistId,
+      userEmail: body.userEmail,
+      displayName: body.displayName,
+      action,
+      adminEmail: req.userEmail || 'admin',
+      reason,
+      sbToken,
+    });
+
+    await Promise.allSettled([
+      recordServerAdminLog({
+        adminId: req.uid || 'admin',
+        adminEmail: req.userEmail || 'admin',
+        action: action === 'grant' ? 'routenote_access_manual_grant' : 'routenote_access_manual_revoke',
+        targetType: 'routenote_access',
+        targetId: targetUserId,
+        details: `${action === 'grant' ? 'Granted' : 'Revoked'} RouteNote portal access for ${updated.displayName || updated.userEmail || targetUserId}. Reason: ${reason} (payment status preserved as "${updated.paymentStatus}")`,
+      }),
+      recordServerActivityLog({
+        actionType: action === 'grant' ? 'routenote_access_granted_by_admin' : 'routenote_access_revoked_by_admin',
+        userId: targetUserId,
+        adminId: req.uid || 'admin',
+        adminEmail: req.userEmail || 'admin',
+        targetType: 'routenote_access',
+        affectedRecordId: targetUserId,
+        details: `Admin ${action === 'grant' ? 'granted' : 'revoked'} RouteNote portal access: ${reason}`,
+        newValues: JSON.stringify({
+          accessGranted: updated.accessGranted,
+          paymentStatus: updated.paymentStatus,
+          reason,
+        }),
+      }),
+    ]);
+
+    res.json({ ok: true, entitlement: updated });
   }));
 
   // --- Geo Detection (All African Countries & Currency Auto-Detect) ---

@@ -63,10 +63,12 @@ import { AdminDownloadsSection } from '../admin/AdminDownloadsSection';
 import { AdminMetaSection } from '../admin/AdminMetaSection';
 import { AdminFacebookPagesSection } from '../admin/AdminFacebookPagesSection';
 import { AdminSharingSection } from '../admin/AdminSharingSection';
+import { AdminPodcastYouTubeChannels } from '../admin/AdminPodcastYouTubeChannels';
 import { AdminSupabaseSection } from '../admin/AdminSupabaseSection';
 import { AdminContentManagementSection } from '../admin/AdminContentManagementSection';
 import { AdminMembershipAndPushSection } from '../admin/AdminMembershipAndPushSection';
 import { AdminAppCreator24Section } from '../admin/AdminAppCreator24Section';
+import { AdminRouteNoteSection } from '../admin/AdminRouteNoteSection';
 import heroStageImg from '../../assets/images/hero_zedvevo_stage_1797167434927.jpg';
 import {
   uploadDeviceFile,
@@ -124,6 +126,7 @@ import { fetchServerAuditLogs } from '../../services/auditLogService';
 export const AdminDashboard: React.FC = () => {
   const {
     isAdmin,
+    firebaseUser,
     profiles,
     allUsers,
     artistProfiles,
@@ -228,6 +231,7 @@ export const AdminDashboard: React.FC = () => {
     | 'reports'
     | 'users'
     | 'finance'
+    | 'routenote'
     | 'appcreator24'
     | 'supabase'
     | 'logs'
@@ -845,7 +849,7 @@ export const AdminDashboard: React.FC = () => {
   };
 
   useEffect(() => {
-    if (!isAdmin) return;
+    if (!isAdmin || !firebaseUser?.uid) return;
     if (tab === 'overview') {
       void loadStorageStats();
       void loadLipilaLedger();
@@ -890,7 +894,7 @@ export const AdminDashboard: React.FC = () => {
     } else if (tab === 'users' || tab === 'logs' || tab === 'reports') {
       void refreshAdminDashboardData();
     }
-  }, [tab, isAdmin]);
+  }, [tab, isAdmin, firebaseUser?.uid]);
 
   // Real-time SSE sync + automatic background check while pending Lipila payments exist
   useEffect(() => {
@@ -1902,6 +1906,7 @@ export const AdminDashboard: React.FC = () => {
     { id: 'sharing', label: 'WhatsApp & Previews', icon: Globe },
     { id: 'content', label: 'Music, Videos & Feed', icon: Music },
     { id: 'finance', label: 'Payments & Lipila', icon: DollarSign },
+    { id: 'routenote', label: 'RouteNote Access', icon: Globe },
     { id: 'appcreator24', label: 'AppCreator24 & Phone', icon: Smartphone },
     { id: 'supabase', label: 'Supabase Sync', icon: Database },
     { id: 'logs', label: 'Audit Logs', icon: History },
@@ -3208,6 +3213,7 @@ export const AdminDashboard: React.FC = () => {
       {/* PODCASTS BY ZEDVEVO MANAGEMENT */}
       {tab === 'podcasts' && (
         <div className="space-y-6">
+          <AdminPodcastYouTubeChannels onSuccess={showSuccess} onError={showError} />
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Create / Edit Podcast Show */}
             <form onSubmit={handleSavePodcastShow} className="ios-card p-6 space-y-3">
@@ -6997,6 +7003,36 @@ export const AdminDashboard: React.FC = () => {
 
       {tab === 'sharing' && <AdminSharingSection onSuccess={showSuccess} onError={(msg) => showError(msg, msg)} />}
 
+      {tab === 'routenote' && (
+        <AdminRouteNoteSection
+          users={Array.from(
+            new Map(
+              [
+                ...allUsers.map((u) => [
+                  u.uid,
+                  {
+                    uid: u.uid,
+                    displayName: u.displayName || 'Artist',
+                    email: u.email || '',
+                    role: u.role,
+                  },
+                ] as const),
+                ...profiles.map((p) => [
+                  p.uid,
+                  {
+                    uid: p.uid,
+                    displayName: p.displayName || 'Artist',
+                    email: p.contactEmail || '',
+                    role: p.role,
+                  },
+                ] as const),
+              ]
+            ).values()
+          )}
+          onSuccess={showSuccess}
+          onError={showError}
+        />
+      )}
       {tab === 'appcreator24' && <AdminAppCreator24Section onSuccess={showSuccess} onError={showError} />}
 
       {tab === 'supabase' && <AdminSupabaseSection onSuccess={showSuccess} onError={showError} />}

@@ -1056,6 +1056,7 @@ interface ZedvevoContextType {
     | 'library'
     | 'video_download'
     | 'profile'
+    | 'routenote'
     | 'admin_dashboard'
     | null;
   sharedRouteEntity: { type: ShareContentType; id: string } | null;
@@ -1847,6 +1848,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     | 'library'
     | 'video_download'
     | 'profile'
+    | 'routenote'
     | 'admin_dashboard'
     | null
   >(null);
@@ -3562,6 +3564,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           setSharedRouteTab('video_download');
         } else if (cleanPath === '/profile' || tabParam === 'profile') {
           setSharedRouteTab('profile');
+        } else if (cleanPath === '/routenote' || tabParam === 'routenote') {
+          setSharedRouteTab('routenote');
         } else if (cleanPath === '/admin' || tabParam === 'admin_dashboard' || tabParam === 'admin') {
           setSharedRouteTab('admin_dashboard');
         }

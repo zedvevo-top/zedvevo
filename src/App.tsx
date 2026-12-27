@@ -32,6 +32,7 @@ const SearchView = lazy(() => import('./components/SearchView').then((m) => ({ d
 const DownloadCenterModal = lazy(() => import('./components/DownloadCenterModal').then((m) => ({ default: m.DownloadCenterModal })));
 const FacebookShareModal = lazy(() => import('./components/FacebookShareModal').then((m) => ({ default: m.FacebookShareModal })));
 const ContributeModal = lazy(() => import('./components/ContributeModal').then((m) => ({ default: m.ContributeModal })));
+const RouteNoteDistributionView = lazy(() => import('./components/views/RouteNoteDistributionView').then((m) => ({ default: m.RouteNoteDistributionView })));
 
 const ViewFallback = () => (
   <div className="max-w-5xl mx-auto px-4 py-10 space-y-4 animate-pulse">
@@ -65,6 +66,7 @@ const TAB_TO_PATH: Record<string, string> = {
   library: '/library',
   video_download: '/video-download',
   profile: '/profile',
+  routenote: '/routenote',
   admin_dashboard: '/admin',
 };
 
@@ -81,6 +83,7 @@ const TAB_PAGE_TITLES: Record<string, string> = {
   library: 'My Library & Downloads — Zedvevo',
   video_download: 'Zedvevo Video Download Center',
   profile: 'Profile & Account — Zedvevo',
+  routenote: 'RouteNote Distribution Access — Zedvevo',
   admin_dashboard: 'Zedvevo Admin Control Panel',
 };
 
@@ -524,6 +527,7 @@ function ZedvevoAppContent() {
         {activeTab === 'upload' && <ArtistDashboard setActiveTab={setActiveTab} defaultTab="upload_music" />}
         {activeTab === 'artist_dashboard' && <ArtistDashboard setActiveTab={setActiveTab} defaultTab="overview" />}
         {activeTab === 'admin_dashboard' && isAdmin && <AdminDashboard />}
+        {activeTab === 'routenote' && <RouteNoteDistributionView setActiveTab={setActiveTab} />}
         {activeTab === 'profile' && <ProfileView setActiveTab={setActiveTab} />}
         </Suspense>
       </main>

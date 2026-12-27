@@ -1,0 +1,167 @@
+import { auth } from '../firebase';
+import { getSupabaseAccessToken } from '../lib/supabase';
+import type {
+  MobileMoneyNetwork,
+  RouteNoteAccessRecord,
+  RouteNoteAdminOverview,
+  RouteNotePaymentStatus,
+  RouteNoteStatusResponse,
+} from '../types';
+
+async function getAuthHeaders(): Promise<Record<string, string>> {
+  if (typeof auth.authStateReady === 'function') {
+    await auth.authStateReady().catch(() => {});
+  }
+  let user = auth.currentUser;
+  if (!user) {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    user = auth.currentUser;
+  }
+  if (!user) {
+    throw new Error('Please sign in with your Zedvevo artist account first.');
+  }
+  const token = await user.getIdToken();
+  const sbToken = await getSupabaseAccessToken().catch(() => null);
+  return {
+    Authorization: `Bearer ${token}`,
+    ...(sbToken ? { 'X-Supabase-Access-Token': sbToken } : {}),
+  };
+}
+
+export async function fetchMyRouteNoteStatusApi(): Promise<RouteNoteStatusResponse> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/routenote/status', { headers, cache: 'no-store' });
+  const data = (await res.json().catch(() => ({}))) as RouteNoteStatusResponse & { error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || 'Failed to verify RouteNote access status.');
+  }
+  return data;
+}
+
+export async function initiateRouteNotePaymentApi(params: {
+  paymentMode: 'mobile_money' | 'card';
+  method?: MobileMoneyNetwork;
+  phoneNumber?: string;
+  countryCode?: string;
+  countryName?: string;
+  customerName?: string;
+  customerEmail?: string;
+  city?: string;
+}): Promise<{
+  configured?: boolean;
+  alreadyUnlocked?: boolean;
+  entitlement?: RouteNoteAccessRecord | null;
+  status: string;
+  amount: number;
+  currency: string;
+  paymentReference?: string;
+  providerTransactionId?: string;
+  checkoutUrl?: string;
+  merchantInstructions?: string;
+  message?: string;
+  error?: string;
+}> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/payments/lipila/initiate-routenote', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify(params),
+  });
+  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!res.ok) {
+    if (res.status === 409 && data.alreadyUnlocked) {
+      return {
+        alreadyUnlocked: true,
+        entitlement: (data.entitlement as RouteNoteAccessRecord) || null,
+        status: 'paid',
+        amount: 150,
+        currency: 'ZMW',
+        message: String(data.message || 'Your permanent RouteNote access is already active.'),
+      };
+    }
+    throw new Error(String(data.error || data.message || 'Could not start K150 Lipila payment.'));
+  }
+  return {
+    configured: Boolean(data.configured ?? true),
+    alreadyUnlocked: Boolean(data.alreadyUnlocked),
+    entitlement: (data.entitlement as RouteNoteAccessRecord | null) || null,
+    status: String(data.status || 'pending'),
+    amount: Number(data.amount ?? 150),
+    currency: String(data.currency || 'ZMW'),
+    paymentReference: data.paymentReference ? String(data.paymentReference) : undefined,
+    providerTransactionId: data.providerTransactionId ? String(data.providerTransactionId) : undefined,
+    checkoutUrl: data.checkoutUrl ? String(data.checkoutUrl) : undefined,
+    merchantInstructions: data.merchantInstructions ? String(data.merchantInstructions) : undefined,
+    message: data.message ? String(data.message) : undefined,
+  };
+}
+
+export async function pollRouteNotePaymentStatusApi(referenceId: string): Promise<{
+  status: RouteNotePaymentStatus;
+  verified: boolean;
+  amount?: number;
+  currency?: string;
+  paymentReference: string;
+  entitlement?: RouteNoteAccessRecord | null;
+  failureReason?: string;
+  message?: string;
+  gatewayLookupFailed?: boolean;
+  gatewayHttpStatus?: number;
+}> {
+  const headers = await getAuthHeaders();
+  const res = await fetch(`/api/payments/lipila/routenote/status/${encodeURIComponent(referenceId)}`, {
+    headers,
+    cache: 'no-store',
+  });
+  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!res.ok) {
+    throw new Error(String(data.error || 'Unable to verify RouteNote payment status.'));
+  }
+  return {
+    status: (String(data.status || 'pending') as RouteNotePaymentStatus),
+    verified: Boolean(data.verified),
+    amount: data.amount !== undefined ? Number(data.amount) : undefined,
+    currency: data.currency ? String(data.currency) : undefined,
+    paymentReference: String(data.paymentReference || referenceId),
+    entitlement: (data.entitlement as RouteNoteAccessRecord | null) || null,
+    failureReason: data.failureReason ? String(data.failureReason) : undefined,
+    message: data.message ? String(data.message) : undefined,
+    gatewayLookupFailed: Boolean(data.gatewayLookupFailed),
+    gatewayHttpStatus: data.gatewayHttpStatus !== undefined ? Number(data.gatewayHttpStatus) : undefined,
+  };
+}
+
+export async function fetchAdminRouteNoteOverviewApi(): Promise<RouteNoteAdminOverview> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/admin/routenote', { headers, cache: 'no-store' });
+  const data = (await res.json().catch(() => ({}))) as RouteNoteAdminOverview & { error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || 'Failed to load RouteNote admin management records.');
+  }
+  return data;
+}
+
+export async function adminUpdateRouteNoteAccessApi(params: {
+  userId: string;
+  artistId?: string;
+  userEmail?: string;
+  displayName?: string;
+  action: 'grant' | 'revoke';
+  reason: string;
+}): Promise<RouteNoteAccessRecord> {
+  const headers = await getAuthHeaders();
+  const res = await fetch(`/api/admin/routenote/${encodeURIComponent(params.userId)}/access`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify(params),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    entitlement?: RouteNoteAccessRecord;
+    error?: string;
+  };
+  if (!res.ok || !data.entitlement) {
+    throw new Error(data.error || 'Could not update RouteNote access.');
+  }
+  return data.entitlement;
+}

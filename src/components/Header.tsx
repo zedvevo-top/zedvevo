@@ -25,6 +25,7 @@ import {
   Share2,
   Check,
   Heart,
+  Disc3,
 } from 'lucide-react';
 import { useZedvevo } from '../context/ZedvevoContext';
 import { SmartImage } from './SmartImage';
@@ -566,6 +567,13 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                         </button>
                         <button
                           type="button"
+                          onClick={() => navigateTo('routenote')}
+                          className="w-full text-left px-4 py-2.5 text-xs font-bold text-[#93C5FD] hover:bg-[#236BCE]/25 flex items-center gap-2.5"
+                        >
+                          <Disc3 className="w-4 h-4 text-[#6BA8FF]" /> RouteNote Distribution
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => navigateTo('videos')}
                           className="w-full text-left px-4 py-2.5 text-xs font-semibold text-blue-50 hover:bg-white/10 flex items-center gap-2.5"
                         >
@@ -720,6 +728,19 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                 >
                   <Crown className="w-4 h-4 text-[#6BA8FF]" />
                   <span>Artist & Creator Studio</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => navigateTo('routenote')}
+                  className={`w-full text-left px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-3 transition-colors ${
+                    activeTab === 'routenote'
+                      ? 'bg-[#236BCE] text-white shadow-[0_0_16px_rgba(35,107,206,0.45)]'
+                      : 'bg-[#236BCE]/15 text-[#B6D4FF] hover:bg-[#236BCE]/30'
+                  }`}
+                >
+                  <Disc3 className="w-4 h-4 text-[#6BA8FF]" />
+                  <span>RouteNote Distribution</span>
                 </button>
 
                 <button

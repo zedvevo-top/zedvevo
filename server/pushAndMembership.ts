@@ -1,10 +1,12 @@
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import * as webpushNamespace from 'web-push';
 const webpush = ((webpushNamespace as unknown as { default?: typeof webpushNamespace }).default ?? webpushNamespace) as typeof webpushNamespace;
 import {
   fetchExistingSupabasePayload,
-  getSupabaseWriteClient,
   readEncryptedServerConfigFromSupabase,
+  resolveWriteClient,
   writeEncryptedServerConfigToSupabase,
 } from './supabaseService.ts';
 
@@ -109,10 +111,14 @@ const SUPABASE_MEM_TXS_KEY = 'membership_transactions_v1';
 const MAX_SUBS_PER_TOPIC = 1000;
 const MAX_RECENT_ALERTS = 60;
 
+const VAPID_DISK_FILE = path.join(process.cwd(), '.zedvevo-data', 'vapid-keys.json');
+const SUBSCRIPTIONS_SYNC_TTL_MS = 10_000;
+
 // Runtime state (hydrated from Supabase app_settings on first access)
 let vapidKeys: { publicKey: string; privateKey: string; subject: string } | null = null;
 let vapidInitPromise: Promise<{ publicKey: string; privateKey: string; subject: string }> | null = null;
 let subscriptionsHydrated = false;
+let lastSubscriptionsSyncAt = 0;
 let membershipsHydrated = false;
 let memTxsHydrated = false;
 
@@ -170,12 +176,16 @@ function decryptJson<T>(payload: string): T | null {
   }
 }
 
-async function upsertSupabaseAppSetting(id: string, payload: Record<string, unknown>): Promise<boolean> {
-  const writer = getSupabaseWriteClient();
-  if (!writer) return false;
+async function upsertSupabaseAppSetting(
+  id: string,
+  payload: Record<string, unknown>,
+  sbToken?: string
+): Promise<boolean> {
+  const writeCtx = resolveWriteClient(sbToken);
+  if (!writeCtx) return false;
   try {
     const nowIso = new Date().toISOString();
-    const { error } = await writer.from('app_settings').upsert(
+    const { error } = await writeCtx.client.from('app_settings').upsert(
       [
         {
           id,
@@ -228,6 +238,28 @@ export async function ensureVapidKeys(sbToken?: string): Promise<{ publicKey: st
       // Generate fresh keys below
     }
 
+    // Check local server disk cache before generating new keys so restarts keep existing subscriptions valid
+    try {
+      if (fs.existsSync(VAPID_DISK_FILE)) {
+        const raw = JSON.parse(fs.readFileSync(VAPID_DISK_FILE, 'utf8')) as {
+          publicKey?: string;
+          privateKey?: string;
+          subject?: string;
+        };
+        if (raw?.publicKey && raw?.privateKey) {
+          vapidKeys = {
+            publicKey: raw.publicKey,
+            privateKey: raw.privateKey,
+            subject: raw.subject || envSubject,
+          };
+          webpush.setVapidDetails(vapidKeys.subject, vapidKeys.publicKey, vapidKeys.privateKey);
+          return vapidKeys;
+        }
+      }
+    } catch {
+      // Fall through to generation
+    }
+
     const generated = webpush.generateVAPIDKeys();
     vapidKeys = {
       publicKey: generated.publicKey,
@@ -235,6 +267,14 @@ export async function ensureVapidKeys(sbToken?: string): Promise<{ publicKey: st
       subject: envSubject,
     };
     webpush.setVapidDetails(vapidKeys.subject, vapidKeys.publicKey, vapidKeys.privateKey);
+
+    try {
+      const dir = path.dirname(VAPID_DISK_FILE);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(VAPID_DISK_FILE, JSON.stringify(vapidKeys, null, 2), { mode: 0o600 });
+    } catch {
+      // Non-fatal on read-only hosts
+    }
 
     // Best-effort encrypted persistence to Supabase so subscriptions survive restarts
     try {
@@ -245,7 +285,7 @@ export async function ensureVapidKeys(sbToken?: string): Promise<{ publicKey: st
         sbToken ? { userAccessToken: sbToken } : undefined
       );
     } catch {
-      // Keep in-memory keys active for this process
+      // Keep in-memory + disk keys active
     }
 
     return vapidKeys;
@@ -258,29 +298,58 @@ export async function ensureVapidKeys(sbToken?: string): Promise<{ publicKey: st
   }
 }
 
-async function hydrateSubscriptions(): Promise<void> {
-  if (subscriptionsHydrated) return;
-  subscriptionsHydrated = true;
+async function hydrateSubscriptions(force = false, sbToken?: string): Promise<void> {
+  const now = Date.now();
+  if (subscriptionsHydrated && !force && now - lastSubscriptionsSyncAt < SUBSCRIPTIONS_SYNC_TTL_MS) {
+    return;
+  }
   try {
-    const row = await fetchExistingSupabasePayload('app_settings', SUPABASE_PUSH_SUBS_KEY);
+    const row = await fetchExistingSupabasePayload(
+      'app_settings',
+      SUPABASE_PUSH_SUBS_KEY,
+      sbToken ? { userAccessToken: sbToken } : undefined
+    );
     if (row && Array.isArray(row.subscriptions)) {
-      pushSubscriptions = (row.subscriptions as StoredPushSubscription[]).filter(
-        (s) => s && typeof s.endpoint === 'string' && s.endpoint.startsWith('https://') && s.keys?.p256dh && s.keys?.auth
-      );
+      const merged = new Map<string, StoredPushSubscription>();
+      for (const s of pushSubscriptions) {
+        if (s?.endpoint && s?.keys?.p256dh && s?.keys?.auth) {
+          merged.set(`${s.topic}::${s.endpoint}`, s);
+        }
+      }
+      for (const s of row.subscriptions as StoredPushSubscription[]) {
+        if (s && typeof s.endpoint === 'string' && s.endpoint.startsWith('https://') && s.keys?.p256dh && s.keys?.auth) {
+          merged.set(`${s.topic}::${s.endpoint}`, s);
+        }
+      }
+      pushSubscriptions = Array.from(merged.values());
     }
     if (row && Array.isArray(row.recentAlerts)) {
-      recentAlerts = (row.recentAlerts as RecentPushAlert[]).slice(0, MAX_RECENT_ALERTS);
+      const alertMap = new Map<string, RecentPushAlert>();
+      for (const a of [...recentAlerts, ...(row.recentAlerts as RecentPushAlert[])]) {
+        if (a?.id && !alertMap.has(a.id)) alertMap.set(a.id, a);
+      }
+      recentAlerts = Array.from(alertMap.values())
+        .sort((a, b) => Date.parse(b.createdAt || '') - Date.parse(a.createdAt || ''))
+        .slice(0, MAX_RECENT_ALERTS);
     }
+    subscriptionsHydrated = true;
+    lastSubscriptionsSyncAt = Date.now();
   } catch {
-    // Keep in-memory store
+    subscriptionsHydrated = true;
   }
 }
 
-async function persistSubscriptions(): Promise<void> {
-  await upsertSupabaseAppSetting(SUPABASE_PUSH_SUBS_KEY, {
-    subscriptions: pushSubscriptions.slice(0, MAX_SUBS_PER_TOPIC * 2),
-    recentAlerts: recentAlerts.slice(0, MAX_RECENT_ALERTS),
-  });
+async function persistSubscriptions(sbToken?: string): Promise<boolean> {
+  const ok = await upsertSupabaseAppSetting(
+    SUPABASE_PUSH_SUBS_KEY,
+    {
+      subscriptions: pushSubscriptions.slice(0, MAX_SUBS_PER_TOPIC * 2),
+      recentAlerts: recentAlerts.slice(0, MAX_RECENT_ALERTS),
+    },
+    sbToken
+  );
+  if (ok) lastSubscriptionsSyncAt = Date.now();
+  return ok;
 }
 
 function isSafePushEndpoint(endpoint: string): boolean {
@@ -314,8 +383,9 @@ export async function savePushSubscription(input: {
   userId?: string;
   userEmail?: string;
   deviceLabel?: string;
-}): Promise<{ ok: boolean; error?: string; id?: string }> {
-  await hydrateSubscriptions();
+  sbToken?: string;
+}): Promise<{ ok: boolean; error?: string; id?: string; persistedToDb?: boolean }> {
+  await hydrateSubscriptions(true, input.sbToken);
   const endpoint = (input.endpoint || '').trim();
   const p256dh = (input.keys?.p256dh || '').trim();
   const auth = (input.keys?.auth || '').trim();
@@ -356,12 +426,16 @@ export async function savePushSubscription(input: {
     }
   }
 
-  await persistSubscriptions().catch(() => {});
-  return { ok: true, id };
+  const persistedToDb = await persistSubscriptions(input.sbToken).catch(() => false);
+  return { ok: true, id, persistedToDb };
 }
 
-export async function removePushSubscription(endpoint: string, topic?: PushTopic): Promise<boolean> {
-  await hydrateSubscriptions();
+export async function removePushSubscription(
+  endpoint: string,
+  topic?: PushTopic,
+  sbToken?: string
+): Promise<boolean> {
+  await hydrateSubscriptions(true, sbToken);
   const clean = (endpoint || '').trim();
   if (!clean) return false;
   const before = pushSubscriptions.length;
@@ -369,33 +443,37 @@ export async function removePushSubscription(endpoint: string, topic?: PushTopic
     (s) => !(s.endpoint === clean && (!topic || s.topic === topic))
   );
   if (pushSubscriptions.length !== before) {
-    await persistSubscriptions().catch(() => {});
+    await persistSubscriptions(sbToken).catch(() => {});
     return true;
   }
   return false;
 }
 
-export async function getPushStats(): Promise<{
+export async function getPushStats(sbToken?: string): Promise<{
   adminDevices: number;
   contentDevices: number;
+  vapidPublicKey: string;
   recentAlerts: RecentPushAlert[];
 }> {
-  await hydrateSubscriptions();
+  await hydrateSubscriptions(true, sbToken);
+  const keys = await ensureVapidKeys(sbToken);
   const adminDevices = pushSubscriptions.filter((s) => s.topic === 'admin').length;
   const contentDevices = pushSubscriptions.filter((s) => s.topic === 'content').length;
   return {
     adminDevices,
     contentDevices,
+    vapidPublicKey: keys.publicKey,
     recentAlerts: recentAlerts.slice(0, 30),
   };
 }
 
 export async function sendWebPushToTopic(
   topic: PushTopic,
-  payload: PushNotificationPayload
-): Promise<{ sent: number; failed: number; pruned: number }> {
-  await hydrateSubscriptions();
-  const keys = await ensureVapidKeys();
+  payload: PushNotificationPayload,
+  sbToken?: string
+): Promise<{ sent: number; failed: number; pruned: number; targetDevices: number }> {
+  await hydrateSubscriptions(true, sbToken);
+  const keys = await ensureVapidKeys(sbToken);
   webpush.setVapidDetails(keys.subject, keys.publicKey, keys.privateKey);
 
   const targets = pushSubscriptions.filter((s) => s.topic === topic);
@@ -465,8 +543,8 @@ export async function sendWebPushToTopic(
     recentAlerts = recentAlerts.slice(0, MAX_RECENT_ALERTS);
   }
 
-  await persistSubscriptions().catch(() => {});
-  return { sent, failed, pruned: expiredIds.size };
+  await persistSubscriptions(sbToken).catch(() => {});
+  return { sent, failed, pruned: expiredIds.size, targetDevices: targets.length };
 }
 
 // ============================================================
@@ -492,25 +570,34 @@ async function persistMemberships(): Promise<void> {
   });
 }
 
-async function hydrateMembershipTxs(): Promise<void> {
-  if (memTxsHydrated) return;
-  memTxsHydrated = true;
+async function hydrateMembershipTxs(force = false, sbToken?: string): Promise<void> {
+  if (memTxsHydrated && !force) return;
   try {
-    const row = await fetchExistingSupabasePayload('app_settings', SUPABASE_MEM_TXS_KEY);
+    const row = await fetchExistingSupabasePayload(
+      'app_settings',
+      SUPABASE_MEM_TXS_KEY,
+      sbToken ? { userAccessToken: sbToken } : undefined
+    );
     if (row && row.transactions && typeof row.transactions === 'object') {
-      membershipTransactions = row.transactions as Record<string, PendingMembershipTx>;
+      membershipTransactions = {
+        ...(row.transactions as Record<string, PendingMembershipTx>),
+        ...membershipTransactions,
+      };
     }
+    memTxsHydrated = true;
   } catch {
-    // Keep in-memory store
+    memTxsHydrated = true;
   }
 }
 
-async function persistMembershipTxs(): Promise<void> {
+async function persistMembershipTxs(sbToken?: string): Promise<void> {
   const entries = Object.entries(membershipTransactions).slice(-500);
   membershipTransactions = Object.fromEntries(entries);
-  await upsertSupabaseAppSetting(SUPABASE_MEM_TXS_KEY, {
-    transactions: membershipTransactions,
-  });
+  await upsertSupabaseAppSetting(
+    SUPABASE_MEM_TXS_KEY,
+    { transactions: membershipTransactions },
+    sbToken
+  );
 }
 
 export function isMembershipRecordActive(rec?: ArtistMembershipRecord | null): boolean {
@@ -697,16 +784,29 @@ export async function claimFreeArtwork(
   return { ok: true, membership: rec, request };
 }
 
-export async function saveMembershipTransaction(tx: PendingMembershipTx): Promise<void> {
-  await hydrateMembershipTxs();
+export async function saveMembershipTransaction(
+  tx: PendingMembershipTx,
+  sbToken?: string
+): Promise<void> {
+  await hydrateMembershipTxs(false, sbToken);
   membershipTransactions[tx.paymentReference] = tx;
-  await persistMembershipTxs().catch(() => {});
+  await persistMembershipTxs(sbToken).catch(() => {});
 }
 
-export async function getMembershipTransaction(referenceId: string): Promise<PendingMembershipTx | null> {
+export async function getMembershipTransaction(
+  referenceId: string,
+  sbToken?: string
+): Promise<PendingMembershipTx | null> {
   if (!referenceId) return null;
-  await hydrateMembershipTxs();
+  await hydrateMembershipTxs(false, sbToken);
   return membershipTransactions[referenceId] || null;
+}
+
+export async function listAllMembershipTxs(sbToken?: string): Promise<PendingMembershipTx[]> {
+  await hydrateMembershipTxs(true, sbToken);
+  return Object.values(membershipTransactions).sort(
+    (a, b) => Date.parse(b.verifiedAt || b.updatedAt || b.createdAt || '') - Date.parse(a.verifiedAt || a.updatedAt || a.createdAt || '')
+  );
 }
 
 export type { PendingMembershipTx };

@@ -1214,6 +1214,87 @@ export interface UploadPayment {
   updatedAt?: unknown;
 }
 
+export type RouteNotePaymentStatus =
+  | 'pending'
+  | 'paid'
+  | 'insufficient_funds'
+  | 'declined'
+  | 'cancelled'
+  | 'timeout'
+  | 'failed';
+
+export interface RouteNoteAccessRecord {
+  id: string;
+  userId: string;
+  artistId: string;
+  paymentId?: string;
+  amount: number;
+  currency: string;
+  paymentReference: string;
+  paymentStatus: 'unpaid' | 'pending' | 'paid' | 'failed' | 'cancelled' | 'timeout' | 'admin_grant';
+  paymentMethod?: string;
+  providerTransactionId?: string;
+  userEmail?: string;
+  displayName?: string;
+  accessGranted: boolean;
+  accessGrantedAt?: string;
+  revokedAt?: string;
+  grantedBy?: string;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RouteNoteTransactionRecord {
+  id: string;
+  paymentReference: string;
+  userId: string;
+  artistId: string;
+  userEmail: string;
+  displayName: string;
+  purpose: string;
+  description: string;
+  amount: number;
+  currency: string;
+  paymentMethod: string;
+  phoneNumber: string;
+  status: RouteNotePaymentStatus;
+  providerTransactionId?: string;
+  checkoutUrl?: string;
+  failureReason?: string;
+  statusMessage?: string;
+  verifiedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RouteNoteStatusResponse {
+  accessState: 'VERIFIED' | 'PENDING' | 'UNPAID';
+  statusLabel: string;
+  accessGranted: boolean;
+  feeZmw: number;
+  currency: string;
+  portalUrl: string;
+  entitlement: RouteNoteAccessRecord | null;
+  pendingTransaction: RouteNoteTransactionRecord | null;
+  transactions: RouteNoteTransactionRecord[];
+}
+
+export interface RouteNoteAdminOverview {
+  nativeTableConnected: boolean;
+  feeZmw: number;
+  summary: {
+    totalUnlockedArtists: number;
+    totalPaidPayments: number;
+    totalRevenueZmw: number;
+    pendingTransactions: number;
+    failedTransactions: number;
+    manualGrants: number;
+  };
+  entitlements: RouteNoteAccessRecord[];
+  transactions: RouteNoteTransactionRecord[];
+}
+
 export interface LipilaTransactionRecord {
   paymentReference: string;
   uploadId: string;

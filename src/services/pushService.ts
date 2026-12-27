@@ -1,4 +1,5 @@
 import { auth } from '../firebase';
+import { getSupabaseAccessToken } from '../lib/supabase';
 
 export type PushTopic = 'content' | 'admin';
 
@@ -18,6 +19,7 @@ export interface RecentPushAlertItem {
 export interface PushStatsResponse {
   adminDevices: number;
   contentDevices: number;
+  vapidPublicKey?: string;
   recentAlerts: RecentPushAlertItem[];
 }
 
@@ -33,15 +35,36 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
   return outputArray;
 }
 
-async function getOptionalAuthHeader(): Promise<Record<string, string>> {
-  try {
-    const user = auth.currentUser;
-    if (!user) return {};
-    const token = await user.getIdToken();
-    return token ? { Authorization: `Bearer ${token}` } : {};
-  } catch {
-    return {};
+function keysEqual(a: Uint8Array, b: ArrayBuffer | null): boolean {
+  if (!b || a.byteLength !== b.byteLength) return false;
+  const vb = new Uint8Array(b);
+  for (let i = 0; i < a.byteLength; i++) {
+    if (a[i] !== vb[i]) return false;
   }
+  return true;
+}
+
+async function getOptionalAuthHeader(forceWait = false): Promise<Record<string, string>> {
+  const headers: Record<string, string> = {};
+  try {
+    if (forceWait && typeof auth.authStateReady === 'function') {
+      await auth.authStateReady().catch(() => undefined);
+    }
+    const user = auth.currentUser;
+    if (user) {
+      const token = await user.getIdToken();
+      if (token) headers.Authorization = `Bearer ${token}`;
+    }
+  } catch {
+    // Optional Firebase token
+  }
+  try {
+    const sbToken = await getSupabaseAccessToken();
+    if (sbToken) headers['X-Supabase-Access-Token'] = sbToken;
+  } catch {
+    // Optional Supabase token
+  }
+  return headers;
 }
 
 export function isPushSupported(): boolean {
@@ -69,6 +92,65 @@ export async function getActivePushSubscription(): Promise<PushSubscription | nu
   }
 }
 
+async function ensureSubscribedForTopic(topic: PushTopic): Promise<{
+  ok: boolean;
+  error?: string;
+  endpoint?: string;
+}> {
+  const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+  await navigator.serviceWorker.ready;
+
+  const keyRes = await fetch('/api/push/public-key', { cache: 'no-store' });
+  const keyData = (await keyRes.json().catch(() => ({}))) as { publicKey?: string; error?: string };
+  if (!keyRes.ok || !keyData.publicKey) {
+    return { ok: false, error: keyData.error || 'Could not load push notification server key.' };
+  }
+
+  const desiredKey = urlBase64ToUint8Array(keyData.publicKey);
+  let subscription = await reg.pushManager.getSubscription();
+  if (subscription) {
+    const currentKey = subscription.options?.applicationServerKey || null;
+    if (currentKey && !keysEqual(desiredKey, currentKey)) {
+      await subscription.unsubscribe().catch(() => {});
+      subscription = null;
+    }
+  }
+  if (!subscription) {
+    subscription = await reg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: desiredKey,
+    });
+  }
+
+  const subJson = subscription.toJSON();
+  const authHeaders = await getOptionalAuthHeader(true);
+  const res = await fetch('/api/push/subscribe', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...authHeaders,
+    },
+    body: JSON.stringify({
+      endpoint: subJson.endpoint,
+      keys: subJson.keys,
+      topic,
+      deviceLabel: typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 70) : 'Browser',
+    }),
+  });
+  const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+  if (!res.ok) {
+    return { ok: false, error: data.error || 'Could not register this device for push alerts.' };
+  }
+
+  try {
+    window.localStorage.setItem(`zedvevo_push_${topic}`, '1');
+  } catch {
+    // Ignore storage errors
+  }
+
+  return { ok: true, endpoint: subJson.endpoint };
+}
+
 export async function subscribeToPushNotifications(topic: PushTopic = 'content'): Promise<{
   ok: boolean;
   error?: string;
@@ -88,51 +170,7 @@ export async function subscribeToPushNotifications(topic: PushTopic = 'content')
             : 'Notification permission was dismissed.',
       };
     }
-
-    const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
-    await navigator.serviceWorker.ready;
-
-    const keyRes = await fetch('/api/push/public-key', { cache: 'no-store' });
-    const keyData = (await keyRes.json().catch(() => ({}))) as { publicKey?: string; error?: string };
-    if (!keyRes.ok || !keyData.publicKey) {
-      return { ok: false, error: keyData.error || 'Could not load push notification server key.' };
-    }
-
-    let subscription = await reg.pushManager.getSubscription();
-    if (!subscription) {
-      subscription = await reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(keyData.publicKey),
-      });
-    }
-
-    const subJson = subscription.toJSON();
-    const authHeaders = await getOptionalAuthHeader();
-    const res = await fetch('/api/push/subscribe', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...authHeaders,
-      },
-      body: JSON.stringify({
-        endpoint: subJson.endpoint,
-        keys: subJson.keys,
-        topic,
-        deviceLabel: typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 70) : 'Browser',
-      }),
-    });
-    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-    if (!res.ok) {
-      return { ok: false, error: data.error || 'Could not register this device for push alerts.' };
-    }
-
-    try {
-      window.localStorage.setItem(`zedvevo_push_${topic}`, '1');
-    } catch {
-      // Ignore storage errors
-    }
-
-    return { ok: true, endpoint: subJson.endpoint };
+    return await ensureSubscribedForTopic(topic);
   } catch (err) {
     return {
       ok: false,
@@ -141,15 +179,26 @@ export async function subscribeToPushNotifications(topic: PushTopic = 'content')
   }
 }
 
+export async function syncPushSubscriptionIfGranted(topic: PushTopic = 'content'): Promise<boolean> {
+  if (!isPushSupported() || Notification.permission !== 'granted') return false;
+  try {
+    const res = await ensureSubscribedForTopic(topic);
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 export async function unsubscribeFromPushNotifications(topic: PushTopic = 'content'): Promise<boolean> {
   if (!isPushSupported()) return false;
   try {
     const sub = await getActivePushSubscription();
     const endpoint = sub?.endpoint || '';
+    const authHeaders = await getOptionalAuthHeader(true);
     if (endpoint) {
       await fetch('/api/push/unsubscribe', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({ endpoint, topic }),
       }).catch(() => {});
     }
@@ -184,7 +233,7 @@ export async function triggerPushEventApi(payload: {
   topic?: PushTopic;
 }): Promise<boolean> {
   try {
-    const authHeaders = await getOptionalAuthHeader();
+    const authHeaders = await getOptionalAuthHeader(true);
     if (!authHeaders.Authorization) return false;
     const res = await fetch('/api/push/notify-event', {
       method: 'POST',
@@ -201,7 +250,7 @@ export async function triggerPushEventApi(payload: {
 }
 
 export async function fetchAdminPushStatsApi(): Promise<PushStatsResponse> {
-  const authHeaders = await getOptionalAuthHeader();
+  const authHeaders = await getOptionalAuthHeader(true);
   const res = await fetch('/api/admin/push/stats', {
     headers: { ...authHeaders },
     cache: 'no-store',
@@ -216,8 +265,9 @@ export async function sendAdminTestPushApi(topic: PushTopic): Promise<{
   sent: number;
   failed: number;
   pruned: number;
+  targetDevices?: number;
 }> {
-  const authHeaders = await getOptionalAuthHeader();
+  const authHeaders = await getOptionalAuthHeader(true);
   const res = await fetch('/api/admin/push/test', {
     method: 'POST',
     headers: {
@@ -231,6 +281,7 @@ export async function sendAdminTestPushApi(topic: PushTopic): Promise<{
     sent: number;
     failed: number;
     pruned: number;
+    targetDevices?: number;
     error?: string;
   };
   if (!res.ok) throw new Error(data.error || 'Failed to send test push notification.');
@@ -239,7 +290,7 @@ export async function sendAdminTestPushApi(topic: PushTopic): Promise<{
 
 export async function fetchRecentPushAlertsApi(): Promise<RecentPushAlertItem[]> {
   try {
-    const authHeaders = await getOptionalAuthHeader();
+    const authHeaders = await getOptionalAuthHeader(false);
     const res = await fetch('/api/push/recent', {
       headers: { ...authHeaders },
       cache: 'no-store',

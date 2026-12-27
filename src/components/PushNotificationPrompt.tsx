@@ -4,6 +4,7 @@ import {
   getNotificationPermission,
   isPushSupported,
   subscribeToPushNotifications,
+  syncPushSubscriptionIfGranted,
 } from '../services/pushService';
 
 const DISMISS_KEY = 'zedvevo_push_banner_dismissed_at';
@@ -17,6 +18,10 @@ export const PushNotificationPrompt: React.FC = () => {
   useEffect(() => {
     if (!isPushSupported()) return;
     const perm = getNotificationPermission();
+    if (perm === 'granted') {
+      void syncPushSubscriptionIfGranted('content');
+      return;
+    }
     if (perm !== 'default') return;
     try {
       const subscribed = window.localStorage.getItem('zedvevo_push_content') === '1';

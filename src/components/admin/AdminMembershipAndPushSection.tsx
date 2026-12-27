@@ -19,10 +19,12 @@ import {
 } from '../../services/membershipService';
 import {
   fetchAdminPushStatsApi,
+  getActivePushSubscription,
   getNotificationPermission,
   isPushSupported,
   sendAdminTestPushApi,
   subscribeToPushNotifications,
+  syncPushSubscriptionIfGranted,
   triggerPushEventApi,
   unsubscribeFromPushNotifications,
   type PushStatsResponse,
@@ -49,13 +51,7 @@ export const AdminMembershipAndPushSection: React.FC<AdminMembershipAndPushSecti
   onMembershipsLoaded,
 }) => {
   const [pushStats, setPushStats] = useState<PushStatsResponse | null>(null);
-  const [adminSubActive, setAdminSubActive] = useState<boolean>(() => {
-    try {
-      return typeof window !== 'undefined' && window.localStorage.getItem('zedvevo_push_admin') === '1';
-    } catch {
-      return false;
-    }
-  });
+  const [adminSubActive, setAdminSubActive] = useState<boolean>(false);
   const [pushBusy, setPushBusy] = useState(false);
   const [broadcastTitle, setBroadcastTitle] = useState('');
   const [broadcastBody, setBroadcastBody] = useState('');
@@ -71,13 +67,32 @@ export const AdminMembershipAndPushSection: React.FC<AdminMembershipAndPushSecti
   const loadAll = async () => {
     setLoading(true);
     try {
-      const [stats, memList] = await Promise.all([
+      const [stats, memList, activeSub] = await Promise.all([
         fetchAdminPushStatsApi().catch(() => null),
         fetchAllMembershipsAdminApi().catch(() => []),
+        getActivePushSubscription().catch(() => null),
       ]);
       if (stats) setPushStats(stats);
       setMemberships(memList);
       onMembershipsLoaded?.(memList);
+      const perm = getNotificationPermission();
+      const storedAdminFlag = (() => {
+        try {
+          return typeof window !== 'undefined' && window.localStorage.getItem('zedvevo_push_admin') === '1';
+        } catch {
+          return false;
+        }
+      })();
+      const actuallySubscribed = Boolean(activeSub && perm === 'granted' && (storedAdminFlag || (stats?.adminDevices ?? 0) > 0));
+      setAdminSubActive(actuallySubscribed);
+      if (perm === 'granted' && storedAdminFlag && stats && stats.adminDevices === 0) {
+        const synced = await syncPushSubscriptionIfGranted('admin');
+        if (synced) {
+          const refreshed = await fetchAdminPushStatsApi().catch(() => null);
+          if (refreshed) setPushStats(refreshed);
+          setAdminSubActive(true);
+        }
+      }
     } finally {
       setLoading(false);
     }
@@ -113,10 +128,25 @@ export const AdminMembershipAndPushSection: React.FC<AdminMembershipAndPushSecti
     setPushBusy(true);
     try {
       const res = await sendAdminTestPushApi(topic);
-      onNotify(
-        'success',
-        `Test ${topic === 'admin' ? 'admin' : 'visitor'} push sent to ${res.sent} device(s)${res.failed ? ` (${res.failed} failed)` : ''}.`
-      );
+      const targetCount = res.targetDevices ?? res.sent + res.failed;
+      if (targetCount === 0) {
+        onNotify(
+          'error',
+          topic === 'admin'
+            ? 'No admin devices are registered yet. Click "Enable Admin Alerts on This Device" first, then test again.'
+            : 'No visitor/user devices have enabled notifications yet. Allow notifications in the browser prompt first.'
+        );
+      } else if (res.sent > 0) {
+        onNotify(
+          'success',
+          `Test ${topic === 'admin' ? 'admin' : 'visitor'} push sent to ${res.sent} device(s)${res.failed ? ` (${res.failed} failed)` : ''}.`
+        );
+      } else {
+        onNotify(
+          'error',
+          `Push delivery failed on ${res.failed} device(s)${res.pruned ? ` (${res.pruned} expired cleared)` : ''}. Re-enable notifications on this device.`
+        );
+      }
       await loadAll();
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : 'Test push failed.');

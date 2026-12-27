@@ -2607,8 +2607,18 @@ async function fetchWithAdminTokenRetry(
   url: string,
   initFactory: (token: string) => RequestInit
 ): Promise<Response> {
-  const user = auth.currentUser;
-  if (!user) throw new Error('Administrator authentication required.');
+  if (typeof auth.authStateReady === 'function') {
+    await auth.authStateReady().catch(() => undefined);
+  }
+  let user = auth.currentUser;
+  if (!user) {
+    // Brief grace window for IndexedDB auth session restoration after hard refresh
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    user = auth.currentUser;
+  }
+  if (!user) {
+    throw new Error('Please sign in with your administrator account to continue.');
+  }
   const token = await user.getIdToken();
   const sbToken = await getSupabaseAccessToken().catch(() => null);
   const withSupabaseHeader = (baseInit: RequestInit): RequestInit => {

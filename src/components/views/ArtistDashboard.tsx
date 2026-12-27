@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   Play,
   Disc,
+  Disc3,
   Edit3,
   Trash2,
   ShieldCheck,
@@ -1967,6 +1968,15 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
           >
             {isAdmin ? 'Upload Video · Free (Admin)' : videoFeeZmw <= 0 ? 'Upload Video · Free' : `Upload Video · K${videoFeeZmw}`}
           </button>
+          {navigateAppTab && (
+            <button
+              type="button"
+              onClick={() => navigateAppTab('routenote')}
+              className="bg-gradient-to-r from-[#0F2F60] to-[#236BCE] hover:from-[#163D78] hover:to-[#2D7FF9] border border-[#6BA8FF]/45 text-white font-bold px-4 py-2.5 rounded-xl text-xs inline-flex items-center gap-1.5 shadow-md"
+            >
+              <Disc3 className="w-3.5 h-3.5 text-[#93C5FD]" /> RouteNote Distribution
+            </button>
+          )}
         </div>
       </div>
 

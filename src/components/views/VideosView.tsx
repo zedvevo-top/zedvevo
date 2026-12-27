@@ -130,6 +130,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
     firebaseUser,
     openAuthModal,
     officialZedvevoVideos,
+    fetchOfficialChannelVideos,
     youtubeDiscoverVideos,
     loadingYouTubeDiscover,
     youtubeDiscoverQuery,
@@ -245,6 +246,21 @@ export const VideosView: React.FC<VideosViewProps> = ({
       void recordVideoView(activeVideo.id);
     }
   }, [activeVideo?.id]);
+
+  // Real-time fetch of newly uploaded official & discovery videos when viewing Videos
+  useEffect(() => {
+    void fetchOfficialChannelVideos(true).catch(() => {});
+    if (youtubeDiscoverVideos.length === 0) {
+      void searchYouTubeDiscover(youtubeDiscoverQuery || 'Zambian music video official', true, { random: false }).catch(() => {});
+    }
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void fetchOfficialChannelVideos(true).catch(() => {});
+        void searchYouTubeDiscover(youtubeDiscoverQuery || 'Zambian music video official', true, { random: false }).catch(() => {});
+      }
+    }, 90_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -1315,13 +1331,14 @@ export const VideosView: React.FC<VideosViewProps> = ({
             <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
-                onClick={() =>
+                onClick={() => {
+                  void fetchOfficialChannelVideos(true);
                   void searchYouTubeDiscover(
                     youtubeDiscoverQuery || 'Zambian music video official',
                     true,
                     { random: true }
-                  )
-                }
+                  );
+                }}
                 disabled={loadingYouTubeDiscover}
                 className="px-3 py-1.5 rounded-full bg-white/[0.08] hover:bg-white/[0.18] border border-white/15 text-[11px] font-bold text-white inline-flex items-center gap-1.5 transition-colors"
               >

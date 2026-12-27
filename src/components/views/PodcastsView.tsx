@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Mic,
   Play,
@@ -12,13 +12,31 @@ import {
   Headphones,
   ListPlus,
   Check,
+  RefreshCw,
+  Tv,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useZedvevo } from '../../context/ZedvevoContext';
-import { PodcastEpisode, PodcastShow } from '../../types';
+import { PodcastEpisode, PodcastShow, YouTubeChannelVideo } from '../../types';
 import { AdSlot } from '../AdSlot';
 import { SmartImage } from '../SmartImage';
 import { formatViewsMetric } from '../../utils/formatMetrics';
+
+interface ConnectedPodcastChannelItem {
+  id: string;
+  channelUrl: string;
+  channelId?: string;
+  title: string;
+  avatarUrl?: string;
+  category?: string;
+  videoCount: number;
+  lastSyncedAt: string;
+}
+
+interface PodcastYouTubeVideoItem extends YouTubeChannelVideo {
+  connectedChannelId?: string;
+  connectedChannelCategory?: string;
+}
 
 interface PodcastsViewProps {
   selectedPodcastId: string | null;
@@ -29,6 +47,7 @@ interface PodcastsViewProps {
 export const PodcastsView: React.FC<PodcastsViewProps> = ({
   selectedPodcastId,
   onSelectPodcast,
+  setActiveTab,
 }) => {
   const {
     podcasts,
@@ -44,10 +63,63 @@ export const PodcastsView: React.FC<PodcastsViewProps> = ({
     addToQueue,
     loadingCatalog,
     shareContent,
+    openVideoInPlayer,
   } = useZedvevo();
 
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [shareFeedback, setShareFeedback] = useState<string>('');
+  const [ytChannels, setYtChannels] = useState<ConnectedPodcastChannelItem[]>([]);
+  const [ytVideos, setYtVideos] = useState<PodcastYouTubeVideoItem[]>([]);
+  const [selectedYtChannelId, setSelectedYtChannelId] = useState<string>('all');
+  const [loadingYtChannels, setLoadingYtChannels] = useState(false);
+
+  const fetchConnectedPodcastChannels = useCallback(async (refresh = false) => {
+    setLoadingYtChannels(true);
+    try {
+      const res = await fetch(`/api/podcasts/youtube-channels${refresh ? '?refresh=true' : ''}`, {
+        cache: 'no-store',
+      });
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        channels?: ConnectedPodcastChannelItem[];
+        videos?: PodcastYouTubeVideoItem[];
+      } | null;
+      if (data?.ok) {
+        setYtChannels(Array.isArray(data.channels) ? data.channels : []);
+        setYtVideos(Array.isArray(data.videos) ? data.videos : []);
+      }
+    } catch {
+      // Non-fatal
+    } finally {
+      setLoadingYtChannels(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void fetchConnectedPodcastChannels(false);
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void fetchConnectedPodcastChannels(true);
+      }
+    }, 90_000);
+    return () => window.clearInterval(interval);
+  }, [fetchConnectedPodcastChannels]);
+
+  const filteredYtVideos = useMemo(() => {
+    return ytVideos.filter((v) => {
+      if (selectedYtChannelId !== 'all' && v.connectedChannelId !== selectedYtChannelId) {
+        return false;
+      }
+      if (
+        selectedCategory !== 'All' &&
+        v.connectedChannelCategory &&
+        v.connectedChannelCategory.toLowerCase() !== selectedCategory.toLowerCase()
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [ytVideos, selectedYtChannelId, selectedCategory]);
 
   const categories = useMemo(() => {
     const set = new Set<string>(['All']);
@@ -509,13 +581,123 @@ export const PodcastsView: React.FC<PodcastsViewProps> = ({
         ))}
       </div>
 
+      {ytChannels.length > 0 && (
+        <section className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Tv className="w-4 h-4 text-[#236BCE]" />
+              <h2 className="font-display font-extrabold text-lg sm:text-xl text-[#071B3A]">
+                Live YouTube Podcast Channels
+              </h2>
+              <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-lg">
+                Real-Time
+              </span>
+            </div>
+            <button
+              type="button"
+              disabled={loadingYtChannels}
+              onClick={() => void fetchConnectedPodcastChannels(true)}
+              className="px-3 py-1.5 rounded-xl bg-white border border-[#DCE6F2] text-[#071B3A] text-xs font-bold inline-flex items-center gap-1.5 hover:bg-[#EDF3FC] disabled:opacity-60"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 text-[#236BCE] ${loadingYtChannels ? 'animate-spin' : ''}`} />
+              {loadingYtChannels ? 'Fetching...' : 'Refresh Live'}
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+            <button
+              type="button"
+              onClick={() => setSelectedYtChannelId('all')}
+              className={`min-h-[38px] px-3.5 rounded-2xl text-xs font-bold whitespace-nowrap transition-colors ${
+                selectedYtChannelId === 'all'
+                  ? 'bg-[#236BCE] text-white'
+                  : 'bg-white border border-[#DCE6F2] text-[#142238] hover:bg-[#EDF3FC]'
+              }`}
+            >
+              All Channels ({ytVideos.length})
+            </button>
+            {ytChannels.map((ch) => (
+              <button
+                key={ch.id}
+                type="button"
+                onClick={() => setSelectedYtChannelId(ch.id)}
+                className={`min-h-[38px] px-3 rounded-2xl text-xs font-bold whitespace-nowrap inline-flex items-center gap-2 transition-colors ${
+                  selectedYtChannelId === ch.id
+                    ? 'bg-[#071B3A] text-white'
+                    : 'bg-white border border-[#DCE6F2] text-[#142238] hover:bg-[#EDF3FC]'
+                }`}
+              >
+                <SmartImage
+                  src={ch.avatarUrl || ''}
+                  alt={ch.title}
+                  fallbackType="avatar"
+                  fallbackLabel={ch.title}
+                  className="w-5 h-5 rounded-full object-cover shrink-0"
+                />
+                <span>{ch.title}</span>
+              </button>
+            ))}
+          </div>
+
+          {filteredYtVideos.length === 0 ? (
+            <div className="ios-card p-6 text-center text-xs text-[#5A6B82]">
+              No videos found for this filter yet. Click &ldquo;Refresh Live&rdquo; to fetch the latest uploads.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {filteredYtVideos.slice(0, 24).map((vid) => (
+                <button
+                  key={`${vid.connectedChannelId || 'ch'}_${vid.youtubeId}`}
+                  type="button"
+                  onClick={() => {
+                    openVideoInPlayer({ kind: 'youtube', video: vid });
+                    setActiveTab('videos');
+                  }}
+                  className="ios-card overflow-hidden text-left group hover:shadow-md transition-all flex flex-col"
+                >
+                  <div className="relative aspect-video bg-[#071B3A] overflow-hidden">
+                    <SmartImage
+                      src={vid.thumbnailUrl}
+                      alt={vid.title}
+                      fallbackType="video"
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-[#071B3A]/70 via-transparent to-transparent flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+                      <span className="w-12 h-12 rounded-full bg-[#236BCE] text-white flex items-center justify-center shadow-lg">
+                        <Play className="w-5 h-5 fill-current ml-0.5" />
+                      </span>
+                    </div>
+                    {vid.duration && (
+                      <span className="absolute bottom-2 right-2 bg-[#071B3A]/90 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-md tabular-nums">
+                        {vid.duration}
+                      </span>
+                    )}
+                  </div>
+                  <div className="p-3.5 space-y-1 flex-1 flex flex-col justify-between">
+                    <h3 className="font-bold text-sm text-[#071B3A] line-clamp-2 group-hover:text-[#236BCE] transition-colors">
+                      {vid.title}
+                    </h3>
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-[#5A6B82] pt-1">
+                      <span className="truncate font-semibold">{vid.channelTitle}</span>
+                      <span className="shrink-0 tabular-nums">
+                        {vid.publishedAt || formatViewsMetric(vid.viewCount || 0)}
+                      </span>
+                    </div>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
       {loadingCatalog ? (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
           {[1, 2, 3, 4].map((n) => (
             <div key={n} className="h-56 rounded-[22px] ios-skeleton" />
           ))}
         </div>
-      ) : podcasts.length === 0 && podcastEpisodes.length === 0 ? (
+      ) : podcasts.length === 0 && podcastEpisodes.length === 0 && ytChannels.length === 0 ? (
         <div className="ios-card p-12 text-center space-y-2">
           <Mic className="w-10 h-10 text-[#236BCE] mx-auto" />
           <h3 className="font-display font-bold text-lg text-[#071B3A]">Podcasts Coming Live</h3>
@@ -523,7 +705,7 @@ export const PodcastsView: React.FC<PodcastsViewProps> = ({
             New shows and episodes are launching soon. Check back shortly!
           </p>
         </div>
-      ) : (
+      ) : (podcasts.length === 0 && podcastEpisodes.length === 0) ? null : (
         <>
           {/* Featured Podcasts */}
           {featuredPodcasts.length > 0 && (
