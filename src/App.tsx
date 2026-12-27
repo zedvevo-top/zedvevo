@@ -15,6 +15,7 @@ import {
   installZedvevoAppCreatorWindowBridge,
   pingAppCreator24Connect,
 } from './utils/appCreatorBridge';
+import { getSupabaseAccessToken } from './lib/supabase';
 
 const MusicView = lazy(() => import('./components/views/MusicView').then((m) => ({ default: m.MusicView })));
 const VideosView = lazy(() => import('./components/views/VideosView').then((m) => ({ default: m.VideosView })));
@@ -254,12 +255,17 @@ function ZedvevoAppContent() {
         win[lastKey] = pagePath;
       }
       if (!alreadyTrackedInSession) {
-        void fetch('/api/analytics/page-visit', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ path: pagePath, label: shortLabel, visitorId }),
-          keepalive: true,
-        }).catch(() => {});
+        void (async () => {
+          const sbToken = await getSupabaseAccessToken().catch(() => null);
+          const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+          if (sbToken) headers['X-Supabase-Access-Token'] = sbToken;
+          await fetch('/api/analytics/page-visit', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ path: pagePath, label: shortLabel, visitorId }),
+            keepalive: true,
+          });
+        })().catch(() => {});
       }
     }
   }, [activeTab]);

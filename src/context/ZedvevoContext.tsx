@@ -10697,15 +10697,20 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             userId: String(p.userId || ''),
             type: p.type === 'subscription' ? 'subscription' : 'song_publish',
             trackId: typeof p.trackId === 'string' ? p.trackId : undefined,
-            amount: Number(p.amount ?? 12),
-            currency: 'ZMW',
+            amount: Number(p.amount ?? 0),
+            currency: String(p.currency || 'ZMW'),
             method: String(p.paymentMethod || p.method || 'Mobile Money'),
             accountRef: String(p.phoneNumber || p.accountRef || ''),
             gatewayRef: typeof p.gatewayRef === 'string' ? p.gatewayRef : typeof p.providerTransactionId === 'string' ? p.providerTransactionId : undefined,
             status: rawStatus === 'paid' || rawStatus === 'verified' ? 'verified' : rawStatus === 'refunded' ? 'refunded' : rawStatus === 'pending' ? 'pending' : 'failed',
             createdAt: (p.createdAt || new Date().toISOString()) as PaymentRecord['createdAt'],
           });
-          if (p.uploadId || p.paymentReference || p.uploadType || p.paymentMethod) {
+          if (
+            p.type !== 'contribution' &&
+            p.uploadType !== 'contribution' &&
+            (p.uploadId || p.paymentReference || p.uploadType || p.paymentMethod)
+          ) {
+            const effectiveRawStatus = typeof p.rawStatus === 'string' && p.rawStatus ? p.rawStatus : rawStatus;
             mappedUploadPayments.push({
               id,
               paymentReference: String(p.paymentReference || id),
@@ -10715,11 +10720,11 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
               uploadId: String(p.uploadId || p.trackId || id),
               uploadType: p.uploadType === 'video' ? 'video' : 'song',
               title: typeof p.title === 'string' ? p.title : undefined,
-              amount: Number(p.amount ?? getEffectiveUploadFee(adminSettingsRef.current, p.uploadType === 'video' ? 'video' : 'song')),
-              currency: 'ZMW',
+              amount: Number(p.amount ?? 0),
+              currency: String(p.currency || 'ZMW') as UploadPayment['currency'],
               paymentMethod: (String(p.paymentMethod || p.method || 'MTN Mobile Money') as MobileMoneyNetwork),
               phoneNumber: String(p.phoneNumber || p.accountRef || ''),
-              status: (rawStatus === 'verified' ? 'paid' : rawStatus) as UploadPayment['status'],
+              status: (effectiveRawStatus === 'verified' ? 'paid' : effectiveRawStatus) as UploadPayment['status'],
               statusMessage: typeof p.statusMessage === 'string' ? p.statusMessage : undefined,
               createdAt: p.createdAt as UploadPayment['createdAt'],
               updatedAt: p.updatedAt as UploadPayment['updatedAt'],
@@ -10727,8 +10732,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             });
           }
         }
-        if (mappedPayments.length > 0) setPayments(mappedPayments);
-        if (mappedUploadPayments.length > 0) setUploadPayments(mappedUploadPayments);
+        setPayments(mappedPayments);
+        setUploadPayments(mappedUploadPayments);
       }
       if (Array.isArray(json.reports)) setReports(json.reports);
       if (Array.isArray(json.adminLogs)) setAdminLogs(json.adminLogs);

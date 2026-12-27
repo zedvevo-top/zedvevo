@@ -3,7 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import {
   fetchExistingSupabasePayload,
-  getSupabaseWriteClient,
+  resolveWriteClient,
 } from './supabaseService.ts';
 
 export interface ServerActivityLogEntry {
@@ -73,12 +73,16 @@ let activityLogs: ServerActivityLogEntry[] = [];
 let adminLogs: ServerAdminLogEntry[] = [];
 let contributions: Record<string, ContributionTransaction> = {};
 
-async function upsertAppSetting(id: string, payload: Record<string, unknown>): Promise<boolean> {
-  const writer = getSupabaseWriteClient();
-  if (!writer) return false;
+async function upsertAppSetting(
+  id: string,
+  payload: Record<string, unknown>,
+  userAccessToken?: string
+): Promise<boolean> {
+  const writeCtx = resolveWriteClient(userAccessToken);
+  if (!writeCtx) return false;
   try {
     const nowIso = new Date().toISOString();
-    const { error } = await writer.from('app_settings').upsert(
+    const { error } = await writeCtx.client.from('app_settings').upsert(
       [{ id, payload: { ...payload, id, updatedAt: nowIso }, updated_at: nowIso }],
       { onConflict: 'id' }
     );
@@ -140,12 +144,16 @@ async function hydrateAdminLogs(): Promise<void> {
   return adminLogsHydratePromise;
 }
 
-async function hydrateContributions(): Promise<void> {
-  if (contributionsHydrated) return;
+async function hydrateContributions(force = false, userAccessToken?: string): Promise<void> {
+  if (contributionsHydrated && !force) return;
   if (contributionsHydratePromise) return contributionsHydratePromise;
   contributionsHydratePromise = (async () => {
     try {
-      const row = await fetchExistingSupabasePayload('app_settings', SUPABASE_CONTRIBUTIONS_KEY);
+      const row = await fetchExistingSupabasePayload(
+        'app_settings',
+        SUPABASE_CONTRIBUTIONS_KEY,
+        userAccessToken ? { userAccessToken } : undefined
+      );
       if (row && row.transactions && typeof row.transactions === 'object') {
         contributions = {
           ...(row.transactions as Record<string, ContributionTransaction>),
@@ -258,6 +266,15 @@ export async function getContributionsSummary(): Promise<{
       verifiedAt: c.verifiedAt,
     })),
   };
+}
+
+export async function listAllContributionTxs(
+  userAccessToken?: string
+): Promise<ContributionTransaction[]> {
+  await hydrateContributions(true, userAccessToken);
+  return Object.values(contributions).sort(
+    (a, b) => Date.parse(b.verifiedAt || b.updatedAt || b.createdAt || '') - Date.parse(a.verifiedAt || a.updatedAt || a.createdAt || '')
+  );
 }
 
 /**
@@ -476,30 +493,43 @@ function mergeIncomingPages(
   return merged;
 }
 
-async function hydratePageVisits(): Promise<void> {
-  if (pageVisitsHydrated) return;
+let lastPageVisitsDbSyncAt = 0;
+const PAGE_VISITS_SYNC_TTL_MS = 10_000;
+
+async function hydratePageVisits(force = false, userAccessToken?: string): Promise<void> {
+  const now = Date.now();
+  if (pageVisitsHydrated && !force && now - lastPageVisitsDbSyncAt < PAGE_VISITS_SYNC_TTL_MS) {
+    return;
+  }
   if (pageVisitsHydratePromise) return pageVisitsHydratePromise;
   pageVisitsHydratePromise = (async () => {
     try {
       let merged: Record<string, PageVisitEntry> = { ...pageVisitsMap };
-      try {
-        if (fs.existsSync(PAGE_VISITS_DISK_FILE)) {
-          const parsed = JSON.parse(fs.readFileSync(PAGE_VISITS_DISK_FILE, 'utf8')) as {
-            pages?: Record<string, PageVisitEntry>;
-          };
-          if (parsed?.pages && typeof parsed.pages === 'object') {
-            merged = mergeIncomingPages(merged, parsed.pages);
+      if (!pageVisitsHydrated) {
+        try {
+          if (fs.existsSync(PAGE_VISITS_DISK_FILE)) {
+            const parsed = JSON.parse(fs.readFileSync(PAGE_VISITS_DISK_FILE, 'utf8')) as {
+              pages?: Record<string, PageVisitEntry>;
+            };
+            if (parsed?.pages && typeof parsed.pages === 'object') {
+              merged = mergeIncomingPages(merged, parsed.pages);
+            }
           }
+        } catch {
+          // Ignore corrupt disk cache
         }
-      } catch {
-        // Ignore corrupt disk cache
       }
-      const row = await fetchExistingSupabasePayload('app_settings', SUPABASE_PAGE_VISITS_KEY).catch(() => null);
+      const row = await fetchExistingSupabasePayload(
+        'app_settings',
+        SUPABASE_PAGE_VISITS_KEY,
+        userAccessToken ? { userAccessToken } : undefined
+      ).catch(() => null);
       if (row && row.pages && typeof row.pages === 'object') {
         merged = mergeIncomingPages(merged, row.pages as Record<string, PageVisitEntry>);
       }
       pageVisitsMap = merged;
       pageVisitsHydrated = true;
+      lastPageVisitsDbSyncAt = Date.now();
     } catch {
       pageVisitsHydrated = true;
     } finally {
@@ -509,7 +539,7 @@ async function hydratePageVisits(): Promise<void> {
   return pageVisitsHydratePromise;
 }
 
-function schedulePersistPageVisits(): void {
+function schedulePersistPageVisits(userAccessToken?: string): void {
   if (pageVisitsPersistTimer) return;
   pageVisitsPersistTimer = setTimeout(() => {
     pageVisitsPersistTimer = null;
@@ -520,16 +550,17 @@ function schedulePersistPageVisits(): void {
     for (const entry of entries) trimmed[entry.path] = entry;
     pageVisitsMap = trimmed;
     writePageVisitsDiskSync(trimmed);
-    void upsertAppSetting(SUPABASE_PAGE_VISITS_KEY, { pages: trimmed }).catch(() => {});
-  }, 800);
+    void upsertAppSetting(SUPABASE_PAGE_VISITS_KEY, { pages: trimmed }, userAccessToken).catch(() => {});
+  }, 400);
 }
 
 export async function recordPageVisit(input: {
   path: string;
   label?: string;
   visitorId?: string;
+  userAccessToken?: string;
 }): Promise<PageVisitEntry> {
-  await hydratePageVisits();
+  await hydratePageVisits(false, input.userAccessToken);
   const pathKey = normalizePagePath(input.path);
   const label = resolvePageLabel(pathKey, input.label);
   const now = Date.now();
@@ -559,16 +590,29 @@ export async function recordPageVisit(input: {
     lastVisitedAt: nowIso,
   };
   pageVisitsMap[pathKey] = next;
-  schedulePersistPageVisits();
+  writePageVisitsDiskSync(pageVisitsMap);
+  const savedToDb = await upsertAppSetting(
+    SUPABASE_PAGE_VISITS_KEY,
+    { pages: pageVisitsMap },
+    input.userAccessToken
+  ).catch(() => false);
+  if (!savedToDb) {
+    schedulePersistPageVisits(input.userAccessToken);
+  } else {
+    lastPageVisitsDbSyncAt = Date.now();
+  }
   return next;
 }
 
-export async function getTopVisitedPages(limit = 15): Promise<{
+export async function getTopVisitedPages(
+  limit = 15,
+  userAccessToken?: string
+): Promise<{
   pages: PageVisitEntry[];
   totalTrackedViews: number;
   updatedAt: string;
 }> {
-  await hydratePageVisits();
+  await hydratePageVisits(true, userAccessToken);
   const safeLimit = Math.max(1, Math.min(50, Math.floor(Number(limit) || 15)));
   const all = Object.values(pageVisitsMap)
     .filter((entry) => Number(entry.count) > 0)
@@ -581,16 +625,12 @@ export async function getTopVisitedPages(limit = 15): Promise<{
   };
 }
 
-export async function resetPageVisits(): Promise<{ ok: boolean; updatedAt: string }> {
-  if (pageVisitsPersistTimer) {
-    clearTimeout(pageVisitsPersistTimer);
-    pageVisitsPersistTimer = null;
-  }
-  pageVisitsMap = {};
-  pageVisitsHydrated = true;
-  recentPageVisitStamps.clear();
-  writePageVisitsDiskSync({});
-  await upsertAppSetting(SUPABASE_PAGE_VISITS_KEY, { pages: {} }).catch(() => false);
-  return { ok: true, updatedAt: new Date().toISOString() };
+export async function resetPageVisits(): Promise<{ ok: boolean; error: string; updatedAt: string }> {
+  // Page visit history is permanently preserved in the database and cannot be reset.
+  return {
+    ok: false,
+    error: 'Page visit history is permanently preserved in the database and cannot be reset.',
+    updatedAt: new Date().toISOString(),
+  };
 }
 

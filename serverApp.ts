@@ -101,6 +101,7 @@ import {
   getSupabaseWriteClient,
   isServerlessRuntime,
   isValidSupabaseTable,
+  listLipilaTransactionRowsFromSupabase,
   listSupabaseRows,
   migrateLocalUploadsToSupabaseStorage,
   pushBatchToSupabase,
@@ -141,10 +142,10 @@ import {
   getContributionTx,
   getTopVisitedPages,
   initiateLipilaCardCheckout,
+  listAllContributionTxs,
   recordPageVisit,
   recordServerActivityLog,
   recordServerAdminLog,
-  resetPageVisits,
   saveContributionTx,
 } from './server/activityAndPayments.ts';
 import {
@@ -10034,7 +10035,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
     await hydrateSupabaseSecretConfig(req.authToken);
-    const merged = await mergeLedgerWithSupabase(req.authToken);
+    const sbToken = extractSupabaseToken(req);
+    const merged = await mergeLedgerWithSupabase(req.authToken, sbToken);
     const transactions = Object.values(merged.transactions)
       .map((t) => ({
         ...t,
@@ -10080,7 +10082,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const ledger = readLedger();
     let tx = ledger.transactions[referenceId];
     if (!tx) {
-      const sbStore = await readLipilaTxStoreFromSupabase(req.authToken);
+      const sbStore = await readLipilaTxStoreFromSupabase(req.authToken, extractSupabaseToken(req));
       tx = sbStore.transactions[referenceId];
     }
     if (!tx) {
@@ -14637,8 +14639,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         }
       }
     }
-    if (rawDailyViews > 0) {
-      dailyCounts[rawDayKey] = Math.max(dailyCounts[rawDayKey] || 0, rawDailyViews);
+    if (rawDailyViews > 0 && dailyCounts[rawDayKey] === undefined) {
+      dailyCounts[rawDayKey] = rawDailyViews;
     }
 
     const recordedVisits: Record<string, number> = {};
@@ -14660,27 +14662,35 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
     }
 
-    const sumDaily = Object.values(dailyCounts).reduce((acc, n) => acc + n, 0);
-    const totalViews = Math.max(rawTotalViews, sumDaily);
-    const todayViews = dailyCounts[today] || 0;
+    const todayViews = dailyCounts[today] ?? (rawDayKey === today ? rawDailyViews : 0);
     return {
-      totalViews,
+      totalViews: rawTotalViews,
       dailyViews: todayViews,
       dayKey: today,
       dailyCounts,
       recordedVisits,
       knownVisitors,
       recentSessions,
-      updatedAt: typeof parsed?.updatedAt === 'string' && parsed.updatedAt ? parsed.updatedAt : new Date().toISOString(),
+      updatedAt:
+        typeof parsed?.updatedAt === 'string' && parsed.updatedAt
+          ? parsed.updatedAt
+          : '1970-01-01T00:00:00.000Z',
     };
   }
 
-  // Monotonic merge for lifetime totals & visitors, while respecting recent session leave tombstones
+  // Prefer the newer database snapshot directly (no force recalculation of totals/daily counts),
+  // while unioning visitor/visit dedupe sets and respecting recent session leave tombstones.
   function mergeSiteMetricsStores(base: SiteMetricsStore, incoming: SiteMetricsStore): SiteMetricsStore {
     const today = getDayKeyUtc();
-    const dailyCounts: Record<string, number> = { ...base.dailyCounts };
-    for (const [k, v] of Object.entries(incoming.dailyCounts)) {
-      dailyCounts[k] = Math.max(dailyCounts[k] || 0, Math.floor(v));
+    const baseTs = Date.parse(base.updatedAt) || 0;
+    const incomingTs = Date.parse(incoming.updatedAt) || 0;
+    const incomingIsNewer = incomingTs >= baseTs;
+    const older = incomingIsNewer ? base : incoming;
+    const newer = incomingIsNewer ? incoming : base;
+
+    const dailyCounts: Record<string, number> = { ...older.dailyCounts };
+    for (const [k, v] of Object.entries(newer.dailyCounts)) {
+      dailyCounts[k] = Math.floor(v);
     }
     const recordedVisits: Record<string, number> = { ...base.recordedVisits };
     for (const [k, v] of Object.entries(incoming.recordedVisits)) {
@@ -14696,15 +14706,11 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       if (v <= leftAt) continue;
       recentSessions[k] = Math.max(recentSessions[k] || 0, v);
     }
-    const sumDaily = Object.values(dailyCounts).reduce((acc, n) => acc + n, 0);
-    const totalViews = Math.max(base.totalViews, incoming.totalViews, sumDaily);
-    const updatedAt =
-      Date.parse(incoming.updatedAt) >= Date.parse(base.updatedAt)
-        ? incoming.updatedAt
-        : base.updatedAt;
+    const totalViews = newer.totalViews;
+    const updatedAt = newer.updatedAt;
     return {
       totalViews,
-      dailyViews: dailyCounts[today] || 0,
+      dailyViews: dailyCounts[today] ?? (newer.dayKey === today ? newer.dailyViews : 0),
       dayKey: today,
       dailyCounts,
       recordedVisits,
@@ -14842,7 +14848,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         writeSiteMetricsFileSync(snapshot);
         latestSaved = snapshot;
         if (options?.broadcast) {
-          const summaryFormatted = formatSiteMetricsResponse(snapshot);
+          const summaryFormatted = formatSiteMetricsResponse(snapshot, sbToken);
           broadcastRealtimeEvent({
             table: 'app_settings',
             eventType: 'UPDATE',
@@ -14881,11 +14887,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           );
           toSave = mergeSiteMetricsStores(remoteCombined, snapshot);
           if (newKey && !alreadyInRemote) {
-            toSave.totalViews = Math.max(toSave.totalViews, remoteCombined.totalViews + 1);
-            toSave.dailyCounts[newDay] = Math.max(
-              toSave.dailyCounts[newDay] || 0,
-              (remoteCombined.dailyCounts[newDay] || 0) + 1
-            );
+            toSave.totalViews = remoteCombined.totalViews + 1;
+            toSave.dailyCounts[newDay] = (remoteCombined.dailyCounts[newDay] || 0) + 1;
             toSave.dailyViews = toSave.dailyCounts[getDayKeyUtc()] || 0;
           }
         }
@@ -14898,7 +14901,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       pruneSiteMetricsMaps(toSave);
       const nowIso = new Date().toISOString();
       toSave.updatedAt = nowIso;
-      const summaryFormatted = formatSiteMetricsResponse(toSave);
+      const summaryFormatted = formatSiteMetricsResponse(toSave, sbToken);
       const dbPayload: Record<string, unknown> = {
         id: SITE_VIEWS_DB_ID,
         totalViews: toSave.totalViews,
@@ -14946,7 +14949,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     return latestSaved;
   }
 
-  function formatSiteMetricsResponse(store: SiteMetricsStore) {
+  function formatSiteMetricsResponse(store: SiteMetricsStore, sbToken?: string) {
     pruneSiteMetricsMaps(store);
     const now = new Date();
     const todayKey = getDayKeyUtc(now);
@@ -14978,7 +14981,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       uniqueVisitors,
       dayKey: todayKey,
       activeVisitors: Object.keys(store.recentSessions).length,
-      persistence: getServerSupabaseConfig().writeConfigured ? 'supabase' : 'server_disk',
+      persistence: resolveWriteClient(sbToken) ? 'supabase' : 'server_disk',
       updatedAt: store.updatedAt,
     };
   }
@@ -15045,7 +15048,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             broadcast: shouldBroadcast,
           })
         : store;
-    const formatted = formatSiteMetricsResponse(finalStore);
+    const formatted = formatSiteMetricsResponse(finalStore, params.sbToken);
     if (shouldBroadcast && !(changed || activeCountChanged || shouldSyncHeartbeat)) {
       broadcastRealtimeEvent({
         table: 'app_settings',
@@ -15070,7 +15073,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
     const store = await pullSiteMetricsFromDatabase(forceRefresh, sbToken);
     res.setHeader('Cache-Control', 'no-store, max-age=0');
-    res.json(formatSiteMetricsResponse(store));
+    res.json(formatSiteMetricsResponse(store, sbToken));
   }));
 
   app.post('/api/analytics/site-views', safeAsync(async (req: Request, res: Response) => {
@@ -15127,7 +15130,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
       store.updatedAt = new Date(now).toISOString();
       writeSiteMetricsFileSync(store);
-      const formatted = formatSiteMetricsResponse(store);
+      const formatted = formatSiteMetricsResponse(store, sbToken);
       broadcastRealtimeEvent({
         table: 'app_settings',
         eventType: 'UPDATE',
@@ -15148,8 +15151,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     res.json({ ok: true });
   }));
 
-  // Track real page visits (public, deduplicated per visitor/session, persisted to disk + Supabase)
+  // Track real page visits (public, deduplicated per visitor/session, persisted permanently to Supabase)
   app.post('/api/analytics/page-visit', safeAsync(async (req: Request, res: Response) => {
+    const sbToken = extractSupabaseToken(req);
     const body = (req.body || {}) as { path?: string; label?: string; visitorId?: string; sessionId?: string };
     const rawPath = typeof body.path === 'string' ? body.path.trim() : '/';
     const rawLabel = typeof body.label === 'string' ? body.label.trim().slice(0, 80) : undefined;
@@ -15161,40 +15165,40 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const ipHint = (req.headers['x-forwarded-for'] || req.ip || 'anon').toString().split(',')[0].trim();
     const visitorKey =
       rawVisitor || crypto.createHash('sha256').update(`${ipHint}|${req.headers['user-agent'] || ''}`).digest('hex').slice(0, 20);
-    const entry = await recordPageVisit({ path: rawPath || '/', label: rawLabel, visitorId: visitorKey });
+    const entry = await recordPageVisit({
+      path: rawPath || '/',
+      label: rawLabel,
+      visitorId: visitorKey,
+      userAccessToken: sbToken,
+    });
     res.setHeader('Cache-Control', 'no-store, max-age=0');
     res.json({ ok: true, page: entry });
   }));
 
-  // Admin: Most Visited Pages leaderboard
+  // Admin: Most Visited Pages leaderboard (always reads live from Supabase)
   app.get('/api/admin/analytics/top-pages', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
     if (!isVerifiedAdminRequest(req)) {
       res.status(403).json({ ok: false, error: 'Only verified administrators can view page analytics.' });
       return;
     }
+    const sbToken = extractSupabaseToken(req);
     const rawLimit = Number(req.query.limit || 15);
-    const data = await getTopVisitedPages(Number.isFinite(rawLimit) ? rawLimit : 15);
+    const data = await getTopVisitedPages(Number.isFinite(rawLimit) ? rawLimit : 15, sbToken);
     res.setHeader('Cache-Control', 'no-store, max-age=0');
     res.json({ ok: true, ...data });
   }));
 
-  // Admin: Reset tracked page visits back to clean 0
+  // Admin: Page visit history is permanently preserved in the database and cannot be reset
   app.post('/api/admin/analytics/reset-page-views', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
     if (!isVerifiedAdminRequest(req)) {
-      res.status(403).json({ ok: false, error: 'Only verified administrators can reset page analytics.' });
+      res.status(403).json({ ok: false, error: 'Only verified administrators can access page analytics.' });
       return;
     }
-    const result = await resetPageVisits();
-    void recordServerAdminLog({
-      adminId: req.uid || 'admin',
-      adminEmail: req.userEmail || 'admin',
-      action: 'Reset Most Visited Pages Counter',
-      targetType: 'analytics',
-      targetId: 'page_visit_analytics_v1',
-      details: 'Cleared tracked page views to zero.',
-    }).catch(() => {});
     res.setHeader('Cache-Control', 'no-store, max-age=0');
-    res.json(result);
+    res.status(403).json({
+      ok: false,
+      error: 'Page visit history is permanently preserved in the database and cannot be reset.',
+    });
   }));
 
   type EngagementBucket = 'song' | 'video' | 'album' | 'podcast' | 'podcast_episode' | 'feed' | 'fb_post';
@@ -15497,17 +15501,43 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     });
   }
 
-  async function readLipilaTxStoreFromSupabase(authToken?: string): Promise<LipilaLedgerStore> {
+  async function readLipilaTxStoreFromSupabase(
+    authToken?: string,
+    sbToken?: string
+  ): Promise<LipilaLedgerStore> {
     try {
       await hydrateSupabaseSecretConfig(authToken);
-      const payload = await fetchExistingSupabasePayload('app_settings', LIPILA_TX_SETTINGS_ID);
+      const effectiveToken = sbToken || undefined;
+      const readOpts = effectiveToken ? { userAccessToken: effectiveToken } : undefined;
+      const [payload, tableRes] = await Promise.all([
+        fetchExistingSupabasePayload('app_settings', LIPILA_TX_SETTINGS_ID, readOpts).catch(() => null),
+        listLipilaTransactionRowsFromSupabase(2000, readOpts).catch(() => ({ ok: false, rows: [] as Record<string, unknown>[] })),
+      ]);
       const rawTxs = payload?.transactions;
       const rawHooks = payload?.webhooks;
+      const transactions: Record<string, LipilaLedgerTransaction> =
+        rawTxs && typeof rawTxs === 'object' && !Array.isArray(rawTxs)
+          ? { ...(rawTxs as Record<string, LipilaLedgerTransaction>) }
+          : {};
+      for (const row of tableRes.rows || []) {
+        const tx = row as unknown as LipilaLedgerTransaction;
+        const ref = String(tx.paymentReference || tx.id || '').trim();
+        if (!ref) continue;
+        const existing = transactions[ref];
+        if (!existing) {
+          transactions[ref] = tx;
+        } else if (existing.status === 'paid' && tx.status !== 'paid') {
+          transactions[ref] = existing;
+        } else if (tx.status === 'paid' && existing.status !== 'paid') {
+          transactions[ref] = tx;
+        } else {
+          const existingTs = Date.parse(existing.updatedAt || existing.createdAt || '') || 0;
+          const rowTs = Date.parse(tx.updatedAt || tx.createdAt || '') || 0;
+          transactions[ref] = rowTs >= existingTs ? { ...existing, ...tx } : existing;
+        }
+      }
       return {
-        transactions:
-          rawTxs && typeof rawTxs === 'object' && !Array.isArray(rawTxs)
-            ? { ...(rawTxs as Record<string, LipilaLedgerTransaction>) }
-            : {},
+        transactions,
         webhooks: Array.isArray(rawHooks) ? [...(rawHooks as LipilaWebhookLog[])] : [],
       };
     } catch {
@@ -15518,13 +15548,15 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   async function saveLipilaTxToSupabase(
     tx?: LipilaLedgerTransaction,
     webhook?: LipilaWebhookLog,
-    authToken?: string
+    authToken?: string,
+    sbToken?: string
   ): Promise<boolean> {
     if (!tx && !webhook) return true;
     return runSerializedLipilaTxOp(async () => {
       try {
         await hydrateSupabaseSecretConfig(authToken);
-        const store = await readLipilaTxStoreFromSupabase(authToken);
+        const writeOpts = sbToken ? { userAccessToken: sbToken } : undefined;
+        const store = await readLipilaTxStoreFromSupabase(authToken, sbToken);
         if (tx) {
           const existing = store.transactions[tx.paymentReference];
           const sanitizedTx: LipilaLedgerTransaction = { ...tx, gatewayResponse: undefined };
@@ -15566,16 +15598,19 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             }
           }
         }
-        const res = await pushBatchToSupabase({
-          app_settings: [
-            {
-              id: LIPILA_TX_SETTINGS_ID,
-              transactions: store.transactions,
-              webhooks: store.webhooks,
-              updatedAt: new Date().toISOString(),
-            },
-          ],
-        });
+        const res = await pushBatchToSupabase(
+          {
+            app_settings: [
+              {
+                id: LIPILA_TX_SETTINGS_ID,
+                transactions: store.transactions,
+                webhooks: store.webhooks,
+                updatedAt: new Date().toISOString(),
+              },
+            ],
+          },
+          writeOpts
+        );
         return res.ok;
       } catch {
         return false;
@@ -15583,9 +15618,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     });
   }
 
-  async function mergeLedgerWithSupabase(authToken?: string): Promise<LipilaLedgerStore> {
+  async function mergeLedgerWithSupabase(
+    authToken?: string,
+    sbToken?: string
+  ): Promise<LipilaLedgerStore> {
     const local = readLedger();
-    const sb = await readLipilaTxStoreFromSupabase(authToken);
+    const sb = await readLipilaTxStoreFromSupabase(authToken, sbToken);
     const mergedTxs: Record<string, LipilaLedgerTransaction> = { ...sb.transactions };
     for (const [ref, localTx] of Object.entries(local.transactions)) {
       const sbTx = mergedTxs[ref];
@@ -20541,8 +20579,11 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       })
       .filter((u): u is NonNullable<typeof u> => Boolean(u));
 
-    const lipilaLedger = readLedger();
-    const ledgerTransactions = Object.values(lipilaLedger.transactions || {}).map((t) => ({
+    const [lipilaLedger, contributionTxs] = await Promise.all([
+      mergeLedgerWithSupabase(req.authToken, sbToken),
+      listAllContributionTxs(sbToken).catch(() => []),
+    ]);
+    const lipilaPaymentRows = Object.values(lipilaLedger.transactions || {}).map((t) => ({
       id: t.paymentReference || t.id,
       paymentReference: t.paymentReference,
       providerTransactionId: t.providerTransactionId,
@@ -20551,6 +20592,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       type: 'song_publish',
       uploadId: t.uploadId,
       uploadType: t.uploadType,
+      title: t.title,
       trackId: t.uploadId,
       amount: t.amount,
       currency: t.currency || 'ZMW',
@@ -20559,17 +20601,54 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       accountRef: t.phoneNumber || '',
       phoneNumber: t.phoneNumber || '',
       gatewayRef: t.providerTransactionId || t.paymentReference,
+      workflowStatus: derivePaymentWorkflowStatus(t),
+      failureReason: t.failureReason,
       status:
         t.status === 'paid'
           ? 'verified'
           : t.status === 'pending'
             ? 'pending'
             : 'failed',
+      rawStatus: t.status,
       statusMessage: t.statusMessage,
       verifiedAt: t.verifiedAt,
       createdAt: t.createdAt,
       updatedAt: t.updatedAt,
-    })).sort((a, b) => new Date(String(b.createdAt || 0)).getTime() - new Date(String(a.createdAt || 0)).getTime());
+    }));
+    const contributionPaymentRows = contributionTxs.map((c) => ({
+      id: c.paymentReference,
+      paymentReference: c.paymentReference,
+      providerTransactionId: c.providerTransactionId,
+      userId: c.userId || '',
+      userEmail: c.supporterEmail || '',
+      type: 'contribution',
+      uploadId: '',
+      uploadType: 'contribution',
+      title: `Contribution · ${c.supporterName || 'Supporter'}`,
+      trackId: '',
+      amount: c.amountZmw || c.localAmount || 0,
+      currency: c.currency || 'ZMW',
+      method: c.method || 'Mobile Money',
+      paymentMethod: c.method || 'Mobile Money',
+      accountRef: c.phoneNumber || '',
+      phoneNumber: c.phoneNumber || '',
+      gatewayRef: c.providerTransactionId || c.paymentReference,
+      failureReason: c.failureReason,
+      status:
+        c.status === 'paid'
+          ? 'verified'
+          : c.status === 'pending'
+            ? 'pending'
+            : 'failed',
+      rawStatus: c.status,
+      statusMessage: c.statusMessage,
+      verifiedAt: c.verifiedAt,
+      createdAt: c.createdAt,
+      updatedAt: c.updatedAt,
+    }));
+    const ledgerTransactions = [...lipilaPaymentRows, ...contributionPaymentRows].sort(
+      (a, b) => new Date(String(b.createdAt || 0)).getTime() - new Date(String(a.createdAt || 0)).getTime()
+    );
 
     const localActivities = readServerActivityLogs();
     const mergedActivityMap = new Map<string, Record<string, unknown>>();

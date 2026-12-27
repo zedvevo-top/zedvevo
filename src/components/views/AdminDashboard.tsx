@@ -392,7 +392,6 @@ export const AdminDashboard: React.FC = () => {
   const [topPages, setTopPages] = useState<Array<{ path: string; label: string; count: number; lastVisitedAt: string }>>([]);
   const [topPagesTotal, setTopPagesTotal] = useState(0);
   const [refreshingTopPages, setRefreshingTopPages] = useState(false);
-  const [resettingTopPages, setResettingTopPages] = useState(false);
 
   const loadTopVisitedPages = async (silent = false) => {
     if (!isAdmin) return;
@@ -417,29 +416,6 @@ export const AdminDashboard: React.FC = () => {
       // Non-fatal
     } finally {
       if (!silent) setRefreshingTopPages(false);
-    }
-  };
-
-  const handleResetTopVisitedPages = async () => {
-    if (!isAdmin || resettingTopPages) return;
-    setResettingTopPages(true);
-    try {
-      const headers = await getSupabaseSyncAuthHeaders();
-      const res = await fetch('/api/admin/analytics/reset-page-views', {
-        method: 'POST',
-        headers,
-      });
-      const data = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
-      if (!res.ok || !data?.ok) {
-        throw new Error(data?.error || 'Could not reset tracked page views.');
-      }
-      setTopPages([]);
-      setTopPagesTotal(0);
-      showSuccess('Reset Most Visited Pages counter to zero. Clean normal visits will now record.');
-    } catch (err) {
-      showError(err, 'Failed to reset tracked page views.');
-    } finally {
-      setResettingTopPages(false);
     }
   };
 
@@ -872,6 +848,7 @@ export const AdminDashboard: React.FC = () => {
     if (!isAdmin) return;
     if (tab === 'overview') {
       void loadStorageStats();
+      void loadLipilaLedger();
     } else if (tab === 'youtube_central') {
       void fetchAdminYouTubeConfig()
         .then((res) => {
@@ -2008,28 +1985,15 @@ export const AdminDashboard: React.FC = () => {
 
       {/* OVERVIEW */}
       {tab === 'overview' && (() => {
-        const youtubeStatsMap = new Map<string, { views: number; likes: number }>();
-        [...officialZedvevoVideos, ...youtubeDiscoverVideos].forEach((yt) => {
-          if (!yt.youtubeId) return;
-          const prev = youtubeStatsMap.get(yt.youtubeId);
-          youtubeStatsMap.set(yt.youtubeId, {
-            views: Math.max(prev?.views || 0, yt.viewCount || 0),
-            likes: Math.max(prev?.likes || 0, yt.likeCount || 0),
-          });
-        });
-
         const mergedMostViewedVideos = [
-          ...videos.map((v) => {
-            const ytStats = v.youtubeId ? youtubeStatsMap.get(v.youtubeId) : undefined;
-            return {
-              id: v.id,
-              title: v.title,
-              creator: v.artistName,
-              views: Math.max(v.views || 0, ytStats?.views || 0),
-              likes: Math.max(v.likes || 0, ytStats?.likes || 0),
-              source: v.sourceType === 'youtube' ? 'Zedvevo · YT' : 'Zedvevo Video',
-            };
-          }),
+          ...videos.map((v) => ({
+            id: v.id,
+            title: v.title,
+            creator: v.artistName,
+            views: v.views || 0,
+            likes: v.likes || 0,
+            source: v.sourceType === 'youtube' ? 'Zedvevo · YT' : 'Zedvevo Video',
+          })),
           ...officialZedvevoVideos
             .filter((yt) => !videos.some((v) => v.youtubeId === yt.youtubeId))
             .map((yt) => ({
@@ -2055,10 +2019,7 @@ export const AdminDashboard: React.FC = () => {
         const mostPlayedTracks = [...masterTracks].sort((a, b) => (b.plays || 0) - (a.plays || 0));
         const totalSongPlays = masterTracks.reduce((acc, t) => acc + (t.plays || 0), 0);
         const totalZedvevoVideoViews =
-          videos.reduce((acc, v) => {
-            const ytStats = v.youtubeId ? youtubeStatsMap.get(v.youtubeId) : undefined;
-            return acc + Math.max(v.views || 0, ytStats?.views || 0);
-          }, 0) +
+          videos.reduce((acc, v) => acc + (v.views || 0), 0) +
           officialZedvevoVideos
             .filter((yt) => !videos.some((v) => v.youtubeId === yt.youtubeId))
             .reduce((acc, yt) => acc + (yt.viewCount || 0), 0);
@@ -2070,10 +2031,7 @@ export const AdminDashboard: React.FC = () => {
             const artistSongs = masterTracks.filter((t) => t.artistId === p.uid);
             const artistVideos = videos.filter((v) => v.artistId === p.uid);
             const playsSum = artistSongs.reduce((s, t) => s + (t.plays || 0), 0);
-            const viewsSum = artistVideos.reduce((s, v) => {
-              const ytStats = v.youtubeId ? youtubeStatsMap.get(v.youtubeId) : undefined;
-              return s + Math.max(v.views || 0, ytStats?.views || 0);
-            }, 0);
+            const viewsSum = artistVideos.reduce((s, v) => s + (v.views || 0), 0);
             return {
               profile: p,
               songsCount: artistSongs.length,
@@ -2146,11 +2104,11 @@ export const AdminDashboard: React.FC = () => {
               </div>
               <div className="bg-white/10 border border-white/15 rounded-2xl px-3.5 py-2.5">
                 <p className="text-[10px] font-bold uppercase text-blue-200">This Week</p>
-                <p className="text-lg font-extrabold tabular-nums mt-0.5">{(siteMetrics.weeklyViews || siteMetrics.dailyViews).toLocaleString()}</p>
+                <p className="text-lg font-extrabold tabular-nums mt-0.5">{(siteMetrics.weeklyViews ?? 0).toLocaleString()}</p>
               </div>
               <div className="bg-white/10 border border-white/15 rounded-2xl px-3.5 py-2.5">
                 <p className="text-[10px] font-bold uppercase text-blue-200">This Month</p>
-                <p className="text-lg font-extrabold tabular-nums mt-0.5">{(siteMetrics.monthlyViews || siteMetrics.dailyViews).toLocaleString()}</p>
+                <p className="text-lg font-extrabold tabular-nums mt-0.5">{(siteMetrics.monthlyViews ?? 0).toLocaleString()}</p>
               </div>
               <div className="bg-white/10 border border-white/15 rounded-2xl px-3.5 py-2.5">
                 <p className="text-[10px] font-bold uppercase text-blue-200">Unique Visitors</p>
@@ -2406,17 +2364,6 @@ export const AdminDashboard: React.FC = () => {
                   <RefreshCw className={`w-3.5 h-3.5 ${refreshingTopPages ? 'animate-spin' : ''}`} />
                   Refresh
                 </button>
-                {topPagesTotal > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => void handleResetTopVisitedPages()}
-                    disabled={resettingTopPages}
-                    className="px-3 py-1.5 rounded-xl text-[11px] font-bold border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 flex items-center gap-1.5 disabled:opacity-50"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    {resettingTopPages ? 'Resetting...' : 'Reset'}
-                  </button>
-                )}
               </div>
             </div>
             {topPages.length === 0 ? (
