@@ -50,6 +50,7 @@ import {
   ExternalLink,
   Youtube,
   Smartphone,
+  Disc3,
 } from 'lucide-react';
 import { getSupabaseSyncAuthHeaders } from '../../services/supabaseSyncService';
 import { useZedvevo, DEFAULT_HOMEPAGE_SECTIONS, SUPER_ADMIN_EMAILS, toMillis } from '../../context/ZedvevoContext';
@@ -69,6 +70,8 @@ import { AdminContentManagementSection } from '../admin/AdminContentManagementSe
 import { AdminMembershipAndPushSection } from '../admin/AdminMembershipAndPushSection';
 import { AdminAppCreator24Section } from '../admin/AdminAppCreator24Section';
 import { AdminRouteNoteSection } from '../admin/AdminRouteNoteSection';
+import { AdminSeoCenterSection } from '../admin/AdminSeoCenterSection';
+import { AdminAlbumsSection } from '../admin/AdminAlbumsSection';
 import heroStageImg from '../../assets/images/hero_zedvevo_stage_1797167434927.jpg';
 import {
   uploadDeviceFile,
@@ -232,6 +235,8 @@ export const AdminDashboard: React.FC = () => {
     | 'users'
     | 'finance'
     | 'routenote'
+    | 'albums'
+    | 'seo_center'
     | 'appcreator24'
     | 'supabase'
     | 'logs'
@@ -1906,7 +1911,9 @@ export const AdminDashboard: React.FC = () => {
     { id: 'sharing', label: 'WhatsApp & Previews', icon: Globe },
     { id: 'content', label: 'Music, Videos & Feed', icon: Music },
     { id: 'finance', label: 'Payments & Lipila', icon: DollarSign },
+    { id: 'albums', label: 'Albums & EPs', icon: Disc3 },
     { id: 'routenote', label: 'Music Distribution', icon: Globe },
+    { id: 'seo_center', label: 'SEO CENTER', icon: Globe },
     { id: 'appcreator24', label: 'AppCreator24 & Phone', icon: Smartphone },
     { id: 'supabase', label: 'Supabase Sync', icon: Database },
     { id: 'logs', label: 'Audit Logs', icon: History },
@@ -3942,7 +3949,7 @@ export const AdminDashboard: React.FC = () => {
                     <option value="banner">Banner Ad</option>
                     <option value="native_banner">Adsterra Native Banner</option>
                     <option value="social_bar">Adsterra Social Bar</option>
-                    <option value="popunder">Popunder (Music &amp; Video Download Buttons Only)</option>
+                    <option value="popunder">Popunder (All Video Sections &amp; Download Buttons)</option>
                     <option value="direct_link">Adsterra Direct Link</option>
                     <option value="display">Display Ad</option>
                     <option value="responsive">Responsive Ad</option>
@@ -7006,6 +7013,10 @@ export const AdminDashboard: React.FC = () => {
       {tab === 'facebook_pages' && <AdminFacebookPagesSection />}
 
       {tab === 'sharing' && <AdminSharingSection onSuccess={showSuccess} onError={(msg) => showError(msg, msg)} />}
+
+      {tab === 'albums' && <AdminAlbumsSection onSuccess={showSuccess} onError={showError} />}
+
+      {tab === 'seo_center' && <AdminSeoCenterSection onSuccess={showSuccess} onError={showError} />}
 
       {tab === 'routenote' && (
         <AdminRouteNoteSection

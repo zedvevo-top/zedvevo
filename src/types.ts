@@ -172,6 +172,7 @@ export interface MusicTrack {
 
 export interface AlbumItem {
   id: string;
+  slug?: string;
   title: string;
   artistId: string;
   artistName: string;
@@ -181,12 +182,21 @@ export interface AlbumItem {
   thumbnailVariants?: ThumbnailVariants;
   imageAlt?: string;
   genre: string;
+  albumType?: 'EP' | 'Full Album';
+  featuredArtists?: string;
+  producerCredits?: string;
   releaseDate: string;
   description?: string;
   trackIds: string[];
+  plays?: number;
   likes?: number;
   featured?: boolean;
   isPublished: boolean;
+  paymentStatus?: string;
+  amountPaidZmw?: number;
+  paidByAdminBypass?: boolean;
+  seoTitle?: string;
+  seoDescription?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }

@@ -1,0 +1,602 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  CheckCircle2,
+  CreditCard,
+  Disc3,
+  ExternalLink,
+  ImagePlus,
+  Music2,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  Smartphone,
+  Trash2,
+  Upload,
+  XCircle,
+} from 'lucide-react';
+import { useZedvevo } from '../../context/ZedvevoContext';
+import type { MobileMoneyNetwork } from '../../types';
+import { readMediaDuration, uploadDeviceFile } from '../../services/uploadService';
+import {
+  adminPublishAlbumFreeApi,
+  checkAlbumPaymentStatusApi,
+  fetchMyAlbumsStudioApi,
+  initiateAlbumPaymentApi,
+  updateAlbumApi,
+  type AlbumReleaseType,
+  type AlbumTrackInput,
+} from '../../services/albumService';
+
+const ALBUM_FEE_ZMW = 75;
+const GENRES = ['Afrobeats', 'Zed Hip-Hop', 'Kalindula', 'Amapiano', 'Gospel', 'R&B', 'Dancehall', 'Reggae', 'Pop', 'Traditional', 'Other'];
+const NETWORKS: MobileMoneyNetwork[] = ['MTN Mobile Money', 'Airtel Money', 'Zamtel Money'];
+
+export const AlbumStudioPanel: React.FC = () => {
+  const { firebaseUser, currentProfile, isAdmin } = useZedvevo();
+  const [title, setTitle] = useState('');
+  const [albumType, setAlbumType] = useState<AlbumReleaseType>('Full Album');
+  const [genre, setGenre] = useState(currentProfile?.genre || 'Afrobeats');
+  const [releaseDate, setReleaseDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [description, setDescription] = useState('');
+  const [featuredArtists, setFeaturedArtists] = useState('');
+  const [producerCredits, setProducerCredits] = useState('');
+  const [coverUrl, setCoverUrl] = useState('');
+  const [coverUploading, setCoverUploading] = useState(false);
+
+  const [tracks, setTracks] = useState<AlbumTrackInput[]>([
+    { id: `tmp_${Date.now()}_1`, trackNumber: 1, title: '', audioUrl: '', duration: '0:00', durationSec: 0, featuredArtists: '', producerCredits: '' },
+  ]);
+  const [uploadingTrackIdx, setUploadingTrackIdx] = useState<number | null>(null);
+
+  // Payment state (Artists pay K75 ONCE per album; Admins bypass FREE K0)
+  const [payMode, setPayMode] = useState<'mobile_money' | 'card'>('mobile_money');
+  const [network, setNetwork] = useState<MobileMoneyNetwork>('MTN Mobile Money');
+  const [phoneNumber, setPhoneNumber] = useState('');
+  const [phase, setPhase] = useState<'form' | 'submitting' | 'polling' | 'published' | 'failed'>('form');
+  const [paymentRef, setPaymentRef] = useState('');
+  const [checkoutUrl, setCheckoutUrl] = useState('');
+  const [statusMsg, setStatusMsg] = useState('');
+
+  // Saved albums
+  const [myAlbums, setMyAlbums] = useState<Array<Record<string, unknown>>>([]);
+  const [editingAlbumId, setEditingAlbumId] = useState('');
+  const pollRef = useRef<number | null>(null);
+
+  const loadMyAlbums = useCallback(async () => {
+    if (!firebaseUser?.uid) return;
+    try {
+      const data = await fetchMyAlbumsStudioApi();
+      setMyAlbums(data.albums || []);
+    } catch {
+      // Optional
+    }
+  }, [firebaseUser?.uid]);
+
+  useEffect(() => {
+    void loadMyAlbums();
+    const qs = new URLSearchParams(window.location.search);
+    const refParam = qs.get('albumRef');
+    if (refParam) {
+      setPaymentRef(refParam);
+      setPhase('polling');
+      setStatusMsg('Verifying your K75 album payment with Lipila...');
+    }
+  }, [loadMyAlbums]);
+
+  useEffect(() => {
+    if (phase !== 'polling' || !paymentRef) return;
+    const poll = async () => {
+      try {
+        const res = await checkAlbumPaymentStatusApi(paymentRef);
+        if (res.verified && res.status === 'paid') {
+          if (pollRef.current) window.clearInterval(pollRef.current);
+          setPhase('published');
+          setStatusMsg('Payment verified! Your album and all tracks are now live on Zedvevo.');
+          await loadMyAlbums();
+        } else if (res.status !== 'pending') {
+          if (pollRef.current) window.clearInterval(pollRef.current);
+          setPhase('failed');
+          setStatusMsg(res.failureReason || `Payment ${res.status}. Album was not published.`);
+        }
+      } catch {
+        // Keep polling gracefully
+      }
+    };
+    void poll();
+    pollRef.current = window.setInterval(() => void poll(), 3500);
+    return () => {
+      if (pollRef.current) window.clearInterval(pollRef.current);
+    };
+  }, [phase, paymentRef, loadMyAlbums]);
+
+  const handleCoverUpload = async (file: File) => {
+    setCoverUploading(true);
+    try {
+      const res = await uploadDeviceFile(file);
+      if (res.url) setCoverUrl(res.url);
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : 'Cover upload failed.');
+    } finally {
+      setCoverUploading(false);
+    }
+  };
+
+  const handleTrackAudioUpload = async (idx: number, file: File) => {
+    setUploadingTrackIdx(idx);
+    try {
+      const dur = await readMediaDuration(file, 'audio').catch(() => ({ formatted: '0:00', seconds: 0 }));
+      const uploaded = await uploadDeviceFile(file);
+      setTracks((prev) =>
+        prev.map((tr, i) =>
+          i === idx
+            ? {
+                ...tr,
+                title: tr.title.trim() || file.name.replace(/\.[^.]+$/, ''),
+                audioUrl: uploaded.url,
+                duration: dur.formatted || '0:00',
+                durationSec: Number(dur.seconds || 0),
+              }
+            : tr
+        )
+      );
+    } catch (err) {
+      setStatusMsg(err instanceof Error ? err.message : 'Audio upload failed.');
+    } finally {
+      setUploadingTrackIdx(null);
+    }
+  };
+
+  const moveTrack = (idx: number, dir: -1 | 1) => {
+    const target = idx + dir;
+    if (target < 0 || target >= tracks.length) return;
+    const copy = [...tracks];
+    [copy[idx], copy[target]] = [copy[target], copy[idx]];
+    setTracks(copy.map((t, i) => ({ ...t, trackNumber: i + 1 })));
+  };
+
+  const resetForm = () => {
+    setEditingAlbumId('');
+    setTitle('');
+    setDescription('');
+    setFeaturedArtists('');
+    setProducerCredits('');
+    setCoverUrl('');
+    setTracks([{ id: `tmp_${Date.now()}_1`, trackNumber: 1, title: '', audioUrl: '', duration: '0:00', durationSec: 0, featuredArtists: '', producerCredits: '' }]);
+    setPhase('form');
+    setCheckoutUrl('');
+    setPaymentRef('');
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setStatusMsg('');
+    const validTracks = tracks.filter((t) => t.title.trim() && t.audioUrl.trim()).map((t, i) => ({ ...t, trackNumber: i + 1 }));
+    if (!title.trim() || !coverUrl.trim() || validTracks.length === 0) {
+      setStatusMsg('Provide an album title, cover artwork, and at least one uploaded track.');
+      return;
+    }
+
+    // Editing an existing album (no extra fee)
+    if (editingAlbumId) {
+      setPhase('submitting');
+      try {
+        await updateAlbumApi(editingAlbumId, {
+          title: title.trim(),
+          albumType,
+          genre,
+          releaseDate,
+          description: description.trim(),
+          featuredArtists: featuredArtists.trim(),
+          producerCredits: producerCredits.trim(),
+          coverUrl,
+          tracks: validTracks,
+        });
+        setPhase('published');
+        setStatusMsg('Album updated successfully!');
+        await loadMyAlbums();
+      } catch (err) {
+        setPhase('failed');
+        setStatusMsg(err instanceof Error ? err.message : 'Failed to update album.');
+      }
+      return;
+    }
+
+    // Administrators publish FREE (K0 bypass)
+    if (isAdmin) {
+      setPhase('submitting');
+      try {
+        await adminPublishAlbumFreeApi({
+          title: title.trim(),
+          coverUrl,
+          description: description.trim(),
+          genre,
+          releaseDate,
+          albumType,
+          artistName: currentProfile?.displayName || 'Zedvevo Admin',
+          featuredArtists: featuredArtists.trim(),
+          producerCredits: producerCredits.trim(),
+          tracks: validTracks,
+        });
+        setPhase('published');
+        setStatusMsg('Album published FREE (K0 Administrator bypass)!');
+        await loadMyAlbums();
+      } catch (err) {
+        setPhase('failed');
+        setStatusMsg(err instanceof Error ? err.message : 'Failed to publish album.');
+      }
+      return;
+    }
+
+    // Artists pay K75 ONCE per album via Lipila
+    if (payMode === 'mobile_money' && !phoneNumber.trim()) {
+      setStatusMsg('Enter your MTN, Airtel, or Zamtel Mobile Money number to pay K75.');
+      return;
+    }
+    setPhase('submitting');
+    try {
+      const res = await initiateAlbumPaymentApi({
+        title: title.trim(),
+        coverUrl,
+        description: description.trim(),
+        genre,
+        releaseDate,
+        albumType,
+        artistName: currentProfile?.displayName || 'Artist',
+        featuredArtists: featuredArtists.trim(),
+        producerCredits: producerCredits.trim(),
+        tracks: validTracks,
+        paymentMode: payMode,
+        method: network,
+        phoneNumber: phoneNumber.trim(),
+        customerEmail: firebaseUser?.email || currentProfile?.contactEmail || undefined,
+        customerName: currentProfile?.displayName || undefined,
+      });
+      if (res.adminBypass) {
+        setPhase('form');
+        setStatusMsg('Administrator accounts bypass payment.');
+        return;
+      }
+      setPaymentRef(res.paymentReference || '');
+      setCheckoutUrl(res.checkoutUrl || '');
+      setStatusMsg(res.message || 'Confirm your K75 payment to publish this album.');
+      setPhase('polling');
+    } catch (err) {
+      setPhase('failed');
+      setStatusMsg(err instanceof Error ? err.message : 'Could not initiate K75 album payment.');
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Pricing Banner */}
+      <div className="rounded-3xl bg-gradient-to-br from-[#071B3A] via-[#102D52] to-[#1D4E9E] text-white p-6 flex flex-wrap items-center justify-between gap-4 shadow-lg">
+        <div>
+          <p className="text-[11px] font-bold uppercase tracking-widest text-[#93C5FD] flex items-center gap-1.5">
+            <Disc3 className="w-3.5 h-3.5" /> Full Album &amp; EP Release Studio
+          </p>
+          <h3 className="font-display text-2xl font-extrabold mt-1">
+            {editingAlbumId ? 'Edit Album' : 'Upload Album or EP'}
+          </h3>
+          <p className="text-xs text-blue-100/85 mt-1">
+            {isAdmin
+              ? 'Administrator Account — FREE (K0) album publishing enabled automatically.'
+              : `One flat fee of K${ALBUM_FEE_ZMW} ZMW per album (NOT per track). Unlimited tracks included, plus public album page & Google SEO.`}
+          </p>
+        </div>
+        <span className={`px-4 py-2 rounded-2xl text-sm font-extrabold ${isAdmin ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/40' : 'bg-white/15 text-white border border-white/25'}`}>
+          {isAdmin ? 'FREE (K0 Admin)' : `K${ALBUM_FEE_ZMW} ONCE`}
+        </span>
+      </div>
+
+      {phase === 'polling' && (
+        <div className="ios-card p-6 text-center space-y-3">
+          <RefreshCw className="w-8 h-8 text-[#236BCE] animate-spin mx-auto" />
+          <h4 className="font-bold text-base text-[#071B3A]">Waiting for K{ALBUM_FEE_ZMW} Lipila Confirmation</h4>
+          <p className="text-xs text-[#5A6B82]">{statusMsg}</p>
+          {checkoutUrl && (
+            <a
+              href={checkoutUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#236BCE] text-white text-xs font-bold"
+            >
+              <CreditCard className="w-4 h-4" /> Complete Card Checkout <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          )}
+          <div className="flex justify-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={async () => {
+                const res = await checkAlbumPaymentStatusApi(paymentRef);
+                if (res.verified) {
+                  setPhase('published');
+                  setStatusMsg('Album published!');
+                  await loadMyAlbums();
+                } else {
+                  setStatusMsg(res.failureReason || res.message || `Status: ${res.status}`);
+                }
+              }}
+              className="px-4 py-2 rounded-xl bg-[#EDF3FC] text-[#071B3A] text-xs font-bold"
+            >
+              Verify Payment Now
+            </button>
+          </div>
+        </div>
+      )}
+
+      {phase === 'published' && (
+        <div className="ios-card p-6 text-center space-y-3">
+          <CheckCircle2 className="w-10 h-10 text-emerald-600 mx-auto" />
+          <h4 className="font-extrabold text-lg text-[#071B3A]">{statusMsg}</h4>
+          <button type="button" onClick={resetForm} className="px-5 py-2.5 rounded-xl bg-[#071B3A] text-white text-xs font-bold">
+            Upload Another Album
+          </button>
+        </div>
+      )}
+
+      {phase === 'failed' && (
+        <div className="ios-card p-5 space-y-3 border border-rose-200 bg-rose-50">
+          <div className="flex items-center gap-2 text-rose-800 font-bold text-sm">
+            <XCircle className="w-5 h-5" /> {statusMsg || 'Album submission failed.'}
+          </div>
+          <button type="button" onClick={() => setPhase('form')} className="px-4 py-2 rounded-xl bg-[#071B3A] text-white text-xs font-bold">
+            Back to Form
+          </button>
+        </div>
+      )}
+
+      {(phase === 'form' || phase === 'submitting') && (
+        <form onSubmit={handleSubmit} className="ios-card p-6 space-y-5">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {/* Cover Artwork */}
+            <label className="aspect-square rounded-2xl border-2 border-dashed border-[#CBD5E1] bg-[#F8FAFD] hover:border-[#236BCE] flex flex-col items-center justify-center cursor-pointer overflow-hidden relative">
+              {coverUrl ? (
+                <img src={coverUrl} alt="Album cover" className="w-full h-full object-cover" />
+              ) : (
+                <div className="text-center p-4 space-y-1.5 text-[#5A6B82]">
+                  <ImagePlus className="w-8 h-8 mx-auto text-[#236BCE]" />
+                  <p className="text-xs font-bold text-[#071B3A]">{coverUploading ? 'Uploading...' : 'Upload Album Cover'}</p>
+                  <p className="text-[10px]">JPG, PNG or WebP (1000×1000+)</p>
+                </div>
+              )}
+              <input
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void handleCoverUpload(f);
+                }}
+              />
+            </label>
+
+            <div className="md:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-bold text-[#071B3A] mb-1">Album Title *</label>
+                <input
+                  type="text"
+                  required
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="e.g. Lusaka Nights"
+                  className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3.5 py-2.5 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#071B3A] mb-1">Release Type</label>
+                <select value={albumType} onChange={(e) => setAlbumType(e.target.value as AlbumReleaseType)} className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2.5 text-xs font-bold">
+                  <option value="Full Album">Full Album</option>
+                  <option value="EP">EP</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#071B3A] mb-1">Genre</label>
+                <select value={genre} onChange={(e) => setGenre(e.target.value)} className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2.5 text-xs font-bold">
+                  {GENRES.map((g) => <option key={g} value={g}>{g}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#071B3A] mb-1">Release Date</label>
+                <input type="date" value={releaseDate} onChange={(e) => setReleaseDate(e.target.value)} className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2.5 text-xs" />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#071B3A] mb-1">Artist (Auto-linked)</label>
+                <input type="text" disabled value={currentProfile?.displayName || 'Your Artist Profile'} className="w-full bg-[#EDF3FC] border border-[#DCE6F2] rounded-xl px-3 py-2.5 text-xs font-bold text-[#071B3A]" />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#071B3A] mb-1">Featured Artists</label>
+                <input type="text" value={featuredArtists} onChange={(e) => setFeaturedArtists(e.target.value)} placeholder="e.g. Yo Maps, Chef 187" className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs" />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#071B3A] mb-1">Producer Credits</label>
+                <input type="text" value={producerCredits} onChange={(e) => setProducerCredits(e.target.value)} placeholder="e.g. DJ Mzenga Man" className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs" />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-bold text-[#071B3A] mb-1">Album Description</label>
+                <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={2} placeholder="Describe the story behind your release (also powers Google SEO)..." className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3.5 py-2 text-xs resize-none" />
+              </div>
+            </div>
+          </div>
+
+          {/* Multi-Track Builder */}
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="font-display text-sm font-extrabold text-[#071B3A] flex items-center gap-1.5">
+                <Music2 className="w-4 h-4 text-[#236BCE]" /> Album Tracklist ({tracks.length} Track{tracks.length === 1 ? '' : 's'})
+              </h4>
+              <button
+                type="button"
+                onClick={() =>
+                  setTracks((prev) => [
+                    ...prev,
+                    { id: `tmp_${Date.now()}_${prev.length + 1}`, trackNumber: prev.length + 1, title: '', audioUrl: '', duration: '0:00', durationSec: 0, featuredArtists: '', producerCredits: '' },
+                  ])
+                }
+                className="px-3 py-1.5 rounded-xl bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] text-xs font-bold inline-flex items-center gap-1"
+              >
+                <Plus className="w-3.5 h-3.5" /> Add Track
+              </button>
+            </div>
+            {tracks.map((tr, idx) => (
+              <div key={tr.id} className="rounded-2xl border border-[#DCE6F2] bg-[#F8FAFD] p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="w-7 h-7 rounded-lg bg-[#071B3A] text-white text-xs font-extrabold flex items-center justify-center shrink-0">{idx + 1}</span>
+                  <input
+                    type="text"
+                    value={tr.title}
+                    onChange={(e) => setTracks((prev) => prev.map((x, i) => (i === idx ? { ...x, title: e.target.value } : x)))}
+                    placeholder={`Track ${idx + 1} title`}
+                    className="flex-1 min-w-[160px] bg-white border border-[#DCE6F2] rounded-xl px-3 py-1.5 text-xs font-semibold"
+                  />
+                  <label className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer inline-flex items-center gap-1 ${tr.audioUrl ? 'bg-emerald-100 text-emerald-800' : 'bg-[#236BCE] text-white'}`}>
+                    <Upload className="w-3.5 h-3.5" />
+                    {uploadingTrackIdx === idx ? 'Uploading...' : tr.audioUrl ? `Audio Ready (${tr.duration || 'OK'})` : 'Upload Audio'}
+                    <input
+                      type="file"
+                      accept="audio/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) void handleTrackAudioUpload(idx, f);
+                      }}
+                    />
+                  </label>
+                  <button type="button" onClick={() => moveTrack(idx, -1)} className="p-1.5 rounded-lg bg-white border border-[#DCE6F2]" title="Move up"><ArrowUp className="w-3.5 h-3.5" /></button>
+                  <button type="button" onClick={() => moveTrack(idx, 1)} className="p-1.5 rounded-lg bg-white border border-[#DCE6F2]" title="Move down"><ArrowDown className="w-3.5 h-3.5" /></button>
+                  {tracks.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setTracks((prev) => prev.filter((_, i) => i !== idx).map((x, i) => ({ ...x, trackNumber: i + 1 })))}
+                      className="p-1.5 rounded-lg bg-rose-50 text-rose-700"
+                      title="Remove track"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={tr.featuredArtists || ''}
+                    onChange={(e) => setTracks((prev) => prev.map((x, i) => (i === idx ? { ...x, featuredArtists: e.target.value } : x)))}
+                    placeholder="Featured artists (optional)"
+                    className="bg-white border border-[#DCE6F2] rounded-xl px-3 py-1.5 text-[11px]"
+                  />
+                  <input
+                    type="text"
+                    value={tr.producerCredits || ''}
+                    onChange={(e) => setTracks((prev) => prev.map((x, i) => (i === idx ? { ...x, producerCredits: e.target.value } : x)))}
+                    placeholder="Producer credit (optional)"
+                    className="bg-white border border-[#DCE6F2] rounded-xl px-3 py-1.5 text-[11px]"
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Payment Box (Artists Only) */}
+          {!isAdmin && !editingAlbumId && (
+            <div className="rounded-2xl border border-[#236BCE]/30 bg-[#EDF3FC] p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-extrabold text-[#071B3A] flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 text-[#236BCE]" /> One-Time Album Upload Fee: K{ALBUM_FEE_ZMW} ZMW
+                </p>
+                <span className="text-[11px] font-semibold text-[#5A6B82]">Charged once per album — NOT per track</span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" onClick={() => setPayMode('mobile_money')} className={`px-3 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 border ${payMode === 'mobile_money' ? 'bg-[#071B3A] text-white border-[#071B3A]' : 'bg-white text-[#142238] border-[#DCE6F2]'}`}>
+                  <Smartphone className="w-3.5 h-3.5" /> Mobile Money
+                </button>
+                <button type="button" onClick={() => setPayMode('card')} className={`px-3 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 border ${payMode === 'card' ? 'bg-[#071B3A] text-white border-[#071B3A]' : 'bg-white text-[#142238] border-[#DCE6F2]'}`}>
+                  <CreditCard className="w-3.5 h-3.5" /> Visa / Mastercard
+                </button>
+              </div>
+              {payMode === 'mobile_money' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <select value={network} onChange={(e) => setNetwork(e.target.value as MobileMoneyNetwork)} className="bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold">
+                    {NETWORKS.map((n) => <option key={n} value={n}>{n}</option>)}
+                  </select>
+                  <input type="tel" value={phoneNumber} onChange={(e) => setPhoneNumber(e.target.value)} placeholder="Mobile Money number (e.g. 0971234567)" className="bg-white border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs" />
+                </div>
+              )}
+            </div>
+          )}
+
+          {statusMsg && <p className="text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">{statusMsg}</p>}
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="submit"
+              disabled={phase === 'submitting' || coverUploading || uploadingTrackIdx !== null}
+              className="flex-1 bg-[#071B3A] hover:bg-[#102D52] text-white font-extrabold py-3 px-6 rounded-2xl text-sm disabled:opacity-60"
+            >
+              {phase === 'submitting'
+                ? 'Processing...'
+                : editingAlbumId
+                  ? 'Save Album Changes'
+                  : isAdmin
+                    ? 'Publish Album FREE (K0 Admin)'
+                    : `Pay K${ALBUM_FEE_ZMW} & Publish Album`}
+            </button>
+            {editingAlbumId && (
+              <button type="button" onClick={resetForm} className="px-4 py-3 rounded-2xl bg-[#F5F7FA] text-[#5A6B82] text-xs font-bold">
+                Cancel Edit
+              </button>
+            )}
+          </div>
+        </form>
+      )}
+
+      {/* Existing Albums List */}
+      {myAlbums.length > 0 && (
+        <div className="ios-card p-6 space-y-3">
+          <h4 className="font-display text-sm font-extrabold text-[#071B3A]">My Published Albums ({myAlbums.length})</h4>
+          <div className="space-y-2">
+            {myAlbums.map((alb) => (
+              <div key={String(alb.id)} className="rounded-xl border border-[#DCE6F2] bg-[#F8FAFD] p-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  {alb.coverUrl ? <img src={String(alb.coverUrl)} alt={String(alb.title)} className="w-12 h-12 rounded-xl object-cover shrink-0" /> : null}
+                  <div className="min-w-0">
+                    <p className="font-bold text-xs text-[#071B3A] truncate">{String(alb.title || 'Album')} <span className="text-[#236BCE]">({String(alb.albumType || 'Full Album')})</span></p>
+                    <p className="text-[11px] text-[#5A6B82]">{Array.isArray(alb.tracks) ? alb.tracks.length : Array.isArray(alb.trackIds) ? alb.trackIds.length : 0} tracks · {String(alb.releaseDate || '')}</p>
+                  </div>
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingAlbumId(String(alb.id));
+                      setTitle(String(alb.title || ''));
+                      setAlbumType((alb.albumType === 'EP' ? 'EP' : 'Full Album'));
+                      setGenre(String(alb.genre || 'Afrobeats'));
+                      setReleaseDate(String(alb.releaseDate || new Date().toISOString().slice(0, 10)));
+                      setDescription(String(alb.description || ''));
+                      setFeaturedArtists(String(alb.featuredArtists || ''));
+                      setProducerCredits(String(alb.producerCredits || ''));
+                      setCoverUrl(String(alb.coverUrl || ''));
+                      if (Array.isArray(alb.tracks) && alb.tracks.length > 0) {
+                        setTracks(alb.tracks as AlbumTrackInput[]);
+                      }
+                      setPhase('form');
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-[#EDF3FC] text-[#071B3A] text-xs font-bold"
+                  >
+                    Edit
+                  </button>
+                  <a
+                    href={`/album/${encodeURIComponent(String(alb.slug || alb.id))}`}
+                    className="px-3 py-1.5 rounded-xl bg-[#071B3A] text-white text-xs font-bold inline-flex items-center gap-1"
+                  >
+                    View <ExternalLink className="w-3 h-3" />
+                  </a>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

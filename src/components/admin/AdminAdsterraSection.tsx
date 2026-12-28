@@ -117,7 +117,7 @@ const QUICK_ZONE_KEYS: AdsterraPlacementKey[] = [
 ];
 
 const MANAGED_FORMATS: Array<{ value: AdsterraManagedFormat; label: string }> = [
-  { value: 'popunder', label: 'Popunder (Download Actions Only)' },
+  { value: 'popunder', label: 'Popunder (All Video Sections & Downloads)' },
   { value: 'social_bar', label: 'Social Bar' },
   { value: 'native_banner', label: 'Native Banner' },
   { value: 'display', label: 'Display Banner' },
@@ -175,7 +175,7 @@ function buildInitialConfig(
     popunderZoneId: cfg?.popunderZoneId || '',
     popunderCode: cfg?.popunderCode || '',
     popunderUrl: cfg?.popunderUrl ?? legacyPopunderUrl ?? '',
-    popunderDownloadOnly: true,
+    popunderDownloadOnly: false,
     popunderFrequencySeconds:
       typeof cfg?.popunderFrequencySeconds === 'number' && Number.isFinite(cfg.popunderFrequencySeconds)
         ? Math.max(0, Math.min(3600, cfg.popunderFrequencySeconds))
@@ -491,9 +491,14 @@ export const AdminAdsterraSection: React.FC<AdminAdsterraSectionProps> = ({
           ...patch,
           updatedAt: new Date().toISOString(),
         };
-        // Lock popunder format strictly to download actions
-        if (next.format === 'popunder' && next.position !== 'song_download' && next.position !== 'video_download') {
-          next.position = 'song_download';
+        // Restrict popunder format to all video sections and download actions
+        if (
+          next.format === 'popunder' &&
+          next.position !== 'videos' &&
+          next.position !== 'song_download' &&
+          next.position !== 'video_download'
+        ) {
+          next.position = 'videos';
         }
         return next;
       }),
@@ -569,8 +574,11 @@ export const AdminAdsterraSection: React.FC<AdminAdsterraSectionProps> = ({
         adCode: (mp.adCode || '').trim(),
         smartlinkUrl: (mp.smartlinkUrl || '').trim(),
         position:
-          mp.format === 'popunder' && mp.position !== 'song_download' && mp.position !== 'video_download'
-            ? 'song_download'
+          mp.format === 'popunder' &&
+          mp.position !== 'videos' &&
+          mp.position !== 'song_download' &&
+          mp.position !== 'video_download'
+            ? 'videos'
             : mp.position,
         frequencySeconds: Math.max(0, Math.min(3600, Math.round(Number(mp.frequencySeconds) || 0))),
         maxPerSession: Math.max(0, Math.min(100, Math.round(Number(mp.maxPerSession) || 0))),
@@ -588,7 +596,7 @@ export const AdminAdsterraSection: React.FC<AdminAdsterraSectionProps> = ({
         popunderZoneId: (config.popunderZoneId || '').trim(),
         popunderCode: (config.popunderCode || '').trim(),
         popunderUrl: (config.popunderUrl || '').trim(),
-        popunderDownloadOnly: true,
+        popunderDownloadOnly: false,
         popunderFrequencySeconds: Number.isFinite(Number(config.popunderFrequencySeconds))
           ? Math.max(0, Math.min(3600, Math.round(Number(config.popunderFrequencySeconds))))
           : 60,
@@ -1134,7 +1142,7 @@ export const AdminAdsterraSection: React.FC<AdminAdsterraSectionProps> = ({
                             >
                               {POSITION_OPTIONS.filter((pos) =>
                                 mp.format === 'popunder'
-                                  ? pos.key === 'song_download' || pos.key === 'video_download'
+                                  ? pos.key === 'videos' || pos.key === 'song_download' || pos.key === 'video_download'
                                   : true
                               ).map((pos) => (
                                 <option key={pos.key} value={pos.key}>
@@ -1400,9 +1408,9 @@ export const AdminAdsterraSection: React.FC<AdminAdsterraSectionProps> = ({
                   <div className="flex items-center justify-between gap-2">
                     <div>
                       <h4 className="text-xs font-extrabold text-[#071B3A] flex items-center gap-1.5">
-                        <ShieldCheck className="w-3.5 h-3.5 text-[#236BCE]" /> Popunder (Final Download Click Only)
+                        <ShieldCheck className="w-3.5 h-3.5 text-[#236BCE]" /> Popunder (All Video Sections &amp; Downloads)
                       </h4>
-                      <p className="text-[11px] text-[#475569]">Never fires on page load, Play, navigation, or Profile.</p>
+                      <p className="text-[11px] text-[#475569]">Runs across Videos, Video Download, Home/Feed/Artist/Podcast video cards, and download buttons. Never fires on Profile or Admin.</p>
                     </div>
                     <label className="inline-flex items-center gap-1.5 text-xs font-bold text-[#071B3A] cursor-pointer shrink-0">
                       <input

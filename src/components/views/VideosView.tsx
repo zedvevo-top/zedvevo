@@ -42,8 +42,10 @@ import { SmartImage } from '../SmartImage';
 import { ZedvevoVideoPlayer } from '../video/ZedvevoVideoPlayer';
 import { registerShareMetadata } from '../../services/uploadService';
 import {
-  disarmDownloadPopunderScripts,
+  disarmVideoSectionPopunderScripts,
+  preloadVideoSectionPopunderScripts,
   triggerAdsterraPopunderOnDownload,
+  triggerAdsterraPopunderOnVideoSection,
 } from '../../utils/adsterraPopunder';
 import { logDownloadEvent } from '../../services/downloadMetaService';
 import {
@@ -578,11 +580,39 @@ export const VideosView: React.FC<VideosViewProps> = ({
   );
 
   useEffect(() => {
-    disarmDownloadPopunderScripts();
+    preloadVideoSectionPopunderScripts({
+      adsterraConfig: adminSettings.adsterraConfig,
+      adNetworksConfig: adminSettings.adNetworksConfig,
+      legacyPopunderUrl: adminSettings.adsterraPopunderUrl,
+      advertisements,
+    });
     return () => {
-      disarmDownloadPopunderScripts();
+      disarmVideoSectionPopunderScripts();
     };
-  }, []);
+  }, [
+    adminSettings.adsterraConfig,
+    adminSettings.adNetworksConfig,
+    adminSettings.adsterraPopunderUrl,
+    advertisements,
+  ]);
+
+  const handleVideoSectionClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement | null;
+    if (!target) return;
+    // Let dedicated Download buttons run fireVideoDownloadPopunder without double-triggering
+    if (target.closest('[data-zedvevo-download-cta="true"]')) return;
+    const interactive = target.closest('button, a, [role="button"]');
+    if (!interactive) return;
+    if ((interactive as HTMLButtonElement).disabled) return;
+    triggerAdsterraPopunderOnVideoSection({
+      adsterraConfig: adminSettings.adsterraConfig,
+      adNetworksConfig: adminSettings.adNetworksConfig,
+      legacyPopunderUrl: adminSettings.adsterraPopunderUrl,
+      advertisements,
+      mediaId: activeVideo?.id || activeEmbedVideo?.youtubeId || undefined,
+      mediaTitle: activeVideo?.title || activeEmbedVideo?.title || 'Zedvevo Videos',
+    });
+  };
 
   const fireVideoDownloadPopunder = (target: { id?: string; title?: string }) => {
     triggerAdsterraPopunderOnDownload({
@@ -803,7 +833,11 @@ export const VideosView: React.FC<VideosViewProps> = ({
   };
 
   return (
-    <div className="max-w-7xl mx-auto px-3 sm:px-4 py-4 sm:py-6 space-y-6 pb-36">
+    <div
+      data-zedvevo-video-section="true"
+      onClick={handleVideoSectionClick}
+      className="max-w-7xl mx-auto px-3 sm:px-4 py-4 sm:py-6 space-y-6 pb-36"
+    >
       {/* Dark Navy & Electric-Blue Theater Card */}
       <section
         ref={playerSectionRef}

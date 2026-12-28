@@ -58,6 +58,7 @@ import { ArtistMembershipBanner } from '../ArtistMembershipBanner';
 import { MembershipPaymentModal } from '../MembershipPaymentModal';
 import { fetchMyMembershipApi } from '../../services/membershipService';
 import { SmartImage } from '../SmartImage';
+import { AlbumStudioPanel } from '../album/AlbumStudioPanel';
 import heroStudioImg from '../../assets/images/hero_zedvevo_studio_1797167435758.jpg';
 import {
   formatCompactMetric,
@@ -73,6 +74,7 @@ export type StudioTab =
   | 'creator_posts'
   | 'label_roster'
   | 'my_music'
+  | 'albums'
   | 'my_videos'
   | 'followers'
   | 'settings'
@@ -152,6 +154,11 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
   useEffect(() => {
     if (defaultTab) {
       setStudioTab(defaultTab);
+      return;
+    }
+    const qs = new URLSearchParams(window.location.search);
+    if (qs.get('albumRef')) {
+      setStudioTab('albums');
     }
   }, [defaultTab]);
 
@@ -1863,6 +1870,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       ? [{ id: 'label_roster' as StudioTab, label: 'Label Roster', icon: Building2 }]
       : []),
     { id: 'my_music', label: 'My Music', icon: Music },
+    { id: 'albums', label: 'Albums & EPs', icon: Disc3 },
     { id: 'my_videos', label: 'My Videos', icon: Disc },
     { id: 'followers', label: 'Followers', icon: Users },
     { id: 'settings', label: 'Profile Settings', icon: Settings },
@@ -3226,14 +3234,24 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
               <h3 className="font-display text-lg font-extrabold text-[#071B3A]">
                 My Uploaded Songs ({myTracks.length})
               </h3>
-              <button
-                type="button"
-                onClick={() => setStudioTab('upload_music')}
-                className="bg-[#071B3A] text-white text-xs font-bold px-4 py-2 rounded-xl inline-flex items-center gap-1.5"
-              >
-                <Plus className="w-3.5 h-3.5" />{' '}
-                {isAdmin || songFeeZmw <= 0 ? 'New Song (Free)' : `New Song (K${songFeeZmw})`}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setStudioTab('albums')}
+                  className="bg-[#236BCE] hover:bg-[#1D5BB3] text-white text-xs font-bold px-4 py-2 rounded-xl inline-flex items-center gap-1.5"
+                >
+                  <Disc3 className="w-3.5 h-3.5" />{' '}
+                  {isAdmin ? 'Upload Album (Free)' : 'Upload Album (K75)'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStudioTab('upload_music')}
+                  className="bg-[#071B3A] text-white text-xs font-bold px-4 py-2 rounded-xl inline-flex items-center gap-1.5"
+                >
+                  <Plus className="w-3.5 h-3.5" />{' '}
+                  {isAdmin || songFeeZmw <= 0 ? 'New Song (Free)' : `New Song (K${songFeeZmw})`}
+                </button>
+              </div>
             </div>
 
             {myTracks.length === 0 ? (
@@ -3504,6 +3522,8 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       )}
 
       {/* MY VIDEOS */}
+      {studioTab === 'albums' && <AlbumStudioPanel />}
+
       {studioTab === 'my_videos' && (
         <div className="space-y-6">
           <div className="ios-card p-6 space-y-4">

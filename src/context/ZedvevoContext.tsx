@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useRef, useMemo 
 import { broadcastLiveDataSync, clearStaleLocalDataCaches, purgeStaleBrowserCaches } from '../utils/refreshHelper';
 import { triggerPushEventApi } from '../services/pushService';
 import { recordAdminLogToServer } from '../services/auditLogService';
+import { triggerAdsterraPopunderOnVideoSection } from '../utils/adsterraPopunder';
 import {
   User,
   onAuthStateChanged,
@@ -9747,6 +9748,15 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   ) => {
     setSelectedPlayVideo(target);
     if (!target) return;
+
+    triggerAdsterraPopunderOnVideoSection({
+      adsterraConfig: adminSettings.adsterraConfig,
+      adNetworksConfig: adminSettings.adNetworksConfig,
+      legacyPopunderUrl: adminSettings.adsterraPopunderUrl,
+      advertisements,
+      mediaId: target.kind === 'zedvevo' ? target.id : target.video.youtubeId,
+      mediaTitle: target.kind === 'zedvevo' ? 'Zedvevo Video' : target.video.title,
+    });
 
     if (audioRef.current && isPlaying) {
       audioRef.current.pause();

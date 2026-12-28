@@ -3,6 +3,7 @@ import type { AdNetworksConfig, AdsterraConfig, AdvertisementItem, DownloadEvent
 const POPUNDER_LAST_KEY = 'zedvevo_popunder_last_ts';
 const POPUNDER_SCRIPT_ATTR = 'data-zedvevo-download-popunder';
 const DOWNLOAD_CTA_SELECTOR = '[data-zedvevo-download-cta="true"]';
+const VIDEO_SECTION_SELECTOR = '[data-zedvevo-video-cta="true"], [data-zedvevo-video-section="true"]';
 const GATED_EVENT_TYPES = new Set([
   'click',
   'mousedown',
@@ -31,9 +32,11 @@ export interface PopunderTriggerResult {
 }
 
 // Runtime listener-gating state so pop-under scripts fire ONLY on Download CTA clicks
-// Default OFF everywhere in the app (Profile, Home, Music, Videos, Artists, Feed, etc.).
+// or inside Video sections (Videos page, Video Download page, video cards).
+// Default OFF on Profile, Music, Admin Dashboard, Auth, and Checkout.
 let gateInstalled = false;
 let popunderArmed = false;
+let videoSectionArmed = false;
 let popunderSessionTainted = false;
 let inlineExecutionDepth = 0;
 let pendingExternalScriptLoads = 0;
@@ -251,6 +254,18 @@ export function collectPopunderCandidates(params: {
     }
   }
 
+  // Also collect popunder-formatted quick-zone placements (e.g. Videos, Video Download, Song Download)
+  if (adsterraConfig?.enabled && adsterraConfig.placements) {
+    for (const [key, zone] of Object.entries(adsterraConfig.placements)) {
+      if (!zone?.enabled || zone.format !== 'popunder') continue;
+      if (zone.deviceTargeting === 'mobile' && !isMobile) continue;
+      if (zone.deviceTargeting === 'desktop' && isMobile) continue;
+      const label = zone.name?.trim() || `Adsterra (${key})`;
+      pushAll(parsePopunderInput(label, zone.zoneId, 'url'));
+      pushAll(parsePopunderInput(label, zone.adCode, 'code'));
+    }
+  }
+
   if (adNetworksConfig?.admaven?.enabled && adNetworksConfig.admaven.popunderEnabled) {
     pushAll(parsePopunderInput('AdMaven', adNetworksConfig.admaven.popunderUrl, 'url'));
     pushAll(parsePopunderInput('AdMaven', adNetworksConfig.admaven.popunderCode, 'code'));
@@ -330,8 +345,42 @@ function isTargetDownloadCta(event: Event): HTMLElement | null {
   return null;
 }
 
+function isTargetVideoSectionOrCta(event: Event): HTMLElement | null {
+  const target = event.target as HTMLElement | null;
+  if (target && typeof target.closest === 'function') {
+    const found = target.closest<HTMLElement>(VIDEO_SECTION_SELECTOR);
+    if (found) return found;
+  }
+  if (typeof event.composedPath === 'function') {
+    for (const node of event.composedPath()) {
+      if (node && typeof (node as HTMLElement).getAttribute === 'function') {
+        const el = node as HTMLElement;
+        if (
+          el.getAttribute('data-zedvevo-video-cta') === 'true' ||
+          el.getAttribute('data-zedvevo-video-section') === 'true'
+        ) {
+          return el;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function isTargetAllowedForActivePopunder(event: Event): HTMLElement | null {
+  if (popunderArmed) {
+    const dlEl = isTargetDownloadCta(event);
+    if (dlEl) return dlEl;
+  }
+  if (videoSectionArmed) {
+    const vidEl = isTargetVideoSectionOrCta(event);
+    if (vidEl) return vidEl;
+  }
+  return null;
+}
+
 function isCurrentlyInAllowedDownloadGesture(): boolean {
-  if (!popunderArmed) return false;
+  if (!popunderArmed && !videoSectionArmed) return false;
   const now = Date.now();
   return (
     lastTrustedDownloadCtaClickAt > 0 &&
@@ -341,10 +390,10 @@ function isCurrentlyInAllowedDownloadGesture(): boolean {
 }
 
 function isDownloadPopunderEventAllowed(event: Event): boolean {
-  // Strictly default-off everywhere outside an active Download modal/CTA
-  if (!popunderArmed) return false;
+  // Strictly default-off outside active Download CTAs and Video sections
+  if (!popunderArmed && !videoSectionArmed) return false;
 
-  const ctaEl = isTargetDownloadCta(event);
+  const ctaEl = isTargetAllowedForActivePopunder(event);
   if (!ctaEl) return false;
   if ((ctaEl as HTMLButtonElement).disabled) return false;
 
@@ -477,7 +526,7 @@ function ensureOverlayObserver(): void {
     return;
   }
   overlayObserver = new MutationObserver((mutations) => {
-    if (!popunderSessionTainted || popunderArmed) return;
+    if (!popunderSessionTainted || popunderArmed || videoSectionArmed) return;
     for (const m of mutations) {
       m.addedNodes.forEach((node) => {
         if (isSuspiciousPopunderOverlay(node)) {
@@ -594,11 +643,11 @@ function installPopunderEventGate(): void {
   if (gateInstalled || typeof window === 'undefined' || typeof document === 'undefined') return;
   gateInstalled = true;
 
-  // Capture-phase gesture tracker: immediately clears gesture window on ANY click
-  // outside a Download CTA button (e.g. Profile, nav bar, cards, Play, close modal).
+  // Capture-phase gesture tracker: allows Download CTAs (when armed) and Video sections
+  // (when on Videos / Video Download tabs), and immediately clears gesture window elsewhere.
   const trackGesture = (event: Event) => {
-    const ctaEl = isTargetDownloadCta(event);
-    if (popunderArmed && ctaEl && !(ctaEl as HTMLButtonElement).disabled) {
+    const allowedEl = isTargetAllowedForActivePopunder(event);
+    if (allowedEl && !(allowedEl as HTMLButtonElement).disabled) {
       if (event.type === 'pointerdown' || event.type === 'mousedown' || event.type === 'touchstart' || event.type === 'click') {
         if (canPassCooldown(configuredCooldownSec)) {
           const now = Date.now();
@@ -608,7 +657,7 @@ function installPopunderEventGate(): void {
       }
       return;
     }
-    // Non-Download click anywhere in the app instantly resets the gesture window
+    // Click outside Download CTA / Video section instantly resets the gesture window
     activeGestureWindowUntil = 0;
     lastTrustedDownloadCtaClickAt = 0;
   };
@@ -715,7 +764,7 @@ function injectGatedScriptCandidate(candidate: PopunderCandidate): boolean {
     const finishLoad = () => {
       pendingExternalScriptLoads = Math.max(0, pendingExternalScriptLoads - 1);
       guardDirectOnClickAssignments(hadWinClick, hadDocClick, hadBodyClick);
-      if (!popunderArmed) {
+      if (!popunderArmed && !videoSectionArmed) {
         cleanupPopunderOverlays();
       }
     };
@@ -785,12 +834,57 @@ export function preloadDownloadPopunderScripts(params: {
 }
 
 /**
+ * Arms script-based pop-under tags across ALL Video sections (Videos page, Video Download page,
+ * Theater Player, Trending/Most Viewed video rails, Channels, Watch History, Bookmarks).
+ */
+export function preloadVideoSectionPopunderScripts(params: {
+  adsterraConfig?: AdsterraConfig;
+  adNetworksConfig?: AdNetworksConfig;
+  legacyPopunderUrl?: string;
+  advertisements?: AdvertisementItem[];
+}): number {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return 0;
+
+  installPopunderEventGate();
+  configuredCooldownSec = resolveCooldownSeconds(params.adsterraConfig);
+  const candidates = collectPopunderCandidates(params);
+  const scriptCandidates = candidates.filter((c) => c.kind === 'script_src' || c.kind === 'inline_script');
+  if (scriptCandidates.length === 0) {
+    videoSectionArmed = false;
+    return 0;
+  }
+
+  videoSectionArmed = true;
+  let loadedCount = 0;
+
+  for (const candidate of scriptCandidates) {
+    if (injectGatedScriptCandidate(candidate)) {
+      loadedCount += 1;
+    }
+  }
+  return loadedCount;
+}
+
+/**
+ * Disarms video-section pop-under scripts while leaving Download modal armed if open.
+ */
+export function disarmVideoSectionPopunderScripts(): void {
+  videoSectionArmed = false;
+  if (!popunderArmed) {
+    activeGestureWindowUntil = 0;
+    lastTrustedDownloadCtaClickAt = 0;
+    cleanupPopunderOverlays();
+  }
+}
+
+/**
  * Immediately disarms all pop-under scripts and cleans up any injected script tags or
- * invisible full-screen click-jacking overlays when leaving the Download modal or navigating
- * to Profile / Home / any other area of the app.
+ * invisible full-screen click-jacking overlays when leaving Video sections / Download modal
+ * or navigating to Profile / Music / Admin Dashboard / Home.
  */
 export function disarmDownloadPopunderScripts(): void {
   popunderArmed = false;
+  videoSectionArmed = false;
   activeGestureWindowUntil = 0;
   lastTrustedDownloadCtaClickAt = 0;
   if (typeof document === 'undefined') return;
@@ -912,13 +1006,13 @@ export function triggerAdsterraPopunderOnDownload(params: {
   // Prefer already-armed scripts or direct URLs so the current click fires synchronously
   const directCandidates = candidates.filter((c) => c.kind === 'direct_url' && c.url);
   const scriptCandidates = candidates.filter((c) => c.kind === 'script_src' || c.kind === 'inline_script');
-  const armedScripts = popunderArmed
+  const isAnyArmed = popunderArmed || videoSectionArmed;
+  const armedScripts = isAnyArmed
     ? scriptCandidates.filter((c) => loadedScriptKeys.has(c.id))
     : [];
 
-  // Only inject script-based pop-under tags when armed inside DownloadCenterModal.
-  // Never leave pop-under scripts running globally on Profile or other areas.
-  if (popunderArmed) {
+  // Only inject script-based pop-under tags when armed inside Download Center or Video sections.
+  if (isAnyArmed) {
     for (const sc of scriptCandidates) {
       injectGatedScriptCandidate(sc);
     }
@@ -932,10 +1026,10 @@ export function triggerAdsterraPopunderOnDownload(params: {
     }, 50);
   }
 
-  // If preloaded popunder scripts are already armed inside Download Center, they handled this click gesture synchronously
+  // If preloaded popunder scripts are already armed, they handled this click gesture synchronously
   if (armedScripts.length > 0) {
     const chosen = armedScripts[Math.floor(Date.now() / 1000) % armedScripts.length];
-    return report('popunder_triggered', `${chosen.label} pop-under script fired on ${normalizedMedia} Download click`);
+    return report('popunder_triggered', `${chosen.label} pop-under script fired on ${normalizedMedia} interaction`);
   }
 
   // Otherwise if a Direct Link URL is configured, open it synchronously during this user gesture
@@ -945,23 +1039,70 @@ export function triggerAdsterraPopunderOnDownload(params: {
       try {
         const opened = openDirectPopunderUrl(chosen.url);
         if (!opened) {
-          return report('popunder_blocked', `Browser popup blocker suppressed ${chosen.label} pop-under; download continued`);
+          return report('popunder_blocked', `Browser popup blocker suppressed ${chosen.label} pop-under`);
         }
-        return report('popunder_triggered', `${chosen.label} pop-under opened on ${normalizedMedia} Download click`);
+        return report('popunder_triggered', `${chosen.label} pop-under opened on ${normalizedMedia} interaction`);
       } catch {
-        return report('popunder_blocked', `${chosen.label} pop-under blocked by browser policy; download continued`);
+        return report('popunder_blocked', `${chosen.label} pop-under blocked by browser policy`);
       }
     }
   }
 
-  // Fallback: script was initialized & gated inside Download Center on this click
+  // Fallback: script was initialized & gated inside active context on this click
   const chosenScript = scriptCandidates[0];
-  if (popunderArmed && chosenScript) {
+  if (isAnyArmed && chosenScript) {
     return report(
       'popunder_triggered',
-      `${chosenScript.label} pop-under script initialized on ${normalizedMedia} Download click`
+      `${chosenScript.label} pop-under script initialized on ${normalizedMedia} interaction`
     );
   }
 
-  return report('popunder_disabled', 'Pop-under script is not armed yet; configure a Direct Link URL or trigger from the Download Center');
+  return report('popunder_disabled', 'Pop-under script is not armed yet; configure a Direct Link URL or open a video section');
+}
+
+/**
+ * Triggers configured pop-under ads on ANY video section interaction (clicking a video card,
+ * playing a video, switching video feeds/channels, or opening a video from Home, Feed, Search,
+ * Artists, Podcasts, Library, or Profile). Respects cooldown and never blocks video playback.
+ */
+export function triggerAdsterraPopunderOnVideoSection(params: {
+  adsterraConfig?: AdsterraConfig;
+  adNetworksConfig?: AdNetworksConfig;
+  legacyPopunderUrl?: string;
+  advertisements?: AdvertisementItem[];
+  mediaId?: string;
+  mediaTitle?: string;
+  bypassCooldown?: boolean;
+  logFn?: (payload: {
+    eventType: DownloadEventLogItem['eventType'];
+    mediaId?: string;
+    mediaTitle?: string;
+    format?: string;
+    detail?: string;
+  }) => void;
+}): PopunderTriggerResult {
+  if (typeof window === 'undefined') {
+    return { outcome: 'popunder_disabled', detail: 'No browser window context' };
+  }
+  const candidates = collectPopunderCandidates({
+    adsterraConfig: params.adsterraConfig,
+    adNetworksConfig: params.adNetworksConfig,
+    legacyPopunderUrl: params.legacyPopunderUrl,
+    advertisements: params.advertisements,
+  });
+  if (candidates.length === 0) {
+    return { outcome: 'popunder_disabled', detail: 'No active pop-under ad configured' };
+  }
+  return triggerAdsterraPopunderOnDownload({
+    mediaType: 'video_section',
+    adsterraConfig: params.adsterraConfig,
+    adNetworksConfig: params.adNetworksConfig,
+    legacyPopunderUrl: params.legacyPopunderUrl,
+    advertisements: params.advertisements,
+    mediaId: params.mediaId,
+    mediaTitle: params.mediaTitle,
+    format: 'video',
+    bypassCooldown: params.bypassCooldown,
+    logFn: params.logFn,
+  });
 }

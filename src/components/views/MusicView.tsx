@@ -137,6 +137,15 @@ export const MusicView: React.FC<MusicViewProps> = ({
     ? tracks.filter((t) => selectedAlbum.trackIds.includes(t.id) || t.albumId === selectedAlbum.id)
     : [];
 
+  useEffect(() => {
+    if (!selectedAlbum) return;
+    const prevTitle = document.title;
+    document.title = selectedAlbum.seoTitle || `${selectedAlbum.title} — ${selectedAlbum.artistName} | Zedvevo`;
+    return () => {
+      document.title = prevTitle;
+    };
+  }, [selectedAlbum?.id, selectedAlbum?.title, selectedAlbum?.artistName, selectedAlbum?.seoTitle]);
+
   const handleDownloadClick = (track: MusicTrack) => {
     setActionMsg('');
     openDownloadCenter({
@@ -339,7 +348,9 @@ export const MusicView: React.FC<MusicViewProps> = ({
               className="w-40 h-40 md:w-48 md:h-48 rounded-2xl object-cover shadow-2xl ring-2 ring-white/20"
             />
             <div className="text-center sm:text-left space-y-2 flex-1">
-              <span className="text-xs font-bold text-[#8FB8FF]">Album · {selectedAlbum.genre}</span>
+              <span className="text-xs font-bold text-[#8FB8FF]">
+                {selectedAlbum.albumType || 'Album'} · {selectedAlbum.genre}
+              </span>
               <h3 className="font-display text-2xl md:text-4xl font-extrabold">{selectedAlbum.title}</h3>
               <button
                 type="button"
@@ -348,9 +359,18 @@ export const MusicView: React.FC<MusicViewProps> = ({
               >
                 {selectedAlbum.artistName}
               </button>
-              <p className="text-xs text-blue-200/80">
-                Released {selectedAlbum.releaseDate} · {selectedAlbumTracks.length} songs
+              <p className="text-xs text-blue-200/80 tabular-nums">
+                Released {selectedAlbum.releaseDate} · {selectedAlbumTracks.length} {selectedAlbumTracks.length === 1 ? 'track' : 'tracks'}
+                {' · '}{formatViewsMetric(selectedAlbum.plays ?? selectedAlbumTracks.reduce((sum, tr) => sum + (Number(tr.plays) || 0), 0))}
+                {' · '}{formatLikesMetric(selectedAlbum.likes ?? 0)}
               </p>
+              {(selectedAlbum.featuredArtists || selectedAlbum.producerCredits) && (
+                <p className="text-xs text-blue-200/90 max-w-xl">
+                  {selectedAlbum.featuredArtists && <span>Feat. {selectedAlbum.featuredArtists}</span>}
+                  {selectedAlbum.featuredArtists && selectedAlbum.producerCredits && <span> · </span>}
+                  {selectedAlbum.producerCredits && <span>Prod. {selectedAlbum.producerCredits}</span>}
+                </p>
+              )}
               {selectedAlbum.description && (
                 <p className="text-xs text-blue-100/90 max-w-xl">{selectedAlbum.description}</p>
               )}
@@ -361,7 +381,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                     onClick={() => playTrack(selectedAlbumTracks[0], selectedAlbumTracks)}
                     className="bg-[#236BCE] hover:bg-[#1D5BB3] text-white font-bold px-5 py-2.5 rounded-2xl text-xs inline-flex items-center gap-2 shadow-md"
                   >
-                    <Play className="w-4 h-4 fill-current" /> Play Album
+                    <Play className="w-4 h-4 fill-current" /> Play All ({selectedAlbumTracks.length})
                   </button>
                 )}
                 <button

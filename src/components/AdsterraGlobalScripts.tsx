@@ -4,6 +4,7 @@ import { AdvertisementItem } from '../types';
 import {
   collectPopunderCandidates,
   disarmDownloadPopunderScripts,
+  preloadVideoSectionPopunderScripts,
 } from '../utils/adsterraPopunder';
 
 const INJECTED_SCRIPT_KEYS = new Set<string>();
@@ -124,9 +125,16 @@ export const AdsterraGlobalScripts: React.FC<AdsterraGlobalScriptsProps> = ({ ac
   useEffect(() => {
     if (typeof document === 'undefined' || typeof window === 'undefined') return;
 
-    // Always disarm pop-under scripts outside the Video Download page.
-    // DownloadCenterModal arms/disarms scripts strictly while open for a download CTA.
-    if (activeTab !== 'video_download') {
+    // Arm pop-under scripts across ALL video sections (Videos page + Video Download page).
+    // Disarm everywhere else (Admin, Profile, Music, Auth, Checkout) so overlays never leak.
+    if (activeTab === 'videos' || activeTab === 'video_download') {
+      preloadVideoSectionPopunderScripts({
+        adsterraConfig: adminSettings.adsterraConfig,
+        adNetworksConfig: adminSettings.adNetworksConfig,
+        legacyPopunderUrl: adminSettings.adsterraPopunderUrl,
+        advertisements,
+      });
+    } else {
       disarmDownloadPopunderScripts();
     }
 

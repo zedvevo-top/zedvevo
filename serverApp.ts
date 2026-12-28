@@ -179,6 +179,10 @@ import {
   type DistributionReleaseRecord,
   type DistributionReleaseStatus,
 } from './server/routenoteAccess.ts';
+import {
+  fulfillAlbumPaymentFromWebhook,
+  registerSeoAndAlbumRoutes,
+} from './server/seoAndAlbumRoutes.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -9714,6 +9718,20 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
     }
 
+    // 2.55. Album upload K75 payment fulfillment (always re-verify via Lipila API)
+    if (referenceId && referenceId.startsWith('ZED-ALBUM-') && lipilaCfg.apiKey) {
+      try {
+        await fulfillAlbumPaymentFromWebhook(
+          referenceId,
+          providerTxId,
+          queryLipilaGatewayTransaction,
+          sendWebPushToTopic
+        );
+      } catch (err) {
+        console.warn('[lipila-webhook] Album fulfillment check failed:', err);
+      }
+    }
+
     // 2.6. Real-time contribution fulfillment (always re-verify via Lipila API)
     if (referenceId && referenceId.startsWith('ZED-CONTRIB-') && lipilaCfg.apiKey) {
       try {
@@ -18969,39 +18987,78 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         : meta.type === 'artist' || meta.type === 'profile'
         ? {
             '@context': 'https://schema.org',
-            '@type': 'Person',
+            '@type': 'ProfilePage',
             name: meta.title,
             description: fullDesc,
-            image: absImage,
             url: canonicalUrl,
+            mainEntity: {
+              '@type': 'MusicGroup',
+              name: meta.title,
+              description: fullDesc,
+              image: absImage,
+              url: canonicalUrl,
+            },
           }
         : meta.type === 'home'
         ? {
             '@context': 'https://schema.org',
-            '@type': 'WebApplication',
-            name: sharingCfg.siteName,
-            applicationCategory: 'MultimediaApplication',
-            operatingSystem: 'All',
-            description: fullDesc,
-            image: absImage,
-            url: canonicalUrl,
+            '@graph': [
+              {
+                '@type': 'Organization',
+                name: sharingCfg.siteName || 'Zedvevo',
+                url: canonicalBase,
+                logo: absImage,
+              },
+              {
+                '@type': 'WebSite',
+                name: sharingCfg.siteName || 'Zedvevo',
+                url: canonicalBase,
+                description: fullDesc,
+                potentialAction: {
+                  '@type': 'SearchAction',
+                  target: `${canonicalBase}/music?q={search_term_string}`,
+                  'query-input': 'required name=search_term_string',
+                },
+              },
+            ],
           }
         : {
             '@context': 'https://schema.org',
-            '@type': 'SocialMediaPosting',
+            '@type': 'Article',
             headline: meta.title,
             description: fullDesc,
             image: absImage,
             author: { '@type': 'Person', name: meta.creatorName },
+            datePublished: meta.releaseDate || meta.updatedAt,
             url: canonicalUrl,
           };
 
+    const breadcrumbLd =
+      meta.type !== 'home'
+        ? {
+            '@context': 'https://schema.org',
+            '@type': 'BreadcrumbList',
+            itemListElement: [
+              { '@type': 'ListItem', position: 1, name: sharingCfg.siteName || 'Zedvevo', item: `${canonicalBase}/` },
+              { '@type': 'ListItem', position: 2, name: meta.title, item: canonicalUrl },
+            ],
+          }
+        : null;
+
+    const seoKeywords = [meta.title, meta.creatorName, meta.genre, 'Zedvevo', 'Zambian Music', 'African Music']
+      .filter((k) => Boolean(k && String(k).trim()))
+      .join(', ');
+
     const jsonLd = JSON.stringify(structuredData).replace(/</g, '\\u003c');
+    const breadcrumbScript = breadcrumbLd
+      ? `<script type="application/ld+json">${JSON.stringify(breadcrumbLd).replace(/</g, '\\u003c')}</script>`
+      : '';
     const lines = [
       `<title>${escapeHtmlAttr(fullTitle)}</title>`,
       `<link rel="canonical" href="${escapeHtmlAttr(canonicalUrl)}" />`,
       ...(options?.noindex ? [`<meta name="robots" content="noindex, nofollow" />`] : []),
       `<meta name="description" content="${escapeHtmlAttr(fullDesc)}" />`,
+      `<meta name="keywords" content="${escapeHtmlAttr(seoKeywords)}" />`,
       `<meta property="og:title" content="${escapeHtmlAttr(fullTitle)}" />`,
       `<meta property="og:description" content="${escapeHtmlAttr(fullDesc)}" />`,
       `<meta property="og:type" content="${ogType}" />`,
@@ -19019,6 +19076,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       `<meta name="twitter:image" content="${escapeHtmlAttr(absImage)}" />`,
       `<meta name="twitter:image:alt" content="${escapeHtmlAttr(imgAlt)}" />`,
       `<script type="application/ld+json">${jsonLd}</script>`,
+      ...(breadcrumbScript ? [breadcrumbScript] : []),
     ];
     return lines.join('\n    ');
   }
@@ -24531,6 +24589,21 @@ ${rssItems.join('\n')}
     });
     res.json({ ok: sent, sent });
   }));
+
+  registerSeoAndAlbumRoutes(app, {
+    requireFirebaseAuth,
+    isVerifiedAdminRequest,
+    extractSupabaseToken,
+    safeAsync,
+    getEffectiveLipilaConfig,
+    queryLipilaGatewayTransaction,
+    normalizeZambianMobile,
+    mapMethodToLipilaType,
+    classifyLipilaGatewayStatus,
+    extractLipilaErrorDetail,
+    sendWebPushToTopic,
+    recordServerActivityLog,
+  });
 
   app.use('/api', (_req: Request, res: Response) => {
     res.status(404).json({ error: 'API endpoint not found.' });

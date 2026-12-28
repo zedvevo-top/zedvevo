@@ -267,19 +267,15 @@ export const VideoDownloadView: React.FC<VideoDownloadViewProps> = ({
 
   const activeVideoMeta = resolved?.video || localMatchedCatalog;
 
-  // Arm download-action Adsterra pop-under scripts strictly while a video is open on the Video Download page
+  // Arm pop-under scripts across the Video Download page for all videos
   useEffect(() => {
-    if (activeVideoMeta && activeVideoMeta.downloadPermitted !== false) {
-      preloadDownloadPopunderScripts({
-        adsterraConfig: adminSettings.adsterraConfig,
-        adNetworksConfig: adminSettings.adNetworksConfig,
-        legacyPopunderUrl: adminSettings.adsterraPopunderUrl,
-        advertisements,
-      });
-    } else {
-      disarmDownloadPopunderScripts();
-    }
-  }, [activeVideoMeta, adminSettings, advertisements]);
+    preloadDownloadPopunderScripts({
+      adsterraConfig: adminSettings.adsterraConfig,
+      adNetworksConfig: adminSettings.adNetworksConfig,
+      legacyPopunderUrl: adminSettings.adsterraPopunderUrl,
+      advertisements,
+    });
+  }, [activeVideoMeta, adminSettings.adsterraConfig, adminSettings.adNetworksConfig, adminSettings.adsterraPopunderUrl, advertisements]);
 
   const mp4Qualities: MediaQualityOption[] = useMemo(
     () => (resolved?.probe?.qualities || []).filter((q) => q.format === 'mp4'),
