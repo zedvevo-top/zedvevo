@@ -213,6 +213,9 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
   // Music device upload + K12 payment + FFmpeg jingle state
   const [songUploadId, setSongUploadId] = useState(() => newUploadSessionId('song'));
   const [verifiedSongProof, setVerifiedSongProof] = useState<VerifiedUploadPaymentProof | null>(null);
+  const verifiedSongProofRef = useRef<VerifiedUploadPaymentProof | null>(null);
+  verifiedSongProofRef.current = verifiedSongProof;
+  const runSongPublishRef = useRef<((proof: VerifiedUploadPaymentProof) => Promise<void>) | null>(null);
   const [songTitle, setSongTitle] = useState('');
   const [songArtistName, setSongArtistName] = useState('');
   const [songGenre, setSongGenre] = useState('Afro-Pop');
@@ -513,10 +516,21 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
               };
               if (targetUploadType === 'song') {
                 setVerifiedSongProof(restored);
-                setMusicStatusMsg({
-                  type: 'success',
-                  text: `Payment verified (${restored.paymentReference}). Select or confirm your audio and cover artwork below and tap Upload & Publish without paying again.`,
-                });
+                verifiedSongProofRef.current = restored;
+                if (songDraftRef.current.audioFile && songDraftRef.current.coverFile) {
+                  setMusicStatusMsg({
+                    type: 'success',
+                    text: `Payment verified (${restored.paymentReference})! Uploading & publishing your song automatically...`,
+                  });
+                  window.setTimeout(() => {
+                    void runSongPublishRef.current?.(restored);
+                  }, 150);
+                } else {
+                  setMusicStatusMsg({
+                    type: 'success',
+                    text: `Payment verified (${restored.paymentReference}). Because the browser reloaded, re-select your audio & cover artwork below — your song will publish without paying again.`,
+                  });
+                }
               } else {
                 setVerifiedVideoProof(restored);
                 setVideoStatusMsg({
@@ -569,6 +583,34 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
           const ref = String(rec.paymentReference);
           setVerifiedSongProof((prev) => (prev?.paymentReference === ref ? null : prev));
           setVerifiedVideoProof((prev) => (prev?.paymentReference === ref ? null : prev));
+        } else if (
+          rec.status === 'paid' &&
+          rec.uploadType === 'song' &&
+          rec.uploadId === songDraftRef.current.songUploadId &&
+          !rec.consumedByMedia &&
+          !inFlightProofRef.current.has(String(rec.paymentReference)) &&
+          !publishedProofRef.current.has(String(rec.paymentReference))
+        ) {
+          const ref = String(rec.paymentReference);
+          void pollLipilaPaymentStatusApi(ref, { uploadType: 'song', uploadId: String(rec.uploadId || '') })
+            .then((res) => {
+              if (!active || res.status !== 'paid' || !res.uploadAuthToken) return;
+              const proof: VerifiedUploadPaymentProof = {
+                uploadAuthToken: res.uploadAuthToken,
+                paymentReference: res.paymentReference || ref,
+                providerTransactionId: res.providerTransactionId || ref,
+                uploadId: String(rec.uploadId || songDraftRef.current.songUploadId),
+                network: (res.method as VerifiedUploadPaymentProof['network']) || 'MTN Mobile Money',
+                phoneNumber: '',
+                amount: Number(res.amount ?? 0),
+              };
+              setVerifiedSongProof(proof);
+              verifiedSongProofRef.current = proof;
+              if (songDraftRef.current.audioFile && songDraftRef.current.coverFile) {
+                void runSongPublishRef.current?.(proof);
+              }
+            })
+            .catch(() => {});
         }
       }
       loadMine();
@@ -1044,6 +1086,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
       setMusicStepLabel('');
     }
   };
+  runSongPublishRef.current = (proof: VerifiedUploadPaymentProof) => executeSongProcessingAndPublish(proof);
 
   // Step 1 -> Step 2 Gate for Music Upload (Admins publish free without payment)
   const handleMusicUploadSubmit = async (e: React.FormEvent) => {
@@ -1473,14 +1516,25 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
   };
 
   const handlePaymentVerified = (proof: VerifiedUploadPaymentProof) => {
-    if (proof.uploadId === songDraftRef.current.songUploadId || proof.uploadId === songUploadId) {
+    const isSongProof =
+      proof.uploadId === songDraftRef.current.songUploadId ||
+      proof.uploadId === songUploadId ||
+      proof.paymentReference.startsWith('ZED-SONG-') ||
+      activeCheckout?.uploadType === 'song';
+    const isVideoProof =
+      proof.uploadId === videoDraftRef.current.videoUploadId ||
+      proof.uploadId === videoUploadId ||
+      proof.paymentReference.startsWith('ZED-VIDEO-') ||
+      activeCheckout?.uploadType === 'video';
+    if (isSongProof) {
       setStudioTab('upload_music');
       setVerifiedSongProof(proof);
+      verifiedSongProofRef.current = proof;
       setMusicSubmitting(true);
       setMusicProgress(8);
       setMusicStepLabel('Payment verified! Starting song upload...');
       void executeSongProcessingAndPublish(proof);
-    } else if (proof.uploadId === videoDraftRef.current.videoUploadId || proof.uploadId === videoUploadId) {
+    } else if (isVideoProof) {
       setStudioTab('upload_video');
       setVerifiedVideoProof(proof);
       setVideoSubmitting(true);
@@ -2230,8 +2284,8 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                   t.uploadType === 'song' &&
                   t.status === 'paid' &&
                   t.uploadAuthToken &&
-                  (!t.consumedByMedia || t.mediaProcessingFailed) &&
-                  t.workflowStatus !== 'UPLOAD_COMPLETED'
+                  (!t.consumedByMedia || t.mediaProcessingFailed || !t.contentId) &&
+                  (t.workflowStatus !== 'UPLOAD_COMPLETED' || !t.contentId)
               )
               .slice(0, 1)
               .map((pendingPaid) => (
@@ -2263,6 +2317,10 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                       setSongUploadId(pendingPaid.uploadId);
                       if (pendingPaid.title && !songTitle) setSongTitle(pendingPaid.title);
                       setVerifiedSongProof(restored);
+                      verifiedSongProofRef.current = restored;
+                      if (songDraftRef.current.audioFile && songDraftRef.current.coverFile) {
+                        void executeSongProcessingAndPublish(restored);
+                      }
                     }}
                     className="bg-emerald-700 hover:bg-emerald-800 text-white font-bold px-4 py-2 rounded-xl text-xs"
                   >
@@ -4205,7 +4263,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                   statusMsg: musicStatusMsg,
                   onCancelUpload: () => musicUploadAbortRef.current?.abort(),
                   onRetryUpload: () =>
-                    void executeSongProcessingAndPublish(verifiedSongProof, { adminDirect: isAdmin }),
+                    void executeSongProcessingAndPublish(verifiedSongProofRef.current, { adminDirect: isAdmin }),
                   onClose: () => setActiveCheckout(null),
                 }
               : {

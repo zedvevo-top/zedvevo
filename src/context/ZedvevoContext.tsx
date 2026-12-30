@@ -2315,7 +2315,16 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         throw new Error(data.error || 'Could not load videos right now.');
       }
       const list = Array.isArray(data.videos) ? (data.videos as YouTubeChannelVideo[]) : [];
-      setYoutubeDiscoverVideos(list);
+      setYoutubeDiscoverVideos((prev) => {
+        const merged = new Map<string, YouTubeChannelVideo>();
+        list.forEach((v) => {
+          if (v?.youtubeId) merged.set(v.youtubeId, v);
+        });
+        prev.forEach((v) => {
+          if (v?.youtubeId && !merged.has(v.youtubeId)) merged.set(v.youtubeId, v);
+        });
+        return Array.from(merged.values()).slice(0, 300);
+      });
       const nextRecent = Array.from(
         new Set([...list.slice(0, 12).map((v) => v.youtubeId), ...recentRecIds])
       ).slice(0, 45);

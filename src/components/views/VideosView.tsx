@@ -161,7 +161,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
   const [searchInput, setSearchInput] = useState('');
   const [actionMsg, setActionMsg] = useState('');
   const [savingId, setSavingId] = useState<string | null>(null);
-  const [visibleCount, setVisibleCount] = useState(24);
+  const [visibleCount, setVisibleCount] = useState(48);
   const [descriptionExpanded, setDescriptionExpanded] = useState(false);
 
   const [downloadMenuOpen, setDownloadMenuOpen] = useState(false);
@@ -252,8 +252,8 @@ export const VideosView: React.FC<VideosViewProps> = ({
   // Real-time fetch of newly uploaded official & discovery videos when viewing Videos
   useEffect(() => {
     void fetchOfficialChannelVideos(true).catch(() => {});
-    if (youtubeDiscoverVideos.length === 0) {
-      void searchYouTubeDiscover(youtubeDiscoverQuery || 'Zambian music video official', true, { random: false }).catch(() => {});
+    if (youtubeDiscoverVideos.length < 48) {
+      void searchYouTubeDiscover(youtubeDiscoverQuery || 'Zambian music video official', true, { random: true }).catch(() => {});
     }
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
@@ -442,8 +442,10 @@ export const VideosView: React.FC<VideosViewProps> = ({
 
     const recentWatchedYt = new Set(watchHistory.slice(0, 6).map((w) => w.youtubeId || w.videoId));
 
+    const maxSuggestions = 120;
+
     if (recommendationTab === 'Trending') {
-      return [...allItems].sort((a, b) => b.views - a.views).slice(0, 20);
+      return [...allItems].sort((a, b) => b.views - a.views).slice(0, maxSuggestions);
     }
 
     if (recommendationTab === 'Related') {
@@ -465,7 +467,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
           };
           return score(b) - score(a);
         })
-        .slice(0, 20);
+        .slice(0, maxSuggestions);
     }
 
     if (recommendationTab === 'Top Zambian') {
@@ -478,11 +480,11 @@ export const VideosView: React.FC<VideosViewProps> = ({
           if (az !== bz) return bz - az;
           return b.views - a.views;
         })
-        .slice(0, 20);
+        .slice(0, maxSuggestions);
     }
 
     if (recommendationTab === 'More Videos') {
-      return [...allItems].reverse().slice(0, 24);
+      return [...allItems].reverse().slice(0, maxSuggestions);
     }
 
     // 'Up Next': prioritize un-watched items first for fresh discovery
@@ -492,7 +494,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
         const bWatched = recentWatchedYt.has(b.youtubeId || b.zedvevoVideo?.id || '') ? 1 : 0;
         return aWatched - bWatched;
       })
-      .slice(0, 20);
+      .slice(0, maxSuggestions);
   }, [
     videos,
     combinedExternalFeed,
@@ -1649,7 +1651,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
             type="button"
             onClick={() => {
               setVideoFeedTab(tab.id);
-              setVisibleCount(24);
+              setVisibleCount(48);
             }}
             className={`px-4 py-2 rounded-2xl text-xs font-bold whitespace-nowrap transition-colors ${
               videoFeedTab === tab.id

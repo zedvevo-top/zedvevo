@@ -72,6 +72,9 @@ export function getSupabaseClient(): SupabaseClient | null {
         autoRefreshToken: false,
         detectSessionInUrl: false,
       },
+      global: {
+        fetch: safeSupabaseRestFetch,
+      },
       realtime: {
         params: {
           eventsPerSecond: 10,
@@ -228,7 +231,191 @@ export function subscribeSupabaseRealtime(
 
 export const SUPABASE_MEDIA_BUCKET = 'zedvevo-media';
 
+const SUPABASE_AUTH_STORAGE_KEY = 'zedvevo-supabase-auth';
+const SUPABASE_REFRESH_COOLDOWN_MS = 60_000;
+const SUPABASE_TOKEN_LEEWAY_MS = 30_000;
+
+interface StoredSupabaseSession {
+  access_token: string;
+  refresh_token: string;
+  expires_at?: number;
+  expires_in?: number;
+  token_type?: string;
+  user?: { id?: string; email?: string; [key: string]: unknown };
+  [key: string]: unknown;
+}
+
 let cachedAuthClient: SupabaseClient | null = null;
+let supabaseRefreshCooldownUntil = 0;
+let pendingRefreshPromise: Promise<StoredSupabaseSession | null> | null = null;
+
+function readStoredSupabaseSession(): StoredSupabaseSession | null {
+  if (typeof window === 'undefined' || !window.localStorage) return null;
+  try {
+    const raw = window.localStorage.getItem(SUPABASE_AUTH_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object') return null;
+    const rec = parsed as Partial<StoredSupabaseSession> & { currentSession?: Partial<StoredSupabaseSession> };
+    const candidate = rec.access_token ? rec : rec.currentSession;
+    if (
+      !candidate ||
+      typeof candidate.access_token !== 'string' ||
+      !candidate.access_token ||
+      typeof candidate.refresh_token !== 'string' ||
+      !candidate.refresh_token
+    ) {
+      return null;
+    }
+    return candidate as StoredSupabaseSession;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredSupabaseSession(session: StoredSupabaseSession | null): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    if (!session) {
+      window.localStorage.removeItem(SUPABASE_AUTH_STORAGE_KEY);
+      return;
+    }
+    window.localStorage.setItem(SUPABASE_AUTH_STORAGE_KEY, JSON.stringify(session));
+  } catch {
+    // Ignore storage quota/privacy mode errors
+  }
+}
+
+function isStoredSessionFresh(session: StoredSupabaseSession): boolean {
+  if (!session.expires_at || !Number.isFinite(session.expires_at)) return false;
+  return session.expires_at * 1000 > Date.now() + SUPABASE_TOKEN_LEEWAY_MS;
+}
+
+async function safeSupabaseRestFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(input, init);
+  } catch {
+    return new Response(
+      JSON.stringify({
+        message: 'Unable to reach Supabase right now. Check your connection and try again.',
+        code: 'NETWORK_UNAVAILABLE',
+      }),
+      { status: 503, headers: { 'Content-Type': 'application/json' } }
+    );
+  }
+}
+
+async function safeSupabaseAuthFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+  const isRefreshCall = urlStr.includes('/auth/v1/token') && urlStr.includes('grant_type=refresh_token');
+
+  const preserveSessionAfterTransientError = (snapshot: StoredSupabaseSession | null) => {
+    if (!snapshot || typeof window === 'undefined') return;
+    window.setTimeout(() => {
+      if (!readStoredSupabaseSession()) {
+        writeStoredSupabaseSession(snapshot);
+      }
+    }, 0);
+  };
+
+  if (isRefreshCall && Date.now() < supabaseRefreshCooldownUntil) {
+    preserveSessionAfterTransientError(readStoredSupabaseSession());
+    // Return 500 (not in GoTrue NETWORK_ERROR_CODES [502,503,504]) so GoTrue stops its 30s retry storm
+    return new Response(
+      JSON.stringify({
+        error: 'network_cooldown',
+        error_description: 'Supabase Auth refresh paused temporarily after network error.',
+        msg: 'Supabase Auth refresh paused temporarily after network error.',
+      }),
+      { status: 500, headers: { 'Content-Type': 'application/json' } }
+    );
+  }
+
+  try {
+    return await fetch(input, init);
+  } catch {
+    if (isRefreshCall) {
+      supabaseRefreshCooldownUntil = Date.now() + SUPABASE_REFRESH_COOLDOWN_MS;
+      preserveSessionAfterTransientError(readStoredSupabaseSession());
+    }
+    // Return 500 so supabase-js does not re-throw AuthRetryableFetchError or loop for 30s
+    return new Response(
+      JSON.stringify({
+        error: 'network_unavailable',
+        error_description: 'Unable to reach Supabase Auth right now. Check your connection and try again.',
+        msg: 'Unable to reach Supabase Auth right now. Check your connection and try again.',
+      }),
+      { status: 500, headers: { 'Content-Type': 'application/json' } }
+    );
+  }
+}
+
+async function resolveValidSupabaseSession(): Promise<StoredSupabaseSession | null> {
+  const stored = readStoredSupabaseSession();
+  if (!stored) return null;
+  if (isStoredSessionFresh(stored)) return stored;
+  if (Date.now() < supabaseRefreshCooldownUntil) return null;
+
+  const cfg = getSupabaseConfig();
+  if (!cfg.configured) return null;
+
+  if (pendingRefreshPromise) return pendingRefreshPromise;
+
+  pendingRefreshPromise = (async (): Promise<StoredSupabaseSession | null> => {
+    try {
+      const res = await fetch(`${cfg.url}/auth/v1/token?grant_type=refresh_token`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          apikey: cfg.publishableKey,
+        },
+        body: JSON.stringify({ refresh_token: stored.refresh_token }),
+      });
+
+      if (!res.ok) {
+        if (res.status === 400 || res.status === 401) {
+          // Refresh token is genuinely expired or revoked — clear stale session so we stop retrying
+          writeStoredSupabaseSession(null);
+        } else {
+          supabaseRefreshCooldownUntil = Date.now() + SUPABASE_REFRESH_COOLDOWN_MS;
+        }
+        return null;
+      }
+
+      const data = (await res.json().catch(() => null)) as StoredSupabaseSession | null;
+      if (!data || !data.access_token || !data.refresh_token) {
+        supabaseRefreshCooldownUntil = Date.now() + SUPABASE_REFRESH_COOLDOWN_MS;
+        return null;
+      }
+      const normalized: StoredSupabaseSession = {
+        ...data,
+        expires_at:
+          typeof data.expires_at === 'number' && Number.isFinite(data.expires_at)
+            ? data.expires_at
+            : Math.floor(Date.now() / 1000) + Math.max(60, Number(data.expires_in || 3600)),
+      };
+      supabaseRefreshCooldownUntil = 0;
+      writeStoredSupabaseSession(normalized);
+      if (cachedAuthClient) {
+        void cachedAuthClient.auth
+          .setSession({
+            access_token: normalized.access_token,
+            refresh_token: normalized.refresh_token,
+          })
+          .catch(() => {});
+      }
+      return normalized;
+    } catch {
+      // Transient network failure — keep stored session intact and pause retries cleanly
+      supabaseRefreshCooldownUntil = Date.now() + SUPABASE_REFRESH_COOLDOWN_MS;
+      return null;
+    } finally {
+      pendingRefreshPromise = null;
+    }
+  })();
+
+  return pendingRefreshPromise;
+}
 
 export function getSupabaseAuthClient(): SupabaseClient | null {
   if (cachedAuthClient) return cachedAuthClient;
@@ -238,9 +425,12 @@ export function getSupabaseAuthClient(): SupabaseClient | null {
     cachedAuthClient = createClient(cfg.url, cfg.publishableKey, {
       auth: {
         persistSession: true,
-        autoRefreshToken: true,
+        autoRefreshToken: false,
         detectSessionInUrl: true,
-        storageKey: 'zedvevo-supabase-auth',
+        storageKey: SUPABASE_AUTH_STORAGE_KEY,
+      },
+      global: {
+        fetch: safeSupabaseAuthFetch,
       },
     });
     return cachedAuthClient;
@@ -250,24 +440,20 @@ export function getSupabaseAuthClient(): SupabaseClient | null {
 }
 
 export async function getSupabaseAuthSessionUser(): Promise<{ id: string; email: string } | null> {
-  const client = getSupabaseAuthClient();
-  if (!client) return null;
   try {
-    const { data } = await client.auth.getSession();
-    const user = data.session?.user;
+    const session = await resolveValidSupabaseSession();
+    const user = session?.user;
     if (!user?.id) return null;
-    return { id: user.id, email: user.email || '' };
+    return { id: String(user.id), email: String(user.email || '') };
   } catch {
     return null;
   }
 }
 
 export async function getSupabaseAccessToken(): Promise<string | null> {
-  const client = getSupabaseAuthClient();
-  if (!client) return null;
   try {
-    const { data } = await client.auth.getSession();
-    return data.session?.access_token || null;
+    const session = await resolveValidSupabaseSession();
+    return session?.access_token || null;
   } catch {
     return null;
   }
@@ -308,6 +494,7 @@ export async function supabaseDirectSignIn(
   if (error || !data.user) {
     return { ok: false, error: formatSupabaseAuthError(error?.message) };
   }
+  supabaseRefreshCooldownUntil = 0;
   return { ok: true, user: { id: data.user.id, email: data.user.email || cleanEmail } };
 }
 
@@ -328,6 +515,7 @@ export async function supabaseDirectSignUp(
   if (error) {
     return { ok: false, error: formatSupabaseAuthError(error.message) };
   }
+  supabaseRefreshCooldownUntil = 0;
   return {
     ok: true,
     user: data.user ? { id: data.user.id, email: data.user.email || cleanEmail } : undefined,
@@ -352,6 +540,8 @@ export async function supabaseDirectResetPassword(
 }
 
 export async function supabaseDirectSignOut(): Promise<void> {
+  supabaseRefreshCooldownUntil = 0;
+  writeStoredSupabaseSession(null);
   const client = getSupabaseAuthClient();
   if (!client) return;
   await client.auth.signOut().catch(() => {});

@@ -757,7 +757,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
               {(
                 <div className="flex gap-4 overflow-x-auto pb-2 no-scrollbar">
-                  {popularVideoCards.slice(0, 36).map((card, vIdx) => (
+                  {popularVideoCards.slice(0, 60).map((card, vIdx) => (
                     <button
                       key={card.key}
                       type="button"
@@ -1337,7 +1337,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </button>
           </div>
           <div className="flex gap-4 overflow-x-auto pb-2 no-scrollbar">
-            {mostViewedVideos.slice(0, 8).map((card, index) => (
+            {mostViewedVideos.slice(0, 12).map((card, index) => (
               <button
                 key={`mv_${card.key}`}
                 type="button"

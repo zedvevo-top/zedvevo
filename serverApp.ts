@@ -5322,16 +5322,16 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       verifiedPaymentRef = proofCheck.payload.paymentReference;
     }
 
+    // Keep the payment unconsumed until the track record itself is saved to the catalog (which sets contentId + UPLOAD_COMPLETED)
     const markPaymentConsumed = () => {
       if (!verifiedPaymentRef) return;
       const ledger = readLedger();
       const tx = ledger.transactions[verifiedPaymentRef];
-      if (tx) {
-        tx.consumedByMedia = true;
+      if (tx && !tx.contentId) {
         tx.mediaProcessingFailed = false;
         tx.mediaError = undefined;
-        tx.workflowStatus = 'UPLOAD_COMPLETED';
-        tx.uploadProgress = 100;
+        tx.workflowStatus = 'UPLOAD_PROCESSING';
+        tx.uploadProgress = Math.max(Number(tx.uploadProgress || 0), 85);
         tx.updatedAt = new Date().toISOString();
         writeLedger(ledger);
         void saveLipilaTxToSupabase(tx, undefined, req.authToken).catch(() => {});
@@ -9510,7 +9510,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       .sort((a, b) => Date.parse(b.updatedAt || b.createdAt || '') - Date.parse(a.updatedAt || a.createdAt || ''))
       .map((t) => {
         const wf = derivePaymentWorkflowStatus(t);
-        const needsResume = t.status === 'paid' && (!t.consumedByMedia || t.mediaProcessingFailed);
+        const stuckSongWithoutTrack =
+          t.status === 'paid' && t.uploadType === 'song' && (!t.contentId || !String(t.contentId).trim());
+        const needsResume = t.status === 'paid' && (!t.consumedByMedia || t.mediaProcessingFailed || stuckSongWithoutTrack);
         const proofToken = needsResume
           ? t.uploadAuthProof ||
             mintUploadAuthToken({
@@ -10968,7 +10970,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const initialData = extractYtInitialData(html);
     const discovered: DiscoveredYouTubeVideo[] = [];
     if (initialData) {
-      collectVideoRenderers(initialData, discovered, new Set<string>(), 60);
+      collectVideoRenderers(initialData, discovered, new Set<string>(), 120);
     }
 
     if (discovered.length > 0) {
@@ -11005,7 +11007,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       if (looksLikeChannelQuery) {
         const chResult = await fetchYouTubeChannelVideos(rawQ, {
           bypassCache: isRefresh,
-          maxResults: 50,
+          maxResults: 200,
         });
         if (chResult.videos.length > 0) {
           res.json({
@@ -11022,7 +11024,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       let chosenQueries: string[];
       if (isRandom && (!rawQ || rawQ.toLowerCase() === 'zambian music video official')) {
         const shuffledQueries = [...ZAMBIAN_DISCOVERY_QUERIES].sort(() => Math.random() - 0.5);
-        chosenQueries = shuffledQueries.slice(0, 2);
+        chosenQueries = shuffledQueries.slice(0, 4);
       } else {
         chosenQueries = [(rawQ || 'Zambian music video official').slice(0, 100)];
       }
@@ -11911,7 +11913,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return cached.result;
     }
 
-    const maxResults = Math.min(40, Math.max(4, Number(opts?.maxResults || 24)));
+    const maxResults = Math.min(200, Math.max(4, Number(opts?.maxResults || 100)));
     let resolvedChannelId = normalized.channelId || '';
     let resolvedTitle = opts?.fallbackTitle || normalized.handle || 'YouTube Channel';
     let resolvedAvatar = '';
@@ -11960,64 +11962,85 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
                 '';
               const uploadsId = chItem.contentDetails?.relatedPlaylists?.uploads;
               if (uploadsId) {
-                const plUrl = new URL('https://www.googleapis.com/youtube/v3/playlistItems');
-                plUrl.searchParams.set('part', 'snippet,contentDetails');
-                plUrl.searchParams.set('playlistId', uploadsId);
-                plUrl.searchParams.set('maxResults', String(maxResults));
-                if (!officialToken && apiKey) plUrl.searchParams.set('key', apiKey);
-                const plRes = await fetch(plUrl.toString(), {
-                  headers: officialToken ? { Authorization: `Bearer ${officialToken}` } : {},
-                  signal: AbortSignal.timeout(6_000),
-                });
-                if (plRes.ok) {
+                const ids: string[] = [];
+                const seenIds = new Set<string>();
+                let pageToken = '';
+                const maxPages = Math.max(1, Math.ceil(maxResults / 50));
+                for (let page = 0; page < maxPages; page++) {
+                  const plUrl = new URL('https://www.googleapis.com/youtube/v3/playlistItems');
+                  plUrl.searchParams.set('part', 'snippet,contentDetails');
+                  plUrl.searchParams.set('playlistId', uploadsId);
+                  plUrl.searchParams.set('maxResults', String(Math.min(50, maxResults - ids.length)));
+                  if (pageToken) plUrl.searchParams.set('pageToken', pageToken);
+                  if (!officialToken && apiKey) plUrl.searchParams.set('key', apiKey);
+                  const plRes = await fetch(plUrl.toString(), {
+                    headers: officialToken ? { Authorization: `Bearer ${officialToken}` } : {},
+                    signal: AbortSignal.timeout(6_000),
+                  });
+                  if (!plRes.ok) break;
                   const plJson = await plRes.json();
-                  const ids = (Array.isArray(plJson?.items) ? plJson.items : [])
+                  const pageIds = (Array.isArray(plJson?.items) ? plJson.items : [])
                     .map((it: { contentDetails?: { videoId?: string }; snippet?: { resourceId?: { videoId?: string } } }) =>
                       it.contentDetails?.videoId || it.snippet?.resourceId?.videoId
                     )
                     .filter((id: unknown): id is string => typeof id === 'string' && /^[a-zA-Z0-9_-]{11}$/.test(id));
-                  if (ids.length > 0) {
+                  for (const id of pageIds) {
+                    if (!seenIds.has(id)) {
+                      seenIds.add(id);
+                      ids.push(id);
+                    }
+                  }
+                  pageToken = typeof plJson?.nextPageToken === 'string' ? plJson.nextPageToken : '';
+                  if (!pageToken || ids.length >= maxResults) break;
+                }
+                if (ids.length > 0) {
+                  const collectedFormatted: DiscoveredYouTubeVideo[] = [];
+                  for (let offset = 0; offset < ids.length; offset += 50) {
+                    const batch = ids.slice(offset, offset + 50);
                     const vidsUrl = new URL('https://www.googleapis.com/youtube/v3/videos');
                     vidsUrl.searchParams.set('part', 'snippet,contentDetails,statistics');
-                    vidsUrl.searchParams.set('id', ids.slice(0, 40).join(','));
+                    vidsUrl.searchParams.set('id', batch.join(','));
                     if (!officialToken && apiKey) vidsUrl.searchParams.set('key', apiKey);
                     const vidsRes = await fetch(vidsUrl.toString(), {
                       headers: officialToken ? { Authorization: `Bearer ${officialToken}` } : {},
                       signal: AbortSignal.timeout(6_000),
                     });
-                    if (vidsRes.ok) {
-                      const vidsData = await vidsRes.json();
-                      videos = (Array.isArray(vidsData?.items) ? vidsData.items : []).map(
-                        (v: {
-                          id: string;
-                          snippet?: {
-                            title?: string;
-                            description?: string;
-                            channelTitle?: string;
-                            publishedAt?: string;
-                            thumbnails?: { maxres?: { url?: string }; high?: { url?: string }; medium?: { url?: string } };
-                          };
-                          contentDetails?: { duration?: string };
-                          statistics?: { viewCount?: string; likeCount?: string };
-                        }) => ({
-                          youtubeId: v.id,
-                          title: v.snippet?.title || 'Zedvevo Video',
-                          description: (v.snippet?.description || '').slice(0, 220),
-                          thumbnailUrl:
-                            v.snippet?.thumbnails?.maxres?.url ||
-                            v.snippet?.thumbnails?.high?.url ||
-                            v.snippet?.thumbnails?.medium?.url ||
-                            `https://i.ytimg.com/vi/${v.id}/hqdefault.jpg`,
-                          channelTitle: v.snippet?.channelTitle || resolvedTitle,
-                          publishedAt: v.snippet?.publishedAt ? v.snippet.publishedAt.slice(0, 10) : '',
-                          duration: formatIsoDuration(v.contentDetails?.duration),
-                          viewCount: Number(v.statistics?.viewCount || 0),
-                          likeCount: Number(v.statistics?.likeCount || 0),
-                          privacyStatus: 'public',
-                        })
-                      );
-                      source = 'youtube_data_api';
-                    }
+                    if (!vidsRes.ok) continue;
+                    const vidsData = await vidsRes.json();
+                    const mapped: DiscoveredYouTubeVideo[] = (Array.isArray(vidsData?.items) ? vidsData.items : []).map(
+                      (v: {
+                        id: string;
+                        snippet?: {
+                          title?: string;
+                          description?: string;
+                          channelTitle?: string;
+                          publishedAt?: string;
+                          thumbnails?: { maxres?: { url?: string }; high?: { url?: string }; medium?: { url?: string } };
+                        };
+                        contentDetails?: { duration?: string };
+                        statistics?: { viewCount?: string; likeCount?: string };
+                      }) => ({
+                        youtubeId: v.id,
+                        title: v.snippet?.title || 'Zedvevo Video',
+                        description: (v.snippet?.description || '').slice(0, 220),
+                        thumbnailUrl:
+                          v.snippet?.thumbnails?.maxres?.url ||
+                          v.snippet?.thumbnails?.high?.url ||
+                          v.snippet?.thumbnails?.medium?.url ||
+                          `https://i.ytimg.com/vi/${v.id}/hqdefault.jpg`,
+                        channelTitle: v.snippet?.channelTitle || resolvedTitle,
+                        publishedAt: v.snippet?.publishedAt ? v.snippet.publishedAt.slice(0, 10) : '',
+                        duration: formatIsoDuration(v.contentDetails?.duration),
+                        viewCount: Number(v.statistics?.viewCount || 0),
+                        likeCount: Number(v.statistics?.likeCount || 0),
+                        privacyStatus: 'public',
+                      })
+                    );
+                    collectedFormatted.push(...mapped);
+                  }
+                  if (collectedFormatted.length > 0) {
+                    videos = collectedFormatted;
+                    source = 'youtube_data_api';
                   }
                 }
               }
@@ -12122,7 +12145,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
               const existingIds = new Set(videos.map((v) => v.youtubeId));
               const newlyUploaded = feedVideos.filter((v) => !existingIds.has(v.youtubeId));
               if (newlyUploaded.length > 0) {
-                videos = [...newlyUploaded, ...videos].slice(0, maxResults);
+                videos = [...newlyUploaded, ...videos];
               }
             }
           }
@@ -16452,6 +16475,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       if (
         tx.consumedByMedia &&
         !tx.mediaProcessingFailed &&
+        !(expectedUploadType === 'song' && (!tx.contentId || !String(tx.contentId).trim())) &&
         (!opts?.allowContentId || tx.contentId !== opts.allowContentId)
       ) {
         return { ok: false, error: 'This payment receipt has already been used for a completed upload.' };
@@ -20161,7 +20185,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
                 });
                 return;
               }
-              if (matchedTx.consumedByMedia && !matchedTx.mediaProcessingFailed && matchedTx.contentId !== recordId) {
+              if (
+                matchedTx.consumedByMedia &&
+                !matchedTx.mediaProcessingFailed &&
+                !(expectedMediaType === 'song' && (!matchedTx.contentId || !String(matchedTx.contentId).trim())) &&
+                matchedTx.contentId !== recordId
+              ) {
                 res.status(402).json({
                   error: 'This payment receipt has already been used for another upload.',
                 });
