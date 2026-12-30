@@ -708,6 +708,7 @@ export const VideoDownloadView: React.FC<VideoDownloadViewProps> = ({
                   accentColor={accentPlayerColor}
                   preferences={userVideoPreferences}
                   defaultAutoplay={false}
+                  autoPlayOnOpen={true}
                   onUpdatePreferences={updateUserVideoPreferences}
                 />
               ) : (

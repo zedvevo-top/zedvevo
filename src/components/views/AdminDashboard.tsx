@@ -715,6 +715,8 @@ export const AdminDashboard: React.FC = () => {
   const [videoFee, setVideoFee] = useState(
     String(adminSettings.videoPublishFeeZmw ?? adminSettings.songPublishFeeZmw ?? 12)
   );
+  const [albumFee, setAlbumFee] = useState(String(adminSettings.albumPublishFeeZmw ?? 75));
+  const [distributionFee, setDistributionFee] = useState(String(adminSettings.distributionFeeZmw ?? 150));
   const [annualFee, setAnnualFee] = useState(String(adminSettings.annualPlanFeeZmw));
   const [commission, setCommission] = useState(String(adminSettings.platformCommissionPct));
   const [popunderUrl, setPopunderUrl] = useState(adminSettings.adsterraPopunderUrl || '');
@@ -762,6 +764,8 @@ export const AdminDashboard: React.FC = () => {
     if (adminSettings.homepageSections?.length) setSections(adminSettings.homepageSections);
     setSongFee(String(adminSettings.songPublishFeeZmw ?? 12));
     setVideoFee(String(adminSettings.videoPublishFeeZmw ?? adminSettings.songPublishFeeZmw ?? 12));
+    setAlbumFee(String(adminSettings.albumPublishFeeZmw ?? 75));
+    setDistributionFee(String(adminSettings.distributionFeeZmw ?? 150));
     setAnnualFee(String(adminSettings.annualPlanFeeZmw));
     setCommission(String(adminSettings.platformCommissionPct));
     setPopunderUrl(adminSettings.adsterraPopunderUrl || '');
@@ -2148,6 +2152,8 @@ export const AdminDashboard: React.FC = () => {
                 await adminSaveSettings({
                   songPublishFeeZmw: parseFiniteNumber(songFee, 12, 0),
                   videoPublishFeeZmw: parseFiniteNumber(videoFee, 12, 0),
+                  albumPublishFeeZmw: parseFiniteNumber(albumFee, 75, 0),
+                  distributionFeeZmw: parseFiniteNumber(distributionFee, 150, 0),
                   requireUploadFee: sysRequireUploadFee,
                 });
                 showSuccess('Live upload charges updated across all Zedvevo pages.');
@@ -2164,30 +2170,52 @@ export const AdminDashboard: React.FC = () => {
                 <DollarSign className="w-4 h-4 text-[#236BCE]" /> Real-Time Upload Pricing
               </h3>
               <p className="text-xs text-[#5A6B82]">
-                Change Song Upload Only and Video Upload Only fees live (set 0 for Free). Updates push instantly to every user page.
+                Change Song, Video, Album Upload, and Music Distribution fees live (set 0 for Free). Updates push instantly to every user page.
               </p>
             </div>
             <div className="flex flex-wrap items-end gap-3">
               <div>
-                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Song Upload Only (ZMW)</label>
+                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Song Upload (ZMW)</label>
                 <input
                   type="number"
                   min={0}
                   step="1"
                   value={songFee}
                   onChange={(e) => setSongFee(e.target.value)}
-                  className="w-32 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-extrabold text-[#142238]"
+                  className="w-28 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-extrabold text-[#142238]"
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Video Upload Only (ZMW)</label>
+                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Video Upload (ZMW)</label>
                 <input
                   type="number"
                   min={0}
                   step="1"
                   value={videoFee}
                   onChange={(e) => setVideoFee(e.target.value)}
-                  className="w-32 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-extrabold text-[#142238]"
+                  className="w-28 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-extrabold text-[#142238]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Album Upload (ZMW)</label>
+                <input
+                  type="number"
+                  min={0}
+                  step="1"
+                  value={albumFee}
+                  onChange={(e) => setAlbumFee(e.target.value)}
+                  className="w-28 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-extrabold text-[#142238]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Distribution (ZMW)</label>
+                <input
+                  type="number"
+                  min={0}
+                  step="1"
+                  value={distributionFee}
+                  onChange={(e) => setDistributionFee(e.target.value)}
+                  className="w-28 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-extrabold text-[#142238]"
                 />
               </div>
               <label className="flex items-center gap-2 text-xs font-bold text-[#071B3A] pb-2 cursor-pointer">
@@ -2559,6 +2587,8 @@ export const AdminDashboard: React.FC = () => {
                   announcementText: announcementText.trim(),
                   songPublishFeeZmw: parseFiniteNumber(songFee, 12, 0),
                   videoPublishFeeZmw: parseFiniteNumber(videoFee, 12, 0),
+                  albumPublishFeeZmw: parseFiniteNumber(albumFee, 75, 0),
+                  distributionFeeZmw: parseFiniteNumber(distributionFee, 150, 0),
                   annualPlanFeeZmw: parseFiniteNumber(annualFee, 250, 0),
                   platformCommissionPct: parseFiniteNumber(commission, 20, 0, 100),
                 });
@@ -6902,12 +6932,14 @@ export const AdminDashboard: React.FC = () => {
                   await adminSaveSettings({
                     songPublishFeeZmw: parseFiniteNumber(songFee, 12, 0),
                     videoPublishFeeZmw: parseFiniteNumber(videoFee, 12, 0),
+                    albumPublishFeeZmw: parseFiniteNumber(albumFee, 75, 0),
+                    distributionFeeZmw: parseFiniteNumber(distributionFee, 150, 0),
                     annualPlanFeeZmw: parseFiniteNumber(annualFee, 250, 0),
                     platformCommissionPct: parseFiniteNumber(commission, 20, 0, 100),
                     requireUploadFee: sysRequireUploadFee,
                     adsterraPopunderUrl: popunderUrl.trim(),
                   });
-                  showSuccess('Song/video upload fees, commission, and ad network settings pushed live across all pages.');
+                  showSuccess('Song, video, album, and distribution fees, commission, and ad network settings pushed live across all pages.');
                 } catch (err) {
                   showError(err, 'Failed to save payment and network settings.');
                 } finally {
@@ -6929,11 +6961,11 @@ export const AdminDashboard: React.FC = () => {
                 </label>
               </div>
               <p className="text-xs text-[#5A6B82]">
-                Set separate Song Upload Only and Video Upload Only charges in real time (enter 0 for free), Pro annual pricing, and creator commission split via Lipila.
+                Set separate Song, Video, Album Upload, and Music Distribution charges in real time (enter 0 for free), Pro annual pricing, and creator commission split via Lipila.
               </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Song Upload Only Fee (ZMW)</label>
+                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Song Upload Fee (ZMW)</label>
                   <input
                     type="number"
                     min={0}
@@ -6944,13 +6976,35 @@ export const AdminDashboard: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Video Upload Only Fee (ZMW)</label>
+                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Video Upload Fee (ZMW)</label>
                   <input
                     type="number"
                     min={0}
                     step="1"
                     value={videoFee}
                     onChange={(e) => setVideoFee(e.target.value)}
+                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold text-[#142238]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Album Upload Fee (ZMW)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="1"
+                    value={albumFee}
+                    onChange={(e) => setAlbumFee(e.target.value)}
+                    className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold text-[#142238]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Music Distribution Fee (ZMW)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="1"
+                    value={distributionFee}
+                    onChange={(e) => setDistributionFee(e.target.value)}
                     className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3 py-2 text-xs font-bold text-[#142238]"
                   />
                 </div>

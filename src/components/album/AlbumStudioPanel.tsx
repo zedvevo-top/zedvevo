@@ -29,12 +29,21 @@ import {
   type AlbumTrackInput,
 } from '../../services/albumService';
 
-const ALBUM_FEE_ZMW = 75;
 const GENRES = ['Afrobeats', 'Zed Hip-Hop', 'Kalindula', 'Amapiano', 'Gospel', 'R&B', 'Dancehall', 'Reggae', 'Pop', 'Traditional', 'Other'];
 const NETWORKS: MobileMoneyNetwork[] = ['MTN Mobile Money', 'Airtel Money', 'Zamtel Money'];
 
 export const AlbumStudioPanel: React.FC = () => {
-  const { firebaseUser, currentProfile, isAdmin } = useZedvevo();
+  const { firebaseUser, currentProfile, isAdmin, adminSettings } = useZedvevo();
+  const [serverAlbumFeeZmw, setServerAlbumFeeZmw] = useState<number | null>(null);
+  const albumFeeZmw = isAdmin
+    ? 0
+    : serverAlbumFeeZmw !== null
+      ? serverAlbumFeeZmw
+      : adminSettings.requireUploadFee === false
+        ? 0
+        : Number.isFinite(Number(adminSettings.albumPublishFeeZmw)) && Number(adminSettings.albumPublishFeeZmw) >= 0
+          ? Number(adminSettings.albumPublishFeeZmw)
+          : 75;
   const [title, setTitle] = useState('');
   const [albumType, setAlbumType] = useState<AlbumReleaseType>('Full Album');
   const [genre, setGenre] = useState(currentProfile?.genre || 'Afrobeats');
@@ -50,7 +59,7 @@ export const AlbumStudioPanel: React.FC = () => {
   ]);
   const [uploadingTrackIdx, setUploadingTrackIdx] = useState<number | null>(null);
 
-  // Payment state (Artists pay K75 ONCE per album; Admins bypass FREE K0)
+  // Payment state (Artists pay configured album fee ONCE per album; Admins bypass FREE K0)
   const [payMode, setPayMode] = useState<'mobile_money' | 'card'>('mobile_money');
   const [network, setNetwork] = useState<MobileMoneyNetwork>('MTN Mobile Money');
   const [phoneNumber, setPhoneNumber] = useState('');
@@ -69,6 +78,9 @@ export const AlbumStudioPanel: React.FC = () => {
     try {
       const data = await fetchMyAlbumsStudioApi();
       setMyAlbums(data.albums || []);
+      if (typeof data.albumFeeZmw === 'number' && Number.isFinite(data.albumFeeZmw)) {
+        setServerAlbumFeeZmw(data.albumFeeZmw);
+      }
     } catch {
       // Optional
     }
@@ -81,7 +93,7 @@ export const AlbumStudioPanel: React.FC = () => {
     if (refParam) {
       setPaymentRef(refParam);
       setPhase('polling');
-      setStatusMsg('Verifying your K75 album payment with Lipila...');
+      setStatusMsg('Verifying your album payment with Lipila...');
     }
   }, [loadMyAlbums]);
 
@@ -229,9 +241,9 @@ export const AlbumStudioPanel: React.FC = () => {
       return;
     }
 
-    // Artists pay K75 ONCE per album via Lipila
-    if (payMode === 'mobile_money' && !phoneNumber.trim()) {
-      setStatusMsg('Enter your MTN, Airtel, or Zamtel Mobile Money number to pay K75.');
+    // Artists pay configured fee ONCE per album via Lipila (unless fee is set to K0)
+    if (albumFeeZmw > 0 && payMode === 'mobile_money' && !phoneNumber.trim()) {
+      setStatusMsg(`Enter your MTN, Airtel, or Zamtel Mobile Money number to pay K${albumFeeZmw}.`);
       return;
     }
     setPhase('submitting');
@@ -258,13 +270,19 @@ export const AlbumStudioPanel: React.FC = () => {
         setStatusMsg('Administrator accounts bypass payment.');
         return;
       }
+      if (res.freePublish) {
+        setPhase('published');
+        setStatusMsg(res.message || 'Your album and all tracks have been published FREE!');
+        await loadMyAlbums();
+        return;
+      }
       setPaymentRef(res.paymentReference || '');
       setCheckoutUrl(res.checkoutUrl || '');
-      setStatusMsg(res.message || 'Confirm your K75 payment to publish this album.');
+      setStatusMsg(res.message || `Confirm your K${res.amount || albumFeeZmw} payment to publish this album.`);
       setPhase('polling');
     } catch (err) {
       setPhase('failed');
-      setStatusMsg(err instanceof Error ? err.message : 'Could not initiate K75 album payment.');
+      setStatusMsg(err instanceof Error ? err.message : 'Could not initiate album payment.');
     }
   };
 
@@ -282,18 +300,20 @@ export const AlbumStudioPanel: React.FC = () => {
           <p className="text-xs text-blue-100/85 mt-1">
             {isAdmin
               ? 'Administrator Account — FREE (K0) album publishing enabled automatically.'
-              : `One flat fee of K${ALBUM_FEE_ZMW} ZMW per album (NOT per track). Unlimited tracks included, plus public album page & Google SEO.`}
+              : albumFeeZmw <= 0
+                ? 'Album publishing is currently FREE (K0). Unlimited tracks included, plus public album page & Google SEO.'
+                : `One flat fee of K${albumFeeZmw} ZMW per album (NOT per track). Unlimited tracks included, plus public album page & Google SEO.`}
           </p>
         </div>
-        <span className={`px-4 py-2 rounded-2xl text-sm font-extrabold ${isAdmin ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/40' : 'bg-white/15 text-white border border-white/25'}`}>
-          {isAdmin ? 'FREE (K0 Admin)' : `K${ALBUM_FEE_ZMW} ONCE`}
+        <span className={`px-4 py-2 rounded-2xl text-sm font-extrabold ${isAdmin || albumFeeZmw <= 0 ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/40' : 'bg-white/15 text-white border border-white/25'}`}>
+          {isAdmin ? 'FREE (K0 Admin)' : albumFeeZmw <= 0 ? 'FREE (K0)' : `K${albumFeeZmw} ONCE`}
         </span>
       </div>
 
       {phase === 'polling' && (
         <div className="ios-card p-6 text-center space-y-3">
           <RefreshCw className="w-8 h-8 text-[#236BCE] animate-spin mx-auto" />
-          <h4 className="font-bold text-base text-[#071B3A]">Waiting for K{ALBUM_FEE_ZMW} Lipila Confirmation</h4>
+          <h4 className="font-bold text-base text-[#071B3A]">Waiting for K{albumFeeZmw} Lipila Confirmation</h4>
           <p className="text-xs text-[#5A6B82]">{statusMsg}</p>
           {checkoutUrl && (
             <a
@@ -496,12 +516,12 @@ export const AlbumStudioPanel: React.FC = () => {
             ))}
           </div>
 
-          {/* Payment Box (Artists Only) */}
-          {!isAdmin && !editingAlbumId && (
+          {/* Payment Box (Artists Only when fee > 0) */}
+          {!isAdmin && !editingAlbumId && albumFeeZmw > 0 && (
             <div className="rounded-2xl border border-[#236BCE]/30 bg-[#EDF3FC] p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs font-extrabold text-[#071B3A] flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4 text-[#236BCE]" /> One-Time Album Upload Fee: K{ALBUM_FEE_ZMW} ZMW
+                  <ShieldCheck className="w-4 h-4 text-[#236BCE]" /> One-Time Album Upload Fee: K{albumFeeZmw} ZMW
                 </p>
                 <span className="text-[11px] font-semibold text-[#5A6B82]">Charged once per album — NOT per track</span>
               </div>
@@ -538,7 +558,9 @@ export const AlbumStudioPanel: React.FC = () => {
                   ? 'Save Album Changes'
                   : isAdmin
                     ? 'Publish Album FREE (K0 Admin)'
-                    : `Pay K${ALBUM_FEE_ZMW} & Publish Album`}
+                    : albumFeeZmw <= 0
+                      ? 'Publish Album FREE (K0)'
+                      : `Pay K${albumFeeZmw} & Publish Album`}
             </button>
             {editingAlbumId && (
               <button type="button" onClick={resetForm} className="px-4 py-3 rounded-2xl bg-[#F5F7FA] text-[#5A6B82] text-xs font-bold">

@@ -4,7 +4,6 @@ import {
   CheckCircle2,
   Clock,
   Disc3,
-  ExternalLink,
   Globe,
   RefreshCw,
   Search,
@@ -23,6 +22,7 @@ import {
   type DistributionReleaseRecord,
   type DistributionReleaseStatus,
 } from '../../services/routenoteService';
+import { adminUpdatePricingApi } from '../../services/pricingService';
 
 interface AdminUserDirectoryItem {
   uid: string;
@@ -70,6 +70,8 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
   const [manualName, setManualName] = useState('');
   const [manualReason, setManualReason] = useState('');
   const [busyAction, setBusyAction] = useState<string>('');
+  const [priceInput, setPriceInput] = useState('150');
+  const [savingPrice, setSavingPrice] = useState(false);
 
   const loadOverview = useCallback(async () => {
     setLoading(true);
@@ -79,6 +81,9 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
         fetchAdminDistributionReleasesApi().catch(() => [] as DistributionReleaseRecord[]),
       ]);
       setData(overview);
+      if (typeof overview?.feeZmw === 'number') {
+        setPriceInput(String(overview.feeZmw));
+      }
       setReleases(releaseList);
       setReleaseDrafts((prev) => {
         const next: Record<string, { status: DistributionReleaseStatus; adminNote: string }> = { ...prev };
@@ -255,7 +260,31 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
     }
   };
 
+  const handleSaveDistributionPrice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsed = Number(priceInput);
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      onError(new Error('Enter a valid non-negative distribution price.'), 'Enter a valid non-negative distribution price.');
+      return;
+    }
+    setSavingPrice(true);
+    try {
+      const res = await adminUpdatePricingApi({ distributionFeeZmw: Math.round(parsed * 100) / 100 });
+      onSuccess(
+        res.pricing.distributionFeeZmw <= 0
+          ? 'Music Distribution price set to FREE (K0) across Zedvevo.'
+          : `Music Distribution price updated to K${res.pricing.distributionFeeZmw} ZMW live.`
+      );
+      await loadOverview();
+    } catch (err) {
+      onError(err, 'Failed to update Music Distribution price.');
+    } finally {
+      setSavingPrice(false);
+    }
+  };
+
   const summary = data?.summary;
+  const activeFeeZmw = typeof data?.feeZmw === 'number' ? data.feeZmw : 150;
 
   return (
     <div className="space-y-6">
@@ -266,18 +295,28 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
             <Globe className="w-5 h-5 text-[#236BCE]" /> Music Distribution Access Management
           </h3>
           <p className="text-xs text-[#5A6B82]">
-            Track K150 one-time Lipila payments, permanent artist entitlements, submitted releases, and audited manual portal access overrides.
+            Track {activeFeeZmw > 0 ? `K${activeFeeZmw}` : 'FREE (K0)'} one-time Lipila payments, permanent artist entitlements, submitted releases, and audited manual portal access overrides. Administrators always access FREE (K0).
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <a
-            href="https://www.routenote.com/"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="px-3.5 py-2 rounded-xl bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] text-xs font-bold inline-flex items-center gap-1.5"
-          >
-            Delivery Portal <ExternalLink className="w-3.5 h-3.5" />
-          </a>
+          <form onSubmit={handleSaveDistributionPrice} className="flex items-center gap-2 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-2.5 py-1.5">
+            <label className="text-[11px] font-bold text-[#071B3A] whitespace-nowrap">Price (ZMW):</label>
+            <input
+              type="number"
+              min={0}
+              step="1"
+              value={priceInput}
+              onChange={(e) => setPriceInput(e.target.value)}
+              className="w-20 bg-white border border-[#DCE6F2] rounded-lg px-2 py-1 text-xs font-extrabold text-[#142238]"
+            />
+            <button
+              type="submit"
+              disabled={savingPrice}
+              className="px-3 py-1 rounded-lg bg-[#236BCE] hover:bg-[#1D5BB3] text-white text-[11px] font-bold disabled:opacity-60 whitespace-nowrap"
+            >
+              {savingPrice ? 'Saving...' : 'Save'}
+            </button>
+          </form>
           <button
             type="button"
             disabled={loading}
@@ -312,7 +351,9 @@ export const AdminRouteNoteSection: React.FC<AdminRouteNoteSectionProps> = ({
           </p>
         </div>
         <div className="ios-card p-4">
-          <p className="text-[11px] font-semibold text-[#5A6B82]">Successful K150 Payments</p>
+          <p className="text-[11px] font-semibold text-[#5A6B82]">
+            {activeFeeZmw > 0 ? `Successful K${activeFeeZmw} Payments` : 'Successful Payments'}
+          </p>
           <p className="text-2xl font-extrabold text-[#071B3A] mt-1 tabular-nums">
             {summary?.totalPaidPayments ?? 0}
           </p>

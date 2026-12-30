@@ -12,7 +12,15 @@ export const ALBUM_CURRENCY = 'ZMW';
 const SB_ALBUM_TX_KEY = 'album_payment_transactions_v1';
 
 export type AlbumType = 'EP' | 'Full Album';
-export type AlbumPaymentStatus = 'pending' | 'paid' | 'failed' | 'cancelled' | 'timeout' | 'admin_free';
+export type AlbumPaymentStatus =
+  | 'pending'
+  | 'paid'
+  | 'failed'
+  | 'declined'
+  | 'insufficient_funds'
+  | 'cancelled'
+  | 'timeout'
+  | 'admin_free';
 
 export interface AlbumTrackDraft {
   id: string;
@@ -262,7 +270,7 @@ export async function publishPaidOrAdminAlbumToSupabase(params: {
   return { ok: true, album: albumPayload };
 }
 
-export async function getAdminAlbumSummary() {
+export async function getAdminAlbumSummary(currentAlbumFeeZmw = ALBUM_UPLOAD_FEE_ZMW) {
   const [albums, txs] = await Promise.all([
     listSupabaseRows('albums', 1000).catch(() => []),
     listAlbumPaymentTxs(),
@@ -274,7 +282,7 @@ export async function getAdminAlbumSummary() {
   const freeAdminAlbums = albums.filter((a) => a.paidByAdminBypass === true || a.paymentStatus === 'admin_free').length;
   const revenueZmw = txs
     .filter((t) => t.status === 'paid' && !t.adminBypass)
-    .reduce((sum, t) => sum + Number(t.amount || ALBUM_UPLOAD_FEE_ZMW), 0);
+    .reduce((sum, t) => sum + Number(t.amount || 0), 0);
 
   return {
     summary: {
@@ -284,7 +292,7 @@ export async function getAdminAlbumSummary() {
       paidAlbums,
       freeAdminAlbums,
       revenueZmw,
-      albumFeeZmw: ALBUM_UPLOAD_FEE_ZMW,
+      albumFeeZmw: currentAlbumFeeZmw,
     },
     albums,
     transactions: txs,

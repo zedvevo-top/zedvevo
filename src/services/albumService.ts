@@ -92,9 +92,12 @@ export async function initiateAlbumPaymentApi(payload: {
     body: JSON.stringify(payload),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || 'Could not start K75 album payment.');
+  if (!res.ok) throw new Error(data.error || 'Could not start album payment.');
   return data as {
     adminBypass?: boolean;
+    freePublish?: boolean;
+    verified?: boolean;
+    album?: Record<string, unknown>;
     status?: string;
     amount: number;
     currency: string;

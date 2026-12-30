@@ -11,6 +11,7 @@ import {
   adminSetAlbumPublishStatusApi,
   fetchAdminAlbumsOverviewApi,
 } from '../../services/albumService';
+import { adminUpdatePricingApi } from '../../services/pricingService';
 import { useZedvevo } from '../../context/ZedvevoContext';
 
 interface AdminAlbumsSectionProps {
@@ -31,6 +32,8 @@ export const AdminAlbumsSection: React.FC<AdminAlbumsSectionProps> = ({ onSucces
     revenueZmw: 0,
     albumFeeZmw: 75,
   });
+  const [priceInput, setPriceInput] = useState('75');
+  const [savingPrice, setSavingPrice] = useState(false);
   const [albums, setAlbums] = useState<Array<Record<string, unknown>>>([]);
   const [transactions, setTransactions] = useState<Array<Record<string, unknown>>>([]);
 
@@ -39,6 +42,9 @@ export const AdminAlbumsSection: React.FC<AdminAlbumsSectionProps> = ({ onSucces
     try {
       const data = await fetchAdminAlbumsOverviewApi();
       setSummary(data.summary);
+      if (data.summary && typeof data.summary.albumFeeZmw === 'number') {
+        setPriceInput(String(data.summary.albumFeeZmw));
+      }
       setAlbums(data.albums || []);
       setTransactions(data.transactions || []);
     } catch (err) {
@@ -47,6 +53,29 @@ export const AdminAlbumsSection: React.FC<AdminAlbumsSectionProps> = ({ onSucces
       setLoading(false);
     }
   }, [onError]);
+
+  const handleSaveAlbumPrice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsed = Number(priceInput);
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      onError(new Error('Enter a valid non-negative album price.'), 'Enter a valid non-negative album price.');
+      return;
+    }
+    setSavingPrice(true);
+    try {
+      const res = await adminUpdatePricingApi({ albumPublishFeeZmw: Math.round(parsed * 100) / 100 });
+      onSuccess(
+        res.pricing.albumPublishFeeZmw <= 0
+          ? 'Album upload price set to FREE (K0) across Zedvevo.'
+          : `Album upload price updated to K${res.pricing.albumPublishFeeZmw} ZMW live.`
+      );
+      await load();
+    } catch (err) {
+      onError(err, 'Failed to update album upload price.');
+    } finally {
+      setSavingPrice(false);
+    }
+  };
 
   useEffect(() => {
     void load();
@@ -76,14 +105,34 @@ export const AdminAlbumsSection: React.FC<AdminAlbumsSectionProps> = ({ onSucces
             Artists pay <strong>K{summary.albumFeeZmw} ZMW once per album</strong> via Lipila. Administrators always publish <strong>FREE (K0)</strong>.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => void load()}
-          disabled={loading}
-          className="px-4 py-2 rounded-xl bg-[#071B3A] hover:bg-[#102D52] text-white text-xs font-bold inline-flex items-center gap-1.5"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <form onSubmit={handleSaveAlbumPrice} className="flex items-center gap-2 bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-2.5 py-1.5">
+            <label className="text-[11px] font-bold text-[#071B3A] whitespace-nowrap">Price (ZMW):</label>
+            <input
+              type="number"
+              min={0}
+              step="1"
+              value={priceInput}
+              onChange={(e) => setPriceInput(e.target.value)}
+              className="w-20 bg-white border border-[#DCE6F2] rounded-lg px-2 py-1 text-xs font-extrabold text-[#142238]"
+            />
+            <button
+              type="submit"
+              disabled={savingPrice}
+              className="px-3 py-1 rounded-lg bg-[#236BCE] hover:bg-[#1D5BB3] text-white text-[11px] font-bold disabled:opacity-60 whitespace-nowrap"
+            >
+              {savingPrice ? 'Saving...' : 'Save'}
+            </button>
+          </form>
+          <button
+            type="button"
+            onClick={() => void load()}
+            disabled={loading}
+            className="px-4 py-2 rounded-xl bg-[#071B3A] hover:bg-[#102D52] text-white text-xs font-bold inline-flex items-center gap-1.5"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
@@ -91,7 +140,7 @@ export const AdminAlbumsSection: React.FC<AdminAlbumsSectionProps> = ({ onSucces
           { label: 'Total Albums', value: summary.totalAlbums, color: 'text-[#071B3A]' },
           { label: 'Pending Payments', value: summary.pendingAlbums, color: 'text-amber-600' },
           { label: 'Published Albums', value: summary.publishedAlbums, color: 'text-emerald-700' },
-          { label: 'Paid (K75)', value: summary.paidAlbums, color: 'text-[#236BCE]' },
+          { label: summary.albumFeeZmw > 0 ? `Paid (K${summary.albumFeeZmw})` : 'Paid Albums', value: summary.paidAlbums, color: 'text-[#236BCE]' },
           { label: 'Free Admin Albums', value: summary.freeAdminAlbums, color: 'text-sky-700' },
           { label: 'Album Revenue', value: `K${summary.revenueZmw.toLocaleString()}`, color: 'text-emerald-700' },
         ].map((kpi) => (

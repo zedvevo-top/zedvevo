@@ -47,6 +47,7 @@ import {
   publishPaidOrAdminAlbumToSupabase,
   saveAlbumPaymentTx,
   slugifyAlbumTitle,
+  type AlbumPaymentStatus,
   type AlbumTrackDraft,
   type AlbumType,
 } from './albumPaymentsService.ts';
@@ -90,6 +91,9 @@ export interface SeoAndAlbumRouteDeps {
     providerTransactionId?: string;
     message?: string;
     httpStatus?: number;
+    hasExplicitAmount?: boolean;
+    hasExplicitCurrency?: boolean;
+    hasExplicitStatus?: boolean;
   }>;
   normalizeZambianMobile: (raw: string) => string | null;
   mapMethodToLipilaType: (method: string) => string;
@@ -97,6 +101,17 @@ export interface SeoAndAlbumRouteDeps {
   extractLipilaErrorDetail: (data: Record<string, unknown>, fallback?: string) => string;
   sendWebPushToTopic: (topic: string, payload: { title: string; body: string; url: string; category: 'payment' | 'song'; tag?: string }) => Promise<unknown>;
   recordServerActivityLog: (entry: Record<string, unknown>) => Promise<unknown>;
+  getDynamicUploadPricing: (sbToken?: string, forceRefresh?: boolean) => Promise<{
+    songPublishFeeZmw: number;
+    videoPublishFeeZmw: number;
+    albumPublishFeeZmw: number;
+    distributionFeeZmw: number;
+    annualPlanFeeZmw: number;
+    requireUploadFee: boolean;
+    effectiveSongFeeZmw: number;
+    effectiveVideoFeeZmw: number;
+    effectiveAlbumFeeZmw: number;
+  }>;
 }
 
 function parseSingleCookie(cookieHeader: string | undefined, name: string): string | undefined {
@@ -748,14 +763,18 @@ export function registerSeoAndAlbumRoutes(app: Express, deps: SeoAndAlbumRouteDe
         res.status(401).json({ error: 'Authentication required.' });
         return;
       }
-      const [allAlbums, myTxs] = await Promise.all([
+      const sbToken = deps.extractSupabaseToken(req);
+      const [allAlbums, myTxs, pricing] = await Promise.all([
         listSupabaseRows('albums', 1000).catch(() => []),
         listAlbumPaymentTxs({ userId: req.uid }),
+        deps.getDynamicUploadPricing(sbToken, false),
       ]);
       const albums = allAlbums.filter((a) => String(a.artistId || '') === req.uid);
+      const isAdminCaller = deps.isVerifiedAdminRequest(req);
       res.json({
-        albumFeeZmw: deps.isVerifiedAdminRequest(req) ? 0 : ALBUM_UPLOAD_FEE_ZMW,
-        isAdminFree: deps.isVerifiedAdminRequest(req),
+        albumFeeZmw: isAdminCaller ? 0 : pricing.effectiveAlbumFeeZmw,
+        standardAlbumFeeZmw: pricing.albumPublishFeeZmw,
+        isAdminFree: isAdminCaller,
         albums,
         transactions: myTxs,
       });
@@ -848,6 +867,13 @@ export function registerSeoAndAlbumRoutes(app: Express, deps: SeoAndAlbumRouteDe
         res.status(401).json({ error: 'Authentication required.' });
         return;
       }
+      const sbToken = deps.extractSupabaseToken(req);
+      const pricing = await deps.getDynamicUploadPricing(sbToken, true);
+      const activeAlbumFeeZmw =
+        Number.isFinite(pricing.effectiveAlbumFeeZmw) && pricing.effectiveAlbumFeeZmw >= 0
+          ? pricing.effectiveAlbumFeeZmw
+          : ALBUM_UPLOAD_FEE_ZMW;
+
       // Administrators ALWAYS bypass album payment (FREE K0)
       if (deps.isVerifiedAdminRequest(req)) {
         res.json({
@@ -867,25 +893,89 @@ export function registerSeoAndAlbumRoutes(app: Express, deps: SeoAndAlbumRouteDe
         return;
       }
 
+      const albumId = `alb_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+      const slug = slugifyAlbumTitle(title, albumId);
+      const albumType: AlbumType = body.albumType === 'EP' ? 'EP' : 'Full Album';
+      const artistName = String(body.artistName || req.userEmail?.split('@')[0] || 'Artist').trim().slice(0, 120);
+      const nowIso = new Date().toISOString();
+      const safeEmail = String(body.customerEmail || req.userEmail || '').trim().slice(0, 160);
+
+      // If admin configured album uploads as FREE (K0) or disabled upload fees, publish immediately without charging
+      if (activeAlbumFeeZmw <= 0) {
+        const freeRef = `ZED-ALBUM-FREE-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+        const pub = await publishPaidOrAdminAlbumToSupabase({
+          albumId,
+          userId: req.uid,
+          artistName,
+          title,
+          coverUrl,
+          description: String(body.description || '').slice(0, 2000),
+          genre: String(body.genre || 'Music').slice(0, 80),
+          releaseDate: String(body.releaseDate || nowIso.slice(0, 10)).slice(0, 20),
+          albumType,
+          featuredArtists: String(body.featuredArtists || '').slice(0, 240),
+          producerCredits: String(body.producerCredits || '').slice(0, 240),
+          tracks,
+          paymentReference: freeRef,
+          paymentStatus: 'admin_free',
+          amountPaidZmw: 0,
+          adminBypass: false,
+          slug,
+          sbToken,
+        });
+        if (!pub.ok) {
+          res.status(500).json({ error: pub.error || 'Could not publish free album.' });
+          return;
+        }
+        await saveAlbumPaymentTx(
+          {
+            id: crypto.randomUUID(),
+            paymentReference: freeRef,
+            albumId,
+            userId: req.uid,
+            userEmail: safeEmail,
+            artistName,
+            albumTitle: title,
+            albumType,
+            trackCount: tracks.length,
+            amount: 0,
+            currency: ALBUM_CURRENCY,
+            paymentMethod: 'Free Upload Pricing',
+            phoneNumber: '',
+            status: 'paid',
+            adminBypass: false,
+            verifiedAt: nowIso,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          },
+          sbToken
+        );
+        notifySeoContentPublished({ type: 'album', id: albumId, slug, title });
+        res.json({
+          freePublish: true,
+          status: 'paid',
+          verified: true,
+          amount: 0,
+          currency: ALBUM_CURRENCY,
+          paymentReference: freeRef,
+          album: pub.album,
+          message: `Album "${title}" published for FREE!`,
+        });
+        return;
+      }
+
       const lipilaCfg = deps.getEffectiveLipilaConfig();
       if (!lipilaCfg.enabled || !lipilaCfg.apiKey) {
         res.status(503).json({ error: 'Lipila payments are not configured yet. Please contact administration.' });
         return;
       }
 
-      const albumId = `alb_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
-      const slug = slugifyAlbumTitle(title, albumId);
-      const albumType: AlbumType = body.albumType === 'EP' ? 'EP' : 'Full Album';
-      const artistName = String(body.artistName || req.userEmail?.split('@')[0] || 'Artist').trim().slice(0, 120);
       const paymentReference = `ZED-ALBUM-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
       const paymentMode = body.paymentMode === 'card' ? 'card' : 'mobile_money';
       const appBase =
         (process.env['APP_URL'] || '').replace(/\/$/, '') ||
         `${req.protocol === 'https' || req.get('x-forwarded-proto') === 'https' ? 'https' : 'http'}://${req.get('host')}`;
       const callbackUrl = lipilaCfg.webhookUrl || (appBase ? `${appBase}/api/payments/lipila/webhook` : undefined);
-      const nowIso = new Date().toISOString();
-      const safeEmail = String(body.customerEmail || req.userEmail || '').trim().slice(0, 160);
-      const sbToken = deps.extractSupabaseToken(req);
 
       const albumPayload = {
         title,
@@ -909,7 +999,7 @@ export function registerSeoAndAlbumRoutes(app: Express, deps: SeoAndAlbumRouteDe
           callbackUrl,
           redirectUrl: `${appBase}/studio?albumRef=${encodeURIComponent(paymentReference)}`,
           currency: ALBUM_CURRENCY,
-          amount: ALBUM_UPLOAD_FEE_ZMW,
+          amount: activeAlbumFeeZmw,
           referenceId: paymentReference,
           customerEmail: safeEmail || 'artist@zedvevo.xyz',
           customerName: String(body.customerName || artistName),
@@ -917,7 +1007,7 @@ export function registerSeoAndAlbumRoutes(app: Express, deps: SeoAndAlbumRouteDe
           countryCode: String(body.countryCode || 'ZM').trim().toUpperCase(),
           countryName: String(body.countryName || 'Zambia').trim(),
           city: String(body.city || '').trim() || undefined,
-          narration: `Zedvevo ${albumType} Upload: ${title} (${tracks.length} tracks · K${ALBUM_UPLOAD_FEE_ZMW})`,
+          narration: `Zedvevo ${albumType} Upload: ${title} (${tracks.length} tracks · K${activeAlbumFeeZmw})`,
         });
 
         await saveAlbumPaymentTx(
@@ -931,7 +1021,7 @@ export function registerSeoAndAlbumRoutes(app: Express, deps: SeoAndAlbumRouteDe
             albumTitle: title,
             albumType,
             trackCount: tracks.length,
-            amount: ALBUM_UPLOAD_FEE_ZMW,
+            amount: activeAlbumFeeZmw,
             currency: ALBUM_CURRENCY,
             paymentMethod: 'Visa / Mastercard',
             phoneNumber: String(body.phoneNumber || ''),
@@ -954,11 +1044,11 @@ export function registerSeoAndAlbumRoutes(app: Express, deps: SeoAndAlbumRouteDe
         }
         res.json({
           status: 'pending',
-          amount: ALBUM_UPLOAD_FEE_ZMW,
+          amount: activeAlbumFeeZmw,
           currency: ALBUM_CURRENCY,
           paymentReference,
           checkoutUrl: cardRes.checkoutUrl,
-          message: `Complete your K${ALBUM_UPLOAD_FEE_ZMW} card checkout to publish "${title}".`,
+          message: `Complete your K${activeAlbumFeeZmw} card checkout to publish "${title}".`,
         });
         return;
       }
@@ -979,7 +1069,7 @@ export function registerSeoAndAlbumRoutes(app: Express, deps: SeoAndAlbumRouteDe
         },
         body: JSON.stringify({
           currency: ALBUM_CURRENCY,
-          amount: ALBUM_UPLOAD_FEE_ZMW,
+          amount: activeAlbumFeeZmw,
           accountNumber: normalizedPhone,
           paymentType: deps.mapMethodToLipilaType(method),
           referenceId: paymentReference,
@@ -987,7 +1077,7 @@ export function registerSeoAndAlbumRoutes(app: Express, deps: SeoAndAlbumRouteDe
           ...(callbackUrl ? { callbackUrl } : {}),
           ...(lipilaCfg.merchantId ? { merchantId: lipilaCfg.merchantId } : {}),
           ...(lipilaCfg.merchantChatId ? { merchantChatId: lipilaCfg.merchantChatId } : {}),
-          narration: `Zedvevo ${albumType} Upload: ${title} (K${ALBUM_UPLOAD_FEE_ZMW})`,
+          narration: `Zedvevo ${albumType} Upload: ${title} (K${activeAlbumFeeZmw})`,
         }),
         signal: AbortSignal.timeout(12_000),
       });
@@ -1009,14 +1099,14 @@ export function registerSeoAndAlbumRoutes(app: Express, deps: SeoAndAlbumRouteDe
             albumTitle: title,
             albumType,
             trackCount: tracks.length,
-            amount: ALBUM_UPLOAD_FEE_ZMW,
+            amount: activeAlbumFeeZmw,
             currency: ALBUM_CURRENCY,
             paymentMethod: method,
             phoneNumber: normalizedPhone,
             status: 'failed',
             adminBypass: false,
             providerTransactionId: providerTxId || undefined,
-            failureReason: detailed || gatewayMsg || 'Lipila rejected the K75 album payment request.',
+            failureReason: detailed || gatewayMsg || `Lipila rejected the K${activeAlbumFeeZmw} album payment request.`,
             albumPayload,
             createdAt: nowIso,
             updatedAt: nowIso,
@@ -1026,7 +1116,7 @@ export function registerSeoAndAlbumRoutes(app: Express, deps: SeoAndAlbumRouteDe
         res.status(response.status === 402 ? 402 : response.status).json({
           status: 'failed',
           paymentReference,
-          error: detailed || gatewayMsg || 'Lipila rejected the K75 album payment request.',
+          error: detailed || gatewayMsg || `Lipila rejected the K${activeAlbumFeeZmw} album payment request.`,
         });
         return;
       }
@@ -1042,14 +1132,14 @@ export function registerSeoAndAlbumRoutes(app: Express, deps: SeoAndAlbumRouteDe
           albumTitle: title,
           albumType,
           trackCount: tracks.length,
-          amount: ALBUM_UPLOAD_FEE_ZMW,
+          amount: activeAlbumFeeZmw,
           currency: ALBUM_CURRENCY,
           paymentMethod: method,
           phoneNumber: normalizedPhone,
           status: 'pending',
           adminBypass: false,
           providerTransactionId: providerTxId || undefined,
-          statusMessage: gatewayMsg || `Approve the K${ALBUM_UPLOAD_FEE_ZMW} Mobile Money prompt on your phone.`,
+          statusMessage: gatewayMsg || `Approve the K${activeAlbumFeeZmw} Mobile Money prompt on your phone.`,
           albumPayload,
           createdAt: nowIso,
           updatedAt: nowIso,
@@ -1059,11 +1149,11 @@ export function registerSeoAndAlbumRoutes(app: Express, deps: SeoAndAlbumRouteDe
 
       res.json({
         status: 'pending',
-        amount: ALBUM_UPLOAD_FEE_ZMW,
+        amount: activeAlbumFeeZmw,
         currency: ALBUM_CURRENCY,
         paymentReference,
         providerTransactionId: providerTxId || undefined,
-        message: `Approve the K${ALBUM_UPLOAD_FEE_ZMW} Mobile Money prompt on your phone to publish "${title}".`,
+        message: `Approve the K${activeAlbumFeeZmw} Mobile Money prompt on your phone to publish "${title}".`,
       });
     })
   );
@@ -1092,9 +1182,32 @@ export function registerSeoAndAlbumRoutes(app: Express, deps: SeoAndAlbumRouteDe
         return;
       }
 
-      const gw = await deps.queryLipilaGatewayTransaction(referenceId, tx.amount, tx.providerTransactionId);
+      const requiredAmount = Number.isFinite(Number(tx.amount)) && Number(tx.amount) > 0 ? Number(tx.amount) : ALBUM_UPLOAD_FEE_ZMW;
+      const lipilaCfg = deps.getEffectiveLipilaConfig();
+      if (!lipilaCfg.apiKey) {
+        res.status(503).json({
+          status: 'pending',
+          verified: false,
+          paymentReference: tx.paymentReference,
+          error: 'Lipila.io live credentials are not configured on the server.',
+        });
+        return;
+      }
+      const gw = await deps.queryLipilaGatewayTransaction(referenceId, requiredAmount, tx.providerTransactionId);
       const sbToken = deps.extractSupabaseToken(req);
-      if (gw.ok && gw.status === 'paid' && gw.amount >= ALBUM_UPLOAD_FEE_ZMW && tx.albumPayload) {
+      const isCurrencyValid =
+        gw.hasExplicitCurrency !== false && String(gw.currency || '').toUpperCase() === ALBUM_CURRENCY;
+      const isAmountValid = gw.hasExplicitAmount !== false && Number.isFinite(gw.amount) && gw.amount >= requiredAmount;
+      const isStatusExplicit = gw.hasExplicitStatus !== false;
+      const isStrictPaid =
+        gw.ok &&
+        gw.status === 'paid' &&
+        isStatusExplicit &&
+        isAmountValid &&
+        isCurrencyValid &&
+        Boolean(gw.providerTransactionId);
+
+      if (isStrictPaid && tx.albumPayload) {
         const nowIso = new Date().toISOString();
         const pub = await publishPaidOrAdminAlbumToSupabase({
           albumId: tx.albumId,
@@ -1103,21 +1216,22 @@ export function registerSeoAndAlbumRoutes(app: Express, deps: SeoAndAlbumRouteDe
           ...tx.albumPayload,
           paymentReference: tx.paymentReference,
           paymentStatus: 'paid',
-          amountPaidZmw: ALBUM_UPLOAD_FEE_ZMW,
+          amountPaidZmw: requiredAmount,
           adminBypass: false,
           sbToken,
         });
         if (!pub.ok) {
-          res.status(500).json({ status: 'pending', error: pub.error || 'Payment verified, but publishing album failed. Retry check.' });
+          res.status(500).json({ status: 'pending', verified: false, error: pub.error || 'Payment verified, but publishing album failed. Retry check.' });
           return;
         }
         tx.status = 'paid';
         tx.providerTransactionId = gw.providerTransactionId || tx.providerTransactionId;
         tx.verifiedAt = nowIso;
+        tx.failureReason = undefined;
         await saveAlbumPaymentTx(tx, sbToken);
         notifySeoContentPublished({ type: 'album', id: tx.albumId, slug: tx.albumPayload.slug, title: tx.albumPayload.title });
         void deps.sendWebPushToTopic('admin', {
-          title: `New Album Published: K${ALBUM_UPLOAD_FEE_ZMW}`,
+          title: `New Album Published: K${requiredAmount}`,
           body: `${tx.artistName} published "${tx.albumTitle}" (${tx.trackCount} tracks).`,
           url: '/admin',
           category: 'payment',
@@ -1128,21 +1242,52 @@ export function registerSeoAndAlbumRoutes(app: Express, deps: SeoAndAlbumRouteDe
           userId: tx.userId,
           targetType: 'album',
           affectedRecordId: tx.albumId,
-          details: `${tx.artistName} paid K${ALBUM_UPLOAD_FEE_ZMW} ZMW and published ${tx.albumType} "${tx.albumTitle}".`,
+          details: `${tx.artistName} paid K${requiredAmount} ZMW and published ${tx.albumType} "${tx.albumTitle}".`,
         }).catch(() => {});
         res.json({ status: 'paid', verified: true, albumId: tx.albumId, album: pub.album, paymentReference: tx.paymentReference });
         return;
       }
 
+      if (gw.ok && gw.status === 'paid') {
+        // Never persist or unlock on a paid response with missing/mismatched amount, currency, or transaction id
+        tx.status = 'failed';
+        tx.failureReason = `Payment verification failed: Lipila response did not match K${requiredAmount} ${ALBUM_CURRENCY} requirements.`;
+        tx.statusMessage = tx.failureReason;
+        await saveAlbumPaymentTx(tx, sbToken);
+        res.status(400).json({
+          status: 'failed',
+          verified: false,
+          failureReason: tx.failureReason,
+          paymentReference: tx.paymentReference,
+        });
+        return;
+      }
+
       if (gw.ok && gw.status !== 'pending') {
-        tx.status = (['failed', 'cancelled', 'timeout'].includes(gw.status) ? gw.status : 'failed') as typeof tx.status;
-        tx.failureReason = gw.message || `Payment ${gw.status}.`;
+        const mappedFail: AlbumPaymentStatus =
+          gw.status === 'insufficient_funds' ||
+          gw.status === 'declined' ||
+          gw.status === 'cancelled' ||
+          gw.status === 'timeout'
+            ? gw.status
+            : 'failed';
+        (tx as { status: AlbumPaymentStatus }).status = mappedFail;
+        tx.providerTransactionId = gw.providerTransactionId || tx.providerTransactionId;
+        tx.failureReason = gw.message || `Payment ${mappedFail}.`;
+        tx.statusMessage = tx.failureReason;
         await saveAlbumPaymentTx(tx, sbToken);
         res.json({ status: tx.status, verified: false, failureReason: tx.failureReason, paymentReference: tx.paymentReference });
         return;
       }
 
-      res.json({ status: 'pending', verified: false, paymentReference: tx.paymentReference, message: gw.message || 'Waiting for Lipila payment confirmation.' });
+      res.json({
+        status: 'pending',
+        verified: false,
+        gatewayLookupFailed: !gw.ok,
+        gatewayHttpStatus: gw.httpStatus,
+        paymentReference: tx.paymentReference,
+        message: gw.message || 'Waiting for Lipila payment confirmation.',
+      });
     })
   );
 
@@ -1204,7 +1349,8 @@ export function registerSeoAndAlbumRoutes(app: Express, deps: SeoAndAlbumRouteDe
     deps.requireFirebaseAuth,
     deps.safeAsync(async (req: AuthReq, res: Response) => {
       if (!requireAdmin(req, res)) return;
-      const data = await getAdminAlbumSummary();
+      const pricing = await deps.getDynamicUploadPricing(deps.extractSupabaseToken(req), true);
+      const data = await getAdminAlbumSummary(pricing.albumPublishFeeZmw);
       res.json(data);
     })
   );
@@ -1250,8 +1396,20 @@ export async function fulfillAlbumPaymentFromWebhook(
   if (!referenceId.startsWith('ZED-ALBUM-')) return false;
   const tx = await getAlbumPaymentTx(referenceId);
   if (!tx || tx.status === 'paid' || tx.status === 'admin_free' || !tx.albumPayload) return false;
-  const gw = await queryLipila(referenceId, tx.amount, tx.providerTransactionId || providerTxId);
-  if (gw.ok && gw.status === 'paid' && gw.amount >= ALBUM_UPLOAD_FEE_ZMW) {
+  const requiredAmount = Number.isFinite(Number(tx.amount)) && Number(tx.amount) > 0 ? Number(tx.amount) : ALBUM_UPLOAD_FEE_ZMW;
+  const gw = await queryLipila(referenceId, requiredAmount, tx.providerTransactionId || providerTxId);
+  const isCurrencyValid =
+    gw.hasExplicitCurrency !== false && String(gw.currency || '').toUpperCase() === ALBUM_CURRENCY;
+  const isAmountValid = gw.hasExplicitAmount !== false && Number.isFinite(gw.amount) && gw.amount >= requiredAmount;
+  const isStrictPaid =
+    gw.ok &&
+    gw.status === 'paid' &&
+    gw.hasExplicitStatus !== false &&
+    isAmountValid &&
+    isCurrencyValid &&
+    Boolean(gw.providerTransactionId);
+
+  if (isStrictPaid) {
     const pub = await publishPaidOrAdminAlbumToSupabase({
       albumId: tx.albumId,
       userId: tx.userId,
@@ -1259,17 +1417,18 @@ export async function fulfillAlbumPaymentFromWebhook(
       ...tx.albumPayload,
       paymentReference: tx.paymentReference,
       paymentStatus: 'paid',
-      amountPaidZmw: ALBUM_UPLOAD_FEE_ZMW,
+      amountPaidZmw: requiredAmount,
       adminBypass: false,
     });
     if (pub.ok) {
       tx.status = 'paid';
       tx.providerTransactionId = gw.providerTransactionId || providerTxId || tx.providerTransactionId;
       tx.verifiedAt = new Date().toISOString();
+      tx.failureReason = undefined;
       await saveAlbumPaymentTx(tx);
       notifySeoContentPublished({ type: 'album', id: tx.albumId, slug: tx.albumPayload.slug, title: tx.albumPayload.title });
       void sendAdminPush('admin', {
-        title: `Album Payment Confirmed: K${ALBUM_UPLOAD_FEE_ZMW}`,
+        title: `Album Payment Confirmed: K${requiredAmount}`,
         body: `${tx.artistName} published "${tx.albumTitle}" (${tx.trackCount} tracks) via webhook.`,
         url: '/admin',
         category: 'payment',
@@ -1277,6 +1436,23 @@ export async function fulfillAlbumPaymentFromWebhook(
       }).catch(() => {});
       return true;
     }
+  } else if (gw.ok && gw.status === 'paid') {
+    tx.status = 'failed';
+    tx.failureReason = `Payment verification failed: Lipila response did not match K${requiredAmount} ${ALBUM_CURRENCY} requirements.`;
+    tx.statusMessage = tx.failureReason;
+    await saveAlbumPaymentTx(tx);
+  } else if (gw.ok && gw.status !== 'pending') {
+    tx.status =
+      gw.status === 'insufficient_funds' ||
+      gw.status === 'declined' ||
+      gw.status === 'cancelled' ||
+      gw.status === 'timeout'
+        ? gw.status
+        : 'failed';
+    tx.providerTransactionId = gw.providerTransactionId || providerTxId || tx.providerTransactionId;
+    tx.failureReason = gw.message || `Payment ${tx.status}.`;
+    tx.statusMessage = tx.failureReason;
+    await saveAlbumPaymentTx(tx);
   }
   return false;
 }

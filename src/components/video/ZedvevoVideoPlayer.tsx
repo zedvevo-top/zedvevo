@@ -139,6 +139,7 @@ export interface ZedvevoVideoPlayerProps {
   accentColor?: string;
   preferences: UserVideoPreferences;
   defaultAutoplay: boolean;
+  autoPlayOnOpen?: boolean;
   onUpdatePreferences: (updates: Partial<UserVideoPreferences>) => Promise<void>;
   onVideoStarted?: () => void;
   onVideoEnded?: () => void;
@@ -159,6 +160,7 @@ export const ZedvevoVideoPlayer: React.FC<ZedvevoVideoPlayerProps> = ({
   accentColor = '#236BCE',
   preferences,
   defaultAutoplay,
+  autoPlayOnOpen = true,
   onUpdatePreferences,
   onVideoStarted,
   onVideoEnded,
@@ -170,7 +172,10 @@ export const ZedvevoVideoPlayer: React.FC<ZedvevoVideoPlayerProps> = ({
   const ytPlayerRef = useRef<YTPlayerInstance | null>(null);
   const videoElRef = useRef<HTMLVideoElement>(null);
   const hideHudTimerRef = useRef<number | null>(null);
+  const autoPlayFallbackTimerRef = useRef<number | null>(null);
   const startedLoggedRef = useRef(false);
+  const autoMutedForPolicyRef = useRef(false);
+  const playbackConfirmedRef = useRef(false);
 
   const [hasStarted, setHasStarted] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -248,16 +253,21 @@ export const ZedvevoVideoPlayer: React.FC<ZedvevoVideoPlayerProps> = ({
   // Reset per video change
   useEffect(() => {
     startedLoggedRef.current = false;
-    setHasStarted(false);
+    playbackConfirmedRef.current = false;
+    if (autoPlayFallbackTimerRef.current) {
+      window.clearTimeout(autoPlayFallbackTimerRef.current);
+      autoPlayFallbackTimerRef.current = null;
+    }
+    setHasStarted(Boolean(autoPlayOnOpen));
     setIsPlaying(false);
-    setIsBuffering(false);
+    setIsBuffering(Boolean(autoPlayOnOpen));
     setCurrentTime(0);
     setDuration(0);
     setEmbedError(null);
     setShowSettings(false);
     setHudVisible(true);
     setYtReady(false);
-  }, [sourceType, youtubeId, videoUrl]);
+  }, [sourceType, youtubeId, videoUrl, autoPlayOnOpen]);
 
   // Official YouTube IFrame Player lifecycle
   useEffect(() => {
@@ -286,6 +296,7 @@ export const ZedvevoVideoPlayer: React.FC<ZedvevoVideoPlayerProps> = ({
           width: '100%',
           height: '100%',
           playerVars: {
+            autoplay: autoPlayOnOpen ? 1 : 0,
             enablejsapi: 1,
             controls: 0,
             rel: 0,
@@ -313,6 +324,24 @@ export const ZedvevoVideoPlayer: React.FC<ZedvevoVideoPlayerProps> = ({
                 if (qLevels.length > 0) {
                   setAvailableQualities(['auto', ...qLevels.filter((q) => q !== 'auto')]);
                 }
+                if (autoPlayOnOpen) {
+                  window.dispatchEvent(new CustomEvent('zedvevo:pause-audio'));
+                  setHasStarted(true);
+                  setIsBuffering(true);
+                  p.playVideo();
+                  // Fallback: if browser blocks unmuted autoplay on direct link open, retry muted
+                  autoPlayFallbackTimerRef.current = window.setTimeout(() => {
+                    if (cancelled || playbackConfirmedRef.current) return;
+                    try {
+                      autoMutedForPolicyRef.current = true;
+                      p.mute();
+                      setIsMuted(true);
+                      p.playVideo();
+                    } catch {
+                      // Ignore fallback failure
+                    }
+                  }, 1200);
+                }
               } catch {
                 // Ignore capability errors
               }
@@ -322,6 +351,11 @@ export const ZedvevoVideoPlayer: React.FC<ZedvevoVideoPlayerProps> = ({
               const p = ev.target;
               const state = ev.data;
               if (state === 1) {
+                playbackConfirmedRef.current = true;
+                if (autoPlayFallbackTimerRef.current) {
+                  window.clearTimeout(autoPlayFallbackTimerRef.current);
+                  autoPlayFallbackTimerRef.current = null;
+                }
                 window.dispatchEvent(new CustomEvent('zedvevo:pause-audio'));
                 setHasStarted(true);
                 setIsPlaying(true);
@@ -345,6 +379,11 @@ export const ZedvevoVideoPlayer: React.FC<ZedvevoVideoPlayerProps> = ({
                 setIsBuffering(false);
                 setHudVisible(true);
               } else if (state === 3) {
+                playbackConfirmedRef.current = true;
+                if (autoPlayFallbackTimerRef.current) {
+                  window.clearTimeout(autoPlayFallbackTimerRef.current);
+                  autoPlayFallbackTimerRef.current = null;
+                }
                 setHasStarted(true);
                 setIsBuffering(true);
               } else if (state === 0) {
@@ -391,6 +430,10 @@ export const ZedvevoVideoPlayer: React.FC<ZedvevoVideoPlayerProps> = ({
     return () => {
       cancelled = true;
       if (pollTimer) window.clearInterval(pollTimer);
+      if (autoPlayFallbackTimerRef.current) {
+        window.clearTimeout(autoPlayFallbackTimerRef.current);
+        autoPlayFallbackTimerRef.current = null;
+      }
       if (ytPlayerRef.current) {
         try {
           ytPlayerRef.current.destroy();
@@ -400,7 +443,7 @@ export const ZedvevoVideoPlayer: React.FC<ZedvevoVideoPlayerProps> = ({
         ytPlayerRef.current = null;
       }
     };
-  }, [sourceType, youtubeId]);
+  }, [sourceType, youtubeId, autoPlayOnOpen]);
 
   // Sync device HTML5 volume/speed
   useEffect(() => {
@@ -410,6 +453,22 @@ export const ZedvevoVideoPlayer: React.FC<ZedvevoVideoPlayerProps> = ({
       videoElRef.current.playbackRate = playbackRate;
     }
   }, [sourceType, volume, isMuted, playbackRate]);
+
+  // Autoplay newly opened HTML5 device videos (with muted fallback if blocked by browser policy)
+  useEffect(() => {
+    if (sourceType !== 'device' || !videoUrl || !autoPlayOnOpen) return;
+    const el = videoElRef.current;
+    if (!el) return;
+    window.dispatchEvent(new CustomEvent('zedvevo:pause-audio'));
+    el.play().catch(() => {
+      autoMutedForPolicyRef.current = true;
+      el.muted = true;
+      setIsMuted(true);
+      el.play().catch(() => {
+        setIsBuffering(false);
+      });
+    });
+  }, [sourceType, videoUrl, autoPlayOnOpen]);
 
   const togglePlayPause = () => {
     scheduleHideHud();
@@ -456,6 +515,7 @@ export const ZedvevoVideoPlayer: React.FC<ZedvevoVideoPlayerProps> = ({
   const handleToggleMute = () => {
     scheduleHideHud();
     const nextMuted = !isMuted;
+    autoMutedForPolicyRef.current = false;
     setIsMuted(nextMuted);
     if (sourceType === 'youtube' && ytPlayerRef.current) {
       try {
@@ -605,6 +665,7 @@ export const ZedvevoVideoPlayer: React.FC<ZedvevoVideoPlayerProps> = ({
   return (
     <div
       ref={containerRef}
+      data-zedvevo-video-player="true"
       onMouseMove={scheduleHideHud}
       onTouchStart={scheduleHideHud}
       className={`relative w-full overflow-hidden select-none transition-all duration-300 ${
@@ -632,8 +693,9 @@ export const ZedvevoVideoPlayer: React.FC<ZedvevoVideoPlayerProps> = ({
           key={videoUrl}
           src={videoUrl}
           poster={thumbnailUrl}
+          autoPlay={autoPlayOnOpen}
           playsInline
-          preload="metadata"
+          preload="auto"
           onClick={togglePlayPause}
           onLoadedMetadata={(e) => {
             const d = e.currentTarget.duration;

@@ -554,6 +554,8 @@ export function getEffectiveUploadFee(
 const DEFAULT_SETTINGS: AdminSettings = {
   songPublishFeeZmw: 12,
   videoPublishFeeZmw: 12,
+  albumPublishFeeZmw: 75,
+  distributionFeeZmw: 150,
   annualPlanFeeZmw: 250,
   platformCommissionPct: 20,
   adsterraPopunderUrl: '',
@@ -2299,10 +2301,9 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         .map((w) => w.youtubeId)
         .filter((id): id is string => Boolean(id));
       const recentRecIds = readRecentYtRecs();
-      const excludeIds =
-        options?.random || refresh
-          ? Array.from(new Set([...recentWatchedIds, ...recentRecIds])).slice(0, 30)
-          : [];
+      const excludeIds = options?.random
+        ? Array.from(new Set([...recentWatchedIds, ...recentRecIds])).slice(0, 30)
+        : [];
       const params = new URLSearchParams({ q: cleanQ });
       if (refresh) params.set('refresh', 'true');
       if (options?.random) params.set('random', 'true');
@@ -3294,7 +3295,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
 
     const sendLeaveBeacon = () => {
-      const payload = JSON.stringify({ sessionId, tabId });
+      const payload = JSON.stringify({ sessionId, tabId, explicitClose: true });
       try {
         if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
           const blob = new Blob([payload], { type: 'application/json' });
@@ -3315,16 +3316,18 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const handleOnline = () => {
       if (active && document.visibilityState !== 'hidden') void syncServerViews(!visitConfirmed);
     };
+    const handleFocus = () => {
+      if (active) void syncServerViews(!visitConfirmed);
+    };
     const handleVisibility = () => {
       if (!active) return;
       if (document.visibilityState === 'visible') {
         void syncServerViews(!visitConfirmed);
-      } else if (document.visibilityState === 'hidden') {
-        sendLeaveBeacon();
       }
     };
 
     window.addEventListener('online', handleOnline);
+    window.addEventListener('focus', handleFocus);
     document.addEventListener('visibilitychange', handleVisibility);
     window.addEventListener('pagehide', sendLeaveBeacon);
     window.addEventListener('beforeunload', sendLeaveBeacon);
@@ -3341,6 +3344,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       clearInterval(heartbeat);
       if (retryTimer) window.clearTimeout(retryTimer);
       window.removeEventListener('online', handleOnline);
+      window.removeEventListener('focus', handleFocus);
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('pagehide', sendLeaveBeacon);
       window.removeEventListener('beforeunload', sendLeaveBeacon);
@@ -3357,12 +3361,16 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const data = (await res.json()) as {
           songPublishFeeZmw?: number;
           videoPublishFeeZmw?: number;
+          albumPublishFeeZmw?: number;
+          distributionFeeZmw?: number;
           requireUploadFee?: boolean;
           updatedAt?: string;
         };
         if (
           typeof data.songPublishFeeZmw === 'number' ||
           typeof data.videoPublishFeeZmw === 'number' ||
+          typeof data.albumPublishFeeZmw === 'number' ||
+          typeof data.distributionFeeZmw === 'number' ||
           typeof data.requireUploadFee === 'boolean'
         ) {
           setAdminSettings((prev) => {
@@ -3374,6 +3382,14 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
               typeof data.videoPublishFeeZmw === 'number' && Number.isFinite(data.videoPublishFeeZmw)
                 ? data.videoPublishFeeZmw
                 : prev.videoPublishFeeZmw ?? nextSong;
+            const nextAlbum =
+              typeof data.albumPublishFeeZmw === 'number' && Number.isFinite(data.albumPublishFeeZmw)
+                ? data.albumPublishFeeZmw
+                : prev.albumPublishFeeZmw ?? 75;
+            const nextDist =
+              typeof data.distributionFeeZmw === 'number' && Number.isFinite(data.distributionFeeZmw)
+                ? data.distributionFeeZmw
+                : prev.distributionFeeZmw ?? 150;
             const nextReq =
               typeof data.requireUploadFee === 'boolean'
                 ? data.requireUploadFee
@@ -3381,6 +3397,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             if (
               prev.songPublishFeeZmw === nextSong &&
               prev.videoPublishFeeZmw === nextVideo &&
+              prev.albumPublishFeeZmw === nextAlbum &&
+              prev.distributionFeeZmw === nextDist &&
               prev.requireUploadFee === nextReq
             ) {
               return prev;
@@ -3389,6 +3407,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
               ...prev,
               songPublishFeeZmw: nextSong,
               videoPublishFeeZmw: nextVideo,
+              albumPublishFeeZmw: nextAlbum,
+              distributionFeeZmw: nextDist,
               requireUploadFee: nextReq,
             };
             adminSettingsRef.current = updated;
@@ -12620,12 +12640,20 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const rawVideoFee = Number(cleanSettingsInput.videoPublishFeeZmw ?? base.videoPublishFeeZmw ?? normalizedSongFee);
         const normalizedVideoFee =
           Number.isFinite(rawVideoFee) && rawVideoFee >= 0 ? Math.round(rawVideoFee * 100) / 100 : normalizedSongFee;
+        const rawAlbumFee = Number(cleanSettingsInput.albumPublishFeeZmw ?? base.albumPublishFeeZmw ?? 75);
+        const normalizedAlbumFee =
+          Number.isFinite(rawAlbumFee) && rawAlbumFee >= 0 ? Math.round(rawAlbumFee * 100) / 100 : (base.albumPublishFeeZmw ?? 75);
+        const rawDistFee = Number(cleanSettingsInput.distributionFeeZmw ?? base.distributionFeeZmw ?? 150);
+        const normalizedDistFee =
+          Number.isFinite(rawDistFee) && rawDistFee >= 0 ? Math.round(rawDistFee * 100) / 100 : (base.distributionFeeZmw ?? 150);
         const nextSettings: AdminSettings = {
           ...base,
           ...cleanSettingsInput,
           ...preserveBrandingImages(base, cleanSettingsInput),
           songPublishFeeZmw: normalizedSongFee,
           videoPublishFeeZmw: normalizedVideoFee,
+          albumPublishFeeZmw: normalizedAlbumFee,
+          distributionFeeZmw: normalizedDistFee,
           socialLinks: { ...(base.socialLinks || {}), ...(cleanSettingsInput.socialLinks || {}) },
           adsterraConfig: cleanSettingsInput.adsterraConfig
             ? mergeAdsterraConfigs(base.adsterraConfig, cleanSettingsInput.adsterraConfig)

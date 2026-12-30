@@ -57,14 +57,18 @@ export interface ContributionTransaction {
 const SUPABASE_ACTIVITY_LOGS_KEY = 'platform_activity_logs_v1';
 const SUPABASE_ADMIN_LOGS_KEY = 'platform_admin_logs_v1';
 const SUPABASE_CONTRIBUTIONS_KEY = 'contributions_ledger_v1';
+const AUDIT_LOGS_DISK_FILE = path.resolve(process.cwd(), '.zedvevo-data', 'audit-logs.json');
+const LOGS_SYNC_TTL_MS = 8_000;
 
 const MAX_ACTIVITY_LOGS = 250;
 const MAX_ADMIN_LOGS = 200;
 const MAX_CONTRIBUTIONS = 300;
 
 let activityHydrated = false;
+let lastActivitySyncAt = 0;
 let activityHydratePromise: Promise<void> | null = null;
 let adminLogsHydrated = false;
+let lastAdminLogsSyncAt = 0;
 let adminLogsHydratePromise: Promise<void> | null = null;
 let contributionsHydrated = false;
 let contributionsHydratePromise: Promise<void> | null = null;
@@ -72,6 +76,39 @@ let contributionsHydratePromise: Promise<void> | null = null;
 let activityLogs: ServerActivityLogEntry[] = [];
 let adminLogs: ServerAdminLogEntry[] = [];
 let contributions: Record<string, ContributionTransaction> = {};
+
+function writeAuditLogsDiskSync(): void {
+  try {
+    const dir = path.dirname(AUDIT_LOGS_DISK_FILE);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    const tmp = `${AUDIT_LOGS_DISK_FILE}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(
+      tmp,
+      JSON.stringify({ activityLogs, adminLogs, updatedAt: new Date().toISOString() }, null, 2)
+    );
+    fs.renameSync(tmp, AUDIT_LOGS_DISK_FILE);
+  } catch {
+    // Non-fatal on read-only hosts
+  }
+}
+
+function readAuditLogsDiskSync(): { activityLogs: ServerActivityLogEntry[]; adminLogs: ServerAdminLogEntry[] } {
+  try {
+    if (fs.existsSync(AUDIT_LOGS_DISK_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(AUDIT_LOGS_DISK_FILE, 'utf8')) as {
+        activityLogs?: ServerActivityLogEntry[];
+        adminLogs?: ServerAdminLogEntry[];
+      };
+      return {
+        activityLogs: Array.isArray(parsed?.activityLogs) ? parsed.activityLogs : [],
+        adminLogs: Array.isArray(parsed?.adminLogs) ? parsed.adminLogs : [],
+      };
+    }
+  } catch {
+    // Ignore corrupt disk cache
+  }
+  return { activityLogs: [], adminLogs: [] };
+}
 
 async function upsertAppSetting(
   id: string,
@@ -92,23 +129,34 @@ async function upsertAppSetting(
   }
 }
 
-async function hydrateActivityLogs(): Promise<void> {
-  if (activityHydrated) return;
+async function hydrateActivityLogs(force = false, userAccessToken?: string): Promise<void> {
+  const now = Date.now();
+  if (activityHydrated && !force && now - lastActivitySyncAt < LOGS_SYNC_TTL_MS) return;
   if (activityHydratePromise) return activityHydratePromise;
   activityHydratePromise = (async () => {
     try {
-      const row = await fetchExistingSupabasePayload('app_settings', SUPABASE_ACTIVITY_LOGS_KEY);
+      const mergedMap = new Map<string, ServerActivityLogEntry>();
+      for (const l of activityLogs) mergedMap.set(l.id, l);
+      if (!activityHydrated) {
+        for (const l of readAuditLogsDiskSync().activityLogs) {
+          if (l?.id && !mergedMap.has(l.id)) mergedMap.set(l.id, l);
+        }
+      }
+      const row = await fetchExistingSupabasePayload(
+        'app_settings',
+        SUPABASE_ACTIVITY_LOGS_KEY,
+        userAccessToken ? { userAccessToken } : undefined
+      ).catch(() => null);
       if (row && Array.isArray(row.logs)) {
-        const mergedMap = new Map<string, ServerActivityLogEntry>();
-        for (const l of activityLogs) mergedMap.set(l.id, l);
         for (const l of row.logs as ServerActivityLogEntry[]) {
           if (l?.id && !mergedMap.has(l.id)) mergedMap.set(l.id, l);
         }
-        activityLogs = Array.from(mergedMap.values())
-          .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp))
-          .slice(0, MAX_ACTIVITY_LOGS);
       }
+      activityLogs = Array.from(mergedMap.values())
+        .sort((a, b) => (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0))
+        .slice(0, MAX_ACTIVITY_LOGS);
       activityHydrated = true;
+      lastActivitySyncAt = Date.now();
     } catch {
       activityHydrated = true;
     } finally {
@@ -118,23 +166,34 @@ async function hydrateActivityLogs(): Promise<void> {
   return activityHydratePromise;
 }
 
-async function hydrateAdminLogs(): Promise<void> {
-  if (adminLogsHydrated) return;
+async function hydrateAdminLogs(force = false, userAccessToken?: string): Promise<void> {
+  const now = Date.now();
+  if (adminLogsHydrated && !force && now - lastAdminLogsSyncAt < LOGS_SYNC_TTL_MS) return;
   if (adminLogsHydratePromise) return adminLogsHydratePromise;
   adminLogsHydratePromise = (async () => {
     try {
-      const row = await fetchExistingSupabasePayload('app_settings', SUPABASE_ADMIN_LOGS_KEY);
+      const mergedMap = new Map<string, ServerAdminLogEntry>();
+      for (const l of adminLogs) mergedMap.set(l.id, l);
+      if (!adminLogsHydrated) {
+        for (const l of readAuditLogsDiskSync().adminLogs) {
+          if (l?.id && !mergedMap.has(l.id)) mergedMap.set(l.id, l);
+        }
+      }
+      const row = await fetchExistingSupabasePayload(
+        'app_settings',
+        SUPABASE_ADMIN_LOGS_KEY,
+        userAccessToken ? { userAccessToken } : undefined
+      ).catch(() => null);
       if (row && Array.isArray(row.logs)) {
-        const mergedMap = new Map<string, ServerAdminLogEntry>();
-        for (const l of adminLogs) mergedMap.set(l.id, l);
         for (const l of row.logs as ServerAdminLogEntry[]) {
           if (l?.id && !mergedMap.has(l.id)) mergedMap.set(l.id, l);
         }
-        adminLogs = Array.from(mergedMap.values())
-          .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
-          .slice(0, MAX_ADMIN_LOGS);
       }
+      adminLogs = Array.from(mergedMap.values())
+        .sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0))
+        .slice(0, MAX_ADMIN_LOGS);
       adminLogsHydrated = true;
+      lastAdminLogsSyncAt = Date.now();
     } catch {
       adminLogsHydrated = true;
     } finally {
@@ -186,6 +245,7 @@ export async function recordServerActivityLog(input: Omit<ServerActivityLogEntry
     timestamp: input.timestamp || new Date().toISOString(),
   };
   activityLogs = [entry, ...activityLogs.filter((l) => l.id !== entry.id)].slice(0, MAX_ACTIVITY_LOGS);
+  writeAuditLogsDiskSync();
   await upsertAppSetting(SUPABASE_ACTIVITY_LOGS_KEY, { logs: activityLogs }).catch(() => {});
   return entry;
 }
@@ -203,15 +263,22 @@ export async function recordServerAdminLog(input: Omit<ServerAdminLogEntry, 'id'
     createdAt: input.createdAt || new Date().toISOString(),
   };
   adminLogs = [entry, ...adminLogs.filter((l) => l.id !== entry.id)].slice(0, MAX_ADMIN_LOGS);
+  writeAuditLogsDiskSync();
   await upsertAppSetting(SUPABASE_ADMIN_LOGS_KEY, { logs: adminLogs }).catch(() => {});
   return entry;
 }
 
-export async function getAllServerAuditLogs(): Promise<{
+export async function getAllServerAuditLogs(
+  force = false,
+  userAccessToken?: string
+): Promise<{
   activityLogs: ServerActivityLogEntry[];
   adminLogs: ServerAdminLogEntry[];
 }> {
-  await Promise.all([hydrateActivityLogs(), hydrateAdminLogs()]);
+  await Promise.all([
+    hydrateActivityLogs(force, userAccessToken),
+    hydrateAdminLogs(force, userAccessToken),
+  ]);
   return {
     activityLogs: activityLogs.slice(0, MAX_ACTIVITY_LOGS),
     adminLogs: adminLogs.slice(0, MAX_ADMIN_LOGS),

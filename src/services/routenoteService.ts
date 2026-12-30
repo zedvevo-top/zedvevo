@@ -50,6 +50,8 @@ export async function initiateRouteNotePaymentApi(params: {
 }): Promise<{
   configured?: boolean;
   alreadyUnlocked?: boolean;
+  adminBypass?: boolean;
+  freeUnlock?: boolean;
   entitlement?: RouteNoteAccessRecord | null;
   status: string;
   amount: number;
@@ -72,21 +74,24 @@ export async function initiateRouteNotePaymentApi(params: {
     if (res.status === 409 && data.alreadyUnlocked) {
       return {
         alreadyUnlocked: true,
+        adminBypass: Boolean(data.adminBypass),
         entitlement: (data.entitlement as RouteNoteAccessRecord) || null,
         status: 'paid',
-        amount: 150,
-        currency: 'ZMW',
+        amount: Number(data.amount ?? 0),
+        currency: String(data.currency || 'ZMW'),
         message: String(data.message || 'Your permanent Music Distribution access is already active.'),
       };
     }
-    throw new Error(String(data.error || data.message || 'Could not start K150 Lipila payment.'));
+    throw new Error(String(data.error || data.message || 'Could not start Music Distribution Lipila payment.'));
   }
   return {
     configured: Boolean(data.configured ?? true),
     alreadyUnlocked: Boolean(data.alreadyUnlocked),
+    adminBypass: Boolean(data.adminBypass),
+    freeUnlock: Boolean(data.freeUnlock),
     entitlement: (data.entitlement as RouteNoteAccessRecord | null) || null,
     status: String(data.status || 'pending'),
-    amount: Number(data.amount ?? 150),
+    amount: Number(data.amount ?? 0),
     currency: String(data.currency || 'ZMW'),
     paymentReference: data.paymentReference ? String(data.paymentReference) : undefined,
     providerTransactionId: data.providerTransactionId ? String(data.providerTransactionId) : undefined,

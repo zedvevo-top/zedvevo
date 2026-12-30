@@ -9,7 +9,7 @@ export const ROUTENOTE_ACCESS_FEE_ZMW = 150;
 export const ROUTENOTE_CURRENCY = 'ZMW';
 export const ROUTENOTE_PAYMENT_PURPOSE = 'routenote_permanent_access';
 export const ROUTENOTE_PAYMENT_DESCRIPTION = 'Zedvevo Permanent Music Distribution Access';
-export const ROUTENOTE_PORTAL_URL = 'https://www.routenote.com/';
+export const ROUTENOTE_PORTAL_URL = 'https://app.jumpstr.io/';
 
 const SUPABASE_RN_ACCESS_KEY = 'routenote_access_v1';
 const SUPABASE_RN_TXS_KEY = 'routenote_transactions_v1';
@@ -32,7 +32,8 @@ export type RouteNoteAccessPaymentStatus =
   | 'failed'
   | 'cancelled'
   | 'timeout'
-  | 'admin_grant';
+  | 'admin_grant'
+  | 'free';
 
 export interface RouteNoteAccessRecord {
   id: string;
@@ -440,18 +441,26 @@ export async function grantPermanentRouteNoteAccessFromVerifiedPayment(
   params: {
     tx: RouteNoteTransactionRecord;
     providerTransactionId?: string;
+    expectedAmount?: number;
     sbToken?: string;
   }
 ): Promise<{ ok: boolean; entitlement?: RouteNoteAccessRecord; error?: string }> {
-  const { tx, providerTransactionId, sbToken } = params;
+  const { tx, providerTransactionId, expectedAmount, sbToken } = params;
   await hydrateAccessStore(true, sbToken);
+
+  const requiredAmount =
+    typeof expectedAmount === 'number' && Number.isFinite(expectedAmount) && expectedAmount > 0
+      ? expectedAmount
+      : Number.isFinite(tx.amount) && tx.amount > 0
+        ? tx.amount
+        : ROUTENOTE_ACCESS_FEE_ZMW;
 
   // Enforce strict server-side invariants
   if (tx.currency.toUpperCase() !== ROUTENOTE_CURRENCY) {
     return { ok: false, error: `Invalid payment currency (${tx.currency}). Expected ${ROUTENOTE_CURRENCY}.` };
   }
-  if (!Number.isFinite(tx.amount) || tx.amount < ROUTENOTE_ACCESS_FEE_ZMW) {
-    return { ok: false, error: `Insufficient payment amount (K${tx.amount}). Required K${ROUTENOTE_ACCESS_FEE_ZMW} ZMW.` };
+  if (!Number.isFinite(tx.amount) || tx.amount < requiredAmount) {
+    return { ok: false, error: `Insufficient payment amount (K${tx.amount}). Required K${requiredAmount} ZMW.` };
   }
 
   // Prevent replay of another artist's payment reference
@@ -474,7 +483,7 @@ export async function grantPermanentRouteNoteAccessFromVerifiedPayment(
     userId: tx.userId,
     artistId: tx.artistId || tx.userId,
     paymentId: tx.id && /^[0-9a-f-]{36}$/i.test(tx.id) ? tx.id : undefined,
-    amount: ROUTENOTE_ACCESS_FEE_ZMW,
+    amount: tx.amount,
     currency: ROUTENOTE_CURRENCY,
     paymentReference: tx.paymentReference,
     paymentStatus: 'paid',
@@ -486,13 +495,48 @@ export async function grantPermanentRouteNoteAccessFromVerifiedPayment(
     accessGrantedAt: existing?.accessGrantedAt || nowIso,
     revokedAt: undefined,
     grantedBy: 'lipila_verified',
-    notes: 'Unlocked automatically after server-side Lipila K150 verification.',
+    notes: `Unlocked automatically after server-side Lipila K${tx.amount} verification.`,
     createdAt: existing?.createdAt || nowIso,
     updatedAt: nowIso,
   };
 
   await persistAccessRecord(record, sbToken);
   return { ok: true, entitlement: record };
+}
+
+export async function grantFreeDistributionAccess(params: {
+  userId: string;
+  artistId?: string;
+  userEmail?: string;
+  displayName?: string;
+  reason?: string;
+  sbToken?: string;
+}): Promise<RouteNoteAccessRecord> {
+  await hydrateAccessStore(true, params.sbToken);
+  const existing = accessStore[params.userId];
+  if (existing && existing.accessGranted) return existing;
+  const nowIso = new Date().toISOString();
+  const record: RouteNoteAccessRecord = {
+    id: existing?.id || crypto.randomUUID(),
+    userId: params.userId,
+    artistId: params.artistId || existing?.artistId || params.userId,
+    amount: 0,
+    currency: ROUTENOTE_CURRENCY,
+    paymentReference: `ZED-DIST-FREE-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+    paymentStatus: 'free',
+    paymentMethod: 'Free Access',
+    userEmail: params.userEmail || existing?.userEmail || '',
+    displayName: params.displayName || existing?.displayName || 'Artist',
+    accessGranted: true,
+    accessGrantedAt: nowIso,
+    revokedAt: undefined,
+    grantedBy: 'free_pricing',
+    notes: params.reason || 'Unlocked automatically while distribution access fee was set to K0 (Free).',
+    createdAt: existing?.createdAt || nowIso,
+    updatedAt: nowIso,
+  };
+  await persistAccessRecord(record, params.sbToken);
+  return record;
 }
 
 export async function adminSetRouteNoteAccess(params: {

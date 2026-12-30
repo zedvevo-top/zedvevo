@@ -4,15 +4,19 @@ import {
   Clock,
   Disc3,
   Download,
-  ExternalLink,
   FileJson,
+  Globe,
+  ImagePlus,
+  Layers,
   Music2,
+  Pencil,
   Plus,
   RefreshCw,
   Send,
   ShieldCheck,
-  Sparkles,
+  Store,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import { useZedvevo } from '../../context/ZedvevoContext';
 import {
@@ -21,6 +25,7 @@ import {
   saveDistributionReleaseApi,
   type DistributionReleaseRecord,
 } from '../../services/routenoteService';
+import { uploadDeviceFile } from '../../services/uploadService';
 import type { RouteNoteAccessRecord } from '../../types';
 
 const DIGITAL_STORES = [
@@ -55,15 +60,15 @@ const GENRES = [
 
 interface DistributionStudioPanelProps {
   entitlement: RouteNoteAccessRecord | null;
-  portalUrl: string;
+  portalUrl?: string;
   onRefreshStatus: () => void;
 }
 
-function statusPillClass(status: string): string {
-  if (status === 'live') return 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40';
-  if (status === 'submitted' || status === 'in_review') return 'bg-sky-500/20 text-sky-200 border-sky-400/40';
-  if (status === 'needs_changes') return 'bg-rose-500/20 text-rose-200 border-rose-400/40';
-  return 'bg-amber-500/20 text-amber-200 border-amber-400/40';
+function statusBadgeClass(status: string): string {
+  if (status === 'live') return 'bg-emerald-100 text-emerald-800 border-emerald-200';
+  if (status === 'submitted' || status === 'in_review') return 'bg-sky-100 text-sky-800 border-sky-200';
+  if (status === 'needs_changes') return 'bg-rose-100 text-rose-800 border-rose-200';
+  return 'bg-amber-100 text-amber-800 border-amber-200';
 }
 
 function fmtDate(iso?: string): string {
@@ -81,10 +86,9 @@ function fmtDate(iso?: string): string {
 
 export const DistributionStudioPanel: React.FC<DistributionStudioPanelProps> = ({
   entitlement,
-  portalUrl,
   onRefreshStatus,
 }) => {
-  const { firebaseUser, currentProfile, tracks } = useZedvevo();
+  const { firebaseUser, currentProfile, tracks, isAdmin } = useZedvevo();
 
   const myTracks = useMemo(() => {
     if (!firebaseUser?.uid) return [];
@@ -94,8 +98,9 @@ export const DistributionStudioPanel: React.FC<DistributionStudioPanelProps> = (
   const [releases, setReleases] = useState<DistributionReleaseRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [coverUploading, setCoverUploading] = useState(false);
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
-  const [showBuilder, setShowBuilder] = useState(true);
+  const [studioSection, setStudioSection] = useState<'release_builder' | 'my_releases' | 'stores'>('release_builder');
 
   // Release form state
   const [editingId, setEditingId] = useState<string>('');
@@ -149,6 +154,33 @@ export const DistributionStudioPanel: React.FC<DistributionStudioPanelProps> = (
     void loadReleases();
   }, [loadReleases]);
 
+  const releaseStats = useMemo(() => {
+    const stats = { draft: 0, submitted: 0, in_review: 0, live: 0, needs_changes: 0 };
+    for (const rel of releases) {
+      if (rel.status in stats) {
+        stats[rel.status as keyof typeof stats] += 1;
+      }
+    }
+    return stats;
+  }, [releases]);
+
+  const storeDeliveryMap = useMemo(() => {
+    const counts = new Map<string, { total: number; live: number; pending: number }>();
+    for (const store of DIGITAL_STORES) {
+      counts.set(store, { total: 0, live: 0, pending: 0 });
+    }
+    for (const rel of releases) {
+      for (const store of rel.stores || []) {
+        const entry = counts.get(store) || { total: 0, live: 0, pending: 0 };
+        entry.total += 1;
+        if (rel.status === 'live') entry.live += 1;
+        else if (rel.status === 'submitted' || rel.status === 'in_review') entry.pending += 1;
+        counts.set(store, entry);
+      }
+    }
+    return counts;
+  }, [releases]);
+
   const toggleTrack = (trackId: string) => {
     const matched = myTracks.find((t) => t.id === trackId);
     setSelectedTrackIds((prev) => {
@@ -171,6 +203,25 @@ export const DistributionStudioPanel: React.FC<DistributionStudioPanelProps> = (
     );
   };
 
+  const handleCoverUpload = async (file: File) => {
+    setCoverUploading(true);
+    setFeedback(null);
+    try {
+      const uploaded = await uploadDeviceFile(file);
+      if (uploaded.url) {
+        setCoverArtUrl(uploaded.url);
+        setFeedback({ kind: 'ok', text: 'Release cover artwork uploaded.' });
+      }
+    } catch (err) {
+      setFeedback({
+        kind: 'err',
+        text: err instanceof Error ? err.message : 'Cover artwork upload failed.',
+      });
+    } finally {
+      setCoverUploading(false);
+    }
+  };
+
   const resetForm = () => {
     setEditingId('');
     setTitle('');
@@ -184,11 +235,30 @@ export const DistributionStudioPanel: React.FC<DistributionStudioPanelProps> = (
     setCopyrightLine(`${new Date().getFullYear()} ${currentProfile?.displayName || 'Independent Artist'}`);
   };
 
+  const startEditingRelease = (rel: DistributionReleaseRecord) => {
+    setEditingId(rel.id);
+    setTitle(rel.title || '');
+    setReleaseType(rel.releaseType || 'Single');
+    setFeaturedArtists(rel.featuredArtists || '');
+    setGenre(rel.genre || currentProfile?.genre || 'Afrobeats');
+    setLanguage(rel.language || 'English');
+    setReleaseDate(rel.releaseDate || new Date().toISOString().slice(0, 10));
+    setRecordLabel(rel.recordLabel || 'Independent');
+    setCopyrightLine(rel.copyrightLine || `${new Date().getFullYear()} ${currentProfile?.displayName || 'Artist'}`);
+    setUpc(rel.upc || '');
+    setIsrc(rel.isrc || '');
+    setExplicit(Boolean(rel.explicit));
+    setSelectedTrackIds(Array.isArray(rel.trackIds) ? rel.trackIds : []);
+    setSelectedStores(Array.isArray(rel.stores) && rel.stores.length > 0 ? rel.stores : ['Spotify', 'Apple Music']);
+    setCoverArtUrl(rel.coverArtUrl || '');
+    setStudioSection('release_builder');
+  };
+
   const handleSave = async (submitStatus: 'draft' | 'submitted') => {
     setFeedback(null);
     const cleanTitle = title.trim();
     if (!cleanTitle) {
-      setFeedback({ kind: 'err', text: 'Enter a release title (or select a song from your catalog below).' });
+      setFeedback({ kind: 'err', text: 'Enter a release title or select a song from your catalog below.' });
       return;
     }
     if (selectedStores.length === 0) {
@@ -226,10 +296,13 @@ export const DistributionStudioPanel: React.FC<DistributionStudioPanelProps> = (
         kind: 'ok',
         text:
           submitStatus === 'submitted'
-            ? `"${saved.title}" submitted for global distribution delivery! You can also export its metadata sheet or open the external delivery portal below.`
-            : `"${saved.title}" saved as a draft release package in your account.`,
+            ? `"${saved.title}" submitted inside Zedvevo Distribution Studio! Track review and store status under My Releases.`
+            : `"${saved.title}" saved as a draft release package.`,
       });
-      if (submitStatus === 'submitted') resetForm();
+      if (submitStatus === 'submitted') {
+        resetForm();
+        setStudioSection('my_releases');
+      }
     } catch (err) {
       setFeedback({
         kind: 'err',
@@ -307,81 +380,93 @@ export const DistributionStudioPanel: React.FC<DistributionStudioPanelProps> = (
   };
 
   return (
-    <div className="space-y-6">
-      {/* Studio Top Bar */}
-      <section className="rounded-3xl border border-emerald-400/35 bg-gradient-to-br from-emerald-500/[0.08] via-[#0B254D]/92 to-[#071B3A]/95 backdrop-blur-xl p-6 sm:p-8 space-y-5">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1.5">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[11px] font-extrabold">
-              <ShieldCheck className="w-3.5 h-3.5" /> PERMANENT ACCESS ACTIVE
-            </div>
-            <h2 className="font-display text-2xl font-extrabold text-white flex items-center gap-2">
-              <Disc3 className="w-6 h-6 text-[#6BA8FF]" /> Zedvevo Distribution Studio
-            </h2>
-            <p className="text-xs sm:text-sm text-blue-100/80 max-w-2xl leading-relaxed">
-              Prepare releases from your uploaded Zedvevo catalog, pick streaming stores, save metadata permanently to your account, export release sheets, and launch the external delivery dashboard whenever ready.
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2.5 shrink-0">
-            <a
-              href={portalUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-gradient-to-r from-emerald-500 to-emerald-600 hover:from-emerald-400 hover:to-emerald-500 text-[#041127] font-extrabold text-xs shadow-lg transition-all"
-            >
-              <Sparkles className="w-4 h-4" /> Open Delivery Dashboard <ExternalLink className="w-3.5 h-3.5" />
-            </a>
-            <button
-              type="button"
-              onClick={() => setShowBuilder((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-4 py-3 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-white text-xs font-bold transition-colors"
-            >
-              <Plus className="w-4 h-4" /> {showBuilder ? 'Hide Builder' : 'New Release'}
-            </button>
-          </div>
+    <div id="zedvevo-distribution-studio" className="space-y-6">
+      {/* KPI Summary Row (Native iOS-style white cards matching Zedvevo Dashboard) */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="ios-card p-4">
+          <p className="text-[11px] font-semibold text-[#5A6B82]">Access Status</p>
+          <p className="text-sm font-extrabold text-emerald-700 flex items-center gap-1.5 mt-1">
+            <ShieldCheck className="w-4 h-4 shrink-0" />
+            <span className="truncate">
+              {isAdmin && !entitlement ? 'Admin Free Active' : 'Permanent Active'}
+            </span>
+          </p>
         </div>
+        <div className="ios-card p-4">
+          <p className="text-[11px] font-semibold text-[#5A6B82]">Catalog Songs Ready</p>
+          <p className="text-2xl font-extrabold text-[#071B3A] tabular-nums mt-0.5">{myTracks.length}</p>
+        </div>
+        <div className="ios-card p-4">
+          <p className="text-[11px] font-semibold text-[#5A6B82]">Submitted / In Review</p>
+          <p className="text-2xl font-extrabold text-[#236BCE] tabular-nums mt-0.5">
+            {releaseStats.submitted + releaseStats.in_review}
+          </p>
+        </div>
+        <div className="ios-card p-4 flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold text-[#5A6B82]">Live Releases</p>
+            <p className="text-2xl font-extrabold text-emerald-700 tabular-nums mt-0.5">{releaseStats.live}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              onRefreshStatus();
+              void loadReleases();
+            }}
+            title="Refresh distribution status"
+            className="p-2.5 rounded-xl bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] shrink-0 transition-colors"
+          >
+            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+          </button>
+        </div>
+      </div>
 
-        {/* Auto-Connected Account Summary Pills */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-2">
-          <div className="rounded-2xl bg-[#071B3A]/75 border border-white/10 p-3.5">
-            <p className="text-[11px] text-blue-200/70 font-semibold">Connected Artist</p>
-            <p className="text-sm font-extrabold text-white truncate mt-0.5">
-              {currentProfile?.displayName || entitlement?.displayName || 'Artist'}
-            </p>
-          </div>
-          <div className="rounded-2xl bg-[#071B3A]/75 border border-white/10 p-3.5">
-            <p className="text-[11px] text-blue-200/70 font-semibold">Catalog Songs Ready</p>
-            <p className="text-sm font-extrabold text-[#7AB3FF] tabular-nums mt-0.5">{myTracks.length}</p>
-          </div>
-          <div className="rounded-2xl bg-[#071B3A]/75 border border-white/10 p-3.5">
-            <p className="text-[11px] text-blue-200/70 font-semibold">Saved Releases</p>
-            <p className="text-sm font-extrabold text-emerald-300 tabular-nums mt-0.5">{releases.length}</p>
-          </div>
-          <div className="rounded-2xl bg-[#071B3A]/75 border border-white/10 p-3.5 flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <p className="text-[11px] text-blue-200/70 font-semibold">Access Ref</p>
-              <p className="text-[11px] font-mono text-blue-100 truncate mt-0.5">
-                {entitlement?.paymentReference || 'ACTIVE'}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={onRefreshStatus}
-              title="Refresh entitlement & releases"
-              className="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-blue-100 shrink-0"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            </button>
-          </div>
-        </div>
-      </section>
+      {/* Native In-App Section Navigation Pills */}
+      <div className="ios-card p-2 flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={() => setStudioSection('release_builder')}
+          className={`flex-1 min-w-[140px] px-4 py-2.5 rounded-2xl text-xs font-extrabold inline-flex items-center justify-center gap-2 transition-colors ${
+            studioSection === 'release_builder'
+              ? 'bg-[#071B3A] text-white shadow-sm'
+              : 'text-[#5A6B82] hover:bg-[#F5F7FA] hover:text-[#071B3A]'
+          }`}
+        >
+          <Upload className="w-4 h-4" />
+          {editingId ? 'Edit Release' : 'New Release'}
+        </button>
+        <button
+          type="button"
+          onClick={() => setStudioSection('my_releases')}
+          className={`flex-1 min-w-[140px] px-4 py-2.5 rounded-2xl text-xs font-extrabold inline-flex items-center justify-center gap-2 transition-colors ${
+            studioSection === 'my_releases'
+              ? 'bg-[#071B3A] text-white shadow-sm'
+              : 'text-[#5A6B82] hover:bg-[#F5F7FA] hover:text-[#071B3A]'
+          }`}
+        >
+          <Layers className="w-4 h-4" />
+          My Releases ({releases.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setStudioSection('stores')}
+          className={`flex-1 min-w-[140px] px-4 py-2.5 rounded-2xl text-xs font-extrabold inline-flex items-center justify-center gap-2 transition-colors ${
+            studioSection === 'stores'
+              ? 'bg-[#071B3A] text-white shadow-sm'
+              : 'text-[#5A6B82] hover:bg-[#F5F7FA] hover:text-[#071B3A]'
+          }`}
+        >
+          <Store className="w-4 h-4" />
+          Streaming Stores ({DIGITAL_STORES.length})
+        </button>
+      </div>
 
       {feedback && (
         <div
           className={`rounded-2xl border px-4 py-3 text-xs font-semibold flex items-center gap-2 ${
             feedback.kind === 'ok'
-              ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-100'
-              : 'border-rose-400/40 bg-rose-500/15 text-rose-100'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+              : 'border-rose-200 bg-rose-50 text-rose-900'
           }`}
         >
           <CheckCircle2 className="w-4 h-4 shrink-0" />
@@ -389,40 +474,40 @@ export const DistributionStudioPanel: React.FC<DistributionStudioPanelProps> = (
         </div>
       )}
 
-      {/* Release Builder */}
-      {showBuilder && (
-        <section className="rounded-3xl border border-[#4B92FF]/30 bg-white/[0.05] backdrop-blur-xl p-6 sm:p-8 space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+      {/* TAB 1: In-App Release Builder */}
+      {studioSection === 'release_builder' && (
+        <section className="ios-card p-6 sm:p-8 space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EDF3FC] pb-4">
             <div>
-              <h3 className="font-display text-lg font-extrabold text-white">
-                {editingId ? 'Edit Release Package' : 'Create New Distribution Release'}
+              <h3 className="font-display text-lg font-extrabold text-[#071B3A]">
+                {editingId ? 'Edit Release Package' : 'Submit a Release for Distribution'}
               </h3>
-              <p className="text-xs text-blue-200/75 mt-0.5">
-                Automatically pulls your uploaded Zedvevo tracks &amp; artworks. Saved securely to your database.
+              <p className="text-xs text-[#5A6B82] mt-0.5">
+                Everything happens right inside Zedvevo. Attach songs from your catalog, upload cover art, pick target stores, and submit.
               </p>
             </div>
             {editingId && (
               <button
                 type="button"
                 onClick={resetForm}
-                className="text-xs font-bold text-[#7AB3FF] hover:text-white"
+                className="px-3.5 py-2 rounded-xl bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] text-xs font-bold inline-flex items-center gap-1"
               >
-                + Start Fresh Release
+                <Plus className="w-3.5 h-3.5" /> Start Fresh Release
               </button>
             )}
           </div>
 
-          {/* Step 1: Select songs from Zedvevo catalog */}
+          {/* Step 1: Select Songs from Zedvevo Catalog */}
           <div className="space-y-2.5">
-            <label className="block text-xs font-extrabold uppercase tracking-wider text-[#93C5FD]">
+            <label className="block text-xs font-extrabold uppercase tracking-wider text-[#236BCE]">
               1. Attach Songs from Your Zedvevo Catalog ({selectedTrackIds.length} selected)
             </label>
             {myTracks.length === 0 ? (
-              <p className="text-xs text-blue-200/70 rounded-2xl bg-[#071B3A]/60 border border-white/10 p-4">
-                No uploaded songs found in your catalog yet. You can still prepare a release metadata package below and attach audio during delivery.
-              </p>
+              <div className="rounded-2xl bg-[#F5F7FA] border border-[#DCE6F2] p-4 text-xs text-[#5A6B82]">
+                No uploaded songs found in your catalog yet. You can still submit your release package below or upload songs in Artist Studio first.
+              </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-56 overflow-y-auto pr-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-60 overflow-y-auto pr-1">
                 {myTracks.map((tr) => {
                   const active = selectedTrackIds.includes(tr.id);
                   return (
@@ -432,27 +517,28 @@ export const DistributionStudioPanel: React.FC<DistributionStudioPanelProps> = (
                       onClick={() => toggleTrack(tr.id)}
                       className={`p-3 rounded-2xl border text-left flex items-center gap-3 transition-all ${
                         active
-                          ? 'bg-[#236BCE]/35 border-[#6BA8FF] text-white'
-                          : 'bg-[#071B3A]/65 border-white/10 text-blue-100/80 hover:border-white/30'
+                          ? 'bg-[#EDF3FC] border-[#236BCE] text-[#071B3A] shadow-sm'
+                          : 'bg-[#F8FAFD] border-[#DCE6F2] text-[#142238] hover:border-[#236BCE]/50'
                       }`}
                     >
                       {tr.coverUrl ? (
                         <img
                           src={tr.coverUrl}
                           alt={tr.title}
-                          className="w-10 h-10 rounded-lg object-cover shrink-0 border border-white/10"
+                          className="w-10 h-10 rounded-lg object-cover shrink-0 border border-[#DCE6F2]"
                         />
                       ) : (
-                        <div className="w-10 h-10 rounded-lg bg-[#236BCE]/25 flex items-center justify-center shrink-0">
-                          <Music2 className="w-4 h-4 text-[#7AB3FF]" />
+                        <div className="w-10 h-10 rounded-lg bg-[#EDF3FC] flex items-center justify-center shrink-0">
+                          <Music2 className="w-4 h-4 text-[#236BCE]" />
                         </div>
                       )}
                       <div className="min-w-0 flex-1">
                         <p className="text-xs font-bold truncate">{tr.title}</p>
-                        <p className="text-[10px] text-blue-200/70 truncate">
+                        <p className="text-[10px] text-[#5A6B82] truncate">
                           {tr.genre || 'Music'} {active ? '· Selected' : ''}
                         </p>
                       </div>
+                      {active && <CheckCircle2 className="w-4 h-4 text-[#236BCE] shrink-0" />}
                     </button>
                   );
                 })}
@@ -460,130 +546,159 @@ export const DistributionStudioPanel: React.FC<DistributionStudioPanelProps> = (
             )}
           </div>
 
-          {/* Step 2: Release Metadata */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            <div>
-              <label className="block text-[11px] font-bold text-blue-100 mb-1">Release Title *</label>
-              <input
-                type="text"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="e.g. Lusaka Nights"
-                className="w-full rounded-xl bg-[#071B3A]/85 border border-white/20 px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-[#4B92FF]"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-bold text-blue-100 mb-1">Release Type</label>
-              <select
-                value={releaseType}
-                onChange={(e) => setReleaseType(e.target.value as 'Single' | 'EP' | 'Album')}
-                className="w-full rounded-xl bg-[#071B3A]/85 border border-white/20 px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-[#4B92FF]"
-              >
-                <option value="Single">Single</option>
-                <option value="EP">EP</option>
-                <option value="Album">Album</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-[11px] font-bold text-blue-100 mb-1">Featured Artists (optional)</label>
-              <input
-                type="text"
-                value={featuredArtists}
-                onChange={(e) => setFeaturedArtists(e.target.value)}
-                placeholder="Artist A, Artist B"
-                className="w-full rounded-xl bg-[#071B3A]/85 border border-white/20 px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-[#4B92FF]"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-bold text-blue-100 mb-1">Primary Genre</label>
-              <select
-                value={genre}
-                onChange={(e) => setGenre(e.target.value)}
-                className="w-full rounded-xl bg-[#071B3A]/85 border border-white/20 px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-[#4B92FF]"
-              >
-                {GENRES.map((g) => (
-                  <option key={g} value={g}>
-                    {g}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-[11px] font-bold text-blue-100 mb-1">Language</label>
-              <input
-                type="text"
-                value={language}
-                onChange={(e) => setLanguage(e.target.value)}
-                placeholder="English / Bemba / Nyanja"
-                className="w-full rounded-xl bg-[#071B3A]/85 border border-white/20 px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-[#4B92FF]"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-bold text-blue-100 mb-1">Target Release Date</label>
-              <input
-                type="date"
-                value={releaseDate}
-                onChange={(e) => setReleaseDate(e.target.value)}
-                className="w-full rounded-xl bg-[#071B3A]/85 border border-white/20 px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-[#4B92FF]"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-bold text-blue-100 mb-1">Record Label</label>
-              <input
-                type="text"
-                value={recordLabel}
-                onChange={(e) => setRecordLabel(e.target.value)}
-                placeholder="Independent"
-                className="w-full rounded-xl bg-[#071B3A]/85 border border-white/20 px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-[#4B92FF]"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-bold text-blue-100 mb-1">Copyright / P-Line</label>
-              <input
-                type="text"
-                value={copyrightLine}
-                onChange={(e) => setCopyrightLine(e.target.value)}
-                className="w-full rounded-xl bg-[#071B3A]/85 border border-white/20 px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-[#4B92FF]"
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="block text-[11px] font-bold text-blue-100 mb-1">UPC (optional)</label>
+          {/* Step 2: Artwork + Metadata */}
+          <div className="space-y-2.5">
+            <label className="block text-xs font-extrabold uppercase tracking-wider text-[#236BCE]">
+              2. Cover Artwork &amp; Release Details
+            </label>
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+              <label className="aspect-square rounded-2xl border-2 border-dashed border-[#CBD5E1] bg-[#F8FAFD] hover:border-[#236BCE] flex flex-col items-center justify-center cursor-pointer overflow-hidden relative transition-colors">
+                {coverArtUrl ? (
+                  <img src={coverArtUrl} alt="Release cover" className="w-full h-full object-cover" />
+                ) : (
+                  <div className="text-center p-4 space-y-1.5 text-[#5A6B82]">
+                    <ImagePlus className="w-8 h-8 mx-auto text-[#236BCE]" />
+                    <p className="text-xs font-bold text-[#071B3A]">
+                      {coverUploading ? 'Uploading...' : 'Upload Cover Art'}
+                    </p>
+                    <p className="text-[10px]">Square JPG / PNG</p>
+                  </div>
+                )}
                 <input
-                  type="text"
-                  value={upc}
-                  onChange={(e) => setUpc(e.target.value)}
-                  placeholder="Auto if empty"
-                  className="w-full rounded-xl bg-[#071B3A]/85 border border-white/20 px-3 py-2.5 text-xs text-white focus:outline-none focus:border-[#4B92FF]"
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void handleCoverUpload(f);
+                  }}
                 />
-              </div>
-              <div>
-                <label className="block text-[11px] font-bold text-blue-100 mb-1">ISRC (optional)</label>
-                <input
-                  type="text"
-                  value={isrc}
-                  onChange={(e) => setIsrc(e.target.value)}
-                  placeholder="Auto if empty"
-                  className="w-full rounded-xl bg-[#071B3A]/85 border border-white/20 px-3 py-2.5 text-xs text-white focus:outline-none focus:border-[#4B92FF]"
-                />
+              </label>
+
+              <div className="md:col-span-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                <div className="sm:col-span-2 lg:col-span-2">
+                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Release Title *</label>
+                  <input
+                    type="text"
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    placeholder="e.g. Lusaka Nights"
+                    className="w-full rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] px-3.5 py-2.5 text-xs font-semibold text-[#142238] focus:outline-none focus:border-[#236BCE]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Release Type</label>
+                  <select
+                    value={releaseType}
+                    onChange={(e) => setReleaseType(e.target.value as 'Single' | 'EP' | 'Album')}
+                    className="w-full rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] px-3 py-2.5 text-xs font-bold text-[#142238] focus:outline-none focus:border-[#236BCE]"
+                  >
+                    <option value="Single">Single</option>
+                    <option value="EP">EP</option>
+                    <option value="Album">Album</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Primary Genre</label>
+                  <select
+                    value={genre}
+                    onChange={(e) => setGenre(e.target.value)}
+                    className="w-full rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] px-3 py-2.5 text-xs font-bold text-[#142238] focus:outline-none focus:border-[#236BCE]"
+                  >
+                    {GENRES.map((g) => (
+                      <option key={g} value={g}>
+                        {g}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Featured Artists (optional)</label>
+                  <input
+                    type="text"
+                    value={featuredArtists}
+                    onChange={(e) => setFeaturedArtists(e.target.value)}
+                    placeholder="Artist A, Artist B"
+                    className="w-full rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] px-3.5 py-2.5 text-xs text-[#142238] focus:outline-none focus:border-[#236BCE]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Target Release Date</label>
+                  <input
+                    type="date"
+                    value={releaseDate}
+                    onChange={(e) => setReleaseDate(e.target.value)}
+                    className="w-full rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] px-3 py-2.5 text-xs text-[#142238] focus:outline-none focus:border-[#236BCE]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Language</label>
+                  <input
+                    type="text"
+                    value={language}
+                    onChange={(e) => setLanguage(e.target.value)}
+                    placeholder="English / Bemba / Nyanja"
+                    className="w-full rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] px-3.5 py-2.5 text-xs text-[#142238] focus:outline-none focus:border-[#236BCE]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Record Label</label>
+                  <input
+                    type="text"
+                    value={recordLabel}
+                    onChange={(e) => setRecordLabel(e.target.value)}
+                    placeholder="Independent"
+                    className="w-full rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] px-3.5 py-2.5 text-xs text-[#142238] focus:outline-none focus:border-[#236BCE]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">Copyright / P-Line</label>
+                  <input
+                    type="text"
+                    value={copyrightLine}
+                    onChange={(e) => setCopyrightLine(e.target.value)}
+                    className="w-full rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] px-3.5 py-2.5 text-xs text-[#142238] focus:outline-none focus:border-[#236BCE]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">UPC (optional)</label>
+                  <input
+                    type="text"
+                    value={upc}
+                    onChange={(e) => setUpc(e.target.value)}
+                    placeholder="Assigned if empty"
+                    className="w-full rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] px-3 py-2.5 text-xs text-[#142238] focus:outline-none focus:border-[#236BCE]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[#071B3A] mb-1">ISRC (optional)</label>
+                  <input
+                    type="text"
+                    value={isrc}
+                    onChange={(e) => setIsrc(e.target.value)}
+                    placeholder="Assigned if empty"
+                    className="w-full rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] px-3 py-2.5 text-xs text-[#142238] focus:outline-none focus:border-[#236BCE]"
+                  />
+                </div>
+                <div className="flex items-end pb-1.5">
+                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#142238] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={explicit}
+                      onChange={(e) => setExplicit(e.target.checked)}
+                      className="rounded accent-[#236BCE]"
+                    />
+                    Contains explicit lyrics
+                  </label>
+                </div>
               </div>
             </div>
           </div>
 
-          <label className="inline-flex items-center gap-2 text-xs text-blue-100 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={explicit}
-              onChange={(e) => setExplicit(e.target.checked)}
-              className="rounded border-white/25 bg-[#071B3A]"
-            />
-            Contains explicit lyrics
-          </label>
-
-          {/* Step 3: Target Streaming Stores */}
+          {/* Step 3: Streaming Stores */}
           <div className="space-y-2.5">
-            <label className="block text-xs font-extrabold uppercase tracking-wider text-[#93C5FD]">
-              2. Target Digital Stores ({selectedStores.length} selected)
+            <label className="block text-xs font-extrabold uppercase tracking-wider text-[#236BCE]">
+              3. Target Digital Stores ({selectedStores.length} selected)
             </label>
             <div className="flex flex-wrap gap-2">
               {DIGITAL_STORES.map((store) => {
@@ -593,10 +708,10 @@ export const DistributionStudioPanel: React.FC<DistributionStudioPanelProps> = (
                     key={store}
                     type="button"
                     onClick={() => toggleStore(store)}
-                    className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border transition-all ${
+                    className={`px-3 py-2 rounded-xl text-[11px] font-bold border transition-all ${
                       active
-                        ? 'bg-[#236BCE] border-[#6BA8FF] text-white'
-                        : 'bg-[#071B3A]/65 border-white/15 text-blue-100/75 hover:border-white/35'
+                        ? 'bg-[#236BCE] border-[#236BCE] text-white shadow-sm'
+                        : 'bg-[#F5F7FA] border-[#DCE6F2] text-[#5A6B82] hover:border-[#236BCE]/50 hover:text-[#071B3A]'
                     }`}
                   >
                     {store}
@@ -606,22 +721,22 @@ export const DistributionStudioPanel: React.FC<DistributionStudioPanelProps> = (
             </div>
           </div>
 
-          {/* Save / Submit Actions */}
-          <div className="flex flex-wrap gap-3 pt-2">
+          {/* Actions */}
+          <div className="flex flex-wrap gap-3 pt-2 border-t border-[#EDF3FC]">
             <button
               type="button"
-              disabled={saving}
+              disabled={saving || coverUploading}
               onClick={() => void handleSave('submitted')}
-              className="px-6 py-3 rounded-xl bg-gradient-to-r from-[#236BCE] to-[#3B82F6] hover:from-[#1D5BB3] hover:to-[#2563EB] text-white text-xs font-extrabold inline-flex items-center gap-2 shadow-lg disabled:opacity-50"
+              className="px-6 py-3 rounded-2xl bg-[#071B3A] hover:bg-[#102D52] text-white text-xs font-extrabold inline-flex items-center gap-2 shadow-sm disabled:opacity-50 transition-colors"
             >
               <Send className="w-4 h-4" />
-              {saving ? 'Saving...' : 'Save & Submit Release'}
+              {saving ? 'Submitting...' : editingId ? 'Save & Submit Release' : 'Submit Release for Distribution'}
             </button>
             <button
               type="button"
-              disabled={saving}
+              disabled={saving || coverUploading}
               onClick={() => void handleSave('draft')}
-              className="px-5 py-3 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs font-bold inline-flex items-center gap-2 disabled:opacity-50"
+              className="px-5 py-3 rounded-2xl bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] text-xs font-bold inline-flex items-center gap-2 disabled:opacity-50 transition-colors"
             >
               Save Draft
             </button>
@@ -629,103 +744,173 @@ export const DistributionStudioPanel: React.FC<DistributionStudioPanelProps> = (
         </section>
       )}
 
-      {/* Saved Releases List */}
-      <section className="rounded-3xl border border-white/15 bg-white/[0.05] backdrop-blur-xl p-6 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="font-display text-base font-extrabold text-white">
-            Your Distribution Releases ({releases.length})
-          </h3>
-          <button
-            type="button"
-            onClick={() => void loadReleases()}
-            className="text-xs font-bold text-[#7AB3FF] hover:text-white inline-flex items-center gap-1"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
-          </button>
-        </div>
+      {/* TAB 2: My Submitted & Draft Releases */}
+      {studioSection === 'my_releases' && (
+        <section className="ios-card p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="font-display text-base font-extrabold text-[#071B3A]">
+                My Distribution Releases ({releases.length})
+              </h3>
+              <p className="text-xs text-[#5A6B82]">
+                Live status synced with your Zedvevo account across every device.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setStudioSection('release_builder')}
+              className="px-3.5 py-2 rounded-xl bg-[#236BCE] hover:bg-[#1D5BB3] text-white text-xs font-bold inline-flex items-center gap-1.5"
+            >
+              <Plus className="w-3.5 h-3.5" /> New Release
+            </button>
+          </div>
 
-        {releases.length === 0 ? (
-          <p className="text-xs text-blue-200/70 py-6 text-center">
-            No release packages yet. Create your first Single, EP, or Album above to prepare metadata for global streaming stores.
-          </p>
-        ) : (
-          <div className="space-y-3">
-            {releases.map((rel) => (
-              <div
-                key={rel.id}
-                className="rounded-2xl bg-[#071B3A]/75 border border-white/10 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+          {releases.length === 0 ? (
+            <div className="rounded-2xl bg-[#F8FAFD] border border-[#DCE6F2] p-8 text-center space-y-3">
+              <Disc3 className="w-8 h-8 text-[#236BCE] mx-auto" />
+              <p className="text-sm font-bold text-[#071B3A]">No releases submitted yet</p>
+              <p className="text-xs text-[#5A6B82] max-w-md mx-auto">
+                Create your first Single, EP, or Album inside Zedvevo Distribution Studio to prepare and submit it to streaming stores.
+              </p>
+              <button
+                type="button"
+                onClick={() => setStudioSection('release_builder')}
+                className="px-4 py-2 rounded-xl bg-[#071B3A] text-white text-xs font-bold"
               >
-                <div className="flex items-start gap-3.5 min-w-0">
-                  {rel.coverArtUrl ? (
-                    <img
-                      src={rel.coverArtUrl}
-                      alt={rel.title}
-                      className="w-12 h-12 rounded-xl object-cover shrink-0 border border-white/10"
-                    />
-                  ) : (
-                    <div className="w-12 h-12 rounded-xl bg-[#236BCE]/25 flex items-center justify-center shrink-0">
-                      <Disc3 className="w-5 h-5 text-[#7AB3FF]" />
-                    </div>
-                  )}
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="text-sm font-extrabold text-white truncate">{rel.title}</p>
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase border ${statusPillClass(
-                          rel.status
-                        )}`}
-                      >
-                        {rel.status.replace('_', ' ')}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-blue-100/75">
-                      {rel.releaseType} · {rel.genre} · Target {rel.releaseDate} · {rel.stores.length} stores
-                    </p>
-                    {rel.trackTitles.length > 0 && (
-                      <p className="text-[11px] text-blue-200/70 truncate">
-                        Tracks: {rel.trackTitles.join(', ')}
-                      </p>
+                Create First Release
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {releases.map((rel) => (
+                <div
+                  key={rel.id}
+                  className="rounded-2xl bg-[#F8FAFD] border border-[#DCE6F2] p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                >
+                  <div className="flex items-start gap-3.5 min-w-0">
+                    {rel.coverArtUrl ? (
+                      <img
+                        src={rel.coverArtUrl}
+                        alt={rel.title}
+                        className="w-14 h-14 rounded-xl object-cover shrink-0 border border-[#DCE6F2]"
+                      />
+                    ) : (
+                      <div className="w-14 h-14 rounded-xl bg-[#EDF3FC] flex items-center justify-center shrink-0">
+                        <Disc3 className="w-6 h-6 text-[#236BCE]" />
+                      </div>
                     )}
-                    {rel.adminNote && (
-                      <p className="text-[11px] text-sky-200 bg-sky-500/15 border border-sky-400/25 rounded-lg px-2.5 py-1 inline-block mt-1">
-                        Update: {rel.adminNote}
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-sm font-extrabold text-[#071B3A] truncate">{rel.title}</p>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase border ${statusBadgeClass(
+                            rel.status
+                          )}`}
+                        >
+                          {rel.status.replace('_', ' ')}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[#5A6B82]">
+                        {rel.releaseType} · {rel.genre} · Target {rel.releaseDate} · {rel.stores.length} stores
                       </p>
-                    )}
-                    <p className="text-[10px] text-blue-200/50 flex items-center gap-1">
-                      <Clock className="w-3 h-3" /> Updated {fmtDate(rel.updatedAt)}
-                    </p>
+                      {rel.trackTitles.length > 0 && (
+                        <p className="text-[11px] text-[#142238] truncate">
+                          Tracks: {rel.trackTitles.join(', ')}
+                        </p>
+                      )}
+                      {rel.adminNote && (
+                        <p className="text-[11px] text-[#071B3A] bg-[#EDF3FC] border border-[#B9D2F5] rounded-lg px-2.5 py-1 inline-block mt-1">
+                          Review note: {rel.adminNote}
+                        </p>
+                      )}
+                      <p className="text-[10px] text-[#8B9BB2] flex items-center gap-1">
+                        <Clock className="w-3 h-3" /> Updated {fmtDate(rel.updatedAt)}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => startEditingRelease(rel)}
+                      className="px-3 py-1.5 rounded-lg bg-[#EDF3FC] hover:bg-[#DCEAFE] text-[#071B3A] text-[11px] font-bold inline-flex items-center gap-1"
+                    >
+                      <Pencil className="w-3 h-3" /> Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => exportReleaseCsv(rel)}
+                      className="px-3 py-1.5 rounded-lg bg-white border border-[#DCE6F2] hover:bg-[#F5F7FA] text-[#142238] text-[11px] font-bold inline-flex items-center gap-1"
+                    >
+                      <Download className="w-3 h-3" /> CSV
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => exportReleaseJson(rel)}
+                      className="px-3 py-1.5 rounded-lg bg-white border border-[#DCE6F2] hover:bg-[#F5F7FA] text-[#142238] text-[11px] font-bold inline-flex items-center gap-1"
+                    >
+                      <FileJson className="w-3 h-3" /> JSON
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDelete(rel.id, rel.title)}
+                      className="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold inline-flex items-center gap-1"
+                      title="Delete release"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
                   </div>
                 </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
-                <div className="flex flex-wrap gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => exportReleaseCsv(rel)}
-                    className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-blue-100 text-[11px] font-bold inline-flex items-center gap-1"
-                  >
-                    <Download className="w-3 h-3" /> CSV
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => exportReleaseJson(rel)}
-                    className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-blue-100 text-[11px] font-bold inline-flex items-center gap-1"
-                  >
-                    <FileJson className="w-3 h-3" /> JSON
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleDelete(rel.id, rel.title)}
-                    className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 text-rose-200 text-[11px] font-bold inline-flex items-center gap-1"
-                    title="Delete release"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                  </button>
-                </div>
-              </div>
-            ))}
+      {/* TAB 3: Streaming Stores Directory & Release Delivery Status */}
+      {studioSection === 'stores' && (
+        <section className="ios-card p-6 space-y-4">
+          <div>
+            <h3 className="font-display text-base font-extrabold text-[#071B3A] flex items-center gap-2">
+              <Globe className="w-4 h-4 text-[#236BCE]" /> Supported Streaming Stores &amp; Delivery Summary
+            </h3>
+            <p className="text-xs text-[#5A6B82] mt-0.5">
+              Real release counts per store based on your saved packages inside Zedvevo Distribution Studio.
+            </p>
           </div>
-        )}
-      </section>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {DIGITAL_STORES.map((store) => {
+              const info = storeDeliveryMap.get(store) || { total: 0, live: 0, pending: 0 };
+              return (
+                <div
+                  key={store}
+                  className="rounded-2xl bg-[#F8FAFD] border border-[#DCE6F2] p-4 flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <p className="text-sm font-extrabold text-[#071B3A] truncate">{store}</p>
+                    <p className="text-[11px] text-[#5A6B82] mt-0.5">
+                      {info.total === 0
+                        ? 'Ready for release'
+                        : `${info.live} live · ${info.pending} in progress`}
+                    </p>
+                  </div>
+                  <span
+                    className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase shrink-0 ${
+                      info.live > 0
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : info.pending > 0
+                          ? 'bg-sky-100 text-sky-800'
+                          : 'bg-[#EDF3FC] text-[#236BCE]'
+                    }`}
+                  >
+                    {info.live > 0 ? 'Live' : info.pending > 0 ? 'Queued' : 'Available'}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
     </div>
   );
 };

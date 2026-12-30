@@ -196,6 +196,12 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
 
   const songFeeZmw = isAdmin || membershipActive ? 0 : getEffectiveUploadFee(adminSettings, 'song');
   const videoFeeZmw = isAdmin || membershipActive ? 0 : getEffectiveUploadFee(adminSettings, 'video');
+  const albumFeeZmw =
+    isAdmin || adminSettings.requireUploadFee === false
+      ? 0
+      : Number.isFinite(Number(adminSettings.albumPublishFeeZmw)) && Number(adminSettings.albumPublishFeeZmw) >= 0
+        ? Number(adminSettings.albumPublishFeeZmw)
+        : 75;
 
   // Payment Checkout Modal state
   const [activeCheckout, setActiveCheckout] = useState<{
@@ -3241,7 +3247,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                   className="bg-[#236BCE] hover:bg-[#1D5BB3] text-white text-xs font-bold px-4 py-2 rounded-xl inline-flex items-center gap-1.5"
                 >
                   <Disc3 className="w-3.5 h-3.5" />{' '}
-                  {isAdmin ? 'Upload Album (Free)' : 'Upload Album (K75)'}
+                  {isAdmin || albumFeeZmw <= 0 ? 'Upload Album (Free)' : `Upload Album (K${albumFeeZmw})`}
                 </button>
                 <button
                   type="button"

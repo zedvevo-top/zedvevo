@@ -260,7 +260,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
         void fetchOfficialChannelVideos(true).catch(() => {});
         void searchYouTubeDiscover(youtubeDiscoverQuery || 'Zambian music video official', true, { random: false }).catch(() => {});
       }
-    }, 90_000);
+    }, 45_000);
     return () => window.clearInterval(timer);
   }, []);
 
@@ -599,6 +599,8 @@ export const VideosView: React.FC<VideosViewProps> = ({
   const handleVideoSectionClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement | null;
     if (!target) return;
+    // Never hijack clicks inside the video player so playback/controls always respond instantly
+    if (target.closest('[data-zedvevo-video-player="true"], video, iframe')) return;
     // Let dedicated Download buttons run fireVideoDownloadPopunder without double-triggering
     if (target.closest('[data-zedvevo-download-cta="true"]')) return;
     const interactive = target.closest('button, a, [role="button"]');
@@ -862,6 +864,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
             accentColor={accentPlayerColor}
             preferences={userVideoPreferences}
             defaultAutoplay={adminSettings.playerAutoplayDefault ?? true}
+            autoPlayOnOpen={true}
             onUpdatePreferences={updateUserVideoPreferences}
             onVideoStarted={() => {
               if (activeEmbedVideo) {

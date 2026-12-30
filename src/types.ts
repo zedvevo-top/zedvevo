@@ -1282,6 +1282,7 @@ export interface RouteNoteStatusResponse {
   accessState: 'VERIFIED' | 'PENDING' | 'UNPAID';
   statusLabel: string;
   accessGranted: boolean;
+  isAdminFree?: boolean;
   feeZmw: number;
   currency: string;
   portalUrl: string;
@@ -1423,6 +1424,8 @@ export interface SiteMetrics {
 export interface AdminSettings {
   songPublishFeeZmw: number;
   videoPublishFeeZmw?: number;
+  albumPublishFeeZmw?: number;
+  distributionFeeZmw?: number;
   annualPlanFeeZmw: number;
   platformCommissionPct: number;
   adsterraPopunderUrl?: string;

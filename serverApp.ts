@@ -166,6 +166,7 @@ import {
   adminSetRouteNoteAccess,
   getRouteNoteEntitlement,
   getRouteNoteTransaction,
+  grantFreeDistributionAccess,
   grantPermanentRouteNoteAccessFromVerifiedPayment,
   isNativeRouteNoteTableAvailable,
   listAllRouteNoteTransactions,
@@ -179,6 +180,7 @@ import {
   type DistributionReleaseRecord,
   type DistributionReleaseStatus,
 } from './server/routenoteAccess.ts';
+import { ALBUM_UPLOAD_FEE_ZMW } from './server/albumPaymentsService.ts';
 import {
   fulfillAlbumPaymentFromWebhook,
   registerSeoAndAlbumRoutes,
@@ -258,10 +260,13 @@ type LipilaPaymentMethod = MobileMoneyMethod | 'Visa / Mastercard';
 interface DynamicUploadPricing {
   songPublishFeeZmw: number;
   videoPublishFeeZmw: number;
+  albumPublishFeeZmw: number;
+  distributionFeeZmw: number;
   annualPlanFeeZmw: number;
   requireUploadFee: boolean;
   effectiveSongFeeZmw: number;
   effectiveVideoFeeZmw: number;
+  effectiveAlbumFeeZmw: number;
   fetchedAt: number;
 }
 
@@ -275,29 +280,41 @@ async function getDynamicUploadPricing(sbToken?: string, forceRefresh = false): 
   }
   const fallbackSongFee = cachedUploadPricing?.songPublishFeeZmw ?? DEFAULT_UPLOAD_FEE_ZMW;
   const fallbackVideoFee = cachedUploadPricing?.videoPublishFeeZmw ?? fallbackSongFee;
+  const fallbackAlbumFee = cachedUploadPricing?.albumPublishFeeZmw ?? ALBUM_UPLOAD_FEE_ZMW;
+  const fallbackDistributionFee = cachedUploadPricing?.distributionFeeZmw ?? ROUTENOTE_ACCESS_FEE_ZMW;
   const fallbackAnnualFee = cachedUploadPricing?.annualPlanFeeZmw ?? DEFAULT_ANNUAL_MEMBERSHIP_FEE_ZMW;
   const fallbackRequire = cachedUploadPricing?.requireUploadFee ?? true;
   try {
     const readOpts = sbToken ? { userAccessToken: sbToken } : undefined;
     const settings = await fetchExistingSupabasePayload('app_settings', 'admin_settings', readOpts).catch(() => null);
     if (settings && typeof settings === 'object') {
-      const rawSong = Number((settings as Record<string, unknown>).songPublishFeeZmw);
+      const s = settings as Record<string, unknown>;
+      const rawSong = Number(s.songPublishFeeZmw);
       const songPublishFeeZmw =
         Number.isFinite(rawSong) && rawSong >= 0 ? Math.round(rawSong * 100) / 100 : fallbackSongFee;
-      const rawVideo = Number((settings as Record<string, unknown>).videoPublishFeeZmw);
+      const rawVideo = Number(s.videoPublishFeeZmw);
       const videoPublishFeeZmw =
         Number.isFinite(rawVideo) && rawVideo >= 0 ? Math.round(rawVideo * 100) / 100 : songPublishFeeZmw;
-      const rawAnnual = Number((settings as Record<string, unknown>).annualPlanFeeZmw);
+      const rawAlbum = Number(s.albumPublishFeeZmw);
+      const albumPublishFeeZmw =
+        Number.isFinite(rawAlbum) && rawAlbum >= 0 ? Math.round(rawAlbum * 100) / 100 : fallbackAlbumFee;
+      const rawDist = Number(s.distributionFeeZmw);
+      const distributionFeeZmw =
+        Number.isFinite(rawDist) && rawDist >= 0 ? Math.round(rawDist * 100) / 100 : fallbackDistributionFee;
+      const rawAnnual = Number(s.annualPlanFeeZmw);
       const annualPlanFeeZmw =
         Number.isFinite(rawAnnual) && rawAnnual >= 0 ? Math.round(rawAnnual * 100) / 100 : fallbackAnnualFee;
-      const requireUploadFee = (settings as Record<string, unknown>).requireUploadFee !== false;
+      const requireUploadFee = s.requireUploadFee !== false;
       cachedUploadPricing = {
         songPublishFeeZmw,
         videoPublishFeeZmw,
+        albumPublishFeeZmw,
+        distributionFeeZmw,
         annualPlanFeeZmw,
         requireUploadFee,
         effectiveSongFeeZmw: requireUploadFee ? songPublishFeeZmw : 0,
         effectiveVideoFeeZmw: requireUploadFee ? videoPublishFeeZmw : 0,
+        effectiveAlbumFeeZmw: requireUploadFee ? albumPublishFeeZmw : 0,
         fetchedAt: now,
       };
       return cachedUploadPricing;
@@ -308,10 +325,13 @@ async function getDynamicUploadPricing(sbToken?: string, forceRefresh = false): 
   cachedUploadPricing = {
     songPublishFeeZmw: fallbackSongFee,
     videoPublishFeeZmw: fallbackVideoFee,
+    albumPublishFeeZmw: fallbackAlbumFee,
+    distributionFeeZmw: fallbackDistributionFee,
     annualPlanFeeZmw: fallbackAnnualFee,
     requireUploadFee: fallbackRequire,
     effectiveSongFeeZmw: fallbackRequire ? fallbackSongFee : 0,
     effectiveVideoFeeZmw: fallbackRequire ? fallbackVideoFee : 0,
+    effectiveAlbumFeeZmw: fallbackRequire ? fallbackAlbumFee : 0,
     fetchedAt: now,
   };
   return cachedUploadPricing;
@@ -8207,6 +8227,40 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     res.status(200).json({ received: true });
   });
 
+  function isLipilaTerminalFailureStatus(status: LipilaPaymentStatus): boolean {
+    return (
+      status === 'insufficient_funds' ||
+      status === 'declined' ||
+      status === 'cancelled' ||
+      status === 'timeout' ||
+      status === 'failed'
+    );
+  }
+
+  function isLipilaGatewayPaymentVerified(
+    gw: {
+      ok: boolean;
+      status: LipilaPaymentStatus;
+      amount: number;
+      currency: string;
+      providerTransactionId: string;
+      hasExplicitAmount?: boolean;
+      hasExplicitCurrency?: boolean;
+      hasExplicitStatus?: boolean;
+    },
+    expectedAmount: number,
+    expectedCurrency = 'ZMW'
+  ): boolean {
+    if (!gw.ok || gw.status !== 'paid') return false;
+    if (gw.hasExplicitStatus === false) return false;
+    if (gw.hasExplicitAmount === false || !Number.isFinite(gw.amount) || gw.amount < expectedAmount) return false;
+    if (gw.hasExplicitCurrency === false || String(gw.currency || '').toUpperCase() !== expectedCurrency.toUpperCase()) {
+      return false;
+    }
+    if (!gw.providerTransactionId || !gw.providerTransactionId.trim()) return false;
+    return true;
+  }
+
   async function queryLipilaGatewayTransaction(
     referenceId: string,
     expectedFallbackAmount = 0,
@@ -8218,6 +8272,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     providerTransactionId: string;
     amount: number;
     currency: string;
+    hasExplicitAmount: boolean;
+    hasExplicitCurrency: boolean;
+    hasExplicitStatus: boolean;
     message: string;
     raw: unknown;
   }> {
@@ -8229,6 +8286,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const lookupIds = Array.from(
       new Set([referenceId, (providerTransactionIdHint || '').trim()].filter(Boolean))
     );
+    const lookupIdsLower = new Set(lookupIds.map((id) => id.toLowerCase()));
     const candidates: string[] = [];
     for (const id of lookupIds) {
       candidates.push(
@@ -8285,6 +8343,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           dataInner?.status ||
           data?.status ||
           '';
+        const hasExplicitStatus = String(rawStatus ?? '').trim().length > 0;
         const rawMsg =
           payloadObj.failureReason ||
           payloadObj.reason ||
@@ -8320,25 +8379,33 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             payloadObj.gatewayReference ||
             payloadObj.txId ||
             payloadObj.id ||
-            payloadObj.referenceId ||
             ''
         ).trim();
+        const returnedRefId = String(payloadObj.referenceId || payloadObj.reference || '').trim();
 
         if (res.ok && data && typeof data === 'object') {
+          // Reject mismatched transaction references so one payment can never unlock another item
+          if (returnedRefId && !lookupIdsLower.has(returnedRefId.toLowerCase())) {
+            lastFailureMsg = `Lipila returned reference "${returnedRefId}" which does not match "${referenceId}".`;
+            continue;
+          }
           const mapped = classifyLipilaGatewayStatus(rawStatus, rawMsg, {
             responseCode: rawCode,
             successFlag,
             httpStatus: res.status,
           });
           const rawAmountVal = payloadObj.amount ?? payloadObj.totalAmount;
-          const parsedAmount =
-            rawAmountVal === undefined || rawAmountVal === null || String(rawAmountVal).trim() === ''
-              ? Number(expectedFallbackAmount ?? 0)
-              : Number(rawAmountVal);
-          const verifiedAmount = Number.isFinite(parsedAmount) ? parsedAmount : 0;
-          const verifiedCurrency = String(payloadObj.currency || lipilaCfg.currency || 'ZMW').toUpperCase();
-          const providerTransactionId =
-            rawProviderId || (mapped === 'paid' ? (providerTransactionIdHint || referenceId).trim() : '');
+          const hasExplicitAmount =
+            rawAmountVal !== undefined &&
+            rawAmountVal !== null &&
+            String(rawAmountVal).trim() !== '' &&
+            Number.isFinite(Number(rawAmountVal));
+          const verifiedAmount = hasExplicitAmount ? Number(rawAmountVal) : 0;
+          const rawCurrencyVal = String(payloadObj.currency || '').trim().toUpperCase();
+          const hasExplicitCurrency = rawCurrencyVal.length > 0;
+          const verifiedCurrency = hasExplicitCurrency ? rawCurrencyVal : '';
+          const providerTransactionId = rawProviderId || (returnedRefId && mapped === 'paid' ? returnedRefId : '');
+
           return {
             ok: true,
             httpStatus: res.status,
@@ -8346,6 +8413,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             providerTransactionId,
             amount: verifiedAmount,
             currency: verifiedCurrency,
+            hasExplicitAmount,
+            hasExplicitCurrency,
+            hasExplicitStatus,
             message: String(rawMsg || rawStatus || 'Status retrieved from Lipila.'),
             raw: data,
           };
@@ -8397,8 +8467,11 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
                 httpStatus: res.status,
                 status: nonOkMapped,
                 providerTransactionId,
-                amount: expectedFallbackAmount,
-                currency: lipilaCfg.currency || 'ZMW',
+                amount: 0,
+                currency: '',
+                hasExplicitAmount: false,
+                hasExplicitCurrency: false,
+                hasExplicitStatus: hasExplicitStatus || res.status === 402,
                 message: explicitFailureResult.message,
                 raw: data,
               };
@@ -8419,20 +8492,27 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         httpStatus: explicitFailureResult.httpStatus,
         status: explicitFailureResult.status,
         providerTransactionId: explicitFailureResult.providerTransactionId,
-        amount: expectedFallbackAmount,
-        currency: lipilaCfg.currency || 'ZMW',
+        amount: 0,
+        currency: '',
+        hasExplicitAmount: false,
+        hasExplicitCurrency: false,
+        hasExplicitStatus: true,
         message: explicitFailureResult.message,
         raw: explicitFailureResult.raw,
       };
     }
 
+    void expectedFallbackAmount;
     return {
       ok: false,
       httpStatus: lastHttpStatus,
       status: 'pending',
       providerTransactionId: '',
       amount: 0,
-      currency: lipilaCfg.currency || 'ZMW',
+      currency: '',
+      hasExplicitAmount: false,
+      hasExplicitCurrency: false,
+      hasExplicitStatus: false,
       message: String(lastFailureMsg || lastData?.message || 'Unable to verify payment status with Lipila at this moment.'),
       raw: lastData,
     };
@@ -8444,6 +8524,76 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const pricing = await getDynamicUploadPricing(sbToken, forceRefresh);
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
     res.json(pricing);
+  }));
+
+  app.post('/api/admin/pricing', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
+    if (!isVerifiedAdminRequest(req)) {
+      res.status(403).json({ error: 'Administrator access required.' });
+      return;
+    }
+    const sbToken = extractSupabaseToken(req);
+    await hydrateSupabaseSecretConfig(req.authToken);
+    const body = (req.body || {}) as Record<string, unknown>;
+    const cleanFee = (raw: unknown): number | undefined => {
+      if (raw === undefined || raw === null || raw === '') return undefined;
+      const n = Number(raw);
+      if (!Number.isFinite(n) || n < 0 || n > 1_000_000) return undefined;
+      return Math.round(n * 100) / 100;
+    };
+
+    const existing =
+      ((await fetchExistingSupabasePayload('app_settings', 'admin_settings', { userAccessToken: sbToken }).catch(() => null)) as Record<
+        string,
+        unknown
+      > | null) || {};
+    const patch: Record<string, unknown> = {};
+    const songFee = cleanFee(body.songPublishFeeZmw);
+    const videoFee = cleanFee(body.videoPublishFeeZmw);
+    const albumFee = cleanFee(body.albumPublishFeeZmw);
+    const distFee = cleanFee(body.distributionFeeZmw);
+    const annualFee = cleanFee(body.annualPlanFeeZmw);
+    if (songFee !== undefined) patch.songPublishFeeZmw = songFee;
+    if (videoFee !== undefined) patch.videoPublishFeeZmw = videoFee;
+    if (albumFee !== undefined) patch.albumPublishFeeZmw = albumFee;
+    if (distFee !== undefined) patch.distributionFeeZmw = distFee;
+    if (annualFee !== undefined) patch.annualPlanFeeZmw = annualFee;
+    if (typeof body.requireUploadFee === 'boolean') patch.requireUploadFee = body.requireUploadFee;
+
+    if (Object.keys(patch).length === 0) {
+      res.status(400).json({ error: 'Provide at least one valid pricing field (>= 0).' });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const mergedRecord = {
+      ...existing,
+      ...patch,
+      id: 'admin_settings',
+      updatedAt: nowIso,
+    };
+    const saveRes = await pushBatchToSupabase({ app_settings: [mergedRecord] }, { userAccessToken: sbToken });
+    if (!saveRes.ok) {
+      res.status(503).json({ error: saveRes.error || 'Could not save pricing settings to Supabase.' });
+      return;
+    }
+    cachedUploadPricing = null;
+    const pricing = await getDynamicUploadPricing(sbToken, true);
+    broadcastRealtimeEvent({
+      table: 'app_settings',
+      eventType: 'UPDATE',
+      id: 'admin_settings',
+      record: mergedRecord,
+    });
+    void recordServerAdminLog({
+      adminId: req.uid || 'admin',
+      adminEmail: req.userEmail || 'admin',
+      action: 'Updated Platform Pricing',
+      targetType: 'admin_settings',
+      targetId: 'admin_settings',
+      details: JSON.stringify(patch),
+    }).catch(() => {});
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, pricing, updated: patch });
   }));
 
   app.post('/api/payments/lipila/initiate', requireFirebaseAuth, paymentRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
@@ -8745,26 +8895,10 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       let resolvedProofToken: string | undefined;
 
       if (initialStatus === 'paid' && lipilaCfg.verificationMode !== 'strict_webhook') {
-        const initCurrency = String(inner?.currency || data?.currency || 'ZMW').toUpperCase();
-        const initAmountRaw = Number(inner?.amount ?? data?.amount ?? requiredFeeZmw);
-        const initAmount = Number.isFinite(initAmountRaw) ? initAmountRaw : requiredFeeZmw;
-        let gwOk = Boolean(resolvedProviderTxId && initCurrency === 'ZMW' && initAmount >= requiredFeeZmw);
-
-        if (!gwOk) {
-          const gwCheck = await queryLipilaGatewayTransaction(paymentReference, requiredFeeZmw);
-          if (
-            gwCheck.ok &&
-            gwCheck.status === 'paid' &&
-            gwCheck.currency === 'ZMW' &&
-            gwCheck.amount >= requiredFeeZmw &&
-            gwCheck.providerTransactionId
-          ) {
-            gwOk = true;
-            resolvedProviderTxId = gwCheck.providerTransactionId;
-          }
-        }
-
-        if (gwOk) {
+        // Always confirm paid status via Lipila status API (never trust initiate response alone)
+        const gwCheck = await queryLipilaGatewayTransaction(paymentReference, requiredFeeZmw, resolvedProviderTxId);
+        if (isLipilaGatewayPaymentVerified(gwCheck, requiredFeeZmw, 'ZMW')) {
+          resolvedProviderTxId = gwCheck.providerTransactionId;
           resolvedStatus = 'paid';
           resolvedVerifiedAt = nowIso;
           resolvedProofToken = mintUploadAuthToken({
@@ -8777,6 +8911,10 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             currency: 'ZMW',
             verifiedAt: resolvedVerifiedAt,
           });
+        } else if (gwCheck.ok && isLipilaTerminalFailureStatus(gwCheck.status)) {
+          resolvedStatus = gwCheck.status;
+        } else if (gwCheck.ok && gwCheck.status === 'paid') {
+          resolvedStatus = 'failed';
         }
       }
 
@@ -8906,7 +9044,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const ledger = readLedger();
     let tx: LipilaLedgerTransaction | undefined = ledger.transactions[referenceId];
     if (!tx) {
-      const sbStore = await readLipilaTxStoreFromSupabase(req.authToken);
+      const sbStore = await readLipilaTxStoreFromSupabase(req.authToken, extractSupabaseToken(req));
       if (sbStore.transactions[referenceId]) {
         tx = {
           ...sbStore.transactions[referenceId],
@@ -8928,39 +9066,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
     }
     if (!tx) {
-      const qUploadId = typeof req.query.uploadId === 'string' ? req.query.uploadId.trim() : '';
-      const qUploadType = req.query.uploadType === 'video' ? 'video' : 'song';
-      const qMethod: LipilaPaymentMethod =
-        req.query.method === 'Visa / Mastercard'
-          ? 'Visa / Mastercard'
-          : ALLOWED_MOBILE_MONEY_METHODS.includes(req.query.method as MobileMoneyMethod)
-            ? (req.query.method as MobileMoneyMethod)
-            : 'MTN Mobile Money';
-      const qPhone = typeof req.query.phoneNumber === 'string' ? req.query.phoneNumber.trim() : '';
-      const qFee = qUploadType === 'video' ? pricing.effectiveVideoFeeZmw : pricing.effectiveSongFeeZmw;
-      if (qUploadId && req.uid) {
-        const nowIso = new Date().toISOString();
-        tx = {
-          id: referenceId,
-          paymentReference: referenceId,
-          userId: req.uid,
-          userEmail: req.userEmail || '',
-          uploadId: qUploadId,
-          uploadType: qUploadType,
-          amount: qFee,
-          currency: 'ZMW',
-          paymentMethod: qMethod,
-          phoneNumber: qPhone,
-          status: 'pending',
-          workflowStatus: 'PENDING_PAYMENT',
-          createdAt: nowIso,
-          updatedAt: nowIso,
-        };
-        ledger.transactions[referenceId] = tx;
-      } else {
-        res.status(404).json({ error: 'Invalid payment reference.' });
-        return;
-      }
+      res.status(404).json({
+        status: 'failed',
+        verified: false,
+        error: 'Invalid or unknown payment reference.',
+      });
+      return;
     }
     if (tx.userId !== req.uid && !isVerifiedAdminRequest(req)) {
       res.status(403).json({ error: 'You are not authorized to access this payment record.' });
@@ -9097,7 +9208,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
 
     if (gw.status === 'paid') {
-      if (gw.currency !== 'ZMW' || gw.amount < expectedTxAmount || !gw.providerTransactionId) {
+      if (!isLipilaGatewayPaymentVerified(gw, expectedTxAmount, 'ZMW')) {
         const failReason = `Gateway amount, currency (ZMW), or transaction reference did not match K${expectedTxAmount} verification requirements.`;
         tx.status = 'failed';
         tx.workflowStatus = 'PAYMENT_FAILED';
@@ -9324,17 +9435,26 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
     if (tx.status !== 'paid') {
-      // Optionally validate signed proof if local/SB state lagged behind webhook
+      // Validate signed proof against server ledger/Supabase so failed or mismatched receipts can never advance stage
       if (uploadAuthToken) {
-        const chk = verifyUploadAuthToken(uploadAuthToken, req.uid || '', tx.uploadType);
+        const livePricing = await getDynamicUploadPricing(extractSupabaseToken(req) || req.authToken);
+        const chk = await verifyUploadAuthTokenWithStore(uploadAuthToken, req.uid || '', tx.uploadType, {
+          currentRequiredFeeZmw:
+            tx.uploadType === 'video' ? livePricing.effectiveVideoFeeZmw : livePricing.effectiveSongFeeZmw,
+          authToken: req.authToken,
+        });
         if (!chk.ok || !chk.payload || chk.payload.paymentReference !== cleanRef) {
-          res.status(402).json({ error: 'Cannot advance upload workflow before payment is verified.' });
+          res.status(402).json({ error: chk.error || 'Cannot advance upload workflow before Lipila payment is verified.' });
+          return;
+        }
+        if (!chk.tx) {
+          res.status(402).json({ error: 'Cannot advance upload workflow before Lipila payment is verified in the server ledger.' });
           return;
         }
         tx.status = 'paid';
         tx.verifiedAt = tx.verifiedAt || chk.payload.verifiedAt || new Date().toISOString();
       } else {
-        res.status(402).json({ error: 'Cannot advance upload workflow before payment is verified.' });
+        res.status(402).json({ error: 'Cannot advance upload workflow before Lipila payment is verified.' });
         return;
       }
     }
@@ -9587,13 +9707,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
     }
 
+    const hasWebhookSecret = Boolean(webhookSecret && webhookSecret.trim());
     let updatedUploadTx: LipilaLedgerTransaction | undefined;
-    // 1. Upload payment fulfillment (never downgrade an already-paid transaction)
+    // 1. Upload payment fulfillment (never downgrade an already-paid transaction; always re-verify via Lipila API)
     if (referenceId && ledger.transactions[referenceId]) {
       const tx = ledger.transactions[referenceId];
       if (tx.status !== 'paid' && lipilaCfg.apiKey) {
         const gw = await queryLipilaGatewayTransaction(referenceId, tx.amount, tx.providerTransactionId || providerTxId);
-        if (gw.ok && gw.status === 'paid' && gw.currency === 'ZMW' && gw.amount >= tx.amount && gw.providerTransactionId) {
+        if (isLipilaGatewayPaymentVerified(gw, tx.amount, 'ZMW')) {
           tx.status = 'paid';
           tx.workflowStatus = 'PAYMENT_SUCCESSFUL';
           tx.failureReason = undefined;
@@ -9613,19 +9734,17 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           });
           tx.gatewayResponse = gw.raw;
           updatedUploadTx = tx;
+        } else if (gw.ok && gw.status === 'paid') {
+          tx.status = 'failed';
+          tx.workflowStatus = 'PAYMENT_FAILED';
+          tx.failureReason = `Payment verification failed: Lipila response did not match K${tx.amount} ZMW requirements.`;
+          tx.statusMessage = tx.failureReason;
+          tx.updatedAt = nowIso;
+          tx.gatewayResponse = gw.raw;
+          updatedUploadTx = tx;
         } else if (gw.ok) {
-          const prevWasFail =
-            tx.status === 'insufficient_funds' ||
-            tx.status === 'declined' ||
-            tx.status === 'cancelled' ||
-            tx.status === 'timeout' ||
-            tx.status === 'failed';
-          const isTerminalFail =
-            gw.status === 'insufficient_funds' ||
-            gw.status === 'declined' ||
-            gw.status === 'cancelled' ||
-            gw.status === 'timeout' ||
-            gw.status === 'failed';
+          const prevWasFail = isLipilaTerminalFailureStatus(tx.status);
+          const isTerminalFail = isLipilaTerminalFailureStatus(gw.status);
           if (!(prevWasFail && gw.status === 'pending')) {
             tx.status = gw.status;
             tx.workflowStatus = isTerminalFail ? 'PAYMENT_FAILED' : 'PENDING_PAYMENT';
@@ -9636,20 +9755,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             tx.gatewayResponse = gw.raw;
             updatedUploadTx = tx;
           }
-        } else {
-          // Verified webhook payload may report a terminal failure even if Lipila status lookup is temporarily unreachable
+        } else if (hasWebhookSecret) {
+          // Only trust webhook failure payloads directly when cryptographic signature verification is enabled
           const whMsg = String(payload.failureReason || payload.reason || payload.message || body.message || '');
           const whStatus = classifyLipilaGatewayStatus(rawStatus, whMsg);
-          const whIsTerminalFail =
-            whStatus === 'insufficient_funds' ||
-            whStatus === 'declined' ||
-            whStatus === 'cancelled' ||
-            whStatus === 'timeout' ||
-            whStatus === 'failed';
-          if (whIsTerminalFail) {
+          if (isLipilaTerminalFailureStatus(whStatus)) {
             tx.status = whStatus;
             tx.workflowStatus = 'PAYMENT_FAILED';
-            tx.failureReason = whMsg || `Payment ${whStatus} (reported by Lipila webhook).`;
+            tx.failureReason = whMsg || `Payment ${whStatus} (reported by signed Lipila webhook).`;
             tx.providerTransactionId = providerTxId || tx.providerTransactionId;
             tx.statusMessage = tx.failureReason;
             tx.updatedAt = nowIso;
@@ -9679,11 +9792,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         const memTx = await getMembershipTransaction(referenceId);
         if (memTx && memTx.status !== 'paid') {
           const gw = await queryLipilaGatewayTransaction(referenceId, memTx.amount, memTx.providerTransactionId || providerTxId);
-          if (gw.ok && gw.status === 'paid' && gw.amount >= memTx.amount) {
+          if (isLipilaGatewayPaymentVerified(gw, memTx.amount, 'ZMW')) {
             memTx.status = 'paid';
             memTx.providerTransactionId = gw.providerTransactionId || providerTxId;
             memTx.verifiedAt = nowIso;
             memTx.updatedAt = nowIso;
+            memTx.failureReason = undefined;
             memTx.statusMessage = 'Membership payment confirmed via webhook.';
             await saveMembershipTransaction(memTx);
             await activateArtistMembership({
@@ -9711,6 +9825,19 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
               details: `${memTx.displayName || memTx.email} activated 1-Year Artist Membership (K${memTx.amount} ZMW) via ${memTx.method}.`,
               newValues: JSON.stringify({ amount: memTx.amount, method: memTx.method, status: 'paid' }),
             }).catch(() => {});
+          } else if (gw.ok && gw.status === 'paid') {
+            memTx.status = 'failed';
+            memTx.failureReason = `Payment verification failed: Lipila response did not match K${memTx.amount} ZMW requirements.`;
+            memTx.statusMessage = memTx.failureReason;
+            memTx.updatedAt = nowIso;
+            await saveMembershipTransaction(memTx);
+          } else if (gw.ok && isLipilaTerminalFailureStatus(gw.status)) {
+            memTx.status = gw.status;
+            memTx.providerTransactionId = gw.providerTransactionId || providerTxId || memTx.providerTransactionId;
+            memTx.failureReason = gw.message || `Payment ${gw.status}.`;
+            memTx.statusMessage = memTx.failureReason;
+            memTx.updatedAt = nowIso;
+            await saveMembershipTransaction(memTx);
           }
         }
       } catch (err) {
@@ -9718,7 +9845,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
     }
 
-    // 2.55. Album upload K75 payment fulfillment (always re-verify via Lipila API)
+    // 2.55. Album upload payment fulfillment (always re-verify via Lipila API)
     if (referenceId && referenceId.startsWith('ZED-ALBUM-') && lipilaCfg.apiKey) {
       try {
         await fulfillAlbumPaymentFromWebhook(
@@ -9737,12 +9864,18 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       try {
         const contribTx = await getContributionTx(referenceId);
         if (contribTx && contribTx.status !== 'paid') {
-          const gw = await queryLipilaGatewayTransaction(referenceId, contribTx.localAmount, contribTx.providerTransactionId || providerTxId);
-          if (gw.ok && gw.status === 'paid' && gw.amount >= Math.min(contribTx.localAmount, contribTx.amountZmw)) {
+          const isCardContribution = /visa|mastercard|card/i.test(String(contribTx.method || ''));
+          const expectedChargeAmount = isCardContribution
+            ? Math.max(1, Math.round(contribTx.amountZmw * 100) / 100)
+            : contribTx.localAmount;
+          const expectedCurrency = isCardContribution ? 'ZMW' : String(contribTx.currency || 'ZMW').toUpperCase();
+          const gw = await queryLipilaGatewayTransaction(referenceId, expectedChargeAmount, contribTx.providerTransactionId || providerTxId);
+          if (isLipilaGatewayPaymentVerified(gw, expectedChargeAmount, expectedCurrency)) {
             contribTx.status = 'paid';
             contribTx.providerTransactionId = gw.providerTransactionId || providerTxId;
             contribTx.verifiedAt = nowIso;
             contribTx.updatedAt = nowIso;
+            contribTx.failureReason = undefined;
             contribTx.statusMessage = 'Contribution confirmed via webhook.';
             await saveContributionTx(contribTx);
             void sendWebPushToTopic('admin', {
@@ -9767,6 +9900,19 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
                 status: 'paid',
               }),
             }).catch(() => {});
+          } else if (gw.ok && gw.status === 'paid') {
+            contribTx.status = 'failed';
+            contribTx.failureReason = `Payment verification failed: Lipila response did not match ${expectedCurrency} ${expectedChargeAmount} requirements.`;
+            contribTx.statusMessage = contribTx.failureReason;
+            contribTx.updatedAt = nowIso;
+            await saveContributionTx(contribTx);
+          } else if (gw.ok && isLipilaTerminalFailureStatus(gw.status)) {
+            contribTx.status = gw.status;
+            contribTx.providerTransactionId = gw.providerTransactionId || providerTxId || contribTx.providerTransactionId;
+            contribTx.failureReason = gw.message || `Contribution ${gw.status}.`;
+            contribTx.statusMessage = contribTx.failureReason;
+            contribTx.updatedAt = nowIso;
+            await saveContributionTx(contribTx);
           }
         }
       } catch (err) {
@@ -9774,36 +9920,37 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
     }
 
-    // 2.7. RouteNote Permanent Distribution Access (K150 once-off) — always re-verify via Lipila API
+    // 2.7. Music Distribution Permanent Access — always re-verify via Lipila API
     if (referenceId && referenceId.startsWith('ZED-RN-') && lipilaCfg.apiKey) {
       try {
         const rnTx = await getRouteNoteTransaction(referenceId);
         if (rnTx && rnTx.status !== 'paid') {
+          const expectedAmount =
+            Number.isFinite(Number(rnTx.amount)) && Number(rnTx.amount) > 0
+              ? Number(rnTx.amount)
+              : ROUTENOTE_ACCESS_FEE_ZMW;
           const gw = await queryLipilaGatewayTransaction(
             referenceId,
-            ROUTENOTE_ACCESS_FEE_ZMW,
+            expectedAmount,
             rnTx.providerTransactionId || providerTxId
           );
-          if (
-            gw.ok &&
-            gw.status === 'paid' &&
-            gw.amount >= ROUTENOTE_ACCESS_FEE_ZMW &&
-            (!gw.currency || gw.currency.toUpperCase() === ROUTENOTE_CURRENCY)
-          ) {
+          if (isLipilaGatewayPaymentVerified(gw, expectedAmount, ROUTENOTE_CURRENCY)) {
             rnTx.status = 'paid';
             rnTx.providerTransactionId = gw.providerTransactionId || providerTxId || rnTx.providerTransactionId;
             rnTx.verifiedAt = nowIso;
             rnTx.updatedAt = nowIso;
-            rnTx.statusMessage = 'RouteNote K150 permanent access verified via Lipila webhook.';
+            rnTx.failureReason = undefined;
+            rnTx.statusMessage = `Distribution K${expectedAmount} permanent access verified via Lipila webhook.`;
             await saveRouteNoteTransaction(rnTx);
             const grantRes = await grantPermanentRouteNoteAccessFromVerifiedPayment({
               tx: rnTx,
               providerTransactionId: rnTx.providerTransactionId,
+              expectedAmount,
             });
             if (grantRes.ok) {
               void sendWebPushToTopic('admin', {
-                title: `RouteNote Unlocked: K${ROUTENOTE_ACCESS_FEE_ZMW} ZMW`,
-                body: `${rnTx.displayName || rnTx.userEmail} permanently unlocked RouteNote Distribution access via ${rnTx.paymentMethod}.`,
+                title: `Distribution Unlocked: K${expectedAmount} ZMW`,
+                body: `${rnTx.displayName || rnTx.userEmail} permanently unlocked Music Distribution access via ${rnTx.paymentMethod}.`,
                 url: '/admin',
                 category: 'payment',
                 tag: `rn-${rnTx.paymentReference}`,
@@ -9813,9 +9960,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
                 userId: rnTx.userId,
                 targetType: 'routenote_access',
                 affectedRecordId: rnTx.paymentReference,
-                details: `${rnTx.displayName || rnTx.userEmail} unlocked permanent RouteNote access (K${ROUTENOTE_ACCESS_FEE_ZMW} ZMW) via ${rnTx.paymentMethod}.`,
+                details: `${rnTx.displayName || rnTx.userEmail} unlocked permanent Music Distribution access (K${expectedAmount} ZMW) via ${rnTx.paymentMethod}.`,
                 newValues: JSON.stringify({
-                  amount: ROUTENOTE_ACCESS_FEE_ZMW,
+                  amount: expectedAmount,
                   currency: ROUTENOTE_CURRENCY,
                   paymentMethod: rnTx.paymentMethod,
                   accessGranted: true,
@@ -9823,8 +9970,15 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
                 }),
               }).catch(() => {});
             }
-          } else if (gw.ok && gw.status !== 'pending') {
+          } else if (gw.ok && gw.status === 'paid') {
+            rnTx.status = 'failed';
+            rnTx.failureReason = `Payment verification failed: Lipila response did not match K${expectedAmount} ${ROUTENOTE_CURRENCY} requirements.`;
+            rnTx.statusMessage = rnTx.failureReason;
+            rnTx.updatedAt = nowIso;
+            await saveRouteNoteTransaction(rnTx);
+          } else if (gw.ok && isLipilaTerminalFailureStatus(gw.status)) {
             rnTx.status = gw.status;
+            rnTx.providerTransactionId = gw.providerTransactionId || providerTxId || rnTx.providerTransactionId;
             rnTx.failureReason = gw.message || `Payment ${gw.status}.`;
             rnTx.statusMessage = rnTx.failureReason;
             rnTx.updatedAt = nowIso;
@@ -10361,21 +10515,15 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
     // Never downgrade an already verified paid transaction
     if (tx.status !== 'paid') {
-      const isTerminalFail =
-        gw.status === 'insufficient_funds' ||
-        gw.status === 'declined' ||
-        gw.status === 'cancelled' ||
-        gw.status === 'timeout' ||
-        gw.status === 'failed';
-      tx.status = gw.status;
-      tx.providerTransactionId = gw.providerTransactionId || tx.providerTransactionId;
-      tx.statusMessage = gw.message;
-      tx.failureReason = isTerminalFail ? gw.message : undefined;
-      tx.gatewayResponse = gw.raw;
-      tx.updatedAt = nowIso;
-      if (gw.status === 'paid' && gw.currency === 'ZMW' && gw.amount >= expectedTxAmount && gw.providerTransactionId) {
+      if (isLipilaGatewayPaymentVerified(gw, expectedTxAmount, 'ZMW')) {
+        tx.status = 'paid';
+        tx.providerTransactionId = gw.providerTransactionId || tx.providerTransactionId;
+        tx.statusMessage = gw.message || 'Confirmed by Lipila.';
+        tx.failureReason = undefined;
+        tx.gatewayResponse = gw.raw;
         tx.verifiedAt = tx.verifiedAt || nowIso;
         tx.workflowStatus = 'PAYMENT_SUCCESSFUL';
+        tx.updatedAt = nowIso;
         tx.uploadAuthProof =
           tx.uploadAuthProof ||
           mintUploadAuthToken({
@@ -10388,7 +10536,21 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             currency: 'ZMW',
             verifiedAt: tx.verifiedAt,
           });
+      } else if (gw.status === 'paid') {
+        tx.status = 'failed';
+        tx.workflowStatus = 'PAYMENT_FAILED';
+        tx.failureReason = `Payment verification failed: Lipila response did not match K${expectedTxAmount} ZMW requirements.`;
+        tx.statusMessage = tx.failureReason;
+        tx.gatewayResponse = gw.raw;
+        tx.updatedAt = nowIso;
       } else {
+        const isTerminalFail = isLipilaTerminalFailureStatus(gw.status);
+        tx.status = gw.status;
+        tx.providerTransactionId = gw.providerTransactionId || tx.providerTransactionId;
+        tx.statusMessage = gw.message;
+        tx.failureReason = isTerminalFail ? gw.message : undefined;
+        tx.gatewayResponse = gw.raw;
+        tx.updatedAt = nowIso;
         tx.workflowStatus = isTerminalFail ? 'PAYMENT_FAILED' : 'PENDING_PAYMENT';
       }
       ledger.transactions[referenceId] = tx;
@@ -10708,8 +10870,10 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         searchUrl.searchParams.set('part', 'snippet');
         searchUrl.searchParams.set('type', 'video');
         searchUrl.searchParams.set('videoEmbeddable', 'true');
-        searchUrl.searchParams.set('maxResults', '40');
+        searchUrl.searchParams.set('maxResults', '50');
         searchUrl.searchParams.set('q', searchQuery);
+        const isGenericDiscovery = !searchQuery || searchQuery.toLowerCase() === 'zambian music video official';
+        searchUrl.searchParams.set('order', isGenericDiscovery ? 'date' : 'relevance');
         if (!ytToken && apiKey) {
           searchUrl.searchParams.set('key', apiKey);
         }
@@ -10772,7 +10936,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
                   const firstKey = ytDiscoverCache.keys().next().value;
                   if (firstKey) ytDiscoverCache.delete(firstKey);
                 }
-                ytDiscoverCache.set(cacheKey, { expiresAt: Date.now() + 5 * 60 * 1000, videos: formatted });
+                ytDiscoverCache.set(cacheKey, { expiresAt: Date.now() + 60 * 1000, videos: formatted });
                 return { source: 'youtube_api_v3', videos: formatted };
               }
             }
@@ -10788,10 +10952,11 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       {
         headers: {
           'User-Agent':
-            'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
           'Accept-Language': 'en-US,en;q=0.9',
+          Cookie: 'CONSENT=YES+cb.20210328-17-p0.en+FX+471',
         },
-        signal: AbortSignal.timeout(7_000),
+        signal: AbortSignal.timeout(8_000),
       }
     );
 
@@ -10803,7 +10968,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const initialData = extractYtInitialData(html);
     const discovered: DiscoveredYouTubeVideo[] = [];
     if (initialData) {
-      collectVideoRenderers(initialData, discovered, new Set<string>());
+      collectVideoRenderers(initialData, discovered, new Set<string>(), 60);
     }
 
     if (discovered.length > 0) {
@@ -10811,7 +10976,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         const firstKey = ytDiscoverCache.keys().next().value;
         if (firstKey) ytDiscoverCache.delete(firstKey);
       }
-      ytDiscoverCache.set(cacheKey, { expiresAt: Date.now() + 5 * 60 * 1000, videos: discovered });
+      ytDiscoverCache.set(cacheKey, { expiresAt: Date.now() + 60 * 1000, videos: discovered });
     }
 
     return { source: 'youtube_live', videos: discovered };
@@ -10834,6 +10999,26 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const apiKey = getEffectiveYouTubeConfig().apiKey || '';
 
     try {
+      const looksLikeChannelQuery =
+        /^@[a-zA-Z0-9._-]{2,}$/.test(rawQ) ||
+        /(?:youtube\.com|youtu\.be)\/(?:@|channel\/UC|c\/|user\/)/i.test(rawQ);
+      if (looksLikeChannelQuery) {
+        const chResult = await fetchYouTubeChannelVideos(rawQ, {
+          bypassCache: isRefresh,
+          maxResults: 50,
+        });
+        if (chResult.videos.length > 0) {
+          res.json({
+            query: rawQ,
+            source: chResult.source,
+            randomized: false,
+            channel: chResult.channel,
+            videos: chResult.videos,
+          });
+          return;
+        }
+      }
+
       let chosenQueries: string[];
       if (isRandom && (!rawQ || rawQ.toLowerCase() === 'zambian music video official')) {
         const shuffledQueries = [...ZAMBIAN_DISCOVERY_QUERIES].sort(() => Math.random() - 0.5);
@@ -11320,7 +11505,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         const collectedIds: string[] = [];
         const seenIds = new Set<string>();
         let pageToken = '';
-        for (let page = 0; page < 8; page++) {
+        for (let page = 0; page < 10; page++) {
           const playlistUrl = new URL('https://www.googleapis.com/youtube/v3/playlistItems');
           playlistUrl.searchParams.set('part', 'snippet,contentDetails');
           playlistUrl.searchParams.set('playlistId', uploadsPlaylistId);
@@ -11340,7 +11525,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             }
           }
           pageToken = typeof plData?.nextPageToken === 'string' ? plData.nextPageToken : '';
-          if (!pageToken || collectedIds.length >= 250) break;
+          if (!pageToken || collectedIds.length >= 500) break;
         }
 
         if (collectedIds.length > 0) {
@@ -11390,7 +11575,47 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           }
 
           if (formattedAll.length > 0) {
-            officialVideosCache.expiresAt = Date.now() + 45 * 1000;
+            const derivedChannelId = uploadsPlaylistId.startsWith('UU') ? `UC${uploadsPlaylistId.slice(2)}` : '';
+            if (/^UC[a-zA-Z0-9_-]{16,36}$/.test(derivedChannelId)) {
+              try {
+                const feedRes = await fetch(
+                  `https://www.youtube.com/feeds/videos.xml?channel_id=${encodeURIComponent(derivedChannelId)}`,
+                  { signal: AbortSignal.timeout(5_000) }
+                );
+                if (feedRes.ok) {
+                  const xml = await feedRes.text();
+                  const existingIds = new Set(formattedAll.map((v) => v.youtubeId));
+                  const entries = xml.split('<entry>').slice(1, 51);
+                  const newestFromRss: DiscoveredYouTubeVideo[] = [];
+                  for (const entry of entries) {
+                    const ytId = entry.match(/<yt:videoId>([a-zA-Z0-9_-]{11})<\/yt:videoId>/i)?.[1];
+                    if (!ytId || existingIds.has(ytId)) continue;
+                    existingIds.add(ytId);
+                    const tMatch = entry.match(/<title>([\s\S]*?)<\/title>/i);
+                    const pubMatch = entry.match(/<published>([^<]+)<\/published>/i);
+                    const viewsMatch = entry.match(/statistics\s+views=["'](\d+)["']/i);
+                    newestFromRss.push({
+                      youtubeId: ytId,
+                      title: tMatch?.[1] ? decodeBasicHtmlEntities(tMatch[1]) : 'Zedvevo Video',
+                      description: '',
+                      thumbnailUrl: `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`,
+                      channelTitle,
+                      publishedAt: pubMatch?.[1] ? pubMatch[1].slice(0, 10) : '',
+                      duration: '',
+                      viewCount: viewsMatch?.[1] ? Number(viewsMatch[1]) || 0 : 0,
+                      likeCount: 0,
+                      privacyStatus: 'public',
+                    });
+                  }
+                  if (newestFromRss.length > 0) {
+                    formattedAll.unshift(...newestFromRss);
+                  }
+                }
+              } catch {
+                // Non-fatal RSS real-time prepend
+              }
+            }
+            officialVideosCache.expiresAt = Date.now() + 30 * 1000;
             officialVideosCache.videos = formattedAll;
             res.json({
               channelHandle: activeHandle,
@@ -11425,7 +11650,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         const discovered: DiscoveredYouTubeVideo[] = [];
         const seen = new Set<string>();
         if (initialData) {
-          collectVideoRenderers(initialData, discovered, seen, 250);
+          collectVideoRenderers(initialData, discovered, seen, 400);
         }
         // Enrich with YouTube RSS feed so newly uploaded videos appear immediately
         if (resolvedChannelId) {
@@ -11466,7 +11691,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           ...v,
           channelTitle: v.channelTitle && v.channelTitle !== 'YouTube' ? v.channelTitle : resolvedTitle,
         }));
-        officialVideosCache.expiresAt = Date.now() + 45 * 1000;
+        officialVideosCache.expiresAt = Date.now() + 30 * 1000;
         officialVideosCache.videos = normalizedVideos;
         res.json({
           channelHandle: activeHandle,
@@ -11854,8 +12079,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
     }
 
-    // 3. Optional public Atom XML feed enrichment when channelId is known and videos are still empty
-    if (videos.length === 0 && /^UC[a-zA-Z0-9_-]{16,36}$/.test(resolvedChannelId)) {
+    // 3. Always check public Atom XML feed when channelId is known so brand-new uploads appear immediately
+    if (/^UC[a-zA-Z0-9_-]{16,36}$/.test(resolvedChannelId)) {
       try {
         const feedRes = await fetch(
           `https://www.youtube.com/feeds/videos.xml?channel_id=${encodeURIComponent(resolvedChannelId)}`,
@@ -11864,8 +12089,10 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         if (feedRes.ok) {
           const xml = await feedRes.text();
           const authorMatch = xml.match(/<title>([^<]+)<\/title>/i);
-          if (authorMatch?.[1]) resolvedTitle = decodeBasicHtmlEntities(authorMatch[1]);
-          const entries = xml.split('<entry>').slice(1, maxResults + 1);
+          if (authorMatch?.[1] && (!resolvedTitle || resolvedTitle === 'YouTube')) {
+            resolvedTitle = decodeBasicHtmlEntities(authorMatch[1]);
+          }
+          const entries = xml.split('<entry>').slice(1, Math.max(maxResults, 50) + 1);
           const feedVideos: DiscoveredYouTubeVideo[] = [];
           for (const entry of entries) {
             const vidMatch = entry.match(/<yt:videoId>([a-zA-Z0-9_-]{11})<\/yt:videoId>/i);
@@ -11888,8 +12115,16 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             });
           }
           if (feedVideos.length > 0) {
-            videos = feedVideos;
-            source = 'youtube_rss_feed';
+            if (videos.length === 0) {
+              videos = feedVideos;
+              source = 'youtube_rss_feed';
+            } else {
+              const existingIds = new Set(videos.map((v) => v.youtubeId));
+              const newlyUploaded = feedVideos.filter((v) => !existingIds.has(v.youtubeId));
+              if (newlyUploaded.length > 0) {
+                videos = [...newlyUploaded, ...videos].slice(0, maxResults);
+              }
+            }
           }
         }
       } catch {
@@ -15117,7 +15352,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   const SITE_VIEWS_DB_ID = 'site_views_ledger';
   const SITE_METRICS_SUMMARY_DB_ID = 'site_metrics';
   const SITE_VIEWS_SYNC_TTL_MS = 5_000;
-  const ACTIVE_VISITOR_WINDOW_MS = 60_000;
+  const ACTIVE_VISITOR_WINDOW_MS = 180_000;
   let inMemorySiteMetrics: SiteMetricsStore | null = null;
   let lastSiteViewsDbPullAt = 0;
   let siteViewsWriteQueue: Promise<void> = Promise.resolve();
@@ -15245,7 +15480,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
   function pruneSiteMetricsMaps(store: SiteMetricsStore): void {
     const now = Date.now();
-    // 60-second active heartbeat window (client pings every 15s + sendBeacon on tab close)
+    // 3-minute active heartbeat window (client pings every 15s + sendBeacon on actual tab close)
     const activeCutoff = now - ACTIVE_VISITOR_WINDOW_MS;
     for (const [k, leftTs] of recentlyLeftSessions.entries()) {
       if (now - leftTs > 180_000) recentlyLeftSessions.delete(k);
@@ -15324,6 +15559,14 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       let merged = local;
       if (remoteLedger) {
         merged = mergeSiteMetricsStores(merged, normalizeSiteMetricsRaw(remoteLedger as Partial<SiteMetricsStore>));
+        if (remoteSummary) {
+          const summaryNorm = normalizeSiteMetricsRaw(remoteSummary as Partial<SiteMetricsStore>);
+          for (const [k, v] of Object.entries(summaryNorm.recentSessions)) {
+            const leftAt = recentlyLeftSessions.get(k) || 0;
+            if (v <= leftAt) continue;
+            merged.recentSessions[k] = Math.max(merged.recentSessions[k] || 0, v);
+          }
+        }
       } else if (remoteSummary) {
         merged = mergeSiteMetricsStores(merged, normalizeSiteMetricsRaw(remoteSummary as Partial<SiteMetricsStore>));
       }
@@ -15537,7 +15780,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
     const prevActiveCount = Object.keys(store.recentSessions).length;
     const prevSessionTs = store.recentSessions[sessionKey] || 0;
-    const shouldSyncHeartbeat = !prevSessionTs || now - prevSessionTs >= 25_000;
+    const shouldSyncHeartbeat = !prevSessionTs || now - prevSessionTs >= 12_000;
     store.recentSessions[sessionKey] = now;
     store.dayKey = todayKey;
     const nextActiveCount = Object.keys(store.recentSessions).length;
@@ -15616,8 +15859,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const sessionKey = safeSessionId || safeTabId;
     const tabKey = safeTabId || sessionKey;
 
+    const explicitClose = rawBody.explicitClose === true;
     let shouldRemoveVisitor = false;
-    if (sessionKey) {
+    if (explicitClose && sessionKey) {
       const tabs = activeTabsByVisitor.get(sessionKey);
       if (tabs) {
         tabs.delete(tabKey);
@@ -16695,8 +16939,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       };
     }
 
-    if (gw.currency !== 'ZMW' || gw.amount < amountZmw || !gw.providerTransactionId) {
-      const mismatchMsg = 'Payment verification failed: currency or amount mismatch from Lipila gateway.';
+    if (!isLipilaGatewayPaymentVerified(gw, amountZmw, 'ZMW')) {
+      const mismatchMsg = 'Payment verification failed: currency, amount, or transaction id mismatch from Lipila gateway.';
       if (useLedgerFallback || !regRef) {
         updateLedgerRegistrationStatus(referenceId, 'failed', gw.providerTransactionId || '', mismatchMsg);
       } else {
@@ -17000,8 +17244,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return { ok: true, status: gw.status, verified: false, message: gw.message };
     }
 
-    if (gw.currency !== 'ZMW' || gw.amount < amountZmw || !gw.providerTransactionId) {
-      const mismatchMsg = 'Payment verification rejected: amount or currency mismatch from Lipila gateway.';
+    if (!isLipilaGatewayPaymentVerified(gw, amountZmw, 'ZMW')) {
+      const mismatchMsg = 'Payment verification rejected: amount, currency, or transaction id mismatch from Lipila gateway.';
       if (useLedgerFallback || !txRef) {
         updateLedgerTransactionStatus(referenceId, 'failed', gw.providerTransactionId || '', mismatchMsg);
       } else {
@@ -19850,6 +20094,65 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
                 });
                 return;
               }
+              if (matchedTx.status === 'pending') {
+                await hydrateSupabaseSecretConfig(req.authToken).catch(() => {});
+                const lipilaCfg = getEffectiveLipilaConfig();
+                if (lipilaCfg.apiKey && lipilaCfg.verificationMode !== 'strict_webhook') {
+                  const expectedTxAmt =
+                    Number.isFinite(Number(matchedTx.amount)) && Number(matchedTx.amount) > 0
+                      ? Number(matchedTx.amount)
+                      : requiredFee;
+                  const gw = await queryLipilaGatewayTransaction(
+                    refCandidate,
+                    expectedTxAmt,
+                    matchedTx.providerTransactionId
+                  );
+                  const nowIso = new Date().toISOString();
+                  if (isLipilaGatewayPaymentVerified(gw, expectedTxAmt, 'ZMW')) {
+                    matchedTx.status = 'paid';
+                    matchedTx.workflowStatus = 'PAYMENT_SUCCESSFUL';
+                    matchedTx.failureReason = undefined;
+                    matchedTx.providerTransactionId = gw.providerTransactionId;
+                    matchedTx.verifiedAt = nowIso;
+                    matchedTx.updatedAt = nowIso;
+                    matchedTx.statusMessage = 'Payment confirmed by Lipila.';
+                    matchedTx.gatewayResponse = gw.raw;
+                    const ledger = readLedger();
+                    ledger.transactions[matchedTx.paymentReference] = matchedTx;
+                    writeLedger(ledger);
+                    await saveLipilaTxToSupabase(matchedTx, undefined, req.authToken).catch(() => {});
+                    await persistLipilaTxToFirestore(matchedTx, req.authToken).catch(() => {});
+                    broadcastPaymentSync(matchedTx);
+                  } else if (gw.ok && gw.status === 'paid') {
+                    matchedTx.status = 'failed';
+                    matchedTx.workflowStatus = 'PAYMENT_FAILED';
+                    matchedTx.failureReason = `Payment verification failed: Lipila response did not match K${expectedTxAmt} ZMW requirements.`;
+                    matchedTx.statusMessage = matchedTx.failureReason;
+                    matchedTx.updatedAt = nowIso;
+                    matchedTx.gatewayResponse = gw.raw;
+                    const ledger = readLedger();
+                    ledger.transactions[matchedTx.paymentReference] = matchedTx;
+                    writeLedger(ledger);
+                    await saveLipilaTxToSupabase(matchedTx, undefined, req.authToken).catch(() => {});
+                    await persistLipilaTxToFirestore(matchedTx, req.authToken).catch(() => {});
+                    broadcastPaymentSync(matchedTx);
+                  } else if (gw.ok && isLipilaTerminalFailureStatus(gw.status)) {
+                    matchedTx.status = gw.status;
+                    matchedTx.workflowStatus = 'PAYMENT_FAILED';
+                    matchedTx.failureReason = gw.message || `Payment ${gw.status}.`;
+                    matchedTx.statusMessage = matchedTx.failureReason;
+                    matchedTx.providerTransactionId = gw.providerTransactionId || matchedTx.providerTransactionId;
+                    matchedTx.updatedAt = nowIso;
+                    matchedTx.gatewayResponse = gw.raw;
+                    const ledger = readLedger();
+                    ledger.transactions[matchedTx.paymentReference] = matchedTx;
+                    writeLedger(ledger);
+                    await saveLipilaTxToSupabase(matchedTx, undefined, req.authToken).catch(() => {});
+                    await persistLipilaTxToFirestore(matchedTx, req.authToken).catch(() => {});
+                    broadcastPaymentSync(matchedTx);
+                  }
+                }
+              }
               if (matchedTx.status !== 'paid' || !matchedTx.verifiedAt) {
                 res.status(402).json({
                   error:
@@ -21129,11 +21432,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       })
       .filter((u): u is NonNullable<typeof u> => Boolean(u));
 
-    const [lipilaLedger, contributionTxs, membershipTxs, routeNoteTxs] = await Promise.all([
+    const [lipilaLedger, contributionTxs, membershipTxs, routeNoteTxs, serverAuditLogs] = await Promise.all([
       mergeLedgerWithSupabase(req.authToken, sbToken),
       listAllContributionTxs(sbToken).catch(() => []),
       listAllMembershipTxs(sbToken).catch(() => []),
       listAllRouteNoteTransactions(sbToken).catch(() => []),
+      getAllServerAuditLogs(true, sbToken).catch(() => ({ activityLogs: [], adminLogs: [] })),
     ]);
     const lipilaPaymentRows = Object.values(lipilaLedger.transactions || {}).map((t) => ({
       id: t.paymentReference || t.id,
@@ -21278,6 +21582,10 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       const id = String(a?.id || '').trim();
       if (id) mergedActivityMap.set(id, { ...a });
     }
+    for (const a of serverAuditLogs.activityLogs) {
+      const id = String(a?.id || '').trim();
+      if (id && !mergedActivityMap.has(id)) mergedActivityMap.set(id, { ...a });
+    }
     for (const a of localActivities) mergedActivityMap.set(a.id, { ...a });
     const activityLogsSorted = Array.from(mergedActivityMap.values()).sort(
       (a, b) => new Date(String(b.timestamp || b.createdAt || 0)).getTime() - new Date(String(a.timestamp || a.createdAt || 0)).getTime()
@@ -21318,7 +21626,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       payments: ledgerTransactions,
       uploads: [],
       reports: [],
-      adminLogs: [],
+      adminLogs: serverAuditLogs.adminLogs,
       activityLogs: activityLogsSorted.slice(0, 400),
     });
   }));
@@ -22589,13 +22897,26 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
 
+    await hydrateSupabaseSecretConfig(req.authToken).catch(() => {});
+    const lipilaCfg = getEffectiveLipilaConfig();
+    if (!lipilaCfg.apiKey) {
+      res.status(503).json({
+        status: 'pending',
+        verified: false,
+        paymentReference: tx.paymentReference,
+        error: 'Lipila.io live credentials are not configured on the server.',
+      });
+      return;
+    }
+
     const gw = await queryLipilaGatewayTransaction(referenceId, tx.amount, tx.providerTransactionId);
     const nowIso = new Date().toISOString();
-    if (gw.ok && gw.status === 'paid' && gw.amount >= tx.amount) {
+    if (isLipilaGatewayPaymentVerified(gw, tx.amount, 'ZMW')) {
       tx.status = 'paid';
       tx.providerTransactionId = gw.providerTransactionId || tx.providerTransactionId;
       tx.verifiedAt = nowIso;
       tx.updatedAt = nowIso;
+      tx.failureReason = undefined;
       tx.statusMessage = 'Membership payment confirmed!';
       await saveMembershipTransaction(tx);
       const membership = await activateArtistMembership({
@@ -22634,8 +22955,24 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
 
-    if (gw.ok && gw.status !== 'pending') {
+    if (gw.ok && gw.status === 'paid') {
+      tx.status = 'failed';
+      tx.failureReason = `Payment verification failed: Lipila response did not match K${tx.amount} ZMW requirements.`;
+      tx.statusMessage = tx.failureReason;
+      tx.updatedAt = nowIso;
+      await saveMembershipTransaction(tx);
+      res.status(400).json({
+        status: 'failed',
+        verified: false,
+        failureReason: tx.failureReason,
+        paymentReference: tx.paymentReference,
+      });
+      return;
+    }
+
+    if (gw.ok && isLipilaTerminalFailureStatus(gw.status)) {
       tx.status = gw.status;
+      tx.providerTransactionId = gw.providerTransactionId || tx.providerTransactionId;
       tx.failureReason = gw.message || `Payment ${gw.status}.`;
       tx.statusMessage = tx.failureReason;
       tx.updatedAt = nowIso;
@@ -22706,13 +23043,18 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
     const sbToken = extractSupabaseToken(req);
-    let [entitlement, transactions] = await Promise.all([
+    const isAdminCaller = isVerifiedAdminRequest(req);
+    const [entitlementInit, transactionsInit, pricing] = await Promise.all([
       getRouteNoteEntitlement(req.uid, sbToken),
       listUserRouteNoteTransactions(req.uid, sbToken),
+      getDynamicUploadPricing(sbToken, false),
     ]);
+    let entitlement = entitlementInit;
+    let transactions = transactionsInit;
+    const activeDistributionFeeZmw = pricing.distributionFeeZmw;
 
-    // Auto-recheck any RouteNote payment that was previously marked failed by the old generic ASP.NET GET header error
-    const recoverableTxs = !(entitlement && entitlement.accessGranted)
+    // Auto-recheck any payment that was previously marked failed by the old generic ASP.NET GET header error
+    const recoverableTxs = !isAdminCaller && !(entitlement && entitlement.accessGranted)
       ? transactions
           .filter(
             (t) =>
@@ -22727,34 +23069,44 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     if (recoverableTxs.length > 0) {
       let updatedAny = false;
       for (const tx of recoverableTxs) {
+        const expectedAmount =
+          Number.isFinite(Number(tx.amount)) && Number(tx.amount) > 0
+            ? Number(tx.amount)
+            : ROUTENOTE_ACCESS_FEE_ZMW;
         const gw = await queryLipilaGatewayTransaction(
           tx.paymentReference,
-          ROUTENOTE_ACCESS_FEE_ZMW,
+          expectedAmount,
           tx.providerTransactionId
         ).catch(() => null);
         if (!gw || !gw.ok) continue;
         const nowIso = new Date().toISOString();
         if (
-          gw.status === 'paid' &&
-          gw.amount >= ROUTENOTE_ACCESS_FEE_ZMW &&
           tx.currency.toUpperCase() === ROUTENOTE_CURRENCY &&
-          (!gw.currency || gw.currency.toUpperCase() === ROUTENOTE_CURRENCY)
+          isLipilaGatewayPaymentVerified(gw, expectedAmount, ROUTENOTE_CURRENCY)
         ) {
           tx.status = 'paid';
           tx.providerTransactionId = gw.providerTransactionId || tx.providerTransactionId;
           tx.failureReason = undefined;
           tx.verifiedAt = nowIso;
           tx.updatedAt = nowIso;
-          tx.statusMessage = 'RouteNote K150 payment verified by Lipila. Permanent access unlocked!';
+          tx.statusMessage = `Distribution K${expectedAmount} payment verified by Lipila. Permanent access unlocked!`;
           await saveRouteNoteTransaction(tx, sbToken);
           const grantRes = await grantPermanentRouteNoteAccessFromVerifiedPayment({
             tx,
             providerTransactionId: tx.providerTransactionId,
+            expectedAmount,
             sbToken,
           });
           if (grantRes.ok && grantRes.entitlement) {
             entitlement = grantRes.entitlement;
           }
+          updatedAny = true;
+        } else if (gw.status === 'paid') {
+          tx.status = 'failed';
+          tx.failureReason = `Payment verification failed: Lipila response did not match K${expectedAmount} ${ROUTENOTE_CURRENCY} requirements.`;
+          tx.statusMessage = tx.failureReason;
+          tx.updatedAt = nowIso;
+          await saveRouteNoteTransaction(tx, sbToken);
           updatedAny = true;
         } else if (gw.status === 'pending') {
           tx.status = 'pending';
@@ -22782,7 +23134,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
     }
 
-    const accessGranted = Boolean(entitlement && entitlement.accessGranted);
+    const accessGranted = Boolean(isAdminCaller || (entitlement && entitlement.accessGranted));
     const pendingTransaction = !accessGranted
       ? transactions.find((t) => t.status === 'pending') || null
       : null;
@@ -22793,18 +23145,22 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         ? 'PENDING'
         : 'UNPAID';
 
-    const statusLabel =
-      accessState === 'VERIFIED'
+    const statusLabel = isAdminCaller
+      ? 'VERIFIED — ADMIN FREE ACCESS ACTIVE'
+      : accessState === 'VERIFIED'
         ? 'VERIFIED — PERMANENT ACCESS ACTIVE'
         : accessState === 'PENDING'
           ? 'PAYMENT PROCESSING — PLEASE WAIT'
-          : 'PAYMENT REQUIRED — K150 ONCE';
+          : activeDistributionFeeZmw <= 0
+            ? 'FREE ACCESS — CLICK TO UNLOCK'
+            : `PAYMENT REQUIRED — K${activeDistributionFeeZmw} ONCE`;
 
     res.json({
       accessState,
       statusLabel,
       accessGranted,
-      feeZmw: ROUTENOTE_ACCESS_FEE_ZMW,
+      isAdminFree: isAdminCaller,
+      feeZmw: activeDistributionFeeZmw,
       currency: ROUTENOTE_CURRENCY,
       portalUrl: ROUTENOTE_PORTAL_URL,
       entitlement,
@@ -22820,8 +23176,25 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
     const sbToken = extractSupabaseToken(req);
 
+    // Verified administrators always receive free permanent access to Music Distribution
+    if (isVerifiedAdminRequest(req)) {
+      res.json({
+        configured: true,
+        alreadyUnlocked: true,
+        adminBypass: true,
+        status: 'paid',
+        amount: 0,
+        currency: ROUTENOTE_CURRENCY,
+        message: 'Administrator accounts have free permanent access to Music Distribution.',
+      });
+      return;
+    }
+
     // Block double charging when permanent entitlement is already active
-    const existingEntitlement = await getRouteNoteEntitlement(req.uid, sbToken);
+    const [existingEntitlement, pricing] = await Promise.all([
+      getRouteNoteEntitlement(req.uid, sbToken),
+      getDynamicUploadPricing(sbToken, true),
+    ]);
     if (existingEntitlement?.accessGranted) {
       res.status(409).json({
         alreadyUnlocked: true,
@@ -22829,6 +23202,28 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         status: 'paid',
         error: 'Your Zedvevo Music Distribution permanent access is already active. No second payment is required.',
         message: 'Your Zedvevo Music Distribution permanent access is already active.',
+      });
+      return;
+    }
+
+    const activeFeeZmw = pricing.distributionFeeZmw;
+    if (!Number.isFinite(activeFeeZmw) || activeFeeZmw <= 0) {
+      const freeEntitlement = await grantFreeDistributionAccess({
+        userId: req.uid,
+        artistId: req.uid,
+        userEmail: req.userEmail || '',
+        displayName: String((req.body || {})?.customerName || req.userEmail?.split('@')[0] || 'Artist').slice(0, 120),
+        sbToken,
+      });
+      res.json({
+        configured: true,
+        alreadyUnlocked: true,
+        freeUnlock: true,
+        entitlement: freeEntitlement,
+        status: 'paid',
+        amount: 0,
+        currency: ROUTENOTE_CURRENCY,
+        message: 'Music Distribution access unlocked for free!',
       });
       return;
     }
@@ -22879,7 +23274,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         callbackUrl,
         redirectUrl: `${appBase}/distribution?rnRef=${encodeURIComponent(paymentReference)}`,
         currency: ROUTENOTE_CURRENCY,
-        amount: ROUTENOTE_ACCESS_FEE_ZMW,
+        amount: activeFeeZmw,
         referenceId: paymentReference,
         customerEmail: safeEmail || 'artist@zedvevo.xyz',
         customerName: safeName,
@@ -22887,7 +23282,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         countryCode: safeCountryCode,
         countryName: safeCountryName,
         city: safeCity || undefined,
-        narration: `${ROUTENOTE_PAYMENT_DESCRIPTION} (K${ROUTENOTE_ACCESS_FEE_ZMW} ZMW · Artist ${req.uid})`,
+        narration: `${ROUTENOTE_PAYMENT_DESCRIPTION} (K${activeFeeZmw} ZMW · Artist ${req.uid})`,
       });
 
       if (!cardRes.ok) {
@@ -22901,7 +23296,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             displayName: safeName,
             purpose: ROUTENOTE_PAYMENT_PURPOSE,
             description: ROUTENOTE_PAYMENT_DESCRIPTION,
-            amount: ROUTENOTE_ACCESS_FEE_ZMW,
+            amount: activeFeeZmw,
             currency: ROUTENOTE_CURRENCY,
             paymentMethod: 'Visa / Mastercard',
             phoneNumber: cardPhone,
@@ -22932,7 +23327,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           displayName: safeName,
           purpose: ROUTENOTE_PAYMENT_PURPOSE,
           description: ROUTENOTE_PAYMENT_DESCRIPTION,
-          amount: ROUTENOTE_ACCESS_FEE_ZMW,
+          amount: activeFeeZmw,
           currency: ROUTENOTE_CURRENCY,
           paymentMethod: 'Visa / Mastercard',
           phoneNumber: cardPhone,
@@ -22949,12 +23344,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.json({
         configured: true,
         status: 'pending',
-        amount: ROUTENOTE_ACCESS_FEE_ZMW,
+        amount: activeFeeZmw,
         currency: ROUTENOTE_CURRENCY,
         paymentReference,
         providerTransactionId: cardRes.providerTransactionId,
         checkoutUrl: cardRes.checkoutUrl,
-        message: 'Complete your K150 Visa/Mastercard checkout to permanently unlock Music Distribution access.',
+        message: `Complete your K${activeFeeZmw} Visa/Mastercard checkout to permanently unlock Music Distribution access.`,
       });
       return;
     }
@@ -22981,7 +23376,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         },
         body: JSON.stringify({
           currency: ROUTENOTE_CURRENCY,
-          amount: ROUTENOTE_ACCESS_FEE_ZMW,
+          amount: activeFeeZmw,
           accountNumber: normalizedPhone,
           paymentType: mapMethodToLipilaType(mmMethod),
           referenceId: paymentReference,
@@ -22989,7 +23384,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           ...(callbackUrl ? { callbackUrl } : {}),
           ...(lipilaCfg.merchantId ? { merchantId: lipilaCfg.merchantId } : {}),
           ...(lipilaCfg.merchantChatId ? { merchantChatId: lipilaCfg.merchantChatId } : {}),
-          narration: `${ROUTENOTE_PAYMENT_DESCRIPTION} (K${ROUTENOTE_ACCESS_FEE_ZMW})`,
+          narration: `${ROUTENOTE_PAYMENT_DESCRIPTION} (K${activeFeeZmw})`,
         }),
         signal: AbortSignal.timeout(12_000),
       });
@@ -23013,7 +23408,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             displayName: safeName,
             purpose: ROUTENOTE_PAYMENT_PURPOSE,
             description: ROUTENOTE_PAYMENT_DESCRIPTION,
-            amount: ROUTENOTE_ACCESS_FEE_ZMW,
+            amount: activeFeeZmw,
             currency: ROUTENOTE_CURRENCY,
             paymentMethod: mmMethod,
             phoneNumber: normalizedPhone,
@@ -23029,7 +23424,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         res.status(response.status === 402 ? 402 : response.status).json({
           status: failStatus,
           paymentReference,
-          error: detailedErrorMsg || gatewayMsg || 'Lipila rejected the K150 Music Distribution payment request.',
+          error: detailedErrorMsg || gatewayMsg || `Lipila rejected the K${activeFeeZmw} Music Distribution payment request.`,
         });
         return;
       }
@@ -23046,7 +23441,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             displayName: safeName,
             purpose: ROUTENOTE_PAYMENT_PURPOSE,
             description: ROUTENOTE_PAYMENT_DESCRIPTION,
-            amount: ROUTENOTE_ACCESS_FEE_ZMW,
+            amount: activeFeeZmw,
             currency: ROUTENOTE_CURRENCY,
             paymentMethod: mmMethod,
             phoneNumber: normalizedPhone,
@@ -23068,7 +23463,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
 
       const merchantInstructions = String(
-        inner?.instructions || inner?.ussdPrompt || gatewayMsg || 'Approve the K150 Mobile Money prompt on your phone.'
+        inner?.instructions || inner?.ussdPrompt || gatewayMsg || `Approve the K${activeFeeZmw} Mobile Money prompt on your phone.`
       );
       await saveRouteNoteTransaction(
         {
@@ -23080,7 +23475,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           displayName: safeName,
           purpose: ROUTENOTE_PAYMENT_PURPOSE,
           description: ROUTENOTE_PAYMENT_DESCRIPTION,
-          amount: ROUTENOTE_ACCESS_FEE_ZMW,
+          amount: activeFeeZmw,
           currency: ROUTENOTE_CURRENCY,
           paymentMethod: mmMethod,
           phoneNumber: normalizedPhone,
@@ -23096,12 +23491,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.json({
         configured: true,
         status: 'pending',
-        amount: ROUTENOTE_ACCESS_FEE_ZMW,
+        amount: activeFeeZmw,
         currency: ROUTENOTE_CURRENCY,
         paymentReference,
         providerTransactionId: providerTxId || undefined,
         merchantInstructions,
-        message: 'Check your phone and enter your Mobile Money PIN to pay K150 and permanently unlock Music Distribution access.',
+        message: `Check your phone and enter your Mobile Money PIN to pay K${activeFeeZmw} and permanently unlock Music Distribution access.`,
       });
     } catch (err) {
       res.status(502).json({
@@ -23156,34 +23551,40 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
 
-    const gw = await queryLipilaGatewayTransaction(referenceId, ROUTENOTE_ACCESS_FEE_ZMW, tx.providerTransactionId);
+    const expectedAmount =
+      Number.isFinite(Number(tx.amount)) && Number(tx.amount) > 0
+        ? Number(tx.amount)
+        : ROUTENOTE_ACCESS_FEE_ZMW;
+    await hydrateSupabaseSecretConfig(req.authToken).catch(() => {});
+    const lipilaCfg = getEffectiveLipilaConfig();
+    if (!lipilaCfg.apiKey) {
+      res.status(503).json({
+        status: 'pending',
+        verified: false,
+        paymentReference: tx.paymentReference,
+        error: 'Lipila.io live credentials are not configured on the server.',
+      });
+      return;
+    }
+    const gw = await queryLipilaGatewayTransaction(referenceId, expectedAmount, tx.providerTransactionId);
     const nowIso = new Date().toISOString();
 
-    if (gw.ok && gw.status === 'paid' && gw.amount >= ROUTENOTE_ACCESS_FEE_ZMW) {
-      if (
-        tx.currency.toUpperCase() !== ROUTENOTE_CURRENCY ||
-        (gw.currency && gw.currency.toUpperCase() !== ROUTENOTE_CURRENCY)
-      ) {
-        res.status(400).json({
-          status: 'failed',
-          verified: false,
-          failureReason: `Currency mismatch. Expected ${ROUTENOTE_CURRENCY}.`,
-          paymentReference: tx.paymentReference,
-        });
-        return;
-      }
-
+    if (
+      tx.currency.toUpperCase() === ROUTENOTE_CURRENCY &&
+      isLipilaGatewayPaymentVerified(gw, expectedAmount, ROUTENOTE_CURRENCY)
+    ) {
       tx.status = 'paid';
       tx.providerTransactionId = gw.providerTransactionId || tx.providerTransactionId;
       tx.failureReason = undefined;
       tx.verifiedAt = nowIso;
       tx.updatedAt = nowIso;
-      tx.statusMessage = 'Music Distribution K150 payment verified by Lipila. Permanent access unlocked!';
+      tx.statusMessage = `Music Distribution K${expectedAmount} payment verified by Lipila. Permanent access unlocked!`;
       await saveRouteNoteTransaction(tx, sbToken);
 
       const grantRes = await grantPermanentRouteNoteAccessFromVerifiedPayment({
         tx,
         providerTransactionId: tx.providerTransactionId,
+        expectedAmount,
         sbToken,
       });
       if (!grantRes.ok) {
@@ -23197,7 +23598,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
 
       void sendWebPushToTopic('admin', {
-        title: `Distribution Unlocked: K${ROUTENOTE_ACCESS_FEE_ZMW} ZMW`,
+        title: `Distribution Unlocked: K${expectedAmount} ZMW`,
         body: `${tx.displayName || tx.userEmail} permanently unlocked Music Distribution access via ${tx.paymentMethod}.`,
         url: '/admin',
         category: 'payment',
@@ -23209,9 +23610,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         userId: tx.userId,
         targetType: 'routenote_access',
         affectedRecordId: tx.paymentReference,
-        details: `${tx.displayName || tx.userEmail} permanently unlocked Music Distribution access (K${ROUTENOTE_ACCESS_FEE_ZMW} ZMW) via ${tx.paymentMethod}.`,
+        details: `${tx.displayName || tx.userEmail} permanently unlocked Music Distribution access (K${expectedAmount} ZMW) via ${tx.paymentMethod}.`,
         newValues: JSON.stringify({
-          amount: ROUTENOTE_ACCESS_FEE_ZMW,
+          amount: expectedAmount,
           currency: ROUTENOTE_CURRENCY,
           method: tx.paymentMethod,
           accessGranted: true,
@@ -23230,7 +23631,24 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
 
-    if (gw.ok && gw.status !== 'pending') {
+    if (gw.ok && gw.status === 'paid') {
+      tx.status = 'failed';
+      tx.failureReason = `Payment verification failed: Lipila response did not match K${expectedAmount} ${ROUTENOTE_CURRENCY} requirements.`;
+      tx.statusMessage = tx.failureReason;
+      tx.updatedAt = nowIso;
+      await saveRouteNoteTransaction(tx, sbToken);
+      res.status(400).json({
+        status: 'failed',
+        verified: false,
+        amount: tx.amount,
+        currency: tx.currency,
+        failureReason: tx.failureReason,
+        paymentReference: tx.paymentReference,
+      });
+      return;
+    }
+
+    if (gw.ok && isLipilaTerminalFailureStatus(gw.status)) {
       tx.status = gw.status;
       tx.providerTransactionId = gw.providerTransactionId || tx.providerTransactionId;
       tx.failureReason = gw.message || `Payment ${gw.status}.`;
@@ -23281,10 +23699,11 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
     res.setHeader('Cache-Control', 'no-store, max-age=0');
     const sbToken = extractSupabaseToken(req);
-    const [entitlements, transactions, nativeTableConnected] = await Promise.all([
+    const [entitlements, transactions, nativeTableConnected, pricing] = await Promise.all([
       listRouteNoteEntitlements(sbToken),
       listAllRouteNoteTransactions(sbToken),
       isNativeRouteNoteTableAvailable(sbToken),
+      getDynamicUploadPricing(sbToken, true),
     ]);
 
     const paidTxs = transactions.filter((t) => t.status === 'paid');
@@ -23295,7 +23714,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
     res.json({
       nativeTableConnected,
-      feeZmw: ROUTENOTE_ACCESS_FEE_ZMW,
+      feeZmw: pricing.distributionFeeZmw,
       summary: {
         totalUnlockedArtists: entitlements.filter((e) => e.accessGranted).length,
         totalPaidPayments: paidTxs.length,
@@ -23530,7 +23949,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.status(403).json({ error: 'Administrator access required.' });
       return;
     }
-    const serverLogs = await getAllServerAuditLogs();
+    const sbToken = extractSupabaseToken(req);
+    const serverLogs = await getAllServerAuditLogs(true, sbToken);
     const localRecent = readServerActivityLogs().slice(0, 150);
     const mergedActivityMap = new Map<string, (typeof serverLogs.activityLogs)[number]>();
     for (const item of serverLogs.activityLogs) {
@@ -24095,17 +24515,30 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
 
+    await hydrateSupabaseSecretConfig().catch(() => {});
+    const lipilaCfg = getEffectiveLipilaConfig();
+    if (!lipilaCfg.apiKey) {
+      res.status(503).json({
+        status: 'pending',
+        verified: false,
+        paymentReference: tx.paymentReference,
+        error: 'Lipila.io live credentials are not configured on the server.',
+      });
+      return;
+    }
     const isCardContribution = /visa|mastercard|card/i.test(String(tx.method || ''));
     const expectedChargeAmount = isCardContribution
       ? Math.max(1, Math.round(tx.amountZmw * 100) / 100)
       : tx.localAmount;
+    const expectedCurrency = isCardContribution ? 'ZMW' : String(tx.currency || 'ZMW').toUpperCase();
     const gw = await queryLipilaGatewayTransaction(referenceId, expectedChargeAmount, tx.providerTransactionId);
     const nowIso = new Date().toISOString();
-    if (gw.ok && gw.status === 'paid' && gw.amount >= (isCardContribution ? expectedChargeAmount : Math.min(tx.localAmount, tx.amountZmw))) {
+    if (isLipilaGatewayPaymentVerified(gw, expectedChargeAmount, expectedCurrency)) {
       tx.status = 'paid';
       tx.providerTransactionId = gw.providerTransactionId || tx.providerTransactionId;
       tx.verifiedAt = nowIso;
       tx.updatedAt = nowIso;
+      tx.failureReason = undefined;
       tx.statusMessage = 'Thank you! Your contribution has been received.';
       await saveContributionTx(tx);
       void sendWebPushToTopic('admin', {
@@ -24143,8 +24576,24 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
 
-    if (gw.ok && gw.status !== 'pending') {
+    if (gw.ok && gw.status === 'paid') {
+      tx.status = 'failed';
+      tx.failureReason = `Payment verification failed: Lipila response did not match ${expectedCurrency} ${expectedChargeAmount} requirements.`;
+      tx.statusMessage = tx.failureReason;
+      tx.updatedAt = nowIso;
+      await saveContributionTx(tx);
+      res.status(400).json({
+        status: 'failed',
+        verified: false,
+        failureReason: tx.failureReason,
+        paymentReference: tx.paymentReference,
+      });
+      return;
+    }
+
+    if (gw.ok && isLipilaTerminalFailureStatus(gw.status)) {
       tx.status = gw.status;
+      tx.providerTransactionId = gw.providerTransactionId || tx.providerTransactionId;
       tx.failureReason = gw.message || `Contribution ${gw.status}.`;
       tx.statusMessage = tx.failureReason;
       tx.updatedAt = nowIso;
@@ -24603,6 +25052,7 @@ ${rssItems.join('\n')}
     extractLipilaErrorDetail,
     sendWebPushToTopic,
     recordServerActivityLog,
+    getDynamicUploadPricing,
   });
 
   app.use('/api', (_req: Request, res: Response) => {
