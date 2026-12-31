@@ -669,6 +669,42 @@ interface CachedCatalogSnapshot {
   awardNominees?: AwardNominee[];
 }
 
+interface BootCatalogPayload {
+  ok?: boolean;
+  authoritative?: boolean;
+  ts?: number;
+  tablesOk?: Record<string, boolean>;
+  artistProfiles?: ArtistProfile[];
+  profiles?: PublicProfile[];
+  tracks?: MusicTrack[];
+  albums?: AlbumItem[];
+  playlists?: PlaylistItem[];
+  videos?: VideoItem[];
+  podcasts?: PodcastShow[];
+  podcastEpisodes?: PodcastEpisode[];
+  awardsCampaigns?: AwardsCampaign[];
+  awardCategories?: AwardCategory[];
+  awardNominees?: AwardNominee[];
+  heroBanners?: HeroBanner[];
+  advertisements?: AdvertisementItem[];
+  ads?: AdCampaign[];
+  feedPosts?: FeedPost[];
+  weeklyTopSongs?: WeeklyTopSongEntry[];
+  appSettings?: Array<Record<string, unknown>>;
+}
+
+function readBootCatalog(): BootCatalogPayload | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = (window as unknown as { __ZEDVEVO_BOOT_CATALOG__?: unknown }).__ZEDVEVO_BOOT_CATALOG__;
+    if (!raw || typeof raw !== 'object') return null;
+    const payload = raw as BootCatalogPayload;
+    return payload.ok === false ? null : payload;
+  } catch {
+    return null;
+  }
+}
+
 function readCatalogCache(): CachedCatalogSnapshot {
   try {
     const raw = localStorage.getItem(CATALOG_CACHE_KEY);
@@ -1721,7 +1757,23 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   if (initialCacheRef.current === null) {
     initialCacheRef.current = readCatalogCache();
   }
+  const bootCatalogRef = useRef<BootCatalogPayload | null | undefined>(undefined);
+  if (bootCatalogRef.current === undefined) {
+    bootCatalogRef.current = readBootCatalog();
+  }
   const cachedInit = initialCacheRef.current;
+  const bootInit = bootCatalogRef.current;
+  const bootSettingsById = new Map<string, Record<string, unknown>>();
+  if (Array.isArray(bootInit?.appSettings)) {
+    for (const row of bootInit.appSettings) {
+      const rid = String(row?.id || '');
+      if (rid) bootSettingsById.set(rid, row);
+    }
+  }
+  const bootAdminSettings = bootSettingsById.get('admin_settings') as Partial<AdminSettings> | undefined;
+  const bootJingleSettings = bootSettingsById.get('jingle_settings') as Partial<JingleSettings> | undefined;
+  const bootAwardSettings = bootSettingsById.get('award_settings') as Partial<AwardSettings> | undefined;
+  const bootSiteMetricsRow = bootSettingsById.get('site_metrics');
 
   const initialUser = auth.currentUser;
   // Read cached auth profile synchronously on frame 0 even before Firebase Auth finishes restoring from IndexedDB
@@ -1729,15 +1781,33 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const initialEmailAdmin = Boolean(
     initialUser?.email && SUPER_ADMIN_EMAILS.has(initialUser.email.trim().toLowerCase())
   );
-  const hasAnyCachedCatalog = Boolean(
-    (cachedInit.tracks && cachedInit.tracks.length > 0) ||
-    (cachedInit.videos && cachedInit.videos.length > 0) ||
-    (cachedInit.albums && cachedInit.albums.length > 0) ||
-    (cachedInit.podcasts && cachedInit.podcasts.length > 0) ||
-    (cachedInit.profiles && cachedInit.profiles.length > 0) ||
-    (cachedInit.feedPosts && cachedInit.feedPosts.length > 0) ||
-    (cachedInit.heroBanners && cachedInit.heroBanners.length > 0)
+  const pickBootArray = <T,>(bootArr: T[] | undefined, cacheArr: T[] | undefined, tableKey: string): T[] => {
+    if (bootInit && Array.isArray(bootArr) && (bootInit.tablesOk?.[tableKey] !== false || bootArr.length > 0)) {
+      return bootArr;
+    }
+    return cacheArr || [];
+  };
+  const hasAnyBootCatalog = Boolean(
+    bootInit &&
+      ((bootInit.tracks && bootInit.tracks.length > 0) ||
+        (bootInit.videos && bootInit.videos.length > 0) ||
+        (bootInit.albums && bootInit.albums.length > 0) ||
+        (bootInit.podcasts && bootInit.podcasts.length > 0) ||
+        (bootInit.profiles && bootInit.profiles.length > 0) ||
+        (bootInit.feedPosts && bootInit.feedPosts.length > 0) ||
+        (bootInit.heroBanners && bootInit.heroBanners.length > 0))
   );
+  const hasAnyCachedCatalog =
+    hasAnyBootCatalog ||
+    Boolean(
+      (cachedInit.tracks && cachedInit.tracks.length > 0) ||
+      (cachedInit.videos && cachedInit.videos.length > 0) ||
+      (cachedInit.albums && cachedInit.albums.length > 0) ||
+      (cachedInit.podcasts && cachedInit.podcasts.length > 0) ||
+      (cachedInit.profiles && cachedInit.profiles.length > 0) ||
+      (cachedInit.feedPosts && cachedInit.feedPosts.length > 0) ||
+      (cachedInit.heroBanners && cachedInit.heroBanners.length > 0)
+    );
 
   const [authReady, setAuthReady] = useState(Boolean(initialUser || initialAuthCache));
   const [firebaseUser, setFirebaseUser] = useState<User | null>(initialUser);
@@ -1745,7 +1815,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [authModalMode, setAuthModalMode] = useState<'login' | 'register'>('login');
   const [currentProfile, setCurrentProfile] = useState<PublicProfile | null>(() => {
     if (initialUser) {
-      return initialAuthCache?.profile || buildImmediateFallbackProfile(initialUser, cachedInit.profiles || []);
+      return initialAuthCache?.profile || buildImmediateFallbackProfile(initialUser, pickBootArray(bootInit?.profiles, cachedInit.profiles, 'profiles'));
     }
     return initialAuthCache?.profile || null;
   });
@@ -1755,26 +1825,28 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   );
   const [loadingCatalog, setLoadingCatalog] = useState(!hasAnyCachedCatalog);
 
-  const [profiles, setProfiles] = useState<PublicProfile[]>(() => cachedInit.profiles || []);
-  const [artistProfiles, setArtistProfiles] = useState<ArtistProfile[]>(() => cachedInit.artistProfiles || []);
+  const [profiles, setProfiles] = useState<PublicProfile[]>(() => pickBootArray(bootInit?.profiles, cachedInit.profiles, 'profiles'));
+  const [artistProfiles, setArtistProfiles] = useState<ArtistProfile[]>(() => pickBootArray(bootInit?.artistProfiles, cachedInit.artistProfiles, 'artistProfiles'));
   const [allUsers, setAllUsers] = useState<UserPrivate[]>([]);
-  const [rawPublicTracks, setRawPublicTracks] = useState<MusicTrack[]>(() => cachedInit.tracks || []);
+  const [rawPublicTracks, setRawPublicTracks] = useState<MusicTrack[]>(() => pickBootArray(bootInit?.tracks, cachedInit.tracks, 'tracks'));
   const [myTracks, setMyTracks] = useState<MusicTrack[]>([]);
   const [allTracksAdmin, setAllTracksAdmin] = useState<MusicTrack[]>([]);
-  const [rawPublicAlbums, setRawPublicAlbums] = useState<AlbumItem[]>(() => cachedInit.albums || []);
+  const [rawPublicAlbums, setRawPublicAlbums] = useState<AlbumItem[]>(() => pickBootArray(bootInit?.albums, cachedInit.albums, 'albums'));
   const [myAlbums, setMyAlbums] = useState<AlbumItem[]>([]);
-  const [rawPublicPlaylists, setRawPublicPlaylists] = useState<PlaylistItem[]>(() => cachedInit.playlists || []);
+  const [rawPublicPlaylists, setRawPublicPlaylists] = useState<PlaylistItem[]>(() => pickBootArray(bootInit?.playlists, cachedInit.playlists, 'playlists'));
   const [myPlaylists, setMyPlaylists] = useState<PlaylistItem[]>([]);
-  const [rawPublicVideos, setRawPublicVideos] = useState<VideoItem[]>(() => cachedInit.videos || []);
+  const [rawPublicVideos, setRawPublicVideos] = useState<VideoItem[]>(() => pickBootArray(bootInit?.videos, cachedInit.videos, 'videos'));
   const [myVideos, setMyVideos] = useState<VideoItem[]>([]);
-  const [feedPosts, setFeedPosts] = useState<FeedPost[]>(() => cachedInit.feedPosts || []);
+  const [feedPosts, setFeedPosts] = useState<FeedPost[]>(() => pickBootArray(bootInit?.feedPosts, cachedInit.feedPosts, 'feedPosts'));
   const [fbEngagementByPost, setFbEngagementByPost] = useState<Record<string, { likesCount: number; commentsCount: number }>>({});
 
-  const [rawPodcasts, setRawPodcasts] = useState<PodcastShow[]>(() => cachedInit.podcasts || []);
+  const [rawPodcasts, setRawPodcasts] = useState<PodcastShow[]>(() => pickBootArray(bootInit?.podcasts, cachedInit.podcasts, 'podcasts'));
   const [rawPodcastEpisodes, setRawPodcastEpisodes] = useState<PodcastEpisode[]>(
-    () => cachedInit.podcastEpisodes || []
+    () => pickBootArray(bootInit?.podcastEpisodes, cachedInit.podcastEpisodes, 'podcastEpisodes')
   );
-  const [weeklyTopSongsStored, setWeeklyTopSongsStored] = useState<WeeklyTopSongEntry[]>([]);
+  const [weeklyTopSongsStored, setWeeklyTopSongsStored] = useState<WeeklyTopSongEntry[]>(
+    () => pickBootArray(bootInit?.weeklyTopSongs, undefined, 'weeklyTopSongs')
+  );
 
   const [officialYouTubeStatus, setOfficialYouTubeStatus] = useState<OfficialYouTubeStatus | null>(null);
   const [officialZedvevoVideos, setOfficialZedvevoVideos] = useState<YouTubeChannelVideo[]>(
@@ -1802,11 +1874,11 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, []);
 
   const [advertisements, setAdvertisements] = useState<AdvertisementItem[]>(
-    () => cachedInit.advertisements || []
+    () => pickBootArray(bootInit?.advertisements, cachedInit.advertisements, 'advertisements')
   );
   const [adAnalyticsEvents, setAdAnalyticsEvents] = useState<AdvertisementAnalyticEvent[]>([]);
-  const [ads, setAds] = useState<AdCampaign[]>([]);
-  const [heroBanners, setHeroBanners] = useState<HeroBanner[]>(() => cachedInit.heroBanners || []);
+  const [ads, setAds] = useState<AdCampaign[]>(() => pickBootArray(bootInit?.ads, undefined, 'ads'));
+  const [heroBanners, setHeroBanners] = useState<HeroBanner[]>(() => pickBootArray(bootInit?.heroBanners, cachedInit.heroBanners, 'heroBanners'));
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [uploadRecords, setUploadRecords] = useState<UploadRecord[]>([]);
@@ -1816,15 +1888,39 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [adminSettings, setAdminSettings] = useState<AdminSettings>(() => ({
     ...DEFAULT_SETTINGS,
     ...(cachedInit.adminSettings || {}),
+    ...(bootAdminSettings || {}),
   }));
-  const [serverSiteMetrics, setServerSiteMetrics] = useState<SiteMetrics>({
-    id: 'global',
-    totalViews: 0,
-    dailyViews: 0,
-    dayKey: new Date().toISOString().split('T')[0],
-    activeVisitors: 0,
+  const [serverSiteMetrics, setServerSiteMetrics] = useState<SiteMetrics>(() => {
+    const todayKey = new Date().toISOString().split('T')[0];
+    if (bootSiteMetricsRow) {
+      const dailyViews = bootSiteMetricsRow.dayKey === todayKey ? Math.max(0, Math.floor(Number(bootSiteMetricsRow.dailyViews) || 0)) : 0;
+      const uniqueVisitors = Math.max(0, Math.floor(Number(bootSiteMetricsRow.uniqueVisitors ?? bootSiteMetricsRow.registeredVisitors) || 0));
+      return {
+        id: 'global',
+        totalViews: Math.max(0, Math.floor(Number(bootSiteMetricsRow.totalViews) || 0)),
+        dailyViews,
+        yesterdayViews: Math.max(0, Math.floor(Number(bootSiteMetricsRow.yesterdayViews) || 0)),
+        weeklyViews: Math.max(0, Math.floor(Number(bootSiteMetricsRow.weeklyViews ?? dailyViews) || 0)),
+        monthlyViews: Math.max(0, Math.floor(Number(bootSiteMetricsRow.monthlyViews ?? dailyViews) || 0)),
+        registeredVisitors: uniqueVisitors,
+        uniqueVisitors,
+        activeVisitors: Math.max(0, Math.floor(Number(bootSiteMetricsRow.activeVisitors) || 0)),
+        dayKey: todayKey,
+        updatedAt: typeof bootSiteMetricsRow.updatedAt === 'string' ? bootSiteMetricsRow.updatedAt : new Date().toISOString(),
+      };
+    }
+    return {
+      id: 'global',
+      totalViews: 0,
+      dailyViews: 0,
+      dayKey: todayKey,
+      activeVisitors: 0,
+    };
   });
-  const [jingleSettings, setJingleSettings] = useState<JingleSettings>(DEFAULT_JINGLE_SETTINGS);
+  const [jingleSettings, setJingleSettings] = useState<JingleSettings>(() => ({
+    ...DEFAULT_JINGLE_SETTINGS,
+    ...(bootJingleSettings || {}),
+  }));
   const [audioProcessingJobs, setAudioProcessingJobs] = useState<AudioProcessingJob[]>([]);
   const [downloadRecords, setDownloadRecords] = useState<DownloadRecord[]>([]);
   const [streamingHistory, setStreamingHistory] = useState<StreamingHistoryEntry[]>(() =>
@@ -1859,15 +1955,18 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   >(null);
   const [sharedRouteEntity, setSharedRouteEntity] = useState<{ type: ShareContentType; id: string } | null>(null);
   const [awardsCampaigns, setAwardsCampaigns] = useState<AwardsCampaign[]>(
-    () => cachedInit.awardsCampaigns || []
+    () => pickBootArray(bootInit?.awardsCampaigns, cachedInit.awardsCampaigns, 'awardsCampaigns')
   );
   const [awardCategories, setAwardCategories] = useState<AwardCategory[]>(
-    () => cachedInit.awardCategories || []
+    () => pickBootArray(bootInit?.awardCategories, cachedInit.awardCategories, 'awardCategories')
   );
   const [awardNominees, setAwardNominees] = useState<AwardNominee[]>(
-    () => cachedInit.awardNominees || []
+    () => pickBootArray(bootInit?.awardNominees, cachedInit.awardNominees, 'awardNominees')
   );
-  const [awardSettings, setAwardSettings] = useState<AwardSettings>(DEFAULT_AWARD_SETTINGS);
+  const [awardSettings, setAwardSettings] = useState<AwardSettings>(() => ({
+    ...DEFAULT_AWARD_SETTINGS,
+    ...(bootAwardSettings || {}),
+  }));
   const [awardRegistrations, setAwardRegistrations] = useState<AwardRegistration[]>([]);
   const [awardVotes, setAwardVotes] = useState<AwardVote[]>([]);
   const [awardTransactions, setAwardTransactions] = useState<AwardTransaction[]>([]);
@@ -2002,11 +2101,11 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     playbackRateRef.current = playbackRate;
   }, [playbackRate]);
 
-  // Ensure instant 0.01s interactive render even while live Firestore streams sync in the background
+  // Safety fallback so UI never stays stuck in loading state if completely offline
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setLoadingCatalog(false);
-    }, 10);
+    }, 8_000);
     return () => window.clearTimeout(timer);
   }, []);
 
@@ -14550,171 +14649,234 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       })
       .catch(() => {
         // Non-blocking fallback
-      })
-      .finally(() => {
-        if (active) setLoadingCatalog(false);
       });
 
-    // Complement Supabase catalog with raw Firestore-backed public catalog so videos, award categories,
-    // and nominees that have not yet been mirrored to Supabase appear properly.
-    const firestoreCatalogPromise = fetch('/api/public/catalog?raw=1', { cache: 'no-store' })
-      .then((res) => (res.ok ? res.json() : null))
-      .catch(() => null);
+    const applyServerCatalogPayload = (cat: BootCatalogPayload, replaceAuthoritative: boolean) => {
+      const canReplace = (key: string) =>
+        replaceAuthoritative && cat.authoritative === true && cat.tablesOk?.[key] === true;
 
-    // Fetch server-recorded engagement metrics in parallel and apply once after catalogs settle
-    // so counts are never overwritten by a slower catalog fetch or double-counted.
-    const engagementPromise = fetch('/api/metrics/engagement', { cache: 'no-store' })
-      .then((res) => (res.ok ? res.json() : null))
-      .catch(() => null);
-
-    void Promise.allSettled([supabaseHydrationPromise, firestoreCatalogPromise, engagementPromise]).then(
-      ([, catRes, engRes]) => {
-        if (!active) return;
-
-        const cat = catRes.status === 'fulfilled' ? catRes.value : null;
-        if (cat && typeof cat === 'object') {
-          const c = cat as {
-            artistProfiles?: ArtistProfile[];
-            profiles?: PublicProfile[];
-            tracks?: MusicTrack[];
-            albums?: AlbumItem[];
-            playlists?: PlaylistItem[];
-            videos?: VideoItem[];
-            podcasts?: PodcastShow[];
-            podcastEpisodes?: PodcastEpisode[];
-            awardsCampaigns?: AwardsCampaign[];
-            awardCategories?: AwardCategory[];
-            awardNominees?: AwardNominee[];
-          };
-          const mergeMissing = <T extends object>(prev: T[], incoming: T[], keyField = 'id'): T[] => {
-            const map = new Map<string, T>();
-            for (const item of prev) {
-              const rec = item as Record<string, unknown>;
-              const k = String(rec[keyField] || '');
-              if (k) map.set(k, item);
-            }
-            for (const item of incoming) {
-              const incRec = item as Record<string, unknown>;
-              const k = String(incRec[keyField] || '');
-              if (!k) continue;
-              const existing = map.get(k);
-              if (!existing) {
-                map.set(k, item);
-              } else {
-                const exRec = existing as Record<string, unknown>;
-                const exTs = parseAnyTsMs(exRec.updatedAt || exRec.createdAt);
-                const incTs = parseAnyTsMs(incRec.updatedAt || incRec.createdAt);
-                // Prefer authoritative incoming server record when it is newer or equal (prevents stale artist names/artwork sticking)
-                const mergedRaw: Record<string, unknown> = incTs >= exTs ? { ...exRec, ...incRec } : { ...incRec, ...exRec };
-                const merged: Record<string, unknown> =
-                  keyField === 'uid' ? preserveMediaFields(exRec, mergedRaw) : mergedRaw;
-                for (const numKey of ['plays', 'views', 'downloads', 'commentsCount']) {
-                  if (typeof incRec[numKey] === 'number' || typeof exRec[numKey] === 'number') {
-                    merged[numKey] = Math.max(Number(incRec[numKey] || 0), Number(exRec[numKey] || 0));
-                  }
-                }
-                if (incTs === exTs) {
-                  for (const voteKey of ['voteCount', 'totalVotes']) {
-                    if (typeof incRec[voteKey] === 'number' || typeof exRec[voteKey] === 'number') {
-                      merged[voteKey] = Math.max(Number(incRec[voteKey] || 0), Number(exRec[voteKey] || 0));
-                    }
-                  }
-                }
-                map.set(k, merged as T);
+      const mergeOrReplace = <T extends object>(prev: T[], incoming: T[] | undefined, key: string, keyField = 'id'): T[] => {
+        if (!Array.isArray(incoming)) return prev;
+        if (canReplace(key)) return incoming;
+        if (!incoming.length) return prev;
+        const map = new Map<string, T>();
+        for (const item of prev) {
+          const rec = item as Record<string, unknown>;
+          const k = String(rec[keyField] || '');
+          if (k) map.set(k, item);
+        }
+        for (const item of incoming) {
+          const incRec = item as Record<string, unknown>;
+          const k = String(incRec[keyField] || '');
+          if (!k) continue;
+          const existing = map.get(k);
+          if (!existing) {
+            map.set(k, item);
+          } else {
+            const exRec = existing as Record<string, unknown>;
+            const exTs = parseAnyTsMs(exRec.updatedAt || exRec.createdAt);
+            const incTs = parseAnyTsMs(incRec.updatedAt || incRec.createdAt);
+            const mergedRaw: Record<string, unknown> = incTs >= exTs ? { ...exRec, ...incRec } : { ...incRec, ...exRec };
+            const merged: Record<string, unknown> =
+              keyField === 'uid' ? preserveMediaFields(exRec, mergedRaw) : mergedRaw;
+            for (const numKey of ['plays', 'views', 'downloads', 'commentsCount']) {
+              if (typeof incRec[numKey] === 'number' || typeof exRec[numKey] === 'number') {
+                merged[numKey] = Math.max(Number(incRec[numKey] || 0), Number(exRec[numKey] || 0));
               }
             }
-            return Array.from(map.values());
-          };
-          const extCat = c as typeof c & {
-            heroBanners?: HeroBanner[];
-            advertisements?: AdvertisementItem[];
-            ads?: AdCampaign[];
-            feedPosts?: FeedPost[];
-            weeklyTopSongs?: WeeklyTopSongEntry[];
-            appSettings?: Array<Record<string, unknown>>;
-          };
-          if (c.profiles?.length) setProfiles((prev) => mergeMissing(prev, c.profiles!, 'uid'));
-          if (c.artistProfiles?.length) setArtistProfiles((prev) => mergeMissing(prev, c.artistProfiles!, 'uid'));
-          if (c.tracks?.length) {
-            setRawPublicTracks((prev) => mergeMissing(prev, c.tracks!));
-            setAllTracksAdmin((prev) => (prev.length > 0 ? mergeMissing(prev, c.tracks!) : prev));
-          }
-          if (c.albums?.length) setRawPublicAlbums((prev) => mergeMissing(prev, c.albums!));
-          if (c.playlists?.length) setRawPublicPlaylists((prev) => mergeMissing(prev, c.playlists!));
-          if (c.videos?.length) setRawPublicVideos((prev) => mergeMissing(prev, c.videos!));
-          if (c.podcasts?.length) setRawPodcasts((prev) => mergeMissing(prev, c.podcasts!));
-          if (c.podcastEpisodes?.length) setRawPodcastEpisodes((prev) => mergeMissing(prev, c.podcastEpisodes!));
-          if (c.awardsCampaigns?.length) setAwardsCampaigns((prev) => mergeMissing(prev, c.awardsCampaigns!));
-          if (c.awardCategories?.length) setAwardCategories((prev) => mergeMissing(prev, c.awardCategories!));
-          if (c.awardNominees?.length) setAwardNominees((prev) => mergeMissing(prev, c.awardNominees!));
-          if (extCat.heroBanners?.length) setHeroBanners((prev) => mergeMissing(prev, extCat.heroBanners!));
-          if (extCat.advertisements?.length) setAdvertisements((prev) => mergeMissing(prev, extCat.advertisements!));
-          if (extCat.ads?.length) setAds((prev) => mergeMissing(prev, extCat.ads!));
-          if (extCat.feedPosts?.length) setFeedPosts((prev) => mergeMissing(prev, extCat.feedPosts!));
-          if (extCat.weeklyTopSongs?.length) setWeeklyTopSongsStored((prev) => mergeMissing(prev, extCat.weeklyTopSongs!));
-          if (extCat.appSettings?.length) {
-            for (const row of extCat.appSettings) {
-              const rid = String(row.id || '');
-              if (rid) applySettingRow(rid, row);
+            if (incTs === exTs) {
+              for (const voteKey of ['voteCount', 'totalVotes']) {
+                if (typeof incRec[voteKey] === 'number' || typeof exRec[voteKey] === 'number') {
+                  merged[voteKey] = Math.max(Number(incRec[voteKey] || 0), Number(exRec[voteKey] || 0));
+                }
+              }
             }
+            map.set(k, merged as T);
           }
         }
+        return Array.from(map.values());
+      };
 
-        const engData = engRes.status === 'fulfilled' ? engRes.value : null;
-        if (engData?.counts) {
-          const counts = engData.counts as ServerEngagementCounts;
-          const applyEng = <T extends { id: string; plays?: number; views?: number; downloads?: number; likes?: number; commentsCount?: number }>(
-            bucketName: ServerEngagementBucket,
-            prev: T[],
-            bucket?: Record<string, ServerEngagementEntry>
-          ): T[] => {
-            if (!bucket) return prev;
-            return prev.map((item) => {
-              const rec = bucket[item.id];
-              if (!rec) return item;
-              return {
-                ...item,
-                ...(typeof rec.plays === 'number'
-                  ? { plays: rec.adminPlaysOverride ? rec.plays : Math.max(Number(item.plays || 0), rec.plays) }
-                  : {}),
-                ...(typeof rec.views === 'number'
-                  ? { views: rec.adminViewsOverride ? rec.views : Math.max(Number(item.views || 0), rec.views) }
-                  : {}),
-                ...(typeof rec.downloads === 'number' ? { downloads: Math.max(Number(item.downloads || 0), rec.downloads) } : {}),
-                ...(typeof rec.likes === 'number'
-                  ? { likes: applyServerLikesDelta(bucketName, item.id, Number(item.likes || 0), rec.likes) }
-                  : {}),
-                ...(typeof rec.commentsCount === 'number'
-                  ? { commentsCount: Math.max(Number(item.commentsCount || 0), rec.commentsCount) }
-                  : {}),
-              };
-            });
-          };
-          if (counts.song) setRawPublicTracks((prev) => applyEng('song', prev, counts.song));
-          if (counts.album) setRawPublicAlbums((prev) => applyEng('album', prev, counts.album));
-          if (counts.video) setRawPublicVideos((prev) => applyEng('video', prev, counts.video));
-          if (counts.podcast) setRawPodcasts((prev) => applyEng('podcast', prev, counts.podcast));
-          if (counts.podcast_episode) setRawPodcastEpisodes((prev) => applyEng('podcast_episode', prev, counts.podcast_episode));
-          if (counts.feed) setFeedPosts((prev) => applyEng('feed', prev, counts.feed));
-          if (counts.fb_post) {
-            setFbEngagementByPost((prev) => {
-              const next = { ...prev };
-              for (const [id, rec] of Object.entries(counts.fb_post!)) {
-                const cur = next[id] || { likesCount: 0, commentsCount: 0 };
-                next[id] = {
-                  likesCount:
-                    typeof rec.likes === 'number'
-                      ? applyServerLikesDelta('fb_post', id, cur.likesCount, rec.likes)
-                      : cur.likesCount,
-                  commentsCount: Math.max(cur.commentsCount, Number(rec.commentsCount || 0)),
-                };
-              }
-              return next;
-            });
-          }
+      if (Array.isArray(cat.profiles) && (cat.profiles.length > 0 || canReplace('profiles'))) {
+        setProfiles((prev) => mergeOrReplace(prev, cat.profiles, 'profiles', 'uid'));
+      }
+      if (Array.isArray(cat.artistProfiles) && (cat.artistProfiles.length > 0 || canReplace('artistProfiles'))) {
+        setArtistProfiles((prev) => mergeOrReplace(prev, cat.artistProfiles, 'artistProfiles', 'uid'));
+      }
+      if (Array.isArray(cat.tracks) && (cat.tracks.length > 0 || canReplace('tracks'))) {
+        setRawPublicTracks((prev) => mergeOrReplace(prev, cat.tracks, 'tracks'));
+        setAllTracksAdmin((prev) => (prev.length > 0 ? mergeOrReplace(prev, cat.tracks, 'tracks') : prev));
+        if (cat.tracks.length > 0) {
+          setMyTracks((prev) =>
+            prev.map((mine) => {
+              const fresh = cat.tracks!.find((x) => x.id === mine.id);
+              return fresh ? { ...mine, ...fresh } : mine;
+            })
+          );
+          setCurrentTrack((prev) => {
+            if (!prev) return prev;
+            const fresh = cat.tracks!.find((x) => x.id === prev.id);
+            return fresh ? { ...prev, ...fresh } : prev;
+          });
+          setQueue((prev) =>
+            prev.map((q) => {
+              const fresh = cat.tracks!.find((x) => x.id === q.id);
+              return fresh ? { ...q, ...fresh } : q;
+            })
+          );
         }
       }
-    );
+      if (Array.isArray(cat.albums) && (cat.albums.length > 0 || canReplace('albums'))) {
+        setRawPublicAlbums((prev) => mergeOrReplace(prev, cat.albums, 'albums'));
+      }
+      if (Array.isArray(cat.playlists) && (cat.playlists.length > 0 || canReplace('playlists'))) {
+        setRawPublicPlaylists((prev) => mergeOrReplace(prev, cat.playlists, 'playlists'));
+      }
+      if (Array.isArray(cat.videos) && (cat.videos.length > 0 || canReplace('videos'))) {
+        setRawPublicVideos((prev) => mergeOrReplace(prev, cat.videos, 'videos'));
+      }
+      if (Array.isArray(cat.podcasts) && (cat.podcasts.length > 0 || canReplace('podcasts'))) {
+        setRawPodcasts((prev) => mergeOrReplace(prev, cat.podcasts, 'podcasts'));
+      }
+      if (Array.isArray(cat.podcastEpisodes) && (cat.podcastEpisodes.length > 0 || canReplace('podcastEpisodes'))) {
+        setRawPodcastEpisodes((prev) => mergeOrReplace(prev, cat.podcastEpisodes, 'podcastEpisodes'));
+      }
+      if (Array.isArray(cat.awardsCampaigns) && (cat.awardsCampaigns.length > 0 || canReplace('awardsCampaigns'))) {
+        setAwardsCampaigns((prev) => mergeOrReplace(prev, cat.awardsCampaigns, 'awardsCampaigns'));
+      }
+      if (Array.isArray(cat.awardCategories) && (cat.awardCategories.length > 0 || canReplace('awardCategories'))) {
+        setAwardCategories((prev) => mergeOrReplace(prev, cat.awardCategories, 'awardCategories'));
+      }
+      if (Array.isArray(cat.awardNominees) && (cat.awardNominees.length > 0 || canReplace('awardNominees'))) {
+        setAwardNominees((prev) => mergeOrReplace(prev, cat.awardNominees, 'awardNominees'));
+      }
+      if (Array.isArray(cat.heroBanners) && (cat.heroBanners.length > 0 || canReplace('heroBanners'))) {
+        setHeroBanners((prev) => mergeOrReplace(prev, cat.heroBanners, 'heroBanners'));
+      }
+      if (Array.isArray(cat.advertisements) && (cat.advertisements.length > 0 || canReplace('advertisements'))) {
+        setAdvertisements((prev) => mergeOrReplace(prev, cat.advertisements, 'advertisements'));
+      }
+      if (Array.isArray(cat.ads) && (cat.ads.length > 0 || canReplace('ads'))) {
+        setAds((prev) => mergeOrReplace(prev, cat.ads, 'ads'));
+      }
+      if (Array.isArray(cat.feedPosts) && (cat.feedPosts.length > 0 || canReplace('feedPosts'))) {
+        setFeedPosts((prev) => mergeOrReplace(prev, cat.feedPosts, 'feedPosts'));
+      }
+      if (Array.isArray(cat.weeklyTopSongs) && (cat.weeklyTopSongs.length > 0 || canReplace('weeklyTopSongs'))) {
+        setWeeklyTopSongsStored((prev) => mergeOrReplace(prev, cat.weeklyTopSongs, 'weeklyTopSongs'));
+      }
+      if (Array.isArray(cat.appSettings)) {
+        for (const row of cat.appSettings) {
+          const rid = String(row.id || '');
+          if (rid) applySettingRow(rid, row);
+        }
+      }
+    };
+
+    const applyEngagementData = (engData: { counts?: ServerEngagementCounts } | null) => {
+      if (!engData?.counts) return;
+      const counts = engData.counts;
+      const applyEng = <T extends { id: string; plays?: number; views?: number; downloads?: number; likes?: number; commentsCount?: number }>(
+        bucketName: ServerEngagementBucket,
+        prev: T[],
+        bucket?: Record<string, ServerEngagementEntry>
+      ): T[] => {
+        if (!bucket) return prev;
+        return prev.map((item) => {
+          const rec = bucket[item.id];
+          if (!rec) return item;
+          return {
+            ...item,
+            ...(typeof rec.plays === 'number'
+              ? { plays: rec.adminPlaysOverride ? rec.plays : Math.max(Number(item.plays || 0), rec.plays) }
+              : {}),
+            ...(typeof rec.views === 'number'
+              ? { views: rec.adminViewsOverride ? rec.views : Math.max(Number(item.views || 0), rec.views) }
+              : {}),
+            ...(typeof rec.downloads === 'number' ? { downloads: Math.max(Number(item.downloads || 0), rec.downloads) } : {}),
+            ...(typeof rec.likes === 'number'
+              ? { likes: applyServerLikesDelta(bucketName, item.id, Number(item.likes || 0), rec.likes) }
+              : {}),
+            ...(typeof rec.commentsCount === 'number'
+              ? { commentsCount: Math.max(Number(item.commentsCount || 0), rec.commentsCount) }
+              : {}),
+          };
+        });
+      };
+      if (counts.song) setRawPublicTracks((prev) => applyEng('song', prev, counts.song));
+      if (counts.album) setRawPublicAlbums((prev) => applyEng('album', prev, counts.album));
+      if (counts.video) setRawPublicVideos((prev) => applyEng('video', prev, counts.video));
+      if (counts.podcast) setRawPodcasts((prev) => applyEng('podcast', prev, counts.podcast));
+      if (counts.podcast_episode) setRawPodcastEpisodes((prev) => applyEng('podcast_episode', prev, counts.podcast_episode));
+      if (counts.feed) setFeedPosts((prev) => applyEng('feed', prev, counts.feed));
+      if (counts.fb_post) {
+        setFbEngagementByPost((prev) => {
+          const next = { ...prev };
+          for (const [id, rec] of Object.entries(counts.fb_post!)) {
+            const cur = next[id] || { likesCount: 0, commentsCount: 0 };
+            next[id] = {
+              likesCount:
+                typeof rec.likes === 'number'
+                  ? applyServerLikesDelta('fb_post', id, cur.likesCount, rec.likes)
+                  : cur.likesCount,
+              commentsCount: Math.max(cur.commentsCount, Number(rec.commentsCount || 0)),
+            };
+          }
+          return next;
+        });
+      }
+    };
+
+    // Immediately load authoritative server catalog (with engagement merged) — never wait on 17 browser-side Supabase queries
+    let retryTimers: number[] = [];
+    let serverCatalogLoaded = Boolean(bootCatalogRef.current);
+    const loadServerCatalogImmediate = (attempt = 0) => {
+      if (!active) return;
+      const url = `/api/public/catalog?_=${Date.now()}`;
+      fetch(url, { cache: 'no-store' })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((cat: BootCatalogPayload | null) => {
+          if (!active) return;
+          if (cat && typeof cat === 'object' && cat.ok !== false) {
+            serverCatalogLoaded = true;
+            lastRemoteSupabaseTsRef.current = Date.now();
+            supabaseHydratedRef.current = true;
+            applyServerCatalogPayload(cat, true);
+            setLoadingCatalog(false);
+          } else if (attempt < 3 && !serverCatalogLoaded) {
+            const delay = attempt === 0 ? 1500 : attempt === 1 ? 3500 : 7000;
+            const tid = window.setTimeout(() => loadServerCatalogImmediate(attempt + 1), delay);
+            retryTimers.push(tid);
+          } else {
+            setLoadingCatalog(false);
+          }
+        })
+        .catch(() => {
+          if (!active) return;
+          if (attempt < 3 && !serverCatalogLoaded) {
+            const delay = attempt === 0 ? 1500 : attempt === 1 ? 3500 : 7000;
+            const tid = window.setTimeout(() => loadServerCatalogImmediate(attempt + 1), delay);
+            retryTimers.push(tid);
+          } else {
+            setLoadingCatalog(false);
+          }
+        });
+    };
+
+    loadServerCatalogImmediate(0);
+
+    // Fetch engagement counts independently so live likes/comments/plays apply immediately
+    void fetch('/api/metrics/engagement', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((engData) => {
+        if (active && engData) applyEngagementData(engData as { counts?: ServerEngagementCounts });
+      })
+      .catch(() => {});
+
+    // Also finish direct Supabase hydration independently in the background without blocking UI rendering
+    void supabaseHydrationPromise.finally(() => {
+      if (active && serverCatalogLoaded) setLoadingCatalog(false);
+    });
 
     let reconcileInFlight = false;
     let lastReconcileTs = 0;
@@ -14727,70 +14889,11 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       lastReconcileTs = now;
       fetch(`/api/public/catalog?fresh=1&_=${now}`, { cache: 'no-store' })
         .then((res) => (res.ok ? res.json() : null))
-        .then((cat) => {
+        .then((cat: BootCatalogPayload | null) => {
           if (!active || !cat || typeof cat !== 'object') return;
           lastRemoteSupabaseTsRef.current = Date.now();
-          const c = cat as {
-            artistProfiles?: ArtistProfile[];
-            profiles?: PublicProfile[];
-            tracks?: MusicTrack[];
-            albums?: AlbumItem[];
-            playlists?: PlaylistItem[];
-            videos?: VideoItem[];
-            podcasts?: PodcastShow[];
-            podcastEpisodes?: PodcastEpisode[];
-            awardsCampaigns?: AwardsCampaign[];
-            awardCategories?: AwardCategory[];
-            awardNominees?: AwardNominee[];
-            heroBanners?: HeroBanner[];
-            advertisements?: AdvertisementItem[];
-            ads?: AdCampaign[];
-            feedPosts?: FeedPost[];
-            weeklyTopSongs?: WeeklyTopSongEntry[];
-            appSettings?: Array<Record<string, unknown>>;
-          };
-          if (c.profiles?.length) setProfiles((prev) => mergeById(prev, c.profiles!, 'uid'));
-          if (c.artistProfiles?.length) setArtistProfiles((prev) => mergeById(prev, c.artistProfiles!, 'uid'));
-          if (c.tracks?.length) {
-            setRawPublicTracks((prev) => mergeById(prev, c.tracks!));
-            setAllTracksAdmin((prev) => (prev.length > 0 ? mergeById(prev, c.tracks!) : prev));
-            setMyTracks((prev) =>
-              prev.map((mine) => {
-                const fresh = c.tracks!.find((x) => x.id === mine.id);
-                return fresh ? { ...mine, ...fresh } : mine;
-              })
-            );
-            setCurrentTrack((prev) => {
-              if (!prev) return prev;
-              const fresh = c.tracks!.find((x) => x.id === prev.id);
-              return fresh ? { ...prev, ...fresh } : prev;
-            });
-            setQueue((prev) =>
-              prev.map((q) => {
-                const fresh = c.tracks!.find((x) => x.id === q.id);
-                return fresh ? { ...q, ...fresh } : q;
-              })
-            );
-          }
-          if (c.albums?.length) setRawPublicAlbums((prev) => mergeById(prev, c.albums!));
-          if (c.playlists?.length) setRawPublicPlaylists((prev) => mergeById(prev, c.playlists!));
-          if (c.videos?.length) setRawPublicVideos((prev) => mergeById(prev, c.videos!));
-          if (c.podcasts?.length) setRawPodcasts((prev) => mergeById(prev, c.podcasts!));
-          if (c.podcastEpisodes?.length) setRawPodcastEpisodes((prev) => mergeById(prev, c.podcastEpisodes!));
-          if (c.awardsCampaigns?.length) setAwardsCampaigns((prev) => mergeById(prev, c.awardsCampaigns!));
-          if (c.awardCategories?.length) setAwardCategories((prev) => mergeById(prev, c.awardCategories!));
-          if (c.awardNominees?.length) setAwardNominees((prev) => mergeById(prev, c.awardNominees!));
-          if (c.heroBanners?.length) setHeroBanners((prev) => mergeById(prev, c.heroBanners!));
-          if (c.advertisements?.length) setAdvertisements((prev) => mergeById(prev, c.advertisements!));
-          if (c.ads?.length) setAds((prev) => mergeById(prev, c.ads!));
-          if (c.feedPosts?.length) setFeedPosts((prev) => mergeById(prev, c.feedPosts!));
-          if (c.weeklyTopSongs?.length) setWeeklyTopSongsStored((prev) => mergeById(prev, c.weeklyTopSongs!));
-          if (c.appSettings?.length) {
-            for (const row of c.appSettings) {
-              const rid = String(row.id || '');
-              if (rid) applySettingRow(rid, row);
-            }
-          }
+          applyServerCatalogPayload(cat, true);
+          setLoadingCatalog(false);
           clearStaleLocalDataCaches();
         })
         .catch(() => {})
@@ -15103,6 +15206,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     return () => {
       active = false;
+      retryTimers.forEach((tid) => window.clearTimeout(tid));
+      retryTimers = [];
       unsubscribe();
       try {
         eventSource?.close();

@@ -562,7 +562,7 @@ export const AuthModal: React.FC = () => {
                   <p className="mt-1 text-[11px] text-[#5A6B82]">
                     Currency: <span className="font-bold text-[#071B3A]">{selectedCountry.currency}</span> · Payments:{' '}
                     <span className="font-bold text-[#236BCE]">
-                      {isZmCountry ? 'Mobile Money & Visa/Mastercard' : 'Visa / Mastercard'}
+                      Mobile Money &amp; Visa/Mastercard
                     </span>
                   </p>
                 </div>

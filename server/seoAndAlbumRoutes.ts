@@ -1057,7 +1057,7 @@ export function registerSeoAndAlbumRoutes(app: Express, deps: SeoAndAlbumRouteDe
       const method = String(body.method || 'MTN Mobile Money');
       const normalizedPhone = deps.normalizeZambianMobile(String(body.phoneNumber || ''));
       if (!normalizedPhone) {
-        res.status(400).json({ error: 'Enter a valid Zambian Mobile Money number (097/096/095).' });
+        res.status(400).json({ error: 'Enter a valid Mobile Money number with country code (e.g. +26097xxxxxxx).' });
         return;
       }
       const response = await fetch(`${lipilaCfg.apiUrl}/collections/mobile-money`, {

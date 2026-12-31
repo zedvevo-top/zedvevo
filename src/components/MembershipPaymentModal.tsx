@@ -72,17 +72,8 @@ export const MembershipPaymentModal: React.FC<MembershipPaymentModalProps> = ({
   useEffect(() => {
     void fetchDetectedCountryInfo().then((info) => {
       setCountryCode(info.code);
-      if (!isZambiaCountry(info.code)) {
-        setPayMethod('card');
-      }
     });
   }, []);
-
-  useEffect(() => {
-    if (!isZm && payMethod !== 'card') {
-      setPayMethod('card');
-    }
-  }, [isZm, payMethod]);
 
   const checkStatus = useCallback(
     async (refId: string) => {
@@ -139,7 +130,7 @@ export const MembershipPaymentModal: React.FC<MembershipPaymentModalProps> = ({
   const handlePay = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
-    const activeMode = isZm ? payMethod : 'card';
+    const activeMode = payMethod;
 
     if (activeMode === 'mobile_money' && !phoneNumber.trim()) {
       setErrorMsg('Enter your MTN, Airtel, or Zamtel Mobile Money number.');
@@ -248,7 +239,6 @@ export const MembershipPaymentModal: React.FC<MembershipPaymentModalProps> = ({
                     onChange={(e) => {
                       const info = findCountryInfo(e.target.value);
                       setCountryCode(info.code);
-                      if (!isZambiaCountry(info.code)) setPayMethod('card');
                     }}
                     className="w-full bg-transparent text-xs font-semibold text-[#142238] focus:outline-none"
                   >
@@ -274,40 +264,33 @@ export const MembershipPaymentModal: React.FC<MembershipPaymentModalProps> = ({
                 <label className="block text-xs font-bold text-[#071B3A] mb-1.5">
                   Payment Method
                 </label>
-                {isZm ? (
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setPayMethod('mobile_money')}
-                      className={`p-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
-                        payMethod === 'mobile_money'
-                          ? 'bg-[#EDF3FC] border-[#236BCE] text-[#071B3A]'
-                          : 'bg-[#F5F7FA] border-[#DCE6F2] text-[#5A6B82]'
-                      }`}
-                    >
-                      <Smartphone className="w-4 h-4 text-[#236BCE]" /> Mobile Money
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPayMethod('card')}
-                      className={`p-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
-                        payMethod === 'card'
-                          ? 'bg-[#EDF3FC] border-[#236BCE] text-[#071B3A]'
-                          : 'bg-[#F5F7FA] border-[#DCE6F2] text-[#5A6B82]'
-                      }`}
-                    >
-                      <CreditCard className="w-4 h-4 text-[#236BCE]" /> Visa / Mastercard
-                    </button>
-                  </div>
-                ) : (
-                  <div className="p-3 rounded-xl border border-[#236BCE] bg-[#EDF3FC] text-xs font-bold text-[#071B3A] flex items-center gap-2">
-                    <CreditCard className="w-4 h-4 text-[#236BCE] shrink-0" />
-                    Visa / Mastercard (Required outside Zambia)
-                  </div>
-                )}
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPayMethod('mobile_money')}
+                    className={`p-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
+                      payMethod === 'mobile_money'
+                        ? 'bg-[#EDF3FC] border-[#236BCE] text-[#071B3A]'
+                        : 'bg-[#F5F7FA] border-[#DCE6F2] text-[#5A6B82]'
+                    }`}
+                  >
+                    <Smartphone className="w-4 h-4 text-[#236BCE]" /> Mobile Money
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPayMethod('card')}
+                    className={`p-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
+                      payMethod === 'card'
+                        ? 'bg-[#EDF3FC] border-[#236BCE] text-[#071B3A]'
+                        : 'bg-[#F5F7FA] border-[#DCE6F2] text-[#5A6B82]'
+                    }`}
+                  >
+                    <CreditCard className="w-4 h-4 text-[#236BCE]" /> Visa / Mastercard
+                  </button>
+                </div>
               </div>
 
-              {isZm && payMethod === 'mobile_money' && (
+              {payMethod === 'mobile_money' && (
                 <>
                   <div className="grid grid-cols-1 gap-2">
                     {MOBILE_NETWORKS.map((m) => (
@@ -337,14 +320,14 @@ export const MembershipPaymentModal: React.FC<MembershipPaymentModalProps> = ({
                       required
                       value={phoneNumber}
                       onChange={(e) => setPhoneNumber(e.target.value)}
-                      placeholder="e.g. 0971234567"
+                      placeholder={`e.g. ${selectedCountry.dialCode}971234567 or +260971234567`}
                       className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-3.5 py-2.5 text-sm text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
                     />
                   </div>
                 </>
               )}
 
-              {(!isZm || payMethod === 'card') && (
+              {payMethod === 'card' && (
                 <div className="space-y-2.5 bg-[#F5F7FA] border border-[#DCE6F2] rounded-2xl p-3.5">
                   <p className="text-[11px] font-extrabold text-[#071B3A]">
                     Cardholder &amp; Billing Details
@@ -399,7 +382,7 @@ export const MembershipPaymentModal: React.FC<MembershipPaymentModalProps> = ({
                 className="w-full bg-[#071B3A] hover:bg-[#102D52] text-white font-extrabold py-3.5 rounded-2xl text-sm flex items-center justify-center gap-2 transition-colors"
               >
                 <ShieldCheck className="w-4 h-4 text-emerald-300" />
-                {isZm && payMethod === 'mobile_money'
+                {payMethod === 'mobile_money'
                   ? `Pay K${feeZmw} via Mobile Money`
                   : `Pay K${feeZmw} via Visa / Mastercard`}
               </button>
@@ -410,7 +393,7 @@ export const MembershipPaymentModal: React.FC<MembershipPaymentModalProps> = ({
             <div className="py-8 text-center space-y-3">
               <RefreshCw className="w-8 h-8 text-[#236BCE] animate-spin mx-auto" />
               <p className="font-bold text-sm text-[#071B3A]">
-                {isZm && payMethod === 'mobile_money'
+                {payMethod === 'mobile_money'
                   ? 'Sending Mobile Money Prompt...'
                   : 'Opening Secure Visa / Mastercard Checkout...'}
               </p>

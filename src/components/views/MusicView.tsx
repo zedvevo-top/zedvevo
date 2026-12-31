@@ -71,6 +71,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
     isAdmin,
     adminSettings,
     openAuthModal,
+    loadingCatalog,
   } = useZedvevo();
   const songFeeZmw = getEffectiveUploadFee(adminSettings, 'song');
 
@@ -667,6 +668,19 @@ export const MusicView: React.FC<MusicViewProps> = ({
 
           {/* Track Cards */}
           {list.length === 0 ? (
+            loadingCatalog && activeSubTab !== 'favourites' && activeSubTab !== 'recent' ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 animate-pulse">
+                {[0, 1, 2, 3, 4, 5].map((i) => (
+                  <div key={i} className="ios-card p-4 flex items-center gap-3">
+                    <div className="w-16 h-16 rounded-2xl bg-[#DCE6F2] shrink-0" />
+                    <div className="flex-1 space-y-2">
+                      <div className="h-4 w-3/4 rounded bg-[#DCE6F2]" />
+                      <div className="h-3 w-1/2 rounded bg-[#E9EFF7]" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
             <div className="ios-card p-10 text-center space-y-3">
               <p className="text-base font-bold text-[#071B3A]">
                 {activeSubTab === 'favourites'
@@ -683,6 +697,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                     : 'Upload MP3, WAV, or FLAC audio in the Artist Studio.'}
               </p>
             </div>
+            )
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {list.map((track, idx) => {

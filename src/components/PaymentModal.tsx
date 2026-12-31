@@ -125,24 +125,15 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
 
   const selectedCountry = findCountryInfo(countryCode);
   const isZm = isZambiaCountry(selectedCountry.code);
-  const isCardMode = !isFreeUpload && (!isZm || payMethod === 'card');
+  const isCardMode = !isFreeUpload && payMethod === 'card';
   const effectiveMethod: MobileMoneyNetwork = isCardMode ? 'Visa / Mastercard' : network;
   const effectiveContact = isCardMode ? cardPhone.trim() || cardEmail.trim() : phoneNumber.trim();
 
   useEffect(() => {
     void fetchDetectedCountryInfo().then((info) => {
       setCountryCode(info.code);
-      if (!isZambiaCountry(info.code)) {
-        setPayMethod('card');
-      }
     });
   }, []);
-
-  useEffect(() => {
-    if (!isZm && payMethod !== 'card') {
-      setPayMethod('card');
-    }
-  }, [isZm, payMethod]);
 
   const [paymentReference, setPaymentReference] = useState(preVerifiedProof?.paymentReference || '');
   const [merchantAccount, setMerchantAccount] = useState('');
@@ -464,10 +455,10 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
       return;
     }
 
-    const activeMode = isZm ? payMethod : 'card';
+    const activeMode = payMethod;
     const cleanPhone = phoneNumber.trim();
     if (!isFreeUpload && activeMode === 'mobile_money' && !cleanPhone) {
-      setErrorDetail('Enter your Mobile Money phone number (e.g. 097xxxxxxx).');
+      setErrorDetail(`Enter your Mobile Money phone number (e.g. ${selectedCountry.dialCode}... or 097xxxxxxx).`);
       return;
     }
 
@@ -754,7 +745,6 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                       onChange={(e) => {
                         const info = findCountryInfo(e.target.value);
                         setCountryCode(info.code);
-                        if (!isZambiaCountry(info.code)) setPayMethod('card');
                       }}
                       className="w-full bg-transparent text-xs font-semibold text-[#142238] focus:outline-none"
                     >
@@ -780,44 +770,37 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                   <label className="block text-xs font-bold text-[#071B3A] mb-1.5">
                     Payment Method
                   </label>
-                  {isZm ? (
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setPayMethod('mobile_money')}
-                        className={`p-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
-                          payMethod === 'mobile_money'
-                            ? 'bg-[#EDF3FC] border-[#236BCE] text-[#071B3A]'
-                            : 'bg-[#F5F7FA] border-[#DCE6F2] text-[#5A6B82]'
-                        }`}
-                      >
-                        <Smartphone className="w-4 h-4 text-[#236BCE]" /> Mobile Money
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPayMethod('card')}
-                        className={`p-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
-                          payMethod === 'card'
-                            ? 'bg-[#EDF3FC] border-[#236BCE] text-[#071B3A]'
-                            : 'bg-[#F5F7FA] border-[#DCE6F2] text-[#5A6B82]'
-                        }`}
-                      >
-                        <CreditCard className="w-4 h-4 text-[#236BCE]" /> Visa / Mastercard
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="p-3 rounded-xl border border-[#236BCE] bg-[#EDF3FC] text-xs font-bold text-[#071B3A] flex items-center gap-2">
-                      <CreditCard className="w-4 h-4 text-[#236BCE] shrink-0" />
-                      Visa / Mastercard (Required outside Zambia)
-                    </div>
-                  )}
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPayMethod('mobile_money')}
+                      className={`p-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
+                        payMethod === 'mobile_money'
+                          ? 'bg-[#EDF3FC] border-[#236BCE] text-[#071B3A]'
+                          : 'bg-[#F5F7FA] border-[#DCE6F2] text-[#5A6B82]'
+                      }`}
+                    >
+                      <Smartphone className="w-4 h-4 text-[#236BCE]" /> Mobile Money
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPayMethod('card')}
+                      className={`p-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
+                        payMethod === 'card'
+                          ? 'bg-[#EDF3FC] border-[#236BCE] text-[#071B3A]'
+                          : 'bg-[#F5F7FA] border-[#DCE6F2] text-[#5A6B82]'
+                      }`}
+                    >
+                      <CreditCard className="w-4 h-4 text-[#236BCE]" /> Visa / Mastercard
+                    </button>
+                  </div>
                 </div>
 
-                {isZm && payMethod === 'mobile_money' && (
+                {payMethod === 'mobile_money' && (
                   <>
                     <div>
                       <label className="block text-xs font-bold text-[#071B3A] mb-2">
-                        Select Zambian Mobile Money Network
+                        Select Mobile Money Network
                       </label>
                       <div className="space-y-2">
                         {MOBILE_NETWORKS.map((net) => (
@@ -850,14 +833,14 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                         required
                         value={phoneNumber}
                         onChange={(e) => setPhoneNumber(e.target.value)}
-                        placeholder="e.g. 0977123456 or +260977123456"
+                        placeholder={`e.g. ${selectedCountry.dialCode}977123456 or +260977123456`}
                         className="w-full bg-[#F5F7FA] border border-[#DCE6F2] rounded-xl px-4 py-2.5 text-sm font-semibold text-[#142238] focus:outline-none focus:ring-2 focus:ring-[#236BCE]"
                       />
                     </div>
                   </>
                 )}
 
-                {(!isZm || payMethod === 'card') && (
+                {payMethod === 'card' && (
                   <div className="space-y-2.5 bg-[#F5F7FA] border border-[#DCE6F2] rounded-2xl p-3.5">
                     <p className="text-[11px] font-extrabold text-[#071B3A]">
                       Cardholder &amp; Billing Details
@@ -918,14 +901,14 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
               {phase === 'initiating'
                 ? isFreeUpload
                   ? 'Activating Free Upload...'
-                  : isZm && payMethod === 'mobile_money'
+                  : payMethod === 'mobile_money'
                     ? 'Requesting Mobile Money Prompt...'
                     : 'Opening Secure Card Checkout...'
                 : isAdmin
                   ? 'Continue Free & Upload Now (Admin)'
                   : activeFeeZmw <= 0
                     ? 'Continue Free & Upload Now'
-                    : isZm && payMethod === 'mobile_money'
+                    : payMethod === 'mobile_money'
                       ? `Pay K${activeFeeZmw} via Mobile Money`
                       : `Pay K${activeFeeZmw} via Visa / Mastercard`}
             </button>

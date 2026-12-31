@@ -1496,6 +1496,14 @@ function normalizeZambianMobile(raw: string): string | null {
   return null;
 }
 
+function normalizeMobileMoneyNumber(raw: string): string | null {
+  const zm = normalizeZambianMobile(raw);
+  if (zm) return zm;
+  const digits = raw.replace(/[\s\-().+]/g, '');
+  if (/^\d{8,15}$/.test(digits)) return digits;
+  return null;
+}
+
 function mapMethodToLipilaType(method: MobileMoneyMethod): string {
   if (method === 'MTN Mobile Money') return 'MTN';
   if (method === 'Airtel Money') return 'AIRTEL';
@@ -8726,10 +8734,10 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       });
       return;
     }
-    const normalizedPhone = typeof phoneNumber === 'string' ? normalizeZambianMobile(phoneNumber) : null;
+    const normalizedPhone = typeof phoneNumber === 'string' ? normalizeMobileMoneyNumber(phoneNumber) : null;
     if (!normalizedPhone) {
       res.status(400).json({
-        error: 'Enter a valid Zambian Mobile Money number (e.g. 097xxxxxxx, 096xxxxxxx, or 095xxxxxxx).',
+        error: 'Enter a valid Mobile Money number with country code (e.g. +26097xxxxxxx).',
       });
       return;
     }
@@ -13654,99 +13662,122 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     });
   });
 
-  let publicCatalogCache: { ts: number; data: Record<string, unknown> } | null = null;
+  let publicCatalogCache: {
+    ts: number;
+    data: Record<string, unknown>;
+    tablesOk: Record<string, boolean>;
+  } | null = null;
+  let publicCatalogInFlight: Promise<{
+    ts: number;
+    data: Record<string, unknown>;
+    tablesOk: Record<string, boolean>;
+  }> | null = null;
+  const PUBLIC_CATALOG_FRESH_MS = 15_000;
+  const PUBLIC_CATALOG_STALE_MS = 120_000;
 
-  app.get('/api/public/catalog', safeAsync(async (req: Request, res: Response) => {
-    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
-    res.setHeader('Pragma', 'no-cache');
-    res.setHeader('Expires', '0');
-    let basePayload: Record<string, unknown>;
-    if (publicCatalogCache && Date.now() - publicCatalogCache.ts < 3_000 && req.query.fresh !== '1') {
-      basePayload = publicCatalogCache.data;
-    } else {
-      const [
-        artistProfiles,
-        publicProfiles,
-        rawTracks,
-        rawAlbums,
-        rawPlaylists,
-        rawVideos,
-        rawPodcasts,
-        rawPodcastEpisodes,
-        rawAwardsCampaigns,
-        awardCategories,
-        rawAwardNominees,
-        heroBanners,
-        advertisements,
-        ads,
-        feedPosts,
-        weeklyTopSongs,
-        appSettings,
-      ] = await Promise.all([
-        listSupabaseRows('artist_profiles', 300).catch(() => []),
-        listSupabaseRows('public_profiles', 300).catch(() => []),
-        listSupabaseRows('music_tracks', 400).catch(() => []),
-        listSupabaseRows('albums', 200).catch(() => []),
-        listSupabaseRows('playlists', 200).catch(() => []),
-        listSupabaseRows('videos', 250).catch(() => []),
-        listSupabaseRows('podcasts', 100).catch(() => []),
-        listSupabaseRows('podcast_episodes', 200).catch(() => []),
-        listSupabaseRows('awards_campaigns', 60).catch(() => []),
-        listSupabaseRows('award_categories', 200).catch(() => []),
-        listSupabaseRows('award_nominees', 300).catch(() => []),
-        listSupabaseRows('hero_banners', 60).catch(() => []),
-        listSupabaseRows('advertisements', 100).catch(() => []),
-        listSupabaseRows('advertising_campaigns', 100).catch(() => []),
-        listSupabaseRows('feed_posts', 200).catch(() => []),
-        listSupabaseRows('weekly_top_songs', 100).catch(() => []),
-        listSupabaseRows('app_settings', 20).catch(() => []),
-      ]);
-      const tracks = rawTracks.filter((r) => r.isPublished !== false);
-      const albums = rawAlbums.filter((r) => r.isPublished !== false);
-      const playlists = rawPlaylists.filter((r) => r.isPublic !== false);
-      const videos = rawVideos.filter((r) => r.isPublished !== false);
-      const podcasts = rawPodcasts.filter((r) => r.isPublished !== false);
-      const podcastEpisodes = rawPodcastEpisodes.filter((r) => r.isPublished !== false);
-      const awardsCampaigns = rawAwardsCampaigns.filter((r) => ['active', 'paused', 'closed'].includes(String(r.status || '')));
-      const awardNominees = rawAwardNominees.filter((r) => r.status === 'approved');
-      basePayload = {
-        ok: true,
-        ts: realtimeVersionTs,
-        artistProfiles: artistProfiles || [],
-        profiles: publicProfiles || [],
-        tracks: tracks || [],
-        albums: albums || [],
-        playlists: playlists || [],
-        videos: videos || [],
-        podcasts: podcasts || [],
-        podcastEpisodes: podcastEpisodes || [],
-        awardsCampaigns: awardsCampaigns || [],
-        awardCategories: awardCategories || [],
-        awardNominees: awardNominees || [],
-        heroBanners: heroBanners || [],
-        advertisements: advertisements || [],
-        ads: ads || [],
-        feedPosts: feedPosts || [],
-        weeklyTopSongs: weeklyTopSongs || [],
-        appSettings: (appSettings || []).filter(
-          (r) =>
-            String(r.id || '') !== 'award_vote_txs' &&
-            String(r.id || '') !== 'lipila_upload_txs' &&
-            !String(r.id || '').startsWith('award_tx_') &&
-            !String(r.id || '').startsWith('server_config_')
-        ),
+  const sanitizePublicAppSettings = (rows: Array<Record<string, unknown>>) =>
+    (rows || []).filter(
+      (r) =>
+        String(r.id || '') !== 'award_vote_txs' &&
+        String(r.id || '') !== 'lipila_upload_txs' &&
+        !String(r.id || '').startsWith('award_tx_') &&
+        !String(r.id || '').startsWith('server_config_')
+    );
+
+  const loadPublicCatalogFromSupabase = async (): Promise<{
+    ts: number;
+    data: Record<string, unknown>;
+    tablesOk: Record<string, boolean>;
+  }> => {
+    if (publicCatalogInFlight) return publicCatalogInFlight;
+    const prevData = publicCatalogCache?.data || null;
+    publicCatalogInFlight = (async () => {
+      const fetchTable = async (
+        table: Parameters<typeof listSupabaseRows>[0],
+        limitCount: number,
+        payloadKey: string,
+        filterFn?: (rows: Array<Record<string, unknown>>) => Array<Record<string, unknown>>
+      ): Promise<[string, Array<Record<string, unknown>>, boolean]> => {
+        try {
+          const rows = await listSupabaseRows(table, limitCount);
+          const processed = filterFn ? filterFn(rows) : rows;
+          return [payloadKey, processed || [], true];
+        } catch {
+          const fallback =
+            prevData && Array.isArray(prevData[payloadKey])
+              ? (prevData[payloadKey] as Array<Record<string, unknown>>)
+              : [];
+          return [payloadKey, fallback, false];
+        }
       };
-      publicCatalogCache = { ts: Date.now(), data: basePayload };
+
+      const results = await Promise.all([
+        fetchTable('artist_profiles', 300, 'artistProfiles'),
+        fetchTable('public_profiles', 300, 'profiles'),
+        fetchTable('music_tracks', 400, 'tracks', (rows) => rows.filter((r) => r.isPublished !== false)),
+        fetchTable('albums', 200, 'albums', (rows) => rows.filter((r) => r.isPublished !== false)),
+        fetchTable('playlists', 200, 'playlists', (rows) => rows.filter((r) => r.isPublic !== false)),
+        fetchTable('videos', 250, 'videos', (rows) => rows.filter((r) => r.isPublished !== false)),
+        fetchTable('podcasts', 100, 'podcasts', (rows) => rows.filter((r) => r.isPublished !== false)),
+        fetchTable('podcast_episodes', 200, 'podcastEpisodes', (rows) => rows.filter((r) => r.isPublished !== false)),
+        fetchTable('awards_campaigns', 60, 'awardsCampaigns', (rows) =>
+          rows.filter((r) => ['active', 'paused', 'closed'].includes(String(r.status || '')))
+        ),
+        fetchTable('award_categories', 200, 'awardCategories'),
+        fetchTable('award_nominees', 300, 'awardNominees', (rows) =>
+          rows.filter((r) => r.status === 'approved')
+        ),
+        fetchTable('hero_banners', 60, 'heroBanners'),
+        fetchTable('advertisements', 100, 'advertisements'),
+        fetchTable('advertising_campaigns', 100, 'ads'),
+        fetchTable('feed_posts', 200, 'feedPosts'),
+        fetchTable('weekly_top_songs', 100, 'weeklyTopSongs'),
+        fetchTable('app_settings', 20, 'appSettings', sanitizePublicAppSettings),
+      ]);
+
+      const tablesOk: Record<string, boolean> = {};
+      const nextPayload: Record<string, unknown> = {
+        ok: true,
+        authoritative: true,
+        ts: realtimeVersionTs,
+      };
+      for (const [key, rows, ok] of results) {
+        nextPayload[key] = rows;
+        tablesOk[key] = ok;
+      }
+      nextPayload.tablesOk = tablesOk;
+
+      const entry = { ts: Date.now(), data: nextPayload, tablesOk };
+      // Only update the shared cache if at least one table succeeded (never poison cache during total outage)
+      if (Object.values(tablesOk).some(Boolean)) {
+        publicCatalogCache = entry;
+      }
+      return entry;
+    })().finally(() => {
+      publicCatalogInFlight = null;
+    });
+    return publicCatalogInFlight;
+  };
+
+  const getPublicCatalogBase = async (forceFresh = false): Promise<Record<string, unknown>> => {
+    if (publicCatalogCache && !forceFresh) {
+      const age = Date.now() - publicCatalogCache.ts;
+      if (age < PUBLIC_CATALOG_FRESH_MS) {
+        return publicCatalogCache.data;
+      }
+      if (age < PUBLIC_CATALOG_STALE_MS) {
+        // Serve warm data immediately and refresh in the background
+        void loadPublicCatalogFromSupabase().catch(() => {});
+        return publicCatalogCache.data;
+      }
     }
-    if (req.query.raw === '1') {
-      res.json(basePayload);
-      return;
-    }
+    const entry = await loadPublicCatalogFromSupabase();
+    return entry.data;
+  };
+
+  const mergeEngagementIntoCatalog = (basePayload: Record<string, unknown>): Record<string, unknown> => {
     const engStore = readEngagementLedger();
-    const mergeEng = (
-      bucket: keyof EngagementLedgerCounts,
-      rows: unknown
-    ) =>
+    const mergeEng = (bucket: keyof EngagementLedgerCounts, rows: unknown) =>
       (Array.isArray(rows) ? (rows as Array<Record<string, unknown>>) : []).map((row) => {
         const rid = String(row.id || row.uid || '').trim();
         const rec = rid ? engStore.counts[bucket]?.[rid] : undefined;
@@ -13767,14 +13798,58 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         }
         return next;
       });
-    res.json({
+    return {
       ...basePayload,
       tracks: mergeEng('song', basePayload.tracks),
       albums: mergeEng('album', basePayload.albums),
       videos: mergeEng('video', basePayload.videos),
       podcasts: mergeEng('podcast', basePayload.podcasts),
       podcastEpisodes: mergeEng('podcast_episode', basePayload.podcastEpisodes),
-    });
+      feedPosts: mergeEng('feed', basePayload.feedPosts),
+    };
+  };
+
+  const getBootPublicCatalogSafe = async (maxWaitMs = 1200): Promise<Record<string, unknown> | null> => {
+    try {
+      if (publicCatalogCache) {
+        if (Date.now() - publicCatalogCache.ts >= PUBLIC_CATALOG_FRESH_MS) {
+          void loadPublicCatalogFromSupabase().catch(() => {});
+        }
+        return mergeEngagementIntoCatalog(publicCatalogCache.data);
+      }
+      const timeoutPromise = new Promise<null>((resolve) => {
+        const t = setTimeout(() => resolve(null), maxWaitMs);
+        if (typeof (t as { unref?: () => void }).unref === 'function') {
+          (t as { unref: () => void }).unref();
+        }
+      });
+      const base = await Promise.race([getPublicCatalogBase(false), timeoutPromise]);
+      if (!base || typeof base !== 'object') return null;
+      return mergeEngagementIntoCatalog(base);
+    } catch {
+      return null;
+    }
+  };
+
+  // Pre-warm the catalog cache immediately on server start so the first visitor receives live data at 0ms
+  const warmTimer = setTimeout(() => {
+    void loadPublicCatalogFromSupabase().catch(() => {});
+  }, 100);
+  if (typeof (warmTimer as { unref?: () => void }).unref === 'function') {
+    (warmTimer as { unref: () => void }).unref();
+  }
+
+  app.get('/api/public/catalog', safeAsync(async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    const forceFresh = req.query.fresh === '1';
+    const basePayload = await getPublicCatalogBase(forceFresh);
+    if (req.query.raw === '1') {
+      res.json(basePayload);
+      return;
+    }
+    res.json(mergeEngagementIntoCatalog(basePayload));
   }));
 
   app.get('/api/media/migration-audit', requireFirebaseAuth, adminRateLimiter, safeAsync(async (req: AuthenticatedRequest, res: Response) => {
@@ -17924,10 +17999,10 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.status(400).json({ error: 'Select MTN Mobile Money, Airtel Money, or Zamtel Money.' });
       return;
     }
-    const normalizedPhone = normalizeZambianMobile(phoneRaw);
+    const normalizedPhone = normalizeMobileMoneyNumber(phoneRaw);
     if (!normalizedPhone) {
       res.status(400).json({
-        error: 'Enter a valid Zambian Mobile Money number (e.g. 097xxxxxxx, 096xxxxxxx, or 095xxxxxxx).',
+        error: 'Enter a valid Mobile Money number with country code (e.g. +26097xxxxxxx).',
       });
       return;
     }
@@ -18508,10 +18583,10 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.status(400).json({ error: 'Select MTN Mobile Money, Airtel Money, or Zamtel Money.' });
       return;
     }
-    const normalizedPhone = normalizeZambianMobile(phoneRaw);
+    const normalizedPhone = normalizeMobileMoneyNumber(phoneRaw);
     if (!normalizedPhone) {
       res.status(400).json({
-        error: 'Enter a valid Zambian Mobile Money number (e.g. 097xxxxxxx, 096xxxxxxx, or 095xxxxxxx).',
+        error: 'Enter a valid Mobile Money number with country code (e.g. +26097xxxxxxx).',
       });
       return;
     }
@@ -19597,13 +19672,31 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           next();
           return;
         }
-        let template = await fs.promises.readFile(htmlPath, 'utf8');
+        const [templateRaw, bootCatalog] = await Promise.all([
+          fs.promises.readFile(htmlPath, 'utf8'),
+          getBootPublicCatalogSafe(1200),
+        ]);
+        let template = templateRaw;
         if (options.transformHtml) {
           template = await options.transformHtml(req.originalUrl, template);
         }
         const origin = resolvePublicRequestOrigin(req);
         const tags = buildShareHtmlTags(meta, origin, canonicalPath, { noindex: isMissingOrPrivate });
-        const output = injectOgMetaIntoHtml(template, tags);
+        let output = injectOgMetaIntoHtml(template, tags);
+        if (bootCatalog && typeof bootCatalog === 'object') {
+          const safeJson = JSON.stringify(bootCatalog)
+            .replace(/</g, '\\u003c')
+            .replace(/>/g, '\\u003e')
+            .replace(/&/g, '\\u0026')
+            .replace(/\u2028/g, '\\u2028')
+            .replace(/\u2029/g, '\\u2029');
+          const bootScript = `<script>window.__ZEDVEVO_BOOT_CATALOG__=${safeJson};</script>`;
+          if (output.includes('</head>')) {
+            output = output.replace('</head>', `${bootScript}</head>`);
+          } else {
+            output = `${bootScript}${output}`;
+          }
+        }
         res
           .status(isMissingOrPrivate ? 404 : 200)
           .set({
@@ -22784,9 +22877,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       res.status(400).json({ error: 'Select MTN Mobile Money, Airtel Money, or Zamtel Money.' });
       return;
     }
-    const normalizedPhone = typeof phoneNumber === 'string' ? normalizeZambianMobile(phoneNumber) : null;
+    const normalizedPhone = typeof phoneNumber === 'string' ? normalizeMobileMoneyNumber(phoneNumber) : null;
     if (!normalizedPhone) {
-      res.status(400).json({ error: 'Enter a valid Zambian Mobile Money number (097/096/095).' });
+      res.status(400).json({ error: 'Enter a valid Mobile Money number with country code (e.g. +26097xxxxxxx).' });
       return;
     }
 
@@ -23383,15 +23476,15 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
 
-    // Zambian Mobile Money via existing Lipila collection endpoint
+    // Mobile Money via Lipila collection endpoint (accepts Zambian & international formats)
     const mmMethod = body.method;
     if (!mmMethod || !ALLOWED_MOBILE_MONEY_METHODS.includes(mmMethod)) {
       res.status(400).json({ error: 'Select MTN Mobile Money, Airtel Money, or Zamtel Money.' });
       return;
     }
-    const normalizedPhone = typeof body.phoneNumber === 'string' ? normalizeZambianMobile(body.phoneNumber) : null;
+    const normalizedPhone = typeof body.phoneNumber === 'string' ? normalizeMobileMoneyNumber(body.phoneNumber) : null;
     if (!normalizedPhone) {
-      res.status(400).json({ error: 'Enter a valid Zambian Mobile Money number (097/096/095).' });
+      res.status(400).json({ error: 'Enter a valid Mobile Money number with country code (e.g. +26097xxxxxxx).' });
       return;
     }
 
@@ -24300,13 +24393,6 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const isZm = countryCode === 'ZM';
     const isCard = method.toLowerCase().includes('visa') || method.toLowerCase().includes('mastercard') || method.toLowerCase() === 'card';
 
-    if (!isZm && !isCard) {
-      res.status(400).json({
-        error: 'Outside Zambia, contributions must be completed using Visa / Mastercard.',
-      });
-      return;
-    }
-
     const localAmount = Number(body.amountLocal);
     const amountZmw = Number(body.amountZmw);
     if (!Number.isFinite(localAmount) || localAmount <= 0 || !Number.isFinite(amountZmw) || amountZmw < 1) {
@@ -24406,10 +24492,10 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       return;
     }
 
-    // Zambia Mobile Money contribution
-    const normalizedPhone = typeof body.phoneNumber === 'string' ? normalizeZambianMobile(body.phoneNumber) : null;
+    // Mobile Money contribution (accepts Zambian & international formats)
+    const normalizedPhone = typeof body.phoneNumber === 'string' ? normalizeMobileMoneyNumber(body.phoneNumber) : null;
     if (!normalizedPhone) {
-      res.status(400).json({ error: 'Enter a valid Zambian Mobile Money number (097/096/095).' });
+      res.status(400).json({ error: 'Enter a valid Mobile Money number with country code (e.g. +26097xxxxxxx).' });
       return;
     }
     const mmMethod: MobileMoneyMethod =
@@ -25075,7 +25161,7 @@ ${rssItems.join('\n')}
     safeAsync,
     getEffectiveLipilaConfig,
     queryLipilaGatewayTransaction,
-    normalizeZambianMobile,
+    normalizeZambianMobile: normalizeMobileMoneyNumber,
     mapMethodToLipilaType,
     classifyLipilaGatewayStatus,
     extractLipilaErrorDetail,

@@ -95,9 +95,6 @@ export const ContributePageView: React.FC = () => {
     void loadSummary();
     void fetchDetectedCountryInfo().then((info) => {
       setCountryCode(info.code);
-      if (!isZambiaCountry(info.code)) {
-        setPayMethod('card');
-      }
       const presetLocal = convertZmwToLocal(50, info);
       setAmountInput(String(presetLocal || 50));
     });
@@ -193,7 +190,6 @@ export const ContributePageView: React.FC = () => {
   const handleCountryChange = (nextCode: string) => {
     const info = findCountryInfo(nextCode);
     setCountryCode(info.code);
-    if (!isZambiaCountry(info.code)) setPayMethod('card');
     const newAmount = convertZmwToLocal(Math.max(10, Math.round(approxZmw || 50)), info);
     setAmountInput(String(newAmount || 50));
   };
@@ -205,7 +201,7 @@ export const ContributePageView: React.FC = () => {
       setErrorMsg('Please enter a valid contribution amount (minimum equivalent of K1 ZMW).');
       return;
     }
-    const activeMode = isZm ? payMethod : 'card';
+    const activeMode = payMethod;
     if (activeMode === 'mobile_money' && !phoneNumber.trim()) {
       setErrorMsg('Enter your MTN, Airtel, or Zamtel Mobile Money number.');
       return;
@@ -279,7 +275,7 @@ export const ContributePageView: React.FC = () => {
                 Contribute to African Music &amp; Creators
               </h1>
               <p className="text-sm text-blue-100/85 leading-relaxed">
-                Support independent artists, new releases, and platform growth from anywhere in the world using Visa/Mastercard or Zambian Mobile Money.
+                Support independent artists, new releases, and platform growth from anywhere in the world using Mobile Money or Visa/Mastercard.
               </p>
             </div>
             <button
@@ -380,33 +376,29 @@ export const ContributePageView: React.FC = () => {
                 />
                 {!isZm && validLocal > 0 && (
                   <p className="text-[11px] text-sky-200 mt-1 tabular-nums">
-                    Processed securely as ≈ K{approxZmw.toLocaleString()} ZMW via Visa/Mastercard (your bank converts automatically).
+                    Processed securely as ≈ K{approxZmw.toLocaleString()} ZMW via Mobile Money or Visa/Mastercard.
                   </p>
                 )}
               </div>
 
               {/* Payment Method */}
               <div className="grid grid-cols-2 gap-2.5">
-                {isZm && (
-                  <button
-                    type="button"
-                    onClick={() => setPayMethod('mobile_money')}
-                    className={`px-3 py-3 rounded-xl text-xs font-extrabold border inline-flex items-center justify-center gap-1.5 ${
-                      payMethod === 'mobile_money'
-                        ? 'bg-[#236BCE] border-[#6BA8FF] text-white'
-                        : 'bg-[#071B3A]/65 border-white/15 text-blue-100/80'
-                    }`}
-                  >
-                    <Smartphone className="w-4 h-4" /> Mobile Money
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => setPayMethod('mobile_money')}
+                  className={`px-3 py-3 rounded-xl text-xs font-extrabold border inline-flex items-center justify-center gap-1.5 ${
+                    payMethod === 'mobile_money'
+                      ? 'bg-[#236BCE] border-[#6BA8FF] text-white'
+                      : 'bg-[#071B3A]/65 border-white/15 text-blue-100/80'
+                  }`}
+                >
+                  <Smartphone className="w-4 h-4" /> Mobile Money
+                </button>
                 <button
                   type="button"
                   onClick={() => setPayMethod('card')}
                   className={`px-3 py-3 rounded-xl text-xs font-extrabold border inline-flex items-center justify-center gap-1.5 ${
-                    !isZm ? 'col-span-2 ' : ''
-                  }${
-                    payMethod === 'card' || !isZm
+                    payMethod === 'card'
                       ? 'bg-[#236BCE] border-[#6BA8FF] text-white'
                       : 'bg-[#071B3A]/65 border-white/15 text-blue-100/80'
                   }`}
@@ -415,7 +407,7 @@ export const ContributePageView: React.FC = () => {
                 </button>
               </div>
 
-              {isZm && payMethod === 'mobile_money' ? (
+              {payMethod === 'mobile_money' ? (
                 <div className="space-y-3">
                   <div className="grid grid-cols-3 gap-2">
                     {MOBILE_NETWORKS.map((net) => (
@@ -444,7 +436,7 @@ export const ContributePageView: React.FC = () => {
                       const detected = detectZambianNetwork(val);
                       if (detected) setNetwork(detected);
                     }}
-                    placeholder="e.g. 0977123456"
+                    placeholder={`e.g. ${selectedCountry.dialCode}977123456 or +260977123456`}
                     className="w-full rounded-xl bg-[#071B3A]/85 border border-white/20 px-4 py-3 text-sm text-white focus:outline-none focus:border-[#4B92FF]"
                   />
                   <input

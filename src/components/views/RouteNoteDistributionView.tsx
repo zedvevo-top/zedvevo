@@ -128,17 +128,8 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
   useEffect(() => {
     void fetchDetectedCountryInfo().then((info) => {
       setCountryCode(info.code);
-      if (!isZambiaCountry(info.code)) {
-        setPayMode('card');
-      }
     });
   }, []);
-
-  useEffect(() => {
-    if (!isZm && payMode !== 'card') {
-      setPayMode('card');
-    }
-  }, [isZm, payMode]);
 
   useEffect(() => {
     if (currentProfile?.displayName && !customerName) {
@@ -285,7 +276,7 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
     setPaymentMessage('');
     setLoadError('');
 
-    const effectiveMode = isZm ? payMode : 'card';
+    const effectiveMode = payMode;
     if (feeZmw > 0 && effectiveMode === 'mobile_money' && !phoneNumber.trim()) {
       setPaymentMessage('Enter your MTN, Airtel, or Zamtel Mobile Money number.');
       return;
@@ -592,7 +583,6 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
                           onChange={(e) => {
                             const next = findCountryInfo(e.target.value);
                             setCountryCode(next.code);
-                            if (!isZambiaCountry(next.code)) setPayMode('card');
                           }}
                           className="w-full bg-transparent text-xs font-semibold text-[#142238] focus:outline-none"
                         >
@@ -608,12 +598,11 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
                     <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"
-                        disabled={!isZm}
                         onClick={() => setPayMode('mobile_money')}
                         className={`px-3 py-2.5 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 border transition-all ${
-                          payMode === 'mobile_money' && isZm
+                          payMode === 'mobile_money'
                             ? 'bg-[#071B3A] border-[#071B3A] text-white'
-                            : 'bg-[#F5F7FA] border-[#DCE6F2] text-[#5A6B82] hover:text-[#071B3A] disabled:opacity-40 disabled:cursor-not-allowed'
+                            : 'bg-[#F5F7FA] border-[#DCE6F2] text-[#5A6B82] hover:text-[#071B3A]'
                         }`}
                       >
                         <Smartphone className="w-4 h-4" /> Mobile Money
@@ -622,7 +611,7 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
                         type="button"
                         onClick={() => setPayMode('card')}
                         className={`px-3 py-2.5 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 border transition-all ${
-                          payMode === 'card' || !isZm
+                          payMode === 'card'
                             ? 'bg-[#071B3A] border-[#071B3A] text-white'
                             : 'bg-[#F5F7FA] border-[#DCE6F2] text-[#5A6B82] hover:text-[#071B3A]'
                         }`}
@@ -631,7 +620,7 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
                       </button>
                     </div>
 
-                    {payMode === 'mobile_money' && isZm ? (
+                    {payMode === 'mobile_money' ? (
                       <>
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                           {MOBILE_NETWORKS.map((net) => (
@@ -667,7 +656,7 @@ export const RouteNoteDistributionView: React.FC<RouteNoteDistributionViewProps>
                               const detected = detectZambianNetwork(val);
                               if (detected) setNetwork(detected);
                             }}
-                            placeholder="e.g. 0977123456"
+                            placeholder={`e.g. ${selectedCountry.dialCode}977123456 or +260977123456`}
                             className="w-full rounded-xl bg-[#F5F7FA] border border-[#DCE6F2] px-3.5 py-3 text-sm text-[#142238] focus:outline-none focus:border-[#236BCE]"
                           />
                           {detectZambianNetwork(phoneNumber) && (

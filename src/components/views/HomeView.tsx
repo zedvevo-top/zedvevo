@@ -1115,6 +1115,29 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </section>
       )}
       {/* Hero Sliding Banner */}
+      {loadingCatalog && tracks.length === 0 && profiles.length === 0 && videos.length === 0 ? (
+        <section aria-label="Loading live content" className="space-y-6 animate-pulse">
+          <div className="h-64 md:h-[360px] rounded-[28px] bg-[#DCE6F2]" />
+          <div className="h-14 rounded-2xl bg-[#E9EFF7]" />
+          <div className="space-y-3">
+            <div className="h-6 w-48 rounded-lg bg-[#DCE6F2]" />
+            <div className="flex gap-4 overflow-hidden">
+              {[0, 1, 2, 3, 4].map((i) => (
+                <div key={i} className="min-w-[162px] h-52 rounded-2xl bg-[#E9EFF7] shrink-0" />
+              ))}
+            </div>
+          </div>
+          <div className="space-y-3">
+            <div className="h-6 w-44 rounded-lg bg-[#DCE6F2]" />
+            <div className="flex gap-4 overflow-hidden">
+              {[0, 1, 2, 3].map((i) => (
+                <div key={i} className="min-w-[235px] h-40 rounded-2xl bg-[#E9EFF7] shrink-0" />
+              ))}
+            </div>
+          </div>
+        </section>
+      ) : (
+      <>
       {adminSettings.showHeroBanner !== false && (
       <section aria-label="Featured Showcase">
         {activeBanner ? (
@@ -1395,6 +1418,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
       {/* Bottom Promotional Banner Ad Placement */}
       <AdSlot placement="promotional_banner" />
+      </>
+      )}
     </div>
   );
 };

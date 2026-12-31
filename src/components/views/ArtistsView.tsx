@@ -65,6 +65,7 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
     openDownloadCenter,
     firebaseUser,
     shareContent,
+    loadingCatalog,
   } = useZedvevo();
   const [profileShareCopied, setProfileShareCopied] = useState(false);
 
@@ -927,12 +928,24 @@ export const ArtistsView: React.FC<ArtistsViewProps> = ({
       <AdSlot placement="artist_profile" />
 
       {talent.length === 0 ? (
+        loadingCatalog ? (
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 animate-pulse">
+            {[0, 1, 2, 3, 4].map((i) => (
+              <div key={i} className="ios-card p-3 space-y-3">
+                <div className="aspect-square rounded-2xl bg-[#DCE6F2]" />
+                <div className="h-4 w-3/4 rounded bg-[#DCE6F2]" />
+                <div className="h-3 w-1/2 rounded bg-[#E9EFF7]" />
+              </div>
+            ))}
+          </div>
+        ) : (
         <div className="ios-card p-10 text-center space-y-2">
           <p className="text-base font-bold text-[#071B3A]">No artists or creators registered in this filter yet</p>
           <p className="text-xs text-[#5A6B82]">
             Artists and Creators can activate their role inside Profile or Artist &amp; Creator Studio.
           </p>
         </div>
+        )
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
           {talent.map((person) => {
