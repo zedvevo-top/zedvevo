@@ -4,6 +4,7 @@ import path from 'path';
 import {
   fetchExistingSupabasePayload,
   resolveWriteClient,
+  upsertLipilaTransactionRowInSupabase,
 } from './supabaseService.ts';
 
 export interface ServerActivityLogEntry {
@@ -285,12 +286,44 @@ export async function getAllServerAuditLogs(
   };
 }
 
-export async function saveContributionTx(tx: ContributionTransaction): Promise<void> {
+export async function saveContributionTx(tx: ContributionTransaction, sbToken?: string): Promise<void> {
   await hydrateContributions();
   contributions[tx.paymentReference] = tx;
   const entries = Object.entries(contributions).slice(-MAX_CONTRIBUTIONS);
   contributions = Object.fromEntries(entries);
   await upsertAppSetting(SUPABASE_CONTRIBUTIONS_KEY, { transactions: contributions }).catch(() => {});
+  const rowRes = await upsertLipilaTransactionRowInSupabase(
+    {
+      id: tx.paymentReference,
+      paymentReference: tx.paymentReference,
+      providerTransactionId: tx.providerTransactionId,
+      userId: tx.userId || '',
+      userEmail: tx.supporterEmail || '',
+      uploadId: 'contribution',
+      uploadType: 'contribution',
+      title: `Contribution · ${tx.supporterName || 'Supporter'}`,
+      amount: tx.amountZmw || tx.localAmount || 0,
+      currency: tx.currency || 'ZMW',
+      paymentMethod: tx.method || 'Mobile Money',
+      phoneNumber: tx.phoneNumber || '',
+      status: tx.status,
+      workflowStatus:
+        tx.status === 'paid'
+          ? 'UPLOAD_COMPLETED'
+          : tx.status === 'pending'
+            ? 'PENDING_PAYMENT'
+            : 'PAYMENT_FAILED',
+      failureReason: tx.failureReason,
+      statusMessage: tx.statusMessage,
+      verifiedAt: tx.verifiedAt,
+      createdAt: tx.createdAt,
+      updatedAt: tx.updatedAt || new Date().toISOString(),
+    },
+    sbToken ? { userAccessToken: sbToken } : undefined
+  ).catch((err) => ({ ok: false, error: String(err) }));
+  if (!rowRes.ok) {
+    console.warn('[contribution-tx] lipila_transactions upsert warning:', rowRes.error);
+  }
 }
 
 export async function getContributionTx(ref: string): Promise<ContributionTransaction | null> {

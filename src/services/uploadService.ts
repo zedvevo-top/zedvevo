@@ -1,4 +1,4 @@
-import { auth } from '../firebase';
+import { auth } from '../lib/supabaseAuthCompat';
 import { getAudioFromVault, listVaultAudioRecords, putAudioInVault, putMediaInVault } from '../utils/audioVault';
 import { getSupabaseAccessToken, getSupabasePublicMediaUrl } from '../lib/supabase';
 import type {

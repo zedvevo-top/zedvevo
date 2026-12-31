@@ -14,7 +14,6 @@
     "lint": "tsc --noEmit"
   },
   "dependencies": {
-    "@firebase/eslint-plugin-security-rules": "^0.0.2",
     "@hookform/resolvers": "^5.2.2",
     "@radix-ui/react-accordion": "^1.2.12",
     "@radix-ui/react-alert-dialog": "^1.1.15",
@@ -72,8 +71,6 @@
     "eslint": "^10.15.0",
     "eventsource-parser": "^3.0.6",
     "express": "^4.21.2",
-    "firebase": "^13.5.0",
-    "firebase-admin": "^14.6.0",
     "input-otp": "^1.4.2",
     "ky": "^1.13.0",
     "lucide-react": "^0.546.0",

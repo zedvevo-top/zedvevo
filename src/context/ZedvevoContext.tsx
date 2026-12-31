@@ -5,6 +5,7 @@ import { recordAdminLogToServer } from '../services/auditLogService';
 import { triggerAdsterraPopunderOnVideoSection } from '../utils/adsterraPopunder';
 import {
   User,
+  auth,
   onAuthStateChanged,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
@@ -18,8 +19,13 @@ import {
   updatePassword,
   verifyBeforeUpdateEmail,
   signOut,
-} from 'firebase/auth';
+  handleFirestoreError,
+  reportFirestoreListenerError,
+  setFirebaseAdminDiagnosticMode,
+  OperationType,
+} from '../lib/supabaseAuthCompat';
 import {
+  db,
   collection,
   doc,
   getDoc,
@@ -35,15 +41,7 @@ import {
   serverTimestamp,
   increment,
   writeBatch,
-} from 'firebase/firestore';
-import {
-  auth,
-  db,
-  handleFirestoreError,
-  reportFirestoreListenerError,
-  setFirebaseAdminDiagnosticMode,
-  OperationType,
-} from '../firebase';
+} from '../lib/disabledFirestoreCompat';
 import {
   AccountRole,
   UserRole,
@@ -1114,6 +1112,8 @@ interface ZedvevoContextType {
   // Public video discovery / cinema player
   youtubeDiscoverVideos: YouTubeChannelVideo[];
   loadingYouTubeDiscover: boolean;
+  loadingMoreYouTubeDiscover: boolean;
+  youtubeDiscoverHasMore: boolean;
   youtubeDiscoverQuery: string;
   youtubeDiscoverError: string;
   selectedPlayVideo: { kind: 'zedvevo'; id: string } | { kind: 'youtube'; video: YouTubeChannelVideo } | null;
@@ -1524,8 +1524,9 @@ interface ZedvevoContextType {
   searchYouTubeDiscover: (
     queryText?: string,
     refresh?: boolean,
-    options?: { random?: boolean }
+    options?: { random?: boolean; append?: boolean; pageToken?: string }
   ) => Promise<YouTubeChannelVideo[]>;
+  loadMoreYouTubeDiscover: () => Promise<YouTubeChannelVideo[]>;
   openVideoInPlayer: (target: { kind: 'zedvevo'; id: string } | { kind: 'youtube'; video: YouTubeChannelVideo } | null) => void;
   clearSelectedPlayVideo: () => void;
   lookupYouTubeVideo: (input: string) => Promise<{
@@ -2015,6 +2016,9 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [loadingYouTubeDiscover, setLoadingYouTubeDiscover] = useState(
     !(cachedInit.youtubeDiscoverVideos && cachedInit.youtubeDiscoverVideos.length > 0)
   );
+  const [loadingMoreYouTubeDiscover, setLoadingMoreYouTubeDiscover] = useState(false);
+  const [youtubeDiscoverNextPageToken, setYoutubeDiscoverNextPageToken] = useState('');
+  const [youtubeDiscoverHasMore, setYoutubeDiscoverHasMore] = useState(false);
   const [youtubeDiscoverQuery, setYoutubeDiscoverQuery] = useState('Zambian music video official');
   const [youtubeDiscoverError, setYoutubeDiscoverError] = useState('');
   const [selectedPlayVideo, setSelectedPlayVideo] = useState<
@@ -2389,24 +2393,31 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const searchYouTubeDiscover = async (
     queryText = 'Zambian music video official',
     refresh = false,
-    options?: { random?: boolean }
+    options?: { random?: boolean; append?: boolean; pageToken?: string }
   ): Promise<YouTubeChannelVideo[]> => {
     const cleanQ = queryText.trim() || 'Zambian music video official';
-    setYoutubeDiscoverQuery(cleanQ);
-    setLoadingYouTubeDiscover(true);
+    const isAppend = Boolean(options?.append && options?.pageToken);
+    if (!isAppend) {
+      setYoutubeDiscoverQuery(cleanQ);
+      setLoadingYouTubeDiscover(true);
+    } else {
+      setLoadingMoreYouTubeDiscover(true);
+    }
     setYoutubeDiscoverError('');
     try {
       const recentWatchedIds = watchHistory
         .map((w) => w.youtubeId)
         .filter((id): id is string => Boolean(id));
       const recentRecIds = readRecentYtRecs();
-      const excludeIds = options?.random
-        ? Array.from(new Set([...recentWatchedIds, ...recentRecIds])).slice(0, 30)
-        : [];
+      const excludeIds =
+        !isAppend && options?.random
+          ? Array.from(new Set([...recentWatchedIds, ...recentRecIds])).slice(0, 30)
+          : [];
       const params = new URLSearchParams({ q: cleanQ });
-      if (refresh) params.set('refresh', 'true');
-      if (options?.random) params.set('random', 'true');
+      if (refresh && !isAppend) params.set('refresh', 'true');
+      if (options?.random && !isAppend) params.set('random', 'true');
       if (excludeIds.length > 0) params.set('exclude', excludeIds.join(','));
+      if (isAppend && options?.pageToken) params.set('pageToken', options.pageToken);
 
       const res = await fetch(`/api/youtube/discover?${params.toString()}`);
       const data = await res.json().catch(() => ({}));
@@ -2414,27 +2425,56 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         throw new Error(data.error || 'Could not load videos right now.');
       }
       const list = Array.isArray(data.videos) ? (data.videos as YouTubeChannelVideo[]) : [];
+      const nextToken = typeof data.nextPageToken === 'string' ? data.nextPageToken : '';
+      const hasMore = Boolean(data.hasMore && nextToken);
+      setYoutubeDiscoverNextPageToken(nextToken);
+      setYoutubeDiscoverHasMore(hasMore);
+
       setYoutubeDiscoverVideos((prev) => {
         const merged = new Map<string, YouTubeChannelVideo>();
-        list.forEach((v) => {
-          if (v?.youtubeId) merged.set(v.youtubeId, v);
-        });
-        prev.forEach((v) => {
-          if (v?.youtubeId && !merged.has(v.youtubeId)) merged.set(v.youtubeId, v);
-        });
-        return Array.from(merged.values()).slice(0, 300);
+        if (isAppend) {
+          prev.forEach((v) => {
+            if (v?.youtubeId) merged.set(v.youtubeId, v);
+          });
+          list.forEach((v) => {
+            if (v?.youtubeId && !merged.has(v.youtubeId)) merged.set(v.youtubeId, v);
+          });
+        } else {
+          list.forEach((v) => {
+            if (v?.youtubeId) merged.set(v.youtubeId, v);
+          });
+          prev.forEach((v) => {
+            if (v?.youtubeId && !merged.has(v.youtubeId)) merged.set(v.youtubeId, v);
+          });
+        }
+        return Array.from(merged.values());
       });
-      const nextRecent = Array.from(
-        new Set([...list.slice(0, 12).map((v) => v.youtubeId), ...recentRecIds])
-      ).slice(0, 45);
-      saveRecentYtRecs(nextRecent);
+      if (!isAppend) {
+        const nextRecent = Array.from(
+          new Set([...list.slice(0, 12).map((v) => v.youtubeId), ...recentRecIds])
+        ).slice(0, 45);
+        saveRecentYtRecs(nextRecent);
+      }
       return list;
     } catch (err) {
       setYoutubeDiscoverError(err instanceof Error ? err.message : 'Unable to load videos.');
       return [];
     } finally {
-      setLoadingYouTubeDiscover(false);
+      if (!isAppend) {
+        setLoadingYouTubeDiscover(false);
+      } else {
+        setLoadingMoreYouTubeDiscover(false);
+      }
     }
+  };
+
+  const loadMoreYouTubeDiscover = async (): Promise<YouTubeChannelVideo[]> => {
+    if (loadingMoreYouTubeDiscover || loadingYouTubeDiscover) return [];
+    if (!youtubeDiscoverNextPageToken || !youtubeDiscoverHasMore) return [];
+    return searchYouTubeDiscover(youtubeDiscoverQuery, false, {
+      append: true,
+      pageToken: youtubeDiscoverNextPageToken,
+    });
   };
 
   const openAuthModal = (mode: 'login' | 'register' = 'login') => {
@@ -15599,6 +15639,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         awardTransactions,
         youtubeDiscoverVideos,
         loadingYouTubeDiscover,
+        loadingMoreYouTubeDiscover,
+        youtubeDiscoverHasMore,
         youtubeDiscoverQuery,
         youtubeDiscoverError,
         selectedPlayVideo,
@@ -15713,6 +15755,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         syncYouTubeApisRealtime,
         fetchOfficialChannelVideos,
         searchYouTubeDiscover,
+        loadMoreYouTubeDiscover,
         openVideoInPlayer,
         clearSelectedPlayVideo,
         lookupYouTubeVideo,

@@ -1,4 +1,4 @@
-import { auth } from '../firebase';
+import { auth } from '../lib/supabaseAuthCompat';
 import { getSupabaseAccessToken } from '../lib/supabase';
 import type { MobileMoneyNetwork } from '../types';
 

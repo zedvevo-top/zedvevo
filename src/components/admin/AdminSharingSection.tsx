@@ -14,7 +14,7 @@ import {
   Check,
   Loader2,
 } from 'lucide-react';
-import { auth } from '../../firebase';
+import { auth } from '../../lib/supabaseAuthCompat';
 import { useZedvevo, makeContentSlug, getPublicShareBaseUrl } from '../../context/ZedvevoContext';
 import { uploadDeviceFile, runMediaMigrationApi, ShareContentType } from '../../services/uploadService';
 

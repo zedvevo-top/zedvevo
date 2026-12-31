@@ -52,6 +52,18 @@ export default defineConfig(() => {
       alias: {
         '@': path.resolve(ROOT_DIR, '.'),
       },
+      dedupe: ['react', 'react-dom', 'react/jsx-runtime', 'react/jsx-dev-runtime'],
+    },
+    optimizeDeps: {
+      include: [
+        'react',
+        'react-dom',
+        'react-dom/client',
+        'react/jsx-runtime',
+        'react/jsx-dev-runtime',
+        'lucide-react',
+        '@supabase/supabase-js',
+      ],
     },
     build: {
       chunkSizeWarningLimit: 1500,

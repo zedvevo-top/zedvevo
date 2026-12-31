@@ -15,7 +15,7 @@ import {
   Cloud,
   Database,
 } from 'lucide-react';
-import { auth } from '../../firebase';
+import { auth } from '../../lib/supabaseAuthCompat';
 import { getVaultStorageSummary } from '../../utils/audioVault';
 import {
   cleanupAdminDownloadTemp,

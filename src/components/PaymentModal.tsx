@@ -12,6 +12,8 @@ import {
   CreditCard,
   ExternalLink,
   Globe,
+  Loader2,
+  UploadCloud,
 } from 'lucide-react';
 import { useZedvevo, getEffectiveUploadFee } from '../context/ZedvevoContext';
 import { MobileMoneyNetwork } from '../types';
@@ -675,6 +677,134 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     }
   };
 
+  if (phase === 'verified') {
+    const pct = uploadProgress ? Math.max(4, Math.min(100, Math.round(uploadProgress.progress))) : 8;
+    const isSubmitting = uploadProgress ? Boolean(uploadProgress.submitting) : true;
+    const isSuccess = uploadProgress?.statusMsg?.type === 'success';
+    const isWarning = !isSubmitting && uploadProgress?.statusMsg?.type === 'warning';
+
+    return (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Uploading release"
+        className="fixed inset-0 z-[90] bg-gradient-to-b from-[#041126] via-[#071B3A] to-[#0A2550] text-white flex items-center justify-center p-5 overflow-y-auto"
+      >
+        <div className="w-full max-w-md rounded-3xl bg-white/[0.06] backdrop-blur-2xl border border-[#4B92FF]/30 shadow-[0_32px_64px_-16px_rgba(0,0,0,0.75)] p-7 sm:p-8 text-center space-y-6">
+          {/* Status Icon Ring */}
+          <div className="relative w-24 h-24 mx-auto flex items-center justify-center">
+            {isSuccess ? (
+              <div className="w-24 h-24 rounded-full bg-emerald-500/20 border-2 border-emerald-400 flex items-center justify-center shadow-[0_0_32px_rgba(16,185,129,0.45)]">
+                <CheckCircle2 className="w-12 h-12 text-emerald-300" />
+              </div>
+            ) : isWarning ? (
+              <div className="w-24 h-24 rounded-full bg-amber-500/20 border-2 border-amber-400 flex items-center justify-center shadow-[0_0_32px_rgba(245,158,11,0.35)]">
+                <AlertCircle className="w-12 h-12 text-amber-300" />
+              </div>
+            ) : (
+              <>
+                <div className="absolute inset-0 rounded-full border-4 border-[#4B92FF]/20" />
+                <div className="absolute inset-0 rounded-full border-4 border-transparent border-t-[#4B92FF] border-r-[#7AB3FF] animate-spin" />
+                <div className="w-16 h-16 rounded-full bg-[#236BCE]/30 border border-[#4B92FF]/45 flex items-center justify-center">
+                  <UploadCloud className="w-8 h-8 text-[#7AB3FF]" />
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* Heading & Release Info */}
+          <div className="space-y-2">
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-200 text-[11px] font-bold">
+              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+              <span>{isFreeUpload ? 'Free Upload Verified' : `K${activeFeeZmw} Payment Verified`}</span>
+            </div>
+            <h2 className="font-display text-xl sm:text-2xl font-extrabold tracking-tight text-white">
+              {isSuccess
+                ? 'Upload Complete!'
+                : isWarning
+                  ? 'Upload Paused'
+                  : `Uploading Your ${uploadType === 'song' ? 'Song' : 'Video'}...`}
+            </h2>
+            <p className="text-sm font-semibold text-blue-100/90 truncate">{title}</p>
+            {(providerTxId || paymentReference) && (
+              <p className="text-[11px] font-mono text-blue-200/75 break-all">
+                Ref: {providerTxId || paymentReference}
+              </p>
+            )}
+          </div>
+
+          {/* Live Progress Bar & Step */}
+          <div className="rounded-2xl bg-[#041126]/65 border border-white/10 p-4 space-y-3 text-left">
+            <div className="flex items-center justify-between gap-2 text-xs font-bold">
+              <span className="text-blue-100 truncate flex items-center gap-2">
+                {isSubmitting && <Loader2 className="w-3.5 h-3.5 text-[#4B92FF] animate-spin shrink-0" />}
+                <span className="truncate">
+                  {isSuccess
+                    ? 'Refreshing to open your copyable share link...'
+                    : uploadProgress?.stepLabel || 'Starting upload & processing media...'}
+                </span>
+              </span>
+              <span className="text-[#7AB3FF] font-extrabold tabular-nums shrink-0">{pct}%</span>
+            </div>
+            <div className="w-full h-3 rounded-full bg-white/10 overflow-hidden">
+              <div
+                className={`h-full rounded-full transition-all duration-300 ${
+                  isSuccess
+                    ? 'bg-emerald-400'
+                    : isWarning
+                      ? 'bg-amber-400'
+                      : 'bg-gradient-to-r from-[#236BCE] via-[#4B92FF] to-[#7AB3FF]'
+                }`}
+                style={{ width: `${pct}%` }}
+              />
+            </div>
+            {uploadProgress?.statusMsg ? (
+              <p
+                className={`text-xs font-semibold leading-relaxed ${
+                  isSuccess ? 'text-emerald-200' : 'text-amber-200'
+                }`}
+              >
+                {uploadProgress.statusMsg.text}
+              </p>
+            ) : (
+              <p className="text-[11px] text-blue-200/80 leading-relaxed">
+                Please keep this page open until your upload finishes. Once complete, the app will automatically refresh so you can copy and share your link.
+              </p>
+            )}
+          </div>
+
+          {/* Actions: NEVER allow closing while actively uploading a paid release */}
+          {!isSubmitting && (
+            <div className="flex flex-col sm:flex-row items-center gap-2.5 pt-1">
+              {isWarning && uploadProgress?.statusMsg?.canRetry && uploadProgress?.onRetryUpload && (
+                <button
+                  type="button"
+                  onClick={uploadProgress.onRetryUpload}
+                  className="w-full sm:flex-1 bg-[#236BCE] hover:bg-[#1D5BB3] text-white font-bold py-3 px-4 rounded-2xl text-xs shadow-lg"
+                >
+                  Retry Upload (No Extra Charge)
+                </button>
+              )}
+              {uploadProgress?.onClose && (
+                <button
+                  type="button"
+                  onClick={uploadProgress.onClose}
+                  className={`w-full sm:flex-1 font-bold py-3 px-4 rounded-2xl text-xs ${
+                    isSuccess
+                      ? 'bg-emerald-500 hover:bg-emerald-600 text-white'
+                      : 'bg-white/10 hover:bg-white/20 border border-white/20 text-white'
+                  }`}
+                >
+                  {isSuccess ? 'Done' : 'Close'}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="fixed inset-0 z-50 bg-[#071B3A]/65 backdrop-blur-sm flex items-center justify-center p-4">
       <div className="ios-sheet max-w-md w-full p-6 md:p-7 space-y-5 shadow-2xl border border-[#DCE6F2] max-h-[90vh] overflow-y-auto">
@@ -1126,82 +1256,6 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           </div>
         )}
 
-        {/* Phase: Verified + Live Upload Progress */}
-        {phase === 'verified' && (
-          <div className="text-center py-3 space-y-4">
-            <CheckCircle2 className="w-11 h-11 text-emerald-600 mx-auto" />
-            <div>
-              <h4 className="font-display font-extrabold text-base text-[#071B3A]">
-                {isFreeUpload ? 'Free Upload Verified' : `K${activeFeeZmw} Payment Verified`}
-              </h4>
-              <p className="text-xs text-[#5A6B82] mt-1">
-                Transaction ID: <span className="font-mono font-bold text-[#071B3A]">{providerTxId || paymentReference}</span>
-              </p>
-            </div>
-            {uploadProgress ? (
-              <div className="bg-[#F8FAFC] border border-[#DCE6F2] rounded-2xl p-4 text-left space-y-3">
-                <div className="flex items-center justify-between gap-2 text-xs font-bold text-[#071B3A]">
-                  <span className="truncate">{uploadProgress.stepLabel || 'Processing upload...'}</span>
-                  <span className="text-[#236BCE] tabular-nums">{Math.max(0, Math.min(100, Math.round(uploadProgress.progress)))}%</span>
-                </div>
-                <div className="w-full h-2.5 rounded-full bg-[#E2E8F0] overflow-hidden">
-                  <div
-                    className={`h-full transition-all duration-300 ${
-                      uploadProgress.statusMsg?.type === 'success'
-                        ? 'bg-emerald-500'
-                        : uploadProgress.statusMsg?.type === 'warning'
-                          ? 'bg-amber-500'
-                          : 'bg-[#236BCE]'
-                    }`}
-                    style={{ width: `${Math.max(4, Math.min(100, Math.round(uploadProgress.progress)))}%` }}
-                  />
-                </div>
-                {uploadProgress.statusMsg && (
-                  <p
-                    className={`text-xs font-semibold leading-relaxed ${
-                      uploadProgress.statusMsg.type === 'success' ? 'text-emerald-700' : 'text-amber-700'
-                    }`}
-                  >
-                    {uploadProgress.statusMsg.text}
-                  </p>
-                )}
-                <div className="flex items-center gap-2 pt-1">
-                  {uploadProgress.submitting && uploadProgress.onCancelUpload && (
-                    <button
-                      type="button"
-                      onClick={uploadProgress.onCancelUpload}
-                      className="flex-1 bg-[#F5F7FA] hover:bg-[#EAF0F8] border border-[#DCE6F2] text-[#071B3A] font-bold py-2 rounded-xl text-xs"
-                    >
-                      Stop Upload
-                    </button>
-                  )}
-                  {!uploadProgress.submitting && uploadProgress.statusMsg?.canRetry && uploadProgress.onRetryUpload && (
-                    <button
-                      type="button"
-                      onClick={uploadProgress.onRetryUpload}
-                      className="flex-1 bg-[#236BCE] hover:bg-[#1D5BB3] text-white font-bold py-2 rounded-xl text-xs"
-                    >
-                      Resume / Retry Upload
-                    </button>
-                  )}
-                  {!uploadProgress.submitting && uploadProgress.onClose && (
-                    <button
-                      type="button"
-                      onClick={uploadProgress.onClose}
-                      className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2 rounded-xl text-xs"
-                    >
-                      Done
-                    </button>
-                  )}
-                </div>
-              </div>
-            ) : (
-              <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#236BCE]">
-                <ShieldCheck className="w-4 h-4" /> Proceeding to finalize your upload...
-              </div>
-            )}
-          </div>
-        )}
       </div>
     </div>
   );

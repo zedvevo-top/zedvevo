@@ -33,6 +33,7 @@ import { useZedvevo, DEFAULT_HOMEPAGE_SECTIONS, toMillis } from '../../context/Z
 import { detectAppCreator24Context } from '../../utils/appCreatorBridge';
 import {
   clearPostUploadShareCard,
+  copyTextWithFallback,
   readPostUploadShareCard,
   type PostUploadShareCard,
 } from '../../utils/refreshHelper';
@@ -109,17 +110,33 @@ export const HomeView: React.FC<HomeViewProps> = ({
     readPostUploadShareCard()
   );
   const [copiedPostUploadLink, setCopiedPostUploadLink] = useState(false);
+
+  useEffect(() => {
+    const fresh = readPostUploadShareCard();
+    if (fresh) {
+      setPostUploadCard(fresh);
+    }
+    if (typeof window !== 'undefined') {
+      const qs = new URLSearchParams(window.location.search);
+      if (qs.get('share_uploaded') === '1') {
+        window.scrollTo({ top: 0, behavior: 'auto' });
+        qs.delete('share_uploaded');
+        const nextQs = qs.toString();
+        const nextUrl = `${window.location.pathname}${nextQs ? `?${nextQs}` : ''}`;
+        window.history.replaceState(window.history.state, '', nextUrl);
+      }
+    }
+  }, []);
+
   const toggleRailExpanded = (key: string) =>
     setExpandedRails((prev) => ({ ...prev, [key]: !prev[key] }));
 
   const handleCopyPostUploadLink = async () => {
     if (!postUploadCard) return;
-    try {
-      await navigator.clipboard.writeText(postUploadCard.shareUrl);
+    const copied = await copyTextWithFallback(postUploadCard.shareUrl);
+    if (copied) {
       setCopiedPostUploadLink(true);
-      window.setTimeout(() => setCopiedPostUploadLink(false), 2400);
-    } catch {
-      // Fallback ignored
+      window.setTimeout(() => setCopiedPostUploadLink(false), 2600);
     }
   };
 
@@ -1067,6 +1084,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <input
                   type="text"
                   readOnly
+                  onFocus={(e) => e.currentTarget.select()}
+                  onClick={(e) => e.currentTarget.select()}
                   value={postUploadCard.shareUrl}
                   aria-label="Published share link"
                   className="flex-1 min-w-0 h-9 rounded-xl bg-white border border-emerald-200 px-3 text-[11px] font-mono text-[#071B3A]"

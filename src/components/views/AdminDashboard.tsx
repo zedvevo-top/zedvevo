@@ -97,7 +97,7 @@ import {
   getAdminFirebaseLogs,
   clearAdminFirebaseLogs,
   FirestoreErrorInfo,
-} from '../../firebase';
+} from '../../lib/supabaseAuthCompat';
 import { SandboxedAdCodeFrame } from '../AdSlot';
 import {
   formatCompactMetric,

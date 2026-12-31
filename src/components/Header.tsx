@@ -26,6 +26,7 @@ import {
   Check,
   Heart,
   Disc3,
+  Loader2,
 } from 'lucide-react';
 import { useZedvevo } from '../context/ZedvevoContext';
 import { SmartImage } from './SmartImage';
@@ -55,6 +56,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
     profiles,
     playTrack,
     openVideoInPlayer,
+    loadingYouTubeDiscover,
     searchYouTubeDiscover,
   } = useZedvevo();
 
@@ -67,6 +69,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
   const searchBoxRef = useRef<HTMLDivElement>(null);
   const notifRef = useRef<HTMLDivElement>(null);
   const profileRef = useRef<HTMLDivElement>(null);
+  const lastInstantQueryRef = useRef<string>('');
 
   useEffect(() => {
     const onPointerDown = (e: MouseEvent) => {
@@ -141,12 +144,27 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
     return { matchedTracks, matchedCatalogVideos, matchedYtVideos, matchedArtists };
   }, [q, tracks, videos, officialZedvevoVideos, youtubeDiscoverVideos, profiles]);
 
+  // Debounced deep fetch so live suggestions & YouTube results populate as the user types
+  useEffect(() => {
+    if (!searchFocused) return;
+    const cleaned = searchValue.trim();
+    if (cleaned.length < 2) return;
+    const key = cleaned.toLowerCase();
+    if (lastInstantQueryRef.current === key) return;
+    const timer = window.setTimeout(() => {
+      lastInstantQueryRef.current = key;
+      void searchYouTubeDiscover(cleaned, false, { random: false });
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [searchValue, searchFocused, searchYouTubeDiscover]);
+
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = searchValue.trim();
     setSearchFocused(false);
     if (cleaned) {
-      void searchYouTubeDiscover(cleaned);
+      lastInstantQueryRef.current = cleaned.toLowerCase();
+      void searchYouTubeDiscover(cleaned, true, { random: false });
     }
     onOpenSearch(cleaned);
   };
@@ -287,6 +305,13 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
 
             {searchFocused && q.length >= 2 && instantResults && (
               <div className="absolute left-0 right-0 mt-2 rounded-2xl bg-[#071B3A]/98 backdrop-blur-2xl border border-[#236BCE]/45 shadow-[0_24px_48px_-12px_rgba(0,0,0,0.75)] p-2 z-50 max-h-[70vh] overflow-y-auto">
+                {loadingYouTubeDiscover && (
+                  <div className="flex items-center gap-2 px-3 py-2 text-[11px] font-semibold text-blue-200">
+                    <Loader2 className="w-3.5 h-3.5 text-[#4B92FF] animate-spin shrink-0" />
+                    <span>Fetching live results &amp; suggestions...</span>
+                  </div>
+                )}
+
                 {instantResults.matchedTracks.map((track) => (
                   <button
                     key={track.id}
@@ -390,12 +415,25 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab, onOpenS
                   </button>
                 ))}
 
+                {!loadingYouTubeDiscover &&
+                  instantResults.matchedTracks.length === 0 &&
+                  instantResults.matchedCatalogVideos.length === 0 &&
+                  instantResults.matchedYtVideos.length === 0 &&
+                  instantResults.matchedArtists.length === 0 && (
+                    <p className="px-3 py-2 text-[11px] text-blue-200/70">
+                      No instant matches yet — tap below to search all results.
+                    </p>
+                  )}
+
                 <button
                   type="button"
                   onClick={() => {
                     const cleaned = searchValue.trim();
                     setSearchFocused(false);
-                    if (cleaned) void searchYouTubeDiscover(cleaned);
+                    if (cleaned) {
+                      lastInstantQueryRef.current = cleaned.toLowerCase();
+                      void searchYouTubeDiscover(cleaned, true, { random: false });
+                    }
                     onOpenSearch(cleaned);
                   }}
                   className="w-full mt-1 flex items-center justify-between px-3 py-2 rounded-xl bg-[#236BCE]/25 hover:bg-[#236BCE]/40 text-xs font-bold text-blue-100 transition-colors"

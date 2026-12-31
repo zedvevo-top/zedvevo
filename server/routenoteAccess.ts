@@ -3,6 +3,7 @@ import {
   fetchExistingSupabasePayload,
   resolveReadClient,
   resolveWriteClient,
+  upsertLipilaTransactionRowInSupabase,
 } from './supabaseService.ts';
 
 export const ROUTENOTE_ACCESS_FEE_ZMW = 150;
@@ -406,6 +407,38 @@ export async function saveRouteNoteTransaction(
 ): Promise<void> {
   await hydrateTxStore(false, sbToken);
   await persistTxRecord(tx, sbToken);
+  const rowRes = await upsertLipilaTransactionRowInSupabase(
+    {
+      id: tx.paymentReference,
+      paymentReference: tx.paymentReference,
+      providerTransactionId: tx.providerTransactionId,
+      userId: tx.userId || '',
+      userEmail: tx.userEmail || '',
+      uploadId: 'routenote_access',
+      uploadType: 'routenote_access',
+      title: `Music Distribution Access · ${tx.displayName || tx.userEmail || 'Artist'}`,
+      amount: tx.amount,
+      currency: tx.currency || ROUTENOTE_CURRENCY,
+      paymentMethod: tx.paymentMethod || 'Mobile Money',
+      phoneNumber: tx.phoneNumber || '',
+      status: tx.status,
+      workflowStatus:
+        tx.status === 'paid'
+          ? 'UPLOAD_COMPLETED'
+          : tx.status === 'pending'
+            ? 'PENDING_PAYMENT'
+            : 'PAYMENT_FAILED',
+      failureReason: tx.failureReason,
+      statusMessage: tx.statusMessage,
+      verifiedAt: tx.verifiedAt,
+      createdAt: tx.createdAt,
+      updatedAt: tx.updatedAt || new Date().toISOString(),
+    },
+    sbToken ? { userAccessToken: sbToken } : undefined
+  ).catch((err) => ({ ok: false, error: String(err) }));
+  if (!rowRes.ok) {
+    console.warn('[routenote-tx] lipila_transactions upsert warning:', rowRes.error);
+  }
 }
 
 export async function getRouteNoteTransaction(

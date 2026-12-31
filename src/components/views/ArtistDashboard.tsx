@@ -34,6 +34,7 @@ import {
   Building2,
   Image as ImageIcon,
   Send,
+  UploadCloud,
 } from 'lucide-react';
 import { useZedvevo, toMillis, buildPublicShareUrl, makeContentSlug, getEffectiveUploadFee } from '../../context/ZedvevoContext';
 import { savePostUploadShareCard, triggerPostSaveRefresh } from '../../utils/refreshHelper';
@@ -215,6 +216,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
   const [verifiedSongProof, setVerifiedSongProof] = useState<VerifiedUploadPaymentProof | null>(null);
   const verifiedSongProofRef = useRef<VerifiedUploadPaymentProof | null>(null);
   verifiedSongProofRef.current = verifiedSongProof;
+  const verifiedVideoProofRef = useRef<VerifiedUploadPaymentProof | null>(null);
   const runSongPublishRef = useRef<((proof: VerifiedUploadPaymentProof) => Promise<void>) | null>(null);
   const [songTitle, setSongTitle] = useState('');
   const [songArtistName, setSongArtistName] = useState('');
@@ -696,10 +698,26 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
     opts?: { adminDirect?: boolean }
   ) => {
     const adminFree = Boolean(opts?.adminDirect && isAdmin);
+    if (!adminFree && (!proof || !proof.uploadAuthToken || !proof.paymentReference)) {
+      setMusicSubmitting(false);
+      setMusicStepLabel('');
+      setMusicStatusMsg({
+        type: 'warning',
+        text: 'Payment must be verified before uploading your song. Complete payment first to publish.',
+      });
+      return;
+    }
     const draft = songDraftRef.current;
     const titleSnap = draft.songTitle.trim();
     if (!draft.audioFile) {
-      setMusicStatusMsg({ type: 'warning', text: 'Select your audio file before finalizing.' });
+      setMusicSubmitting(false);
+      setMusicStepLabel('');
+      setMusicStatusMsg({
+        type: 'warning',
+        text: proof?.paymentReference && !adminFree
+          ? `Payment verified (Ref: ${proof.paymentReference} — you will NOT be charged again). Please re-select your audio file and tap Publish to complete your upload.`
+          : 'Select your audio file before finalizing.',
+      });
       return;
     }
     const uploadIdToUse = proof?.uploadId || draft.songUploadId;
@@ -1029,7 +1047,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
         shareUrl: songShareUrl,
         publishedAt: new Date().toISOString(),
       });
-      triggerPostSaveRefresh({ delayMs: 900, redirectUrl: '/?tab=home', forceReload: true });
+      triggerPostSaveRefresh({ delayMs: 900, redirectUrl: '/?tab=home&share_uploaded=1', forceReload: true });
     } catch (err) {
       inFlightProofRef.current.delete(lockKey);
       const isCancelled =
@@ -1152,10 +1170,24 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
     opts?: { adminDirect?: boolean }
   ) => {
     const adminFree = Boolean(opts?.adminDirect && isAdmin);
+    if (!adminFree && (!proof || !proof.uploadAuthToken || !proof.paymentReference)) {
+      setVideoSubmitting(false);
+      setVideoStatusMsg({
+        type: 'warning',
+        text: 'Payment must be verified before uploading your video. Complete payment first to publish.',
+      });
+      return;
+    }
     const draft = videoDraftRef.current;
     const titleSnap = draft.videoTitle.trim();
     if (!draft.videoFile) {
-      setVideoStatusMsg({ type: 'warning', text: 'Please select your video file before finalizing.' });
+      setVideoSubmitting(false);
+      setVideoStatusMsg({
+        type: 'warning',
+        text: proof?.paymentReference && !adminFree
+          ? `Payment verified (Ref: ${proof.paymentReference} — you will NOT be charged again). Please re-select your video file and tap Publish to complete your upload.`
+          : 'Please select your video file before finalizing.',
+      });
       return;
     }
     const uploadIdToUse = proof?.uploadId || draft.videoUploadId;
@@ -1392,7 +1424,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
         shareUrl: vidShareUrl,
         publishedAt: new Date().toISOString(),
       });
-      triggerPostSaveRefresh({ delayMs: 900, redirectUrl: '/?tab=home', forceReload: true });
+      triggerPostSaveRefresh({ delayMs: 900, redirectUrl: '/?tab=home&share_uploaded=1', forceReload: true });
     } catch (err) {
       inFlightProofRef.current.delete(lockKey);
       const retryable = isRetryableUploadError(err);
@@ -1537,6 +1569,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
     } else if (isVideoProof) {
       setStudioTab('upload_video');
       setVerifiedVideoProof(proof);
+      verifiedVideoProofRef.current = proof;
       setVideoSubmitting(true);
       setVideoProgress(8);
       void executeVideoUploadAndPublish(proof);
@@ -4278,7 +4311,7 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
                       }
                     : null,
                   onRetryUpload: () =>
-                    void executeVideoUploadAndPublish(verifiedVideoProof, { adminDirect: isAdmin }),
+                    void executeVideoUploadAndPublish(verifiedVideoProofRef.current || verifiedVideoProof, { adminDirect: isAdmin }),
                   onClose: () => setActiveCheckout(null),
                 }
           }
@@ -4290,6 +4323,66 @@ export const ArtistDashboard: React.FC<ArtistDashboardProps> = ({ setActiveTab: 
             }
           }}
         />
+      )}
+
+      {/* Full-Screen Uploading Loading Page fallback for resumed paid uploads or direct admin uploads */}
+      {!activeCheckout && (musicSubmitting || videoSubmitting) && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Uploading release"
+          className="fixed inset-0 z-[90] bg-gradient-to-b from-[#041126] via-[#071B3A] to-[#0A2550] text-white flex items-center justify-center p-5 overflow-y-auto"
+        >
+          <div className="w-full max-w-md rounded-3xl bg-white/[0.06] backdrop-blur-2xl border border-[#4B92FF]/30 shadow-[0_32px_64px_-16px_rgba(0,0,0,0.75)] p-7 sm:p-8 text-center space-y-6">
+            <div className="relative w-24 h-24 mx-auto flex items-center justify-center">
+              <div className="absolute inset-0 rounded-full border-4 border-[#4B92FF]/20" />
+              <div className="absolute inset-0 rounded-full border-4 border-transparent border-t-[#4B92FF] border-r-[#7AB3FF] animate-spin" />
+              <div className="w-16 h-16 rounded-full bg-[#236BCE]/30 border border-[#4B92FF]/45 flex items-center justify-center">
+                <UploadCloud className="w-8 h-8 text-[#7AB3FF]" />
+              </div>
+            </div>
+            <div className="space-y-2">
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-200 text-[11px] font-bold">
+                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                <span>{isAdmin ? 'Admin Free Upload Verified' : 'Payment Verified'}</span>
+              </div>
+              <h2 className="font-display text-xl sm:text-2xl font-extrabold tracking-tight text-white">
+                Uploading Your {musicSubmitting ? 'Song' : 'Video'}...
+              </h2>
+              <p className="text-sm font-semibold text-blue-100/90 truncate">
+                {musicSubmitting ? songTitle || 'Song Release' : videoTitle || 'Video Release'}
+              </p>
+              {(musicSubmitting ? verifiedSongProofRef.current?.paymentReference : verifiedVideoProofRef.current?.paymentReference) && (
+                <p className="text-[11px] font-mono text-blue-200/75 break-all">
+                  Ref: {musicSubmitting ? verifiedSongProofRef.current?.paymentReference : verifiedVideoProofRef.current?.paymentReference}
+                </p>
+              )}
+            </div>
+            <div className="rounded-2xl bg-[#041126]/65 border border-white/10 p-4 space-y-3 text-left">
+              <div className="flex items-center justify-between gap-2 text-xs font-bold">
+                <span className="text-blue-100 truncate">
+                  {musicSubmitting
+                    ? musicStepLabel || 'Uploading song and cover artwork...'
+                    : 'Uploading & publishing video...'}
+                </span>
+                <span className="text-[#7AB3FF] font-extrabold tabular-nums shrink-0">
+                  {Math.max(4, Math.min(100, Math.round(musicSubmitting ? musicProgress : videoProgress)))}%
+                </span>
+              </div>
+              <div className="w-full h-3 rounded-full bg-white/10 overflow-hidden">
+                <div
+                  className="h-full rounded-full transition-all duration-300 bg-gradient-to-r from-[#236BCE] via-[#4B92FF] to-[#7AB3FF]"
+                  style={{
+                    width: `${Math.max(4, Math.min(100, Math.round(musicSubmitting ? musicProgress : videoProgress)))}%`,
+                  }}
+                />
+              </div>
+              <p className="text-[11px] text-blue-200/80 leading-relaxed">
+                Please keep this page open until your upload finishes. Once complete, the app will automatically refresh so you can copy and share your link.
+              </p>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* K250 1-Year Artist Membership Checkout Modal */}

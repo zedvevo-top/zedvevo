@@ -135,11 +135,14 @@ export const VideosView: React.FC<VideosViewProps> = ({
     fetchOfficialChannelVideos,
     youtubeDiscoverVideos,
     loadingYouTubeDiscover,
+    loadingMoreYouTubeDiscover,
+    youtubeDiscoverHasMore,
     youtubeDiscoverQuery,
     youtubeDiscoverError,
     selectedPlayVideo,
     clearSelectedPlayVideo,
     searchYouTubeDiscover,
+    loadMoreYouTubeDiscover,
     uploadVideoRecord,
     adminSettings,
     advertisements,
@@ -442,7 +445,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
 
     const recentWatchedYt = new Set(watchHistory.slice(0, 6).map((w) => w.youtubeId || w.videoId));
 
-    const maxSuggestions = 120;
+    const maxSuggestions = allItems.length;
 
     if (recommendationTab === 'Trending') {
       return [...allItems].sort((a, b) => b.views - a.views).slice(0, maxSuggestions);
@@ -528,9 +531,24 @@ export const VideosView: React.FC<VideosViewProps> = ({
     }
   };
 
+  const lastVideoSearchRef = useRef<string>('');
+  useEffect(() => {
+    const cleaned = searchInput.trim();
+    if (cleaned.length < 2) return;
+    const key = cleaned.toLowerCase();
+    if (lastVideoSearchRef.current === key || youtubeDiscoverQuery.trim().toLowerCase() === key) return;
+    const timer = window.setTimeout(() => {
+      lastVideoSearchRef.current = key;
+      void searchYouTubeDiscover(cleaned, false, { random: false });
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [searchInput, youtubeDiscoverQuery, searchYouTubeDiscover]);
+
   const handleSearchVideos = async (e: React.FormEvent) => {
     e.preventDefault();
-    const list = await searchYouTubeDiscover(searchInput || 'Zambian music video official', true, { random: false });
+    const target = searchInput.trim() || 'Zambian music video official';
+    lastVideoSearchRef.current = target.toLowerCase();
+    const list = await searchYouTubeDiscover(target, true, { random: false });
     if (list.length > 0) {
       setSelectedCinemaVideo(list[0]);
       setSelectedVideoId(null);
@@ -2006,7 +2024,7 @@ export const VideosView: React.FC<VideosViewProps> = ({
                 <Tv className="w-5 h-5 text-[#236BCE]" /> Official @ZedvevoVideos &amp; Discovery
               </h3>
               <p className="text-xs text-[#5A6B82] tabular-nums">
-                Showing {visibleExternalFeed.length} of {filteredExternalFeed.length} YouTube videos · Query “{youtubeDiscoverQuery}”.
+                Showing {visibleExternalFeed.length} of {filteredExternalFeed.length}{youtubeDiscoverHasMore ? '+' : ''} YouTube videos · Query “{youtubeDiscoverQuery}”.
               </p>
             </div>
             <button
@@ -2134,23 +2152,46 @@ export const VideosView: React.FC<VideosViewProps> = ({
                 })}
               </div>
 
-              {remainingExternalCount > 0 && (
+              {(remainingExternalCount > 0 || youtubeDiscoverHasMore) && (
                 <div className="flex flex-wrap justify-center gap-2.5 pt-2">
                   <button
                     type="button"
-                    onClick={() => setVisibleCount((prev) => prev + 24)}
-                    className="bg-[#071B3A] hover:bg-[#102D52] text-white font-bold px-6 py-3 rounded-2xl text-xs inline-flex items-center gap-2 shadow-md tabular-nums"
+                    disabled={loadingMoreYouTubeDiscover}
+                    onClick={async () => {
+                      if (remainingExternalCount > 0) {
+                        setVisibleCount((prev) => prev + 48);
+                        if (remainingExternalCount <= 48 && youtubeDiscoverHasMore) {
+                          void loadMoreYouTubeDiscover();
+                        }
+                      } else if (youtubeDiscoverHasMore) {
+                        const extra = await loadMoreYouTubeDiscover();
+                        if (extra.length > 0) {
+                          setVisibleCount((prev) => prev + extra.length + 24);
+                        }
+                      }
+                    }}
+                    className="bg-[#071B3A] hover:bg-[#102D52] disabled:opacity-60 text-white font-bold px-6 py-3 rounded-2xl text-xs inline-flex items-center gap-2 shadow-md tabular-nums"
                   >
-                    <ChevronDown className="w-4 h-4" />
-                    Load More Videos ({remainingExternalCount} remaining)
+                    {loadingMoreYouTubeDiscover ? (
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4" />
+                    )}
+                    {loadingMoreYouTubeDiscover
+                      ? 'Loading More from YouTube...'
+                      : remainingExternalCount > 0
+                        ? `Load More Videos (${remainingExternalCount}${youtubeDiscoverHasMore ? '+' : ''} more)`
+                        : 'Load More Videos from YouTube'}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setVisibleCount(filteredExternalFeed.length)}
-                    className="bg-white hover:bg-[#EDF3FC] text-[#071B3A] border border-[#DCE6F2] font-bold px-5 py-3 rounded-2xl text-xs tabular-nums"
-                  >
-                    Show All ({filteredExternalFeed.length})
-                  </button>
+                  {remainingExternalCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setVisibleCount(filteredExternalFeed.length)}
+                      className="bg-white hover:bg-[#EDF3FC] text-[#071B3A] border border-[#DCE6F2] font-bold px-5 py-3 rounded-2xl text-xs tabular-nums"
+                    >
+                      Show All Loaded ({filteredExternalFeed.length})
+                    </button>
+                  )}
                 </div>
               )}
             </>

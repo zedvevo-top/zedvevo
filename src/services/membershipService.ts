@@ -1,4 +1,4 @@
-import { auth } from '../firebase';
+import { auth } from '../lib/supabaseAuthCompat';
 import { getSupabaseAccessToken } from '../lib/supabase';
 import type { ArtistMembershipRecord, ArtworkClaimRequest, MobileMoneyNetwork } from '../types';
 

@@ -7,6 +7,7 @@ import {
   fetchExistingSupabasePayload,
   readEncryptedServerConfigFromSupabase,
   resolveWriteClient,
+  upsertLipilaTransactionRowInSupabase,
   writeEncryptedServerConfigToSupabase,
 } from './supabaseService.ts';
 
@@ -791,6 +792,38 @@ export async function saveMembershipTransaction(
   await hydrateMembershipTxs(false, sbToken);
   membershipTransactions[tx.paymentReference] = tx;
   await persistMembershipTxs(sbToken).catch(() => {});
+  const rowRes = await upsertLipilaTransactionRowInSupabase(
+    {
+      id: tx.paymentReference,
+      paymentReference: tx.paymentReference,
+      providerTransactionId: tx.providerTransactionId,
+      userId: tx.userId,
+      userEmail: tx.email,
+      uploadId: 'membership_1y',
+      uploadType: 'membership',
+      title: `1-Year Membership · ${tx.displayName || tx.email || 'Artist'}`,
+      amount: tx.amount,
+      currency: tx.currency || 'ZMW',
+      paymentMethod: tx.method || 'Mobile Money',
+      phoneNumber: tx.phoneNumber || '',
+      status: tx.status,
+      workflowStatus:
+        tx.status === 'paid'
+          ? 'UPLOAD_COMPLETED'
+          : tx.status === 'pending'
+            ? 'PENDING_PAYMENT'
+            : 'PAYMENT_FAILED',
+      failureReason: tx.failureReason,
+      statusMessage: tx.statusMessage,
+      verifiedAt: tx.verifiedAt,
+      createdAt: tx.createdAt,
+      updatedAt: tx.updatedAt || new Date().toISOString(),
+    },
+    sbToken ? { userAccessToken: sbToken } : undefined
+  ).catch((err) => ({ ok: false, error: String(err) }));
+  if (!rowRes.ok) {
+    console.warn('[membership-tx] lipila_transactions upsert warning:', rowRes.error);
+  }
 }
 
 export async function getMembershipTransaction(

@@ -1,6 +1,6 @@
 import React from 'react';
 import { AlertTriangle, RotateCcw } from 'lucide-react';
-import { getIsAdminDiagnosticMode } from '../firebase';
+import { getIsAdminDiagnosticMode } from '../lib/supabaseAuthCompat';
 
 interface ErrorBoundaryState {
   hasError: boolean;

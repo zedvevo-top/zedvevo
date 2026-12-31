@@ -6,15 +6,35 @@ import crypto from 'crypto';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import multer from 'multer';
-import { FieldValue, Timestamp } from 'firebase-admin/firestore';
-import {
-  getAdminFirestore,
-  getAdminSdkStatus,
-  recordAdminSdkFailure,
-  RESOLVED_FIREBASE_PROJECT_ID,
-  RESOLVED_FIRESTORE_DATABASE_ID,
-  RESOLVED_FIREBASE_OAUTH_CLIENT_ID,
-} from './server/firebaseAdmin.ts';
+const FieldValue = {
+  serverTimestamp: () => new Date().toISOString(),
+  increment: (n: number) => n,
+};
+class Timestamp {
+  private readonly iso: string;
+  constructor(iso?: string) {
+    this.iso = iso || new Date().toISOString();
+  }
+  toDate(): Date {
+    return new Date(this.iso);
+  }
+}
+const getAdminFirestore = (): any => null;
+const getAdminSdkStatus = (): {
+  initialized: boolean;
+  credentialSource: string;
+  lastError: string | null;
+  projectId: string;
+} => ({
+  initialized: false,
+  credentialSource: 'supabase_only',
+  lastError: null,
+  projectId: '',
+});
+const recordAdminSdkFailure = (_err?: unknown): string => '';
+const RESOLVED_FIREBASE_PROJECT_ID = '';
+const RESOLVED_FIRESTORE_DATABASE_ID = '';
+const RESOLVED_FIREBASE_OAUTH_CLIENT_ID = '';
 import {
   concatenateMp3WithId3,
   generateStarterMp3Buffer,
@@ -116,6 +136,7 @@ import {
   SUPABASE_MEDIA_BUCKET,
   SUPABASE_TABLES,
   syncAdminUserToSupabaseAuth,
+  upsertLipilaTransactionRowInSupabase,
   verifySupabaseWriteKey,
   writeEncryptedServerConfigToSupabase,
   type SupabaseTableName,
@@ -223,9 +244,22 @@ const SUPABASE_JWT_HEADER_RE = /^[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-
 
 function extractSupabaseToken(req: Request): string | undefined {
   const raw = req.headers['x-supabase-access-token'];
-  const token = typeof raw === 'string' ? raw.trim() : Array.isArray(raw) && typeof raw[0] === 'string' ? raw[0].trim() : '';
-  if (!token || token.length > 8192 || !SUPABASE_JWT_HEADER_RE.test(token)) return undefined;
-  return token;
+  const headerToken =
+    typeof raw === 'string'
+      ? raw.trim()
+      : Array.isArray(raw) && typeof raw[0] === 'string'
+        ? raw[0].trim()
+        : '';
+  if (headerToken && headerToken.length <= 8192 && SUPABASE_JWT_HEADER_RE.test(headerToken)) {
+    return headerToken;
+  }
+  const authHeader = req.headers.authorization || '';
+  const match = typeof authHeader === 'string' ? authHeader.match(/^Bearer\s+(.+)$/i) : null;
+  const bearerToken = match?.[1]?.trim() || '';
+  if (bearerToken && bearerToken.length <= 8192 && SUPABASE_JWT_HEADER_RE.test(bearerToken)) {
+    return bearerToken;
+  }
+  return undefined;
 }
 
 const FIRESTORE_COL_TO_SUPABASE_TABLE: Record<string, SupabaseTableName> = {
@@ -1268,167 +1302,12 @@ async function readUploadFromMediaStore(filename: string): Promise<{ buffer: Buf
   return null;
 }
 
-async function persistLipilaTxToFirestore(tx: LipilaLedgerTransaction, authToken?: string): Promise<void> {
-  const docId = toMediaBlobDocId(tx.paymentReference);
-  if (!docId || !tx.userId) return;
-  const adminDb = getAdminFirestore();
-  const payload = {
-    id: docId,
-    paymentReference: tx.paymentReference,
-    ...(tx.providerTransactionId ? { providerTransactionId: tx.providerTransactionId } : {}),
-    userId: tx.userId,
-    uploadId: tx.uploadId,
-    uploadType: tx.uploadType,
-    txType: tx.uploadType === 'song' ? 'upload_song' : 'upload_video',
-    amount: tx.amount,
-    currency: tx.currency,
-    paymentMethod: tx.paymentMethod,
-    phoneNumber: tx.phoneNumber,
-    status: tx.status,
-    ...(tx.statusMessage ? { statusMessage: tx.statusMessage.slice(0, 480) } : {}),
-    ...(tx.verifiedAt ? { verifiedAt: tx.verifiedAt } : {}),
-  };
-  if (adminDb) {
-    try {
-      const ref = adminDb.collection('lipila_transactions').doc(docId);
-      const snap = await ref.get();
-      await ref.set(
-        {
-          ...payload,
-          ...(snap.exists ? {} : { createdAt: FieldValue.serverTimestamp() }),
-          updatedAt: FieldValue.serverTimestamp(),
-        },
-        { merge: true }
-      );
-      return;
-    } catch {
-      // Fallback to REST
-    }
-  }
-  if (!firebaseProjectId || !firestoreDatabaseId || !authToken) return;
-  try {
-    const docUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/lipila_transactions/${encodeURIComponent(docId)}`;
-    let exists = false;
-    try {
-      const checkRes = await fetch(docUrl, {
-        headers: { Authorization: `Bearer ${authToken}` },
-        signal: AbortSignal.timeout(3_000),
-      });
-      exists = checkRes.ok;
-    } catch {
-      exists = false;
-    }
-    const commitUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents:commit`;
-    const docName = `projects/${firebaseProjectId}/databases/${firestoreDatabaseId}/documents/lipila_transactions/${docId}`;
-    const fields: Record<string, unknown> = {
-      id: { stringValue: docId },
-      paymentReference: { stringValue: tx.paymentReference },
-      userId: { stringValue: tx.userId },
-      uploadId: { stringValue: tx.uploadId },
-      uploadType: { stringValue: tx.uploadType },
-      txType: { stringValue: tx.uploadType === 'song' ? 'upload_song' : 'upload_video' },
-      amount: { integerValue: String(tx.amount) },
-      currency: { stringValue: tx.currency },
-      paymentMethod: { stringValue: tx.paymentMethod },
-      phoneNumber: { stringValue: tx.phoneNumber },
-      status: { stringValue: tx.status },
-      ...(tx.providerTransactionId ? { providerTransactionId: { stringValue: tx.providerTransactionId } } : {}),
-      ...(tx.statusMessage ? { statusMessage: { stringValue: tx.statusMessage.slice(0, 480) } } : {}),
-      ...(tx.verifiedAt ? { verifiedAt: { stringValue: tx.verifiedAt } } : {}),
-    };
-    const updateTransforms: Array<Record<string, string>> = [
-      { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
-    ];
-    if (!exists) {
-      updateTransforms.push({ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' });
-    }
-    const fieldPaths = Object.keys(fields);
-    await fetch(commitUrl, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${authToken}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        writes: [
-          {
-            update: { name: docName, fields },
-            ...(exists ? { updateMask: { fieldPaths } } : {}),
-            updateTransforms,
-          },
-        ],
-      }),
-      signal: AbortSignal.timeout(4_000),
-    });
-  } catch {
-    // Best effort sync
-  }
+async function persistLipilaTxToFirestore(_tx: LipilaLedgerTransaction, _authToken?: string): Promise<void> {
+  // Firestore is fully removed; Supabase lipila_transactions is the single source of truth.
 }
 
-async function readLipilaTxFromFirestore(referenceId: string, authToken?: string): Promise<LipilaLedgerTransaction | null> {
-  const docId = toMediaBlobDocId(referenceId);
-  if (!docId) return null;
-  const adminDb = getAdminFirestore();
-  if (adminDb) {
-    try {
-      const snap = await adminDb.collection('lipila_transactions').doc(docId).get();
-      if (snap.exists) {
-        const d = snap.data() as Record<string, unknown>;
-        return {
-          id: referenceId,
-          paymentReference: String(d.paymentReference || referenceId),
-          providerTransactionId: typeof d.providerTransactionId === 'string' ? d.providerTransactionId : undefined,
-          userId: String(d.userId || ''),
-          userEmail: '',
-          uploadId: String(d.uploadId || ''),
-          uploadType: d.uploadType === 'video' ? 'video' : 'song',
-          amount: Number(d.amount ?? DEFAULT_UPLOAD_FEE_ZMW),
-          currency: 'ZMW',
-          paymentMethod: (d.paymentMethod as MobileMoneyMethod) || 'MTN Mobile Money',
-          phoneNumber: String(d.phoneNumber || ''),
-          status: (d.status as LipilaPaymentStatus) || 'pending',
-          statusMessage: typeof d.statusMessage === 'string' ? d.statusMessage : undefined,
-          verifiedAt: typeof d.verifiedAt === 'string' ? d.verifiedAt : undefined,
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        };
-      }
-    } catch {
-      // Fallback to REST
-    }
-  }
-  if (!firebaseProjectId || !firestoreDatabaseId || !authToken) return null;
-  try {
-    const docUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseProjectId)}/databases/${encodeURIComponent(firestoreDatabaseId)}/documents/lipila_transactions/${encodeURIComponent(docId)}`;
-    const res = await fetch(docUrl, {
-      headers: { Authorization: `Bearer ${authToken}` },
-      signal: AbortSignal.timeout(4_000),
-    });
-    if (!res.ok) return null;
-    const doc = (await res.json()) as { fields?: Record<string, { stringValue?: string; integerValue?: string }> };
-    const f = doc.fields;
-    if (!f) return null;
-    return {
-      id: referenceId,
-      paymentReference: f.paymentReference?.stringValue || referenceId,
-      providerTransactionId: f.providerTransactionId?.stringValue || undefined,
-      userId: f.userId?.stringValue || '',
-      userEmail: '',
-      uploadId: f.uploadId?.stringValue || '',
-      uploadType: f.uploadType?.stringValue === 'video' ? 'video' : 'song',
-      amount: Number(f.amount?.integerValue ?? DEFAULT_UPLOAD_FEE_ZMW),
-      currency: 'ZMW',
-      paymentMethod: (f.paymentMethod?.stringValue as MobileMoneyMethod) || 'MTN Mobile Money',
-      phoneNumber: f.phoneNumber?.stringValue || '',
-      status: (f.status?.stringValue as LipilaPaymentStatus) || 'pending',
-      statusMessage: f.statusMessage?.stringValue || undefined,
-      verifiedAt: f.verifiedAt?.stringValue || undefined,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
-  } catch {
-    return null;
-  }
+async function readLipilaTxFromFirestore(_referenceId: string, _authToken?: string): Promise<LipilaLedgerTransaction | null> {
+  return null;
 }
 
 function verifyUploadAuthToken(
@@ -2511,72 +2390,69 @@ async function getFirebasePublicCerts(forceRefresh = false): Promise<Record<stri
   }
 }
 
-async function verifyFirebaseIdToken(idToken: string): Promise<DecodedFirebaseToken> {
-  if (!firebaseProjectId || firebaseProjectId === 'remixed-project-id') {
-    throw new Error('Firebase project ID is not configured.');
+const supabaseVerifiedTokenCache = new Map<string, { decoded: DecodedFirebaseToken; expiresAt: number }>();
+
+async function verifyFirebaseIdToken(accessToken: string): Promise<DecodedFirebaseToken> {
+  if (!accessToken || accessToken.length > 8192 || !SUPABASE_JWT_HEADER_RE.test(accessToken)) {
+    throw new Error('Malformed Supabase access token.');
   }
-  if (!idToken || idToken.length > 16384) {
-    throw new Error('Malformed Firebase ID token.');
+  const sbCfg = getServerSupabaseConfig();
+  if (!sbCfg.url || !sbCfg.publishableKey) {
+    throw new Error('Supabase authentication is not configured on the server.');
   }
-  const parts = idToken.split('.');
-  if (parts.length !== 3) {
-    throw new Error('Invalid JWT structure.');
+  const tokenHash = crypto.createHash('sha256').update(accessToken).digest('hex');
+  const cached = supabaseVerifiedTokenCache.get(tokenHash);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.decoded;
   }
-  const [headerB64, payloadB64, signatureB64] = parts;
-  const header = JSON.parse(Buffer.from(headerB64, 'base64url').toString('utf8')) as {
-    alg?: string;
-    kid?: string;
+  const res = await fetch(`${sbCfg.url}/auth/v1/user`, {
+    method: 'GET',
+    headers: {
+      apikey: sbCfg.publishableKey,
+      Authorization: `Bearer ${accessToken}`,
+    },
+    signal: AbortSignal.timeout(6_000),
+  });
+  if (!res.ok) {
+    supabaseVerifiedTokenCache.delete(tokenHash);
+    throw new Error('Invalid or expired Supabase session token.');
+  }
+  const user = (await res.json().catch(() => null)) as {
+    id?: string;
+    email?: string;
+    email_confirmed_at?: string | null;
+    confirmed_at?: string | null;
+    app_metadata?: Record<string, unknown>;
+    user_metadata?: Record<string, unknown>;
+  } | null;
+  if (!user?.id || typeof user.id !== 'string') {
+    throw new Error('Invalid Supabase user payload.');
+  }
+  const appMeta = user.app_metadata && typeof user.app_metadata === 'object' ? user.app_metadata : {};
+  const decoded: DecodedFirebaseToken = {
+    uid: user.id,
+    email: typeof user.email === 'string' ? user.email : undefined,
+    email_verified: Boolean(user.email_confirmed_at || user.confirmed_at),
+    role: typeof appMeta.role === 'string' ? appMeta.role : undefined,
+    admin: appMeta.role === 'admin' || appMeta.admin === true,
   };
-  const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as Record<string, unknown>;
-
-  if (header.alg !== 'RS256' || typeof header.kid !== 'string' || !header.kid) {
-    throw new Error('Invalid Firebase token header.');
+  let expMs = Date.now() + 45_000;
+  try {
+    const payloadPart = accessToken.split('.')[1];
+    const claims = JSON.parse(Buffer.from(payloadPart, 'base64url').toString('utf8')) as { exp?: number };
+    if (typeof claims.exp === 'number' && Number.isFinite(claims.exp)) {
+      expMs = Math.min(expMs, claims.exp * 1000 - 2_000);
+    }
+  } catch {
+    // Keep default 45s TTL
   }
-  const nowSec = Math.floor(Date.now() / 1000);
-  if (payload.aud !== firebaseProjectId) {
-    throw new Error('Invalid Firebase token audience.');
+  if (expMs > Date.now()) {
+    if (supabaseVerifiedTokenCache.size > 500) {
+      supabaseVerifiedTokenCache.clear();
+    }
+    supabaseVerifiedTokenCache.set(tokenHash, { decoded, expiresAt: expMs });
   }
-  if (payload.iss !== `https://securetoken.google.com/${firebaseProjectId}`) {
-    throw new Error('Invalid Firebase token issuer.');
-  }
-  if (typeof payload.exp !== 'number' || payload.exp <= nowSec) {
-    throw new Error('Firebase token has expired.');
-  }
-  if (typeof payload.iat !== 'number' || payload.iat > nowSec + 300) {
-    throw new Error('Invalid Firebase token issued-at timestamp.');
-  }
-  if (typeof payload.auth_time !== 'number' || payload.auth_time > nowSec + 300) {
-    throw new Error('Invalid Firebase token auth_time.');
-  }
-  if (typeof payload.sub !== 'string' || !payload.sub || payload.sub.length > 128) {
-    throw new Error('Invalid Firebase token subject.');
-  }
-
-  let certs = await getFirebasePublicCerts(false);
-  let pemCert = certs[header.kid];
-  if (!pemCert) {
-    certs = await getFirebasePublicCerts(true);
-    pemCert = certs[header.kid];
-  }
-  if (!pemCert) {
-    throw new Error('Unknown Firebase signing key.');
-  }
-
-  const x509 = new crypto.X509Certificate(pemCert);
-  const verifier = crypto.createVerify('RSA-SHA256');
-  verifier.update(`${headerB64}.${payloadB64}`);
-  verifier.end();
-  const isValid = verifier.verify(x509.publicKey, Buffer.from(signatureB64, 'base64url'));
-  if (!isValid) {
-    throw new Error('Invalid Firebase token signature.');
-  }
-
-  return {
-    ...payload,
-    uid: payload.sub,
-    email: typeof payload.email === 'string' ? payload.email : undefined,
-    email_verified: Boolean(payload.email_verified),
-  };
+  return decoded;
 }
 
 const firestoreAdminUidCache = new Map<string, { isAdmin: boolean; expiresAt: number }>();
@@ -2686,10 +2562,6 @@ function safeAsync(
 const requireFirebaseAuth = safeAsync(async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   let verified = false;
   try {
-    if (!firebaseProjectId || firebaseProjectId === 'remixed-project-id') {
-      res.status(503).json({ error: 'Authentication service is not configured.' });
-      return;
-    }
     const authHeader = req.headers.authorization || '';
     const match = authHeader.match(/^Bearer\s+(.+)$/i);
     if (!match) {
@@ -4614,27 +4486,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     }
   }
 
-  async function tryUploadFileToFirebaseStorage(localPath: string, objectName: string, mimeType: string): Promise<string | null> {
-    try {
-      const { getAdminApp } = await import('./server/firebaseAdmin.ts');
-      const app = getAdminApp();
-      if (!app || !firebaseProjectId) return null;
-      const { getStorage } = await import('firebase-admin/storage');
-      const bucket = getStorage(app).bucket(`${firebaseProjectId}.firebasestorage.app`);
-      const [exists] = await bucket.exists();
-      if (!exists) return null;
-      const file = bucket.file(objectName);
-      await file.save(await fs.promises.readFile(localPath), {
-        metadata: {
-          contentType: mimeType,
-          cacheControl: 'public, max-age=31536000, immutable',
-        },
-        public: true,
-      });
-      return `https://storage.googleapis.com/${bucket.name}/${objectName}`;
-    } catch {
-      return null;
-    }
+  async function tryUploadFileToFirebaseStorage(_localPath: string, _objectName: string, _mimeType: string): Promise<string | null> {
+    // Firebase Storage removed; Supabase Storage is the single media store.
+    return null;
   }
 
   interface ProcessedThumbnailsResult {
@@ -10862,98 +10716,300 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     return copy;
   }
 
+  interface YtSearchCursorEntry {
+    mode: 'innertube' | 'api_v3';
+    query: string;
+    token: string;
+    innertubeApiKey?: string;
+    clientVersion?: string;
+    ytToken?: string;
+    v3ApiKey?: string;
+    expiresAt: number;
+  }
+
+  const ytSearchCursors = new Map<string, YtSearchCursorEntry>();
+
+  function storeYtSearchCursor(entry: Omit<YtSearchCursorEntry, 'expiresAt'>): string {
+    const now = Date.now();
+    if (ytSearchCursors.size >= 250) {
+      for (const [k, v] of ytSearchCursors.entries()) {
+        if (v.expiresAt <= now) ytSearchCursors.delete(k);
+      }
+      while (ytSearchCursors.size >= 250) {
+        const oldest = ytSearchCursors.keys().next().value;
+        if (!oldest) break;
+        ytSearchCursors.delete(oldest);
+      }
+    }
+    const id = `ytp_${crypto.randomBytes(12).toString('hex')}`;
+    ytSearchCursors.set(id, { ...entry, expiresAt: now + 20 * 60 * 1000 });
+    return id;
+  }
+
+  function extractContinuationToken(node: unknown, depth = 0): string {
+    if (!node || typeof node !== 'object' || depth > 18) return '';
+    if (Array.isArray(node)) {
+      for (let i = node.length - 1; i >= 0; i--) {
+        const found = extractContinuationToken(node[i], depth + 1);
+        if (found) return found;
+      }
+      return '';
+    }
+    const rec = node as Record<string, unknown>;
+    const contItem = rec.continuationItemRenderer as
+      | {
+          continuationEndpoint?: {
+            continuationCommand?: { token?: string };
+          };
+        }
+      | undefined;
+    const direct = contItem?.continuationEndpoint?.continuationCommand?.token;
+    if (typeof direct === 'string' && direct.length > 20) return direct;
+
+    for (const key of ['onResponseReceivedCommands', 'appendContinuationItemsAction', 'continuationItems', 'contents', 'sectionListRenderer', 'primaryContents', 'twoColumnSearchResultsRenderer']) {
+      if (key in rec) {
+        const found = extractContinuationToken(rec[key], depth + 1);
+        if (found) return found;
+      }
+    }
+    for (const val of Object.values(rec)) {
+      if (val && typeof val === 'object') {
+        const found = extractContinuationToken(val, depth + 1);
+        if (found) return found;
+      }
+    }
+    return '';
+  }
+
+  function extractInnerTubeConfig(html: string): { apiKey: string; clientVersion: string } {
+    const keyMatch = html.match(/"INNERTUBE_API_KEY":"([^"]+)"/);
+    const verMatch = html.match(/"INNERTUBE_CLIENT_VERSION":"([^"]+)"/);
+    return {
+      apiKey: keyMatch?.[1] || '',
+      clientVersion: verMatch?.[1] || '2.20261222.00.00',
+    };
+  }
+
+  async function fetchInnerTubeContinuationPage(
+    innertubeApiKey: string,
+    clientVersion: string,
+    continuationToken: string
+  ): Promise<{ videos: DiscoveredYouTubeVideo[]; nextToken: string }> {
+    const res = await fetch(
+      `https://www.youtube.com/youtubei/v1/search?key=${encodeURIComponent(innertubeApiKey)}&prettyPrint=false`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+          'Accept-Language': 'en-US,en;q=0.9',
+          Cookie: 'CONSENT=YES+cb.20210328-17-p0.en+FX+471',
+        },
+        body: JSON.stringify({
+          context: {
+            client: {
+              clientName: 'WEB',
+              clientVersion,
+              hl: 'en',
+              gl: 'US',
+            },
+          },
+          continuation: continuationToken,
+        }),
+        signal: AbortSignal.timeout(8_000),
+      }
+    );
+    if (!res.ok) {
+      return { videos: [], nextToken: '' };
+    }
+    const json = (await res.json().catch(() => null)) as unknown;
+    if (!json) return { videos: [], nextToken: '' };
+    const videos: DiscoveredYouTubeVideo[] = [];
+    collectVideoRenderers(json, videos, new Set<string>(), 150);
+    const nextToken = extractContinuationToken(json);
+    return {
+      videos,
+      nextToken: nextToken && nextToken !== continuationToken ? nextToken : '',
+    };
+  }
+
+  async function fetchYouTubeV3SearchPage(
+    searchQuery: string,
+    ytToken: string,
+    apiKey: string,
+    v3PageToken?: string
+  ): Promise<{ videos: DiscoveredYouTubeVideo[]; nextV3Token: string }> {
+    const searchUrl = new URL('https://www.googleapis.com/youtube/v3/search');
+    searchUrl.searchParams.set('part', 'snippet');
+    searchUrl.searchParams.set('type', 'video');
+    searchUrl.searchParams.set('videoEmbeddable', 'true');
+    searchUrl.searchParams.set('maxResults', '50');
+    searchUrl.searchParams.set('q', searchQuery);
+    const isGenericDiscovery = !searchQuery || searchQuery.toLowerCase() === 'zambian music video official';
+    searchUrl.searchParams.set('order', isGenericDiscovery ? 'date' : 'relevance');
+    if (v3PageToken) {
+      searchUrl.searchParams.set('pageToken', v3PageToken);
+    }
+    if (!ytToken && apiKey) {
+      searchUrl.searchParams.set('key', apiKey);
+    }
+
+    const searchRes = await fetch(searchUrl.toString(), {
+      headers: ytToken ? { Authorization: `Bearer ${ytToken}` } : {},
+      signal: AbortSignal.timeout(7_000),
+    });
+    if (!searchRes.ok) {
+      return { videos: [], nextV3Token: '' };
+    }
+    const searchData = (await searchRes.json()) as {
+      items?: Array<{ id?: { videoId?: string } }>;
+      nextPageToken?: string;
+    };
+    const ids = (Array.isArray(searchData?.items) ? searchData.items : [])
+      .map((it) => it.id?.videoId)
+      .filter((id: unknown): id is string => typeof id === 'string' && /^[a-zA-Z0-9_-]{11}$/.test(id));
+    if (ids.length === 0) {
+      return { videos: [], nextV3Token: '' };
+    }
+    const vidsUrl = new URL('https://www.googleapis.com/youtube/v3/videos');
+    vidsUrl.searchParams.set('part', 'snippet,contentDetails,statistics');
+    vidsUrl.searchParams.set('id', ids.join(','));
+    if (!ytToken && apiKey) {
+      vidsUrl.searchParams.set('key', apiKey);
+    }
+    const vidsRes = await fetch(vidsUrl.toString(), {
+      headers: ytToken ? { Authorization: `Bearer ${ytToken}` } : {},
+      signal: AbortSignal.timeout(7_000),
+    });
+    if (!vidsRes.ok) {
+      return { videos: [], nextV3Token: '' };
+    }
+    const vidsData = await vidsRes.json();
+    const formatted: DiscoveredYouTubeVideo[] = (Array.isArray(vidsData?.items) ? vidsData.items : []).map(
+      (v: {
+        id: string;
+        snippet?: {
+          title?: string;
+          description?: string;
+          channelTitle?: string;
+          publishedAt?: string;
+          thumbnails?: Record<string, { url?: string }>;
+        };
+        contentDetails?: { duration?: string };
+        statistics?: { viewCount?: string; likeCount?: string };
+      }) => ({
+        youtubeId: v.id,
+        title: v.snippet?.title || 'YouTube Video',
+        description: v.snippet?.description || '',
+        thumbnailUrl:
+          v.snippet?.thumbnails?.maxres?.url ||
+          v.snippet?.thumbnails?.high?.url ||
+          v.snippet?.thumbnails?.medium?.url ||
+          `https://i.ytimg.com/vi/${v.id}/hqdefault.jpg`,
+        channelTitle: v.snippet?.channelTitle || 'YouTube',
+        publishedAt: (v.snippet?.publishedAt || '').split('T')[0],
+        duration: formatIsoDuration(v.contentDetails?.duration),
+        viewCount: Number(v.statistics?.viewCount || 0),
+        likeCount: Number(v.statistics?.likeCount || 0),
+        privacyStatus: 'public',
+      })
+    );
+    return {
+      videos: formatted,
+      nextV3Token: typeof searchData.nextPageToken === 'string' ? searchData.nextPageToken : '',
+    };
+  }
+
   async function fetchYouTubeSearchBatch(
     searchQuery: string,
     ytToken: string,
     apiKey: string,
-    bypassCache: boolean
-  ): Promise<{ source: string; videos: DiscoveredYouTubeVideo[] }> {
+    bypassCache: boolean,
+    cursor?: YtSearchCursorEntry
+  ): Promise<{ source: string; videos: DiscoveredYouTubeVideo[]; nextPageToken: string; hasMore: boolean }> {
+    if (cursor) {
+      if (cursor.mode === 'api_v3') {
+        const page = await fetchYouTubeV3SearchPage(
+          cursor.query,
+          cursor.ytToken || ytToken,
+          cursor.v3ApiKey || apiKey,
+          cursor.token
+        );
+        const nextCursorId = page.nextV3Token
+          ? storeYtSearchCursor({
+              mode: 'api_v3',
+              query: cursor.query,
+              token: page.nextV3Token,
+              ytToken: cursor.ytToken || ytToken,
+              v3ApiKey: cursor.v3ApiKey || apiKey,
+            })
+          : '';
+        return {
+          source: 'youtube_api_v3',
+          videos: page.videos,
+          nextPageToken: nextCursorId,
+          hasMore: Boolean(nextCursorId),
+        };
+      }
+      if (cursor.innertubeApiKey && cursor.token) {
+        const page = await fetchInnerTubeContinuationPage(
+          cursor.innertubeApiKey,
+          cursor.clientVersion || '2.20261222.00.00',
+          cursor.token
+        );
+        const nextCursorId = page.nextToken
+          ? storeYtSearchCursor({
+              mode: 'innertube',
+              query: cursor.query,
+              token: page.nextToken,
+              innertubeApiKey: cursor.innertubeApiKey,
+              clientVersion: cursor.clientVersion,
+            })
+          : '';
+        return {
+          source: 'youtube_live',
+          videos: page.videos,
+          nextPageToken: nextCursorId,
+          hasMore: Boolean(nextCursorId),
+        };
+      }
+      return { source: 'youtube_live', videos: [], nextPageToken: '', hasMore: false };
+    }
+
     const cacheKey = searchQuery.toLowerCase();
     const cached = ytDiscoverCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now() && cached.videos.length > 0 && !bypassCache) {
-      return { source: 'cache', videos: cached.videos };
+      return { source: 'cache', videos: cached.videos, nextPageToken: '', hasMore: false };
     }
 
     if (apiKey || ytToken) {
       try {
-        const searchUrl = new URL('https://www.googleapis.com/youtube/v3/search');
-        searchUrl.searchParams.set('part', 'snippet');
-        searchUrl.searchParams.set('type', 'video');
-        searchUrl.searchParams.set('videoEmbeddable', 'true');
-        searchUrl.searchParams.set('maxResults', '50');
-        searchUrl.searchParams.set('q', searchQuery);
-        const isGenericDiscovery = !searchQuery || searchQuery.toLowerCase() === 'zambian music video official';
-        searchUrl.searchParams.set('order', isGenericDiscovery ? 'date' : 'relevance');
-        if (!ytToken && apiKey) {
-          searchUrl.searchParams.set('key', apiKey);
-        }
-
-        const searchRes = await fetch(searchUrl.toString(), {
-          headers: ytToken ? { Authorization: `Bearer ${ytToken}` } : {},
-          signal: AbortSignal.timeout(7_000),
-        });
-        if (searchRes.ok) {
-          const searchData = await searchRes.json();
-          const ids = (Array.isArray(searchData?.items) ? searchData.items : [])
-            .map((it: { id?: { videoId?: string } }) => it.id?.videoId)
-            .filter((id: unknown): id is string => typeof id === 'string' && /^[a-zA-Z0-9_-]{11}$/.test(id));
-
-          if (ids.length > 0) {
-            const vidsUrl = new URL('https://www.googleapis.com/youtube/v3/videos');
-            vidsUrl.searchParams.set('part', 'snippet,contentDetails,statistics');
-            vidsUrl.searchParams.set('id', ids.join(','));
-            if (!ytToken && apiKey) {
-              vidsUrl.searchParams.set('key', apiKey);
-            }
-            const vidsRes = await fetch(vidsUrl.toString(), {
-              headers: ytToken ? { Authorization: `Bearer ${ytToken}` } : {},
-              signal: AbortSignal.timeout(7_000),
-            });
-            if (vidsRes.ok) {
-              const vidsData = await vidsRes.json();
-              const formatted: DiscoveredYouTubeVideo[] = (Array.isArray(vidsData?.items) ? vidsData.items : []).map(
-                (v: {
-                  id: string;
-                  snippet?: {
-                    title?: string;
-                    description?: string;
-                    channelTitle?: string;
-                    publishedAt?: string;
-                    thumbnails?: Record<string, { url?: string }>;
-                  };
-                  contentDetails?: { duration?: string };
-                  statistics?: { viewCount?: string; likeCount?: string };
-                }) => ({
-                  youtubeId: v.id,
-                  title: v.snippet?.title || 'YouTube Video',
-                  description: v.snippet?.description || '',
-                  thumbnailUrl:
-                    v.snippet?.thumbnails?.maxres?.url ||
-                    v.snippet?.thumbnails?.high?.url ||
-                    v.snippet?.thumbnails?.medium?.url ||
-                    `https://i.ytimg.com/vi/${v.id}/hqdefault.jpg`,
-                  channelTitle: v.snippet?.channelTitle || 'YouTube',
-                  publishedAt: (v.snippet?.publishedAt || '').split('T')[0],
-                  duration: formatIsoDuration(v.contentDetails?.duration),
-                  viewCount: Number(v.statistics?.viewCount || 0),
-                  likeCount: Number(v.statistics?.likeCount || 0),
-                  privacyStatus: 'public',
-                })
-              );
-
-              if (formatted.length > 0) {
-                if (ytDiscoverCache.size >= 50) {
-                  const firstKey = ytDiscoverCache.keys().next().value;
-                  if (firstKey) ytDiscoverCache.delete(firstKey);
-                }
-                ytDiscoverCache.set(cacheKey, { expiresAt: Date.now() + 60 * 1000, videos: formatted });
-                return { source: 'youtube_api_v3', videos: formatted };
-              }
-            }
+        const page = await fetchYouTubeV3SearchPage(searchQuery, ytToken, apiKey);
+        if (page.videos.length > 0) {
+          const nextCursorId = page.nextV3Token
+            ? storeYtSearchCursor({
+                mode: 'api_v3',
+                query: searchQuery,
+                token: page.nextV3Token,
+                ytToken,
+                v3ApiKey: apiKey,
+              })
+            : '';
+          if (ytDiscoverCache.size >= 50) {
+            const firstKey = ytDiscoverCache.keys().next().value;
+            if (firstKey) ytDiscoverCache.delete(firstKey);
           }
+          ytDiscoverCache.set(cacheKey, { expiresAt: Date.now() + 60 * 1000, videos: page.videos });
+          return {
+            source: 'youtube_api_v3',
+            videos: page.videos,
+            nextPageToken: nextCursorId,
+            hasMore: Boolean(nextCursorId),
+          };
         }
       } catch {
-        // Fallback to live public search page parse
+        // Fallback to live public search page + InnerTube continuation
       }
     }
 
@@ -10976,12 +11032,41 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
     const html = await ytPageRes.text();
     const initialData = extractYtInitialData(html);
+    const itCfg = extractInnerTubeConfig(html);
     const discovered: DiscoveredYouTubeVideo[] = [];
+    const seen = new Set<string>();
     if (initialData) {
-      collectVideoRenderers(initialData, discovered, new Set<string>(), 120);
+      collectVideoRenderers(initialData, discovered, seen, 150);
     }
 
-    if (discovered.length > 0) {
+    let contToken = initialData ? extractContinuationToken(initialData) : '';
+    // Fetch one extra continuation page right away so initial searches start with ~40-50 videos
+    if (itCfg.apiKey && contToken) {
+      const extra = await fetchInnerTubeContinuationPage(itCfg.apiKey, itCfg.clientVersion, contToken).catch(() => ({
+        videos: [] as DiscoveredYouTubeVideo[],
+        nextToken: '',
+      }));
+      for (const vid of extra.videos) {
+        if (!seen.has(vid.youtubeId)) {
+          seen.add(vid.youtubeId);
+          discovered.push(vid);
+        }
+      }
+      contToken = extra.nextToken;
+    }
+
+    const nextCursorId =
+      itCfg.apiKey && contToken
+        ? storeYtSearchCursor({
+            mode: 'innertube',
+            query: searchQuery,
+            token: contToken,
+            innertubeApiKey: itCfg.apiKey,
+            clientVersion: itCfg.clientVersion,
+          })
+        : '';
+
+    if (discovered.length > 0 && !nextCursorId) {
       if (ytDiscoverCache.size >= 50) {
         const firstKey = ytDiscoverCache.keys().next().value;
         if (firstKey) ytDiscoverCache.delete(firstKey);
@@ -10989,13 +11074,19 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       ytDiscoverCache.set(cacheKey, { expiresAt: Date.now() + 60 * 1000, videos: discovered });
     }
 
-    return { source: 'youtube_live', videos: discovered };
+    return {
+      source: 'youtube_live',
+      videos: discovered,
+      nextPageToken: nextCursorId,
+      hasMore: Boolean(nextCursorId),
+    };
   }
 
   app.get('/api/youtube/discover', safeAsync(async (req: Request, res: Response) => {
     const rawQ = typeof req.query.q === 'string' ? req.query.q.trim() : '';
     const isRandom = req.query.random === 'true';
     const isRefresh = req.query.refresh === 'true';
+    const pageToken = typeof req.query.pageToken === 'string' ? req.query.pageToken.trim() : '';
     const excludeRaw = typeof req.query.exclude === 'string' ? req.query.exclude : '';
     const excludeSet = new Set(
       excludeRaw
@@ -11009,6 +11100,37 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const apiKey = getEffectiveYouTubeConfig().apiKey || '';
 
     try {
+      // Paginated continuation request for unlimited YouTube search results
+      if (pageToken) {
+        const cursor = ytSearchCursors.get(pageToken);
+        if (!cursor || cursor.expiresAt <= Date.now()) {
+          ytSearchCursors.delete(pageToken);
+          res.json({
+            query: rawQ || 'Zambian music video official',
+            source: 'youtube_live',
+            randomized: false,
+            videos: [],
+            nextPageToken: '',
+            hasMore: false,
+          });
+          return;
+        }
+        const paged = await fetchYouTubeSearchBatch(cursor.query, ytToken, apiKey, true, cursor);
+        ytSearchCursors.delete(pageToken);
+        const dedupedPaged = Array.from(
+          new Map(paged.videos.map((v) => [v.youtubeId, v])).values()
+        );
+        res.json({
+          query: cursor.query,
+          source: paged.source,
+          randomized: false,
+          videos: dedupedPaged,
+          nextPageToken: paged.nextPageToken,
+          hasMore: paged.hasMore,
+        });
+        return;
+      }
+
       const looksLikeChannelQuery =
         /^@[a-zA-Z0-9._-]{2,}$/.test(rawQ) ||
         /(?:youtube\.com|youtu\.be)\/(?:@|channel\/UC|c\/|user\/)/i.test(rawQ);
@@ -11024,6 +11146,8 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
             randomized: false,
             channel: chResult.channel,
             videos: chResult.videos,
+            nextPageToken: '',
+            hasMore: false,
           });
           return;
         }
@@ -11043,9 +11167,15 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
       const deduped = new Map<string, DiscoveredYouTubeVideo>();
       let sourceUsed = 'youtube_live';
+      let primaryNextPageToken = '';
+      let primaryHasMore = false;
       for (const b of batches) {
         if (b.status === 'fulfilled') {
           sourceUsed = b.value.source;
+          if (!primaryNextPageToken && b.value.nextPageToken) {
+            primaryNextPageToken = b.value.nextPageToken;
+            primaryHasMore = b.value.hasMore;
+          }
           for (const vid of b.value.videos) {
             if (!deduped.has(vid.youtubeId)) {
               deduped.set(vid.youtubeId, vid);
@@ -11056,7 +11186,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
 
       const allFound = Array.from(deduped.values());
       if (allFound.length === 0) {
-        res.status(502).json({ error: 'Unable to fetch live videos from YouTube right now.', videos: [] });
+        res.status(502).json({ error: 'Unable to fetch live videos from YouTube right now.', videos: [], nextPageToken: '', hasMore: false });
         return;
       }
 
@@ -11071,9 +11201,11 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
         source: sourceUsed,
         randomized: isRandom,
         videos: ordered,
+        nextPageToken: primaryNextPageToken,
+        hasMore: primaryHasMore,
       });
     } catch {
-      res.status(502).json({ error: 'Unable to connect to YouTube to discover videos.', videos: [] });
+      res.status(502).json({ error: 'Unable to connect to YouTube to discover videos.', videos: [], nextPageToken: '', hasMore: false });
     }
   }));
 
@@ -16402,24 +16534,31 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     sbToken?: string
   ): Promise<boolean> {
     if (!tx && !webhook) return true;
+    const effectiveSbToken = sbToken || (authToken && SUPABASE_JWT_HEADER_RE.test(authToken) ? authToken : undefined);
     return runSerializedLipilaTxOp(async () => {
       try {
-        await hydrateSupabaseSecretConfig(authToken);
-        const writeOpts = sbToken ? { userAccessToken: sbToken } : undefined;
-        const store = await readLipilaTxStoreFromSupabase(authToken, sbToken);
+        await hydrateSupabaseSecretConfig(effectiveSbToken || authToken);
+        const writeOpts = effectiveSbToken ? { userAccessToken: effectiveSbToken } : undefined;
+        const store = await readLipilaTxStoreFromSupabase(authToken, effectiveSbToken);
+        let txToUpsert: LipilaLedgerTransaction | undefined;
         if (tx) {
           const existing = store.transactions[tx.paymentReference];
-          const sanitizedTx: LipilaLedgerTransaction = { ...tx, gatewayResponse: undefined };
+          const sanitizedTx: LipilaLedgerTransaction = {
+            ...tx,
+            gatewayResponse: undefined,
+            workflowStatus: derivePaymentWorkflowStatus(tx),
+          };
           if (existing && existing.status === 'paid' && sanitizedTx.status !== 'paid') {
             // Never downgrade an already-paid transaction in persistent storage
-            store.transactions[tx.paymentReference] = { ...existing, updatedAt: new Date().toISOString() };
+            txToUpsert = { ...existing, updatedAt: new Date().toISOString() };
           } else {
-            store.transactions[tx.paymentReference] = {
+            txToUpsert = {
               ...(existing || {}),
               ...sanitizedTx,
               workflowStatus: derivePaymentWorkflowStatus(sanitizedTx),
             };
           }
+          store.transactions[txToUpsert.paymentReference] = txToUpsert;
           const entries = Object.entries(store.transactions).sort((a, b) => {
             const ta = Date.parse(a[1]?.updatedAt || a[1]?.createdAt || '') || 0;
             const tb = Date.parse(b[1]?.updatedAt || b[1]?.createdAt || '') || 0;
@@ -16428,6 +16567,18 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           const capped: Record<string, LipilaLedgerTransaction> = {};
           for (const [k, v] of entries.slice(0, 500)) capped[k] = v;
           store.transactions = capped;
+        }
+
+        let rowSaved = false;
+        if (txToUpsert) {
+          const rowRes = await upsertLipilaTransactionRowInSupabase(
+            txToUpsert as unknown as Record<string, unknown>,
+            writeOpts
+          ).catch((err) => ({ ok: false, error: String(err) }));
+          rowSaved = Boolean(rowRes.ok);
+          if (!rowSaved) {
+            console.warn('[lipila-tx] Direct lipila_transactions upsert warning:', rowRes.error || 'unknown');
+          }
         }
         if (webhook) {
           if (!store.webhooks.some((w) => w.dedupeKey === webhook.dedupeKey)) {
@@ -16461,8 +16612,12 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           },
           writeOpts
         );
-        return res.ok;
-      } catch {
+        if (!res.ok && !rowSaved) {
+          console.warn('[lipila-tx] Both lipila_transactions and app_settings save failed:', res.error || 'unknown');
+        }
+        return Boolean(rowSaved || res.ok);
+      } catch (err) {
+        console.warn('[lipila-tx] Save error:', err instanceof Error ? err.message : String(err));
         return false;
       }
     });

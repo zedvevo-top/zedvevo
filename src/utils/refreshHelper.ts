@@ -157,10 +157,21 @@ export function triggerPostSaveRefresh(options?: {
   }, delayMs);
 }
 
+const POST_UPLOAD_TTL_MS = 20 * 60 * 1000;
+
 export function savePostUploadShareCard(card: PostUploadShareCard): void {
   if (typeof window === 'undefined') return;
+  const serialized = JSON.stringify({
+    ...card,
+    publishedAt: card.publishedAt || new Date().toISOString(),
+  });
   try {
-    window.sessionStorage.setItem(POST_UPLOAD_CARD_KEY, JSON.stringify(card));
+    window.sessionStorage.setItem(POST_UPLOAD_CARD_KEY, serialized);
+  } catch {
+    // Ignore storage quota errors
+  }
+  try {
+    window.localStorage.setItem(POST_UPLOAD_CARD_KEY, serialized);
   } catch {
     // Ignore storage quota errors
   }
@@ -168,11 +179,28 @@ export function savePostUploadShareCard(card: PostUploadShareCard): void {
 
 export function readPostUploadShareCard(): PostUploadShareCard | null {
   if (typeof window === 'undefined') return null;
+  let raw: string | null = null;
   try {
-    const raw = window.sessionStorage.getItem(POST_UPLOAD_CARD_KEY);
-    if (!raw) return null;
+    raw = window.sessionStorage.getItem(POST_UPLOAD_CARD_KEY);
+  } catch {
+    raw = null;
+  }
+  if (!raw) {
+    try {
+      raw = window.localStorage.getItem(POST_UPLOAD_CARD_KEY);
+    } catch {
+      raw = null;
+    }
+  }
+  if (!raw) return null;
+  try {
     const parsed = JSON.parse(raw) as Partial<PostUploadShareCard>;
     if (!parsed || !parsed.title || !parsed.shareUrl || (parsed.type !== 'song' && parsed.type !== 'video')) {
+      return null;
+    }
+    const publishedMs = parsed.publishedAt ? Date.parse(parsed.publishedAt) : NaN;
+    if (Number.isFinite(publishedMs) && Date.now() - publishedMs > POST_UPLOAD_TTL_MS) {
+      clearPostUploadShareCard();
       return null;
     }
     return {
@@ -199,4 +227,38 @@ export function clearPostUploadShareCard(): void {
   } catch {
     // Ignore storage errors
   }
+  try {
+    window.localStorage.removeItem(POST_UPLOAD_CARD_KEY);
+  } catch {
+    // Ignore storage errors
+  }
 }
+
+export async function copyTextWithFallback(text: string): Promise<boolean> {
+  if (typeof window === 'undefined' || !text) return false;
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall through to execCommand fallback
+  }
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', 'true');
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    textarea.style.left = '-9999px';
+    document.body.appendChild(textarea);
+    textarea.select();
+    textarea.setSelectionRange(0, text.length);
+    const ok = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+

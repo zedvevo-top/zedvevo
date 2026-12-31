@@ -1,4 +1,4 @@
-import { auth } from '../firebase';
+import { auth } from '../lib/supabaseAuthCompat';
 import type { ActivityLog, AdminLog } from '../types';
 
 async function getBearerToken(): Promise<string | null> {

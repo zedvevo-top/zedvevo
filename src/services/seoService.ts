@@ -1,4 +1,4 @@
-import { auth } from '../firebase';
+import { auth } from '../lib/supabaseAuthCompat';
 import { getSupabaseAccessToken } from '../lib/supabase';
 
 async function getAdminHeaders(): Promise<Record<string, string>> {

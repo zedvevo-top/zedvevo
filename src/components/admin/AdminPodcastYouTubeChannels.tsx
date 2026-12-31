@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Tv, RefreshCw, Trash2, Plus, ExternalLink, Radio } from 'lucide-react';
-import { auth } from '../../firebase';
+import { auth } from '../../lib/supabaseAuthCompat';
 import { getSupabaseAccessToken } from '../../lib/supabase';
 import { SmartImage } from '../SmartImage';
 
