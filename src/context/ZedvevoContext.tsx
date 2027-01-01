@@ -2778,6 +2778,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         );
       }
 
+      let pubSyncOk = false;
       let pubSyncError = '';
       if (shouldSyncProfile) {
         const pubSyncRes = await syncOwnItemToSupabase('public_profiles', profileRecordToPersist).catch(
@@ -2786,7 +2787,9 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             error: err instanceof Error ? err.message : 'Unable to save profile to database.',
           })
         );
-        if (!pubSyncRes.ok) {
+        if (pubSyncRes.ok) {
+          pubSyncOk = true;
+        } else {
           pubSyncError = pubSyncRes.error || pubLookupError || 'Database rejected profile save.';
         }
         if (artistPayload) {
@@ -2909,33 +2912,35 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
               );
             } else if (!autoRes.ok) {
               autoFollowSyncedRef.current.delete(syncKey);
-              if (shouldSyncProfile && !existingPubData && (pubSyncError || autoRes.error || pubLookupError)) {
+              // Only report a DB error if BOTH the direct profile write AND server fallback failed.
+              // Keep signed-in Google users on the onboarding step (never kick them back to Sign In).
+              if (shouldSyncProfile && !existingPubData && !pubSyncOk && (pubSyncError || autoRes.error || pubLookupError)) {
                 const dbErrMsg =
                   pubSyncError ||
                   autoRes.error ||
                   pubLookupError ||
-                  'Signed in, but your profile could not be saved to the database due to a permission error.';
+                  'Signed in with Google, but your profile could not be saved to the database yet.';
                 setAuthModalError(dbErrMsg);
-                if (!shouldPromptGoogleOnboarding) {
-                  setAuthModalMode('login');
+                if (isGoogleUser && !adminFlag) {
+                  setAuthModalMode('google_onboarding');
+                  setIsAuthModalOpen(true);
                 }
-                setIsAuthModalOpen(true);
               }
             }
           })
           .catch((autoErr: unknown) => {
             autoFollowSyncedRef.current.delete(syncKey);
-            if (shouldSyncProfile && !existingPubData && (pubSyncError || pubLookupError)) {
+            if (shouldSyncProfile && !existingPubData && !pubSyncOk && (pubSyncError || pubLookupError)) {
               const errMsg =
                 pubSyncError ||
                 (autoErr instanceof Error ? autoErr.message : '') ||
                 pubLookupError ||
-                'Signed in, but your profile could not be saved to the database.';
+                'Signed in with Google, but your profile could not be saved to the database yet.';
               setAuthModalError(errMsg);
-              if (!shouldPromptGoogleOnboarding) {
-                setAuthModalMode('login');
+              if (isGoogleUser && !adminFlag) {
+                setAuthModalMode('google_onboarding');
+                setIsAuthModalOpen(true);
               }
-              setIsAuthModalOpen(true);
             }
           });
       }

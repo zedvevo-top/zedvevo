@@ -599,6 +599,19 @@ function friendlyAuthError(raw?: string, code?: string, fallback?: string): Erro
   if (lower.includes('bad_oauth_callback') || lower.includes('invalid oauth')) {
     return makeErr('Google sign-in callback could not be completed. Please verify the authorized redirect URL in Google Cloud Console and Supabase Auth.');
   }
+  if (
+    lower.includes('code verifier') ||
+    lower.includes('code_verifier') ||
+    lower.includes('bad_code_verifier') ||
+    lower.includes('flow state') ||
+    lower.includes('flow_state_not_found') ||
+    lower.includes('bad_oauth_state') ||
+    lower.includes('invalid grant')
+  ) {
+    return makeErr(
+      'Google sign-in session expired or changed domain during redirect. Please always sign in from https://www.zedvevo.xyz in the same browser tab and try again.'
+    );
+  }
   return makeErr(
     msg && msg !== '{}' ? msg : fallback || 'Authentication failed. Please try again.'
   );
@@ -894,6 +907,16 @@ export async function signInWithPopup(
       (host === 'accounts.google.com' || host.endsWith('.supabase.co'));
     if (!isAllowedOAuthHost) {
       throw new Error('Google sign-in authorization host was rejected.');
+    }
+    try {
+      const hasVerifier = window.localStorage?.getItem(`${SUPABASE_AUTH_STORAGE_KEY}-code-verifier`);
+      if (!hasVerifier && safeOAuthUrl.searchParams.has('code_challenge')) {
+        throw new Error('Your browser blocked login storage (cookies/localStorage). Please allow site storage or exit private mode, then try Google Sign-In again.');
+      }
+    } catch (storageErr) {
+      if (storageErr instanceof Error && storageErr.message.includes('blocked login storage')) {
+        throw storageErr;
+      }
     }
     window.location.assign(safeOAuthUrl.toString());
   }

@@ -68,36 +68,47 @@ export const AuthModal: React.FC = () => {
   const [infoMsg, setInfoMsg] = useState('');
 
   useEffect(() => {
-    if (isAuthModalOpen) {
-      setTab(
-        authModalMode === 'google_onboarding'
-          ? 'google_onboarding'
-          : authModalMode === 'recovery'
-          ? 'recovery'
-          : authModalMode === 'register'
-          ? 'register'
-          : 'login'
-      );
-      if (authModalMode === 'google_onboarding') {
-        const initialName = currentProfile?.displayName || firebaseUser?.displayName || '';
-        if (initialName && !fullName) setFullName(initialName);
-        if (initialName && !artistName) setArtistName(initialName);
-      }
-      setRecoveryDone(false);
-      setErrorMsg(authModalError || '');
+    if (!isAuthModalOpen) {
+      setErrorMsg('');
       setInfoMsg('');
-      if (authModalError) {
-        clearAuthModalError();
-      }
-      if (!detectedOnce) {
-        setDetectedOnce(true);
-        void fetchDetectedCountryInfo().then((info) => {
-          setCountryCode(info.code);
-          setCountry(info.name);
-        });
+      setRecoveryDone(false);
+      return;
+    }
+    setTab(
+      authModalMode === 'google_onboarding'
+        ? 'google_onboarding'
+        : authModalMode === 'recovery'
+        ? 'recovery'
+        : authModalMode === 'register'
+        ? 'register'
+        : 'login'
+    );
+    if (!detectedOnce) {
+      setDetectedOnce(true);
+      void fetchDetectedCountryInfo().then((info) => {
+        setCountryCode(info.code);
+        setCountry(info.name);
+      });
+    }
+  }, [isAuthModalOpen, authModalMode, detectedOnce]);
+
+  useEffect(() => {
+    if (isAuthModalOpen && authModalMode === 'google_onboarding') {
+      const initialName = currentProfile?.displayName || firebaseUser?.displayName || '';
+      if (initialName) {
+        setFullName((prev) => prev || initialName);
+        setArtistName((prev) => prev || initialName);
       }
     }
-  }, [isAuthModalOpen, authModalMode, detectedOnce, authModalError]);
+  }, [isAuthModalOpen, authModalMode, currentProfile?.displayName, firebaseUser?.displayName]);
+
+  useEffect(() => {
+    if (isAuthModalOpen && authModalError) {
+      setErrorMsg(authModalError);
+      setInfoMsg('');
+      clearAuthModalError();
+    }
+  }, [isAuthModalOpen, authModalError]);
 
   useEffect(() => {
     if (!photoFile) {
