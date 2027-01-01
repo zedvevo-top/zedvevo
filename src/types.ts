@@ -46,6 +46,7 @@ export interface PublicProfile {
   followingIds?: string[];
   managedArtistIds?: string[];
   managedByLabelId?: string;
+  onboardingCompleted?: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
 }

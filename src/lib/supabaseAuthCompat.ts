@@ -154,6 +154,35 @@ function clearRecoveryUrlParams(): void {
   }
 }
 
+export function consumeOAuthErrorFromUrl(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const url = new URL(window.location.href);
+    const hashRaw = url.hash.startsWith('#') ? url.hash.slice(1) : url.hash;
+    const hashParams = new URLSearchParams(hashRaw);
+    const errCode = url.searchParams.get('error') || hashParams.get('error') || '';
+    const errDesc =
+      url.searchParams.get('error_description') ||
+      hashParams.get('error_description') ||
+      '';
+    if (!errCode && !errDesc) return null;
+
+    const cleanParams = ['error', 'error_code', 'error_description', 'state'];
+    for (const k of cleanParams) {
+      url.searchParams.delete(k);
+    }
+    if (hashParams.has('error') || hashParams.has('error_description')) {
+      url.hash = '';
+    }
+    window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+
+    const decoded = decodeURIComponent(errDesc.replace(/\+/g, ' ')).trim();
+    return friendlyAuthError(decoded || errCode, errCode).message;
+  } catch {
+    return null;
+  }
+}
+
 function notifyPasswordRecovery(): void {
   pendingPasswordRecovery = true;
   for (const listener of Array.from(recoveryListeners)) {
@@ -323,6 +352,12 @@ function friendlyAuthError(raw?: string, code?: string, fallback?: string): Erro
     return makeErr(
       'Google sign-in is not yet enabled in Supabase Auth. Please sign in with Email & Password, or enable Google in Supabase Dashboard → Authentication → Providers.'
     );
+  }
+  if (lower.includes('access_denied') || lower.includes('user canceled') || lower.includes('user cancelled')) {
+    return makeErr('Google sign-in was cancelled. You can try again or sign in with Email & Password.');
+  }
+  if (lower.includes('bad_oauth_callback') || lower.includes('invalid oauth')) {
+    return makeErr('Google sign-in callback could not be completed. Please verify the authorized redirect URL in Google Cloud Console and Supabase Auth.');
   }
   return makeErr(
     msg && msg !== '{}' ? msg : fallback || 'Authentication failed. Please try again.'
@@ -598,11 +633,12 @@ export async function signInWithPopup(
       );
     }
   }
-  const redirectTo = typeof window !== 'undefined' ? `${window.location.origin}/` : undefined;
+  const redirectTo = getSafeAuthRedirectUrl();
   const { data, error } = await client.auth.signInWithOAuth({
     provider: 'google',
     options: {
       redirectTo,
+      skipBrowserRedirect: true,
       queryParams: {
         access_type: 'offline',
         prompt: 'select_account',
@@ -613,7 +649,20 @@ export async function signInWithPopup(
     throw friendlyAuthError(error.message);
   }
   if (data?.url && typeof window !== 'undefined') {
-    window.location.assign(data.url);
+    let safeOAuthUrl: URL;
+    try {
+      safeOAuthUrl = new URL(data.url);
+    } catch {
+      throw new Error('Google sign-in returned an invalid authorization URL.');
+    }
+    const host = safeOAuthUrl.hostname.toLowerCase();
+    const isAllowedOAuthHost =
+      safeOAuthUrl.protocol === 'https:' &&
+      (host === 'accounts.google.com' || host.endsWith('.supabase.co'));
+    if (!isAllowedOAuthHost) {
+      throw new Error('Google sign-in authorization host was rejected.');
+    }
+    window.location.assign(safeOAuthUrl.toString());
   }
   return { user: (auth.currentUser || { uid: 'oauth-pending', email: '' }) as User };
 }
@@ -626,6 +675,14 @@ export async function signInWithGoogle(): Promise<UserCredential> {
 export async function signOut(_authClient?: AuthClient): Promise<void> {
   const client = getSupabaseAuthClient();
   setCurrentUser(null);
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      window.localStorage.removeItem('zedvevo_pending_reg');
+      window.localStorage.removeItem('zedvevo_pending_oauth_reg');
+    } catch {
+      // Ignore storage errors
+    }
+  }
   if (client) {
     await client.auth.signOut().catch(() => {});
   }

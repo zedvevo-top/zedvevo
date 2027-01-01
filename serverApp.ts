@@ -21009,17 +21009,33 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
           ''
       ).trim();
 
+      const requestedIncomingRole =
+        typeof incomingProfile?.role === 'string' &&
+        ALLOWED_NON_ADMIN_ROLES.has(incomingProfile.role.trim().toLowerCase())
+          ? incomingProfile.role.trim().toLowerCase()
+          : '';
+      const incomingCompleted = Boolean(incomingProfile?.onboardingCompleted);
+      const shouldApplyIncomingRole =
+        Boolean(requestedIncomingRole) &&
+        !selfIsAdmin &&
+        (!existingSelfRow || !existingSelf.role || (incomingCompleted && !existingSelf.onboardingCompleted));
+
       const selfPayload: Record<string, unknown> = {
         ...existingSelf,
         uid: req.uid,
         id: req.uid,
         displayName: safeDisplayName,
+        contactEmail:
+          (typeof existingSelf.contactEmail === 'string' && existingSelf.contactEmail.trim()) ||
+          (typeof incomingProfile?.contactEmail === 'string' && incomingProfile.contactEmail.trim()) ||
+          req.userEmail ||
+          '',
         role: selfIsAdmin
           ? 'admin'
-          : existingSelf.role ||
-            (typeof incomingProfile?.role === 'string' && incomingProfile.role !== 'admin'
-              ? incomingProfile.role
-              : 'listener'),
+          : shouldApplyIncomingRole
+            ? requestedIncomingRole
+            : existingSelf.role || requestedIncomingRole || 'listener',
+        ...(incomingCompleted || existingSelf.onboardingCompleted ? { onboardingCompleted: true } : {}),
         verified: Boolean(existingSelf.verified ?? selfIsAdmin),
         featured: Boolean(existingSelf.featured ?? false),
         ...(preservedSelfAvatar ? { avatarUrl: preservedSelfAvatar } : {}),
@@ -21043,18 +21059,21 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
       }
       const artistBatch: Record<string, unknown>[] = [];
 
-      if (incomingArtist && ['artist', 'creator', 'label', 'influencer'].includes(String(selfPayload.role || ''))) {
+      if (
+        ['artist', 'creator', 'label', 'influencer'].includes(String(selfPayload.role || '')) &&
+        (incomingArtist || incomingCompleted || !existingSelfRow)
+      ) {
         const existingArtist = await fetchExistingSupabasePayload('artist_profiles', req.uid);
         if (!existingArtist) {
           artistBatch.push({
             uid: req.uid,
             id: req.uid,
-            artistName: String(incomingArtist.artistName || safeDisplayName).slice(0, 120),
-            genre: String(incomingArtist.genre || selfPayload.genre || 'Music').slice(0, 80),
-            country: String(incomingArtist.country || selfPayload.country || 'Zambia').slice(0, 80),
-            city: String(incomingArtist.city || selfPayload.city || 'Lusaka').slice(0, 80),
-            bio: String(incomingArtist.bio || selfPayload.bio || '').slice(0, 1000),
-            avatarUrl: String(incomingArtist.avatarUrl || selfPayload.avatarUrl || ''),
+            artistName: String(incomingArtist?.artistName || safeDisplayName).slice(0, 120),
+            genre: String(incomingArtist?.genre || selfPayload.genre || 'Music').slice(0, 80),
+            country: String(incomingArtist?.country || selfPayload.country || 'Zambia').slice(0, 80),
+            city: String(incomingArtist?.city || selfPayload.city || 'Lusaka').slice(0, 80),
+            bio: String(incomingArtist?.bio || selfPayload.bio || '').slice(0, 1000),
+            avatarUrl: String(incomingArtist?.avatarUrl || selfPayload.avatarUrl || ''),
             verified: false,
             followersCount: 0,
             followingCount: selfPayload.followingCount,

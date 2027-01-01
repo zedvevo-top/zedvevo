@@ -24,6 +24,7 @@ import {
   handleFirestoreError,
   reportFirestoreListenerError,
   setFirebaseAdminDiagnosticMode,
+  consumeOAuthErrorFromUrl,
   OperationType,
 } from '../lib/supabaseAuthCompat';
 import {
@@ -1002,12 +1003,45 @@ interface PendingRegistrationDraft {
   avatarUrl: string;
 }
 
+interface PendingOAuthDraft {
+  fullName?: string;
+  role: AccountRole;
+  artistName?: string;
+  genre?: string;
+  country?: string;
+  city?: string;
+  bio?: string;
+  createdAt: number;
+}
+
+const PENDING_OAUTH_REG_KEY = 'zedvevo_pending_oauth_reg';
+const PENDING_OAUTH_MAX_AGE_MS = 30 * 60 * 1000;
+
+function readPendingOAuthDraft(): PendingOAuthDraft | null {
+  if (typeof window === 'undefined' || !window.localStorage) return null;
+  try {
+    const raw = window.localStorage.getItem(PENDING_OAUTH_REG_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PendingOAuthDraft;
+    if (!parsed || typeof parsed !== 'object' || !parsed.role) return null;
+    if (!parsed.createdAt || Date.now() - parsed.createdAt > PENDING_OAUTH_MAX_AGE_MS) {
+      window.localStorage.removeItem(PENDING_OAUTH_REG_KEY);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
 interface ZedvevoContextType {
   authReady: boolean;
   firebaseUser: User | null;
   isAuthModalOpen: boolean;
-  authModalMode: 'login' | 'register' | 'recovery';
-  openAuthModal: (mode?: 'login' | 'register' | 'recovery') => void;
+  authModalMode: 'login' | 'register' | 'recovery' | 'google_onboarding';
+  authModalError: string;
+  clearAuthModalError: () => void;
+  openAuthModal: (mode?: 'login' | 'register' | 'recovery' | 'google_onboarding') => void;
   closeAuthModal: () => void;
   currentProfile: PublicProfile | null;
   currentPrivateUser: UserPrivate | null;
@@ -1150,7 +1184,24 @@ interface ZedvevoContextType {
 
   // Auth & Profile
   signInWithEmail: (email: string, password: string) => Promise<void>;
-  signInWithGoogle: () => Promise<void>;
+  signInWithGoogle: (oauthDraft?: {
+    role?: AccountRole;
+    fullName?: string;
+    artistName?: string;
+    genre?: string;
+    country?: string;
+    city?: string;
+    bio?: string;
+  }) => Promise<void>;
+  completeGoogleOnboarding: (params: {
+    role: AccountRole;
+    displayName?: string;
+    artistName?: string;
+    genre?: string;
+    country?: string;
+    city?: string;
+    bio?: string;
+  }) => Promise<void>;
   signUpWithEmail: (params: {
     email: string;
     password: string;
@@ -1817,7 +1868,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [authReady, setAuthReady] = useState(Boolean(initialUser || initialAuthCache));
   const [firebaseUser, setFirebaseUser] = useState<User | null>(initialUser);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
-  const [authModalMode, setAuthModalMode] = useState<'login' | 'register' | 'recovery'>('login');
+  const [authModalMode, setAuthModalMode] = useState<'login' | 'register' | 'recovery' | 'google_onboarding'>('login');
+  const [authModalError, setAuthModalError] = useState('');
   const [currentProfile, setCurrentProfile] = useState<PublicProfile | null>(() => {
     if (initialUser) {
       return initialAuthCache?.profile || buildImmediateFallbackProfile(initialUser, pickBootArray(bootInit?.profiles, cachedInit.profiles, 'profiles'));
@@ -2481,9 +2533,13 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     });
   };
 
-  const openAuthModal = (mode: 'login' | 'register' | 'recovery' = 'login') => {
+  const openAuthModal = (mode: 'login' | 'register' | 'recovery' | 'google_onboarding' = 'login') => {
     setAuthModalMode(mode);
     setIsAuthModalOpen(true);
+  };
+
+  const clearAuthModalError = () => {
+    setAuthModalError('');
   };
 
   const closeAuthModal = () => {
@@ -2574,6 +2630,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const normalizedEmail = (user.email || '').trim().toLowerCase();
       let existingPubData: Partial<PublicProfile> | undefined = profiles.find((p) => p.uid === user.uid);
       let existingArtData: Partial<ArtistProfile> | undefined = artistProfiles.find((a) => a.uid === user.uid);
+      let pubLookupSucceeded = false;
 
       if (sb) {
         try {
@@ -2581,10 +2638,13 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             sb.from('public_profiles').select('payload').eq('id', user.uid).maybeSingle(),
             sb.from('artist_profiles').select('payload').eq('id', user.uid).maybeSingle(),
           ]);
-          if (pubRes.data?.payload && typeof pubRes.data.payload === 'object') {
-            existingPubData = pubRes.data.payload as Partial<PublicProfile>;
+          if (!pubRes.error) {
+            pubLookupSucceeded = true;
+            if (pubRes.data?.payload && typeof pubRes.data.payload === 'object') {
+              existingPubData = pubRes.data.payload as Partial<PublicProfile>;
+            }
           }
-          if (artRes.data?.payload && typeof artRes.data.payload === 'object') {
+          if (!artRes.error && artRes.data?.payload && typeof artRes.data.payload === 'object') {
             existingArtData = artRes.data.payload as Partial<ArtistProfile>;
           }
         } catch {
@@ -2592,29 +2652,39 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }
       }
 
+      const oauthDraft = !draft ? readPendingOAuthDraft() : null;
+      const isGoogleUser = user.providerData.some((p) => p.providerId === 'google');
+
       const VALID_ROLES: AccountRole[] = ['listener', 'artist', 'creator', 'label', 'influencer'];
       const isEmailSuperAdmin = Boolean(normalizedEmail && SUPER_ADMIN_EMAILS.has(normalizedEmail));
       const existingRoleRaw = String(existingPubData?.role || '').trim().toLowerCase();
+      const oauthDraftRole =
+        oauthDraft?.role && VALID_ROLES.includes(oauthDraft.role) ? oauthDraft.role : null;
       const resolvedRole: AccountRole =
         draft?.role && VALID_ROLES.includes(draft.role)
           ? draft.role
-          : existingPubData?.role && VALID_ROLES.includes(existingPubData.role as AccountRole)
-            ? (existingPubData.role as AccountRole)
-            : 'listener';
+          : !existingPubData && oauthDraftRole
+            ? oauthDraftRole
+            : existingPubData?.role && VALID_ROLES.includes(existingPubData.role as AccountRole)
+              ? (existingPubData.role as AccountRole)
+              : oauthDraftRole && !existingPubData?.onboardingCompleted
+                ? oauthDraftRole
+                : 'listener';
 
       const rawDisplayName =
         draft?.artistName ||
         draft?.fullName ||
+        (!existingPubData ? oauthDraft?.artistName || oauthDraft?.fullName : '') ||
         existingPubData?.displayName ||
         user.displayName ||
         normalizedEmail.split('@')[0] ||
         'Zedvevo Member';
       const displayName = rawDisplayName.trim().slice(0, 120) || 'Zedvevo Member';
 
-      const safeGenre = (draft?.genre ?? existingPubData?.genre ?? '').trim().slice(0, 80);
-      const safeCountry = (draft?.country ?? existingPubData?.country ?? '').trim().slice(0, 80);
-      const safeCity = (draft?.city ?? existingPubData?.city ?? '').trim().slice(0, 80);
-      const safeBio = (draft?.bio ?? existingPubData?.bio ?? '').trim().slice(0, 1000);
+      const safeGenre = (draft?.genre ?? existingPubData?.genre ?? oauthDraft?.genre ?? '').trim().slice(0, 80);
+      const safeCountry = (draft?.country ?? existingPubData?.country ?? oauthDraft?.country ?? '').trim().slice(0, 80);
+      const safeCity = (draft?.city ?? existingPubData?.city ?? oauthDraft?.city ?? '').trim().slice(0, 80);
+      const safeBio = (draft?.bio ?? existingPubData?.bio ?? oauthDraft?.bio ?? '').trim().slice(0, 1000);
       const safeAvatarUrl = (draft?.avatarUrl ?? existingPubData?.avatarUrl ?? user.photoURL ?? '').trim().slice(0, 2048);
 
       const locationStr =
@@ -2634,11 +2704,18 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       };
 
       const nowIso = new Date().toISOString();
+      const hasCompletedOnboarding = Boolean(
+        existingPubData?.onboardingCompleted ||
+        draft ||
+        oauthDraft ||
+        isEmailSuperAdmin ||
+        existingRoleRaw === 'admin'
+      );
       const nextPublicProfile: PublicProfile = {
         ...(existingPubData || {}),
         uid: user.uid,
         displayName,
-        role: resolvedRole,
+        role: existingRoleRaw === 'admin' ? ('admin' as AccountRole) : resolvedRole,
         avatarUrl: safeAvatarUrl || undefined,
         bio: safeBio || undefined,
         genre: safeGenre || undefined,
@@ -2650,25 +2727,34 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         featured: Boolean(existingPubData?.featured ?? false),
         followersCount: Number(existingPubData?.followersCount ?? 0),
         followingCount: Number(existingPubData?.followingCount ?? 0),
+        ...(hasCompletedOnboarding ? { onboardingCompleted: true } : {}),
       };
 
+      const isNewAccount = !existingPubData && pubLookupSucceeded;
+      const missingGoogleFields = Boolean(
+        existingPubData &&
+          ((!existingPubData.avatarUrl && user.photoURL) ||
+            (!existingPubData.contactEmail && normalizedEmail))
+      );
       const shouldSyncProfile =
         !existingPubData ||
-        Boolean(draft && (existingPubData.role !== draft.role || existingPubData.displayName !== displayName));
-      if (shouldSyncProfile) {
-        void syncOwnItemToSupabase('public_profiles', {
-          ...(nextPublicProfile as unknown as Record<string, unknown>),
-          id: user.uid,
-          uid: user.uid,
-          createdAt: existingPubData?.createdAt || nowIso,
-          updatedAt: nowIso,
-        });
-      }
+        missingGoogleFields ||
+        Boolean(draft && (existingPubData.role !== draft.role || existingPubData.displayName !== displayName)) ||
+        Boolean(oauthDraft && !existingPubData.onboardingCompleted && existingPubData.role !== resolvedRole);
 
+      const profileRecordToPersist: Record<string, unknown> = {
+        ...(nextPublicProfile as unknown as Record<string, unknown>),
+        id: user.uid,
+        uid: user.uid,
+        createdAt: existingPubData?.createdAt || nowIso,
+        updatedAt: nowIso,
+      };
+
+      let artistPayload: ArtistProfile | null = null;
       if (resolvedRole !== 'listener' && !existingArtData) {
-        const artistPayload: ArtistProfile = {
+        artistPayload = {
           uid: user.uid,
-          artistName: (draft?.artistName || displayName).trim().slice(0, 120) || displayName,
+          artistName: (draft?.artistName || (!existingPubData ? oauthDraft?.artistName : '') || displayName).trim().slice(0, 120) || displayName,
           genre: safeGenre || 'Music',
           country: safeCountry || 'Zambia',
           city: safeCity || 'Lusaka',
@@ -2679,22 +2765,50 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           followingCount: nextPublicProfile.followingCount,
         };
         setArtistProfiles((prev) =>
-          prev.some((a) => a.uid === user.uid) ? prev : [artistPayload, ...prev]
+          prev.some((a) => a.uid === user.uid) ? prev : [artistPayload!, ...prev]
         );
-        void syncOwnItemToSupabase('artist_profiles', {
+      }
+
+      if (shouldSyncProfile) {
+        const pubSyncRes = await syncOwnItemToSupabase('public_profiles', profileRecordToPersist).catch(() => ({ ok: false }));
+        if (artistPayload) {
+          await syncOwnItemToSupabase('artist_profiles', {
+            ...(artistPayload as unknown as Record<string, unknown>),
+            id: user.uid,
+            uid: user.uid,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          }).catch(() => {});
+        }
+        if (isNewAccount && pubSyncRes.ok) {
+          void recordActivityLog({
+            actionType: 'user_registered',
+            affectedRecordId: user.uid,
+            targetType: 'user',
+            newValues: {
+              email: nextPrivateUser.email,
+              displayName,
+              role: resolvedRole,
+              provider: isGoogleUser ? 'google' : 'email',
+            },
+            details: `Registered new ${resolvedRole} account via ${isGoogleUser ? 'Google' : 'Email'} (${nextPrivateUser.email || user.uid})`,
+          });
+        }
+      } else if (artistPayload) {
+        await syncOwnItemToSupabase('artist_profiles', {
           ...(artistPayload as unknown as Record<string, unknown>),
           id: user.uid,
           uid: user.uid,
           createdAt: nowIso,
           updatedAt: nowIso,
-        });
+        }).catch(() => {});
       }
 
       setCurrentPrivateUser(nextPrivateUser);
       setCurrentProfile((prev) => ({
         ...(prev && prev.uid === user.uid ? prev : {}),
         ...nextPublicProfile,
-        role: resolvedRole,
+        role: nextPublicProfile.role,
       }));
       setProfiles((prev) =>
         prev.some((p) => p.uid === user.uid)
@@ -2709,6 +2823,13 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           // Ignore storage error
         }
       }
+      if (oauthDraft) {
+        try {
+          localStorage.removeItem(PENDING_OAUTH_REG_KEY);
+        } catch {
+          // Ignore storage error
+        }
+      }
 
       const adminFlag =
         isEmailSuperAdmin ||
@@ -2716,12 +2837,30 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         Boolean((existingPubData as { isAdmin?: boolean } | undefined)?.isAdmin);
       setIsAdmin(adminFlag);
       setFirebaseAdminDiagnosticMode(adminFlag);
+      writeAuthProfileCache(user.uid, nextPublicProfile, adminFlag);
+
+      // Prompt brand-new Google users who clicked "Sign In" (no Create Account draft) to pick Listener vs Artist
+      if (isNewAccount && isGoogleUser && !draft && !oauthDraft && !adminFlag) {
+        setAuthModalMode('google_onboarding');
+        setIsAuthModalOpen(true);
+      }
 
       // Ensure every registered user always follows all admin accounts (and admins backfill existing users once per session)
+      // Also passes profile/artistProfile for new accounts so the server writer guarantees DB persistence even if RLS blocks direct write.
       const syncKey = `${user.uid}:${adminFlag ? 'admin' : 'user'}`;
       if (!autoFollowSyncedRef.current.has(syncKey)) {
         autoFollowSyncedRef.current.add(syncKey);
         void autoFollowAdminsInSupabase({
+          ...(shouldSyncProfile ? { profile: profileRecordToPersist } : {}),
+          ...(artistPayload
+            ? {
+                artistProfile: {
+                  ...(artistPayload as unknown as Record<string, unknown>),
+                  id: user.uid,
+                  uid: user.uid,
+                },
+              }
+            : {}),
           ...(adminFlag ? { backfillAll: true } : {}),
         })
           .then((autoRes) => {
@@ -3019,7 +3158,14 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, [adminSettings.youtubeSyncVersion]);
 
   // Open password reset modal automatically when returning from a Supabase recovery email link
+  // and surface any OAuth redirect error inside AuthModal cleanly
   useEffect(() => {
+    const oauthErr = consumeOAuthErrorFromUrl();
+    if (oauthErr) {
+      setAuthModalError(oauthErr);
+      setAuthModalMode('login');
+      setIsAuthModalOpen(true);
+    }
     const unsubscribeRecovery = onPasswordRecovery(() => {
       setAuthModalMode('recovery');
       setIsAuthModalOpen(true);
@@ -5265,8 +5411,37 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   };
 
-  const signInWithGoogle = async () => {
+  const signInWithGoogle = async (oauthDraft?: {
+    role?: AccountRole;
+    fullName?: string;
+    artistName?: string;
+    genre?: string;
+    country?: string;
+    city?: string;
+    bio?: string;
+  }) => {
+    setAuthModalError('');
     try {
+      if (oauthDraft?.role) {
+        const VALID_ROLES: AccountRole[] = ['listener', 'artist', 'creator', 'label', 'influencer'];
+        if (VALID_ROLES.includes(oauthDraft.role)) {
+          const payload: PendingOAuthDraft = {
+            role: oauthDraft.role,
+            ...(oauthDraft.fullName ? { fullName: oauthDraft.fullName.trim().slice(0, 120) } : {}),
+            ...(oauthDraft.artistName ? { artistName: oauthDraft.artistName.trim().slice(0, 120) } : {}),
+            ...(oauthDraft.genre ? { genre: oauthDraft.genre.trim().slice(0, 80) } : {}),
+            ...(oauthDraft.country ? { country: oauthDraft.country.trim().slice(0, 80) } : {}),
+            ...(oauthDraft.city ? { city: oauthDraft.city.trim().slice(0, 80) } : {}),
+            ...(oauthDraft.bio ? { bio: oauthDraft.bio.trim().slice(0, 1000) } : {}),
+            createdAt: Date.now(),
+          };
+          try {
+            localStorage.setItem(PENDING_OAUTH_REG_KEY, JSON.stringify(payload));
+          } catch {
+            // Ignore storage errors
+          }
+        }
+      }
       const provider = new GoogleAuthProvider();
       await signInWithPopup(auth, provider);
       if (auth.currentUser) {
@@ -5277,11 +5452,164 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
           targetType: 'user',
           details: `Signed in with Google (${auth.currentUser.email || auth.currentUser.uid})`,
         });
-        setIsAuthModalOpen(false);
       }
     } catch (err) {
       throw new Error(formatFirebaseAuthError(err));
     }
+  };
+
+  const completeGoogleOnboarding = async (params: {
+    role: AccountRole;
+    displayName?: string;
+    artistName?: string;
+    genre?: string;
+    country?: string;
+    city?: string;
+    bio?: string;
+  }) => {
+    const user = auth.currentUser;
+    if (!user) throw new Error('Please sign in with Google first.');
+    const VALID_ROLES: AccountRole[] = ['listener', 'artist', 'creator', 'label', 'influencer'];
+    const safeRole: AccountRole = VALID_ROLES.includes(params.role) ? params.role : 'listener';
+    const isCreatorRole = safeRole !== 'listener';
+    const safeDisplayName = (
+      (isCreatorRole ? params.artistName || params.displayName : params.displayName) ||
+      currentProfile?.displayName ||
+      user.displayName ||
+      user.email?.split('@')[0] ||
+      'Zedvevo Member'
+    )
+      .trim()
+      .slice(0, 120) || 'Zedvevo Member';
+    const safeGenre = (params.genre ?? currentProfile?.genre ?? '').trim().slice(0, 80);
+    const safeCountry = (params.country ?? currentProfile?.country ?? '').trim().slice(0, 80);
+    const safeCity = (params.city ?? currentProfile?.city ?? '').trim().slice(0, 80);
+    const safeBio = (params.bio ?? currentProfile?.bio ?? '').trim().slice(0, 1000);
+    const safeAvatarUrl = (currentProfile?.avatarUrl || user.photoURL || '').trim().slice(0, 2048);
+    const safeEmail = (user.email || currentProfile?.contactEmail || '').trim().toLowerCase();
+    const locationStr = [safeCity, safeCountry].filter(Boolean).join(', ').slice(0, 120) || undefined;
+    const nowIso = new Date().toISOString();
+
+    const nextProfile: PublicProfile = {
+      ...(currentProfile || {
+        uid: user.uid,
+        displayName: safeDisplayName,
+        verified: false,
+        followersCount: 0,
+        followingCount: 0,
+      }),
+      uid: user.uid,
+      displayName: safeDisplayName,
+      role: safeRole,
+      avatarUrl: safeAvatarUrl || undefined,
+      bio: safeBio || undefined,
+      genre: safeGenre || undefined,
+      country: safeCountry || undefined,
+      city: safeCity || undefined,
+      location: locationStr,
+      contactEmail: safeEmail || undefined,
+      onboardingCompleted: true,
+    };
+
+    const profilePayload: Record<string, unknown> = {
+      ...(nextProfile as unknown as Record<string, unknown>),
+      id: user.uid,
+      uid: user.uid,
+      createdAt: currentProfile?.createdAt || nowIso,
+      updatedAt: nowIso,
+    };
+
+    const artistPayload: ArtistProfile | null = isCreatorRole
+      ? {
+          uid: user.uid,
+          artistName: (params.artistName || safeDisplayName).trim().slice(0, 120) || safeDisplayName,
+          genre: safeGenre || 'Music',
+          country: safeCountry || 'Zambia',
+          city: safeCity || 'Lusaka',
+          bio: safeBio,
+          avatarUrl: safeAvatarUrl,
+          verified: Boolean(nextProfile.verified),
+          followersCount: nextProfile.followersCount || 0,
+          followingCount: nextProfile.followingCount || 0,
+        }
+      : null;
+
+    if (FIRESTORE_CATALOG_DISCONNECTED) {
+      const pubRes = await syncOwnItemToSupabase('public_profiles', profilePayload);
+      if (artistPayload) {
+        await syncOwnItemToSupabase('artist_profiles', {
+          ...(artistPayload as unknown as Record<string, unknown>),
+          id: user.uid,
+          uid: user.uid,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        }).catch(() => {});
+      }
+      const autoRes = await autoFollowAdminsInSupabase({
+        profile: profilePayload,
+        ...(artistPayload
+          ? {
+              artistProfile: {
+                ...(artistPayload as unknown as Record<string, unknown>),
+                id: user.uid,
+                uid: user.uid,
+              },
+            }
+          : {}),
+      });
+      if (!pubRes.ok && !autoRes.ok) {
+        throw new Error(pubRes.error || autoRes.error || 'Could not save your account to the database.');
+      }
+      if (autoRes.ok && Array.isArray(autoRes.followingIds) && autoRes.followingIds.length > 0) {
+        const syncedFollowing = new Set<string>(autoRes.followingIds);
+        setFollowedArtistIds(syncedFollowing);
+        writeFollowedIdsLocal(user.uid, syncedFollowing);
+        nextProfile.followingIds = autoRes.followingIds;
+        nextProfile.followingCount = Math.max(autoRes.followingIds.length, autoRes.followingCount ?? 0);
+      }
+    }
+
+    setCurrentProfile(nextProfile);
+    setCurrentPrivateUser((prev) =>
+      prev
+        ? { ...prev, displayName: safeDisplayName, role: safeRole, email: safeEmail || prev.email }
+        : {
+            uid: user.uid,
+            email: safeEmail,
+            displayName: safeDisplayName,
+            role: safeRole,
+            isSubscribed: false,
+            suspended: false,
+          }
+    );
+    setProfiles((prev) =>
+      prev.some((p) => p.uid === user.uid)
+        ? prev.map((p) => (p.uid === user.uid ? { ...p, ...nextProfile } : p))
+        : [nextProfile, ...prev]
+    );
+    if (artistPayload) {
+      setArtistProfiles((prev) =>
+        prev.some((a) => a.uid === user.uid)
+          ? prev.map((a) => (a.uid === user.uid ? { ...a, ...artistPayload } : a))
+          : [artistPayload, ...prev]
+      );
+    }
+    writeAuthProfileCache(user.uid, nextProfile, isAdmin);
+    void updateProfile(user, { displayName: safeDisplayName }).catch(() => {});
+    try {
+      localStorage.removeItem(PENDING_OAUTH_REG_KEY);
+    } catch {
+      // Ignore storage error
+    }
+    void recordActivityLog({
+      actionType: 'role_changed',
+      affectedRecordId: user.uid,
+      targetType: 'user',
+      newValues: { role: safeRole, displayName: safeDisplayName, provider: 'google' },
+      details: `Completed Google account setup as ${safeRole} (${safeEmail || user.uid})`,
+    });
+    setIsAuthModalOpen(false);
+    setAuthModalMode('login');
   };
 
   const signUpWithEmail = async (params: {
@@ -15707,6 +16035,8 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         firebaseUser,
         isAuthModalOpen,
         authModalMode,
+        authModalError,
+        clearAuthModalError,
         openAuthModal,
         closeAuthModal,
         currentProfile,
@@ -15814,6 +16144,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         clearPlaybackError,
         signInWithEmail,
         signInWithGoogle,
+        completeGoogleOnboarding,
         signUpWithEmail,
         sendPasswordReset,
         resetPasswordFromRecovery,

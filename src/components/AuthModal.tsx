@@ -29,16 +29,21 @@ export const AuthModal: React.FC = () => {
   const {
     isAuthModalOpen,
     authModalMode,
+    authModalError,
+    clearAuthModalError,
     closeAuthModal,
     signInWithEmail,
     signInWithGoogle,
+    completeGoogleOnboarding,
     signUpWithEmail,
     sendPasswordReset,
     resetPasswordFromRecovery,
     adminSettings,
+    firebaseUser,
+    currentProfile,
   } = useZedvevo();
 
-  const [tab, setTab] = useState<'login' | 'register' | 'reset' | 'recovery'>('login');
+  const [tab, setTab] = useState<'login' | 'register' | 'reset' | 'recovery' | 'google_onboarding'>('login');
   const [recoveryDone, setRecoveryDone] = useState(false);
   const [role, setRole] = useState<AccountRole>('listener');
   const [fullName, setFullName] = useState('');
@@ -64,15 +69,25 @@ export const AuthModal: React.FC = () => {
   useEffect(() => {
     if (isAuthModalOpen) {
       setTab(
-        authModalMode === 'recovery'
+        authModalMode === 'google_onboarding'
+          ? 'google_onboarding'
+          : authModalMode === 'recovery'
           ? 'recovery'
           : authModalMode === 'register'
           ? 'register'
           : 'login'
       );
+      if (authModalMode === 'google_onboarding') {
+        const initialName = currentProfile?.displayName || firebaseUser?.displayName || '';
+        if (initialName && !fullName) setFullName(initialName);
+        if (initialName && !artistName) setArtistName(initialName);
+      }
       setRecoveryDone(false);
-      setErrorMsg('');
+      setErrorMsg(authModalError || '');
       setInfoMsg('');
+      if (authModalError) {
+        clearAuthModalError();
+      }
       if (!detectedOnce) {
         setDetectedOnce(true);
         void fetchDetectedCountryInfo().then((info) => {
@@ -81,7 +96,7 @@ export const AuthModal: React.FC = () => {
         });
       }
     }
-  }, [isAuthModalOpen, authModalMode, detectedOnce]);
+  }, [isAuthModalOpen, authModalMode, detectedOnce, authModalError]);
 
   useEffect(() => {
     if (!photoFile) {
@@ -118,12 +133,24 @@ export const AuthModal: React.FC = () => {
     }
   };
 
-  const handleGoogleLogin = async () => {
+  const handleGoogleLogin = async (fromRegisterTab = false) => {
     setErrorMsg('');
     setInfoMsg('');
     setBusy(true);
     try {
-      await signInWithGoogle();
+      await signInWithGoogle(
+        fromRegisterTab
+          ? {
+              role,
+              fullName: fullName.trim() || undefined,
+              artistName: artistName.trim() || fullName.trim() || undefined,
+              genre: genre.trim() || undefined,
+              country: country.trim() || undefined,
+              city: city.trim() || undefined,
+              bio: bio.trim() || undefined,
+            }
+          : undefined
+      );
       setInfoMsg('Connecting to Google sign-in...');
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err || '');
@@ -132,6 +159,32 @@ export const AuthModal: React.FC = () => {
       } else {
         setErrorMsg(msg || 'Unable to sign in with Google. Please use email & password or check Supabase Auth settings.');
       }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleGoogleOnboardingSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg('');
+    setInfoMsg('');
+    if (isCreatorOrProRole && !(artistName.trim() || fullName.trim() || firebaseUser?.displayName)) {
+      setErrorMsg('Please enter your Stage, Channel, or Label Name.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await completeGoogleOnboarding({
+        role,
+        displayName: fullName.trim() || firebaseUser?.displayName || undefined,
+        artistName: artistName.trim() || fullName.trim() || firebaseUser?.displayName || undefined,
+        genre: genre.trim() || undefined,
+        country: country.trim() || undefined,
+        city: city.trim() || undefined,
+        bio: bio.trim() || undefined,
+      });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to save your account setup.');
     } finally {
       setBusy(false);
     }
@@ -260,6 +313,8 @@ export const AuthModal: React.FC = () => {
                   ? 'Sign In to Zedvevo'
                   : tab === 'register'
                   ? 'Create Zedvevo Account'
+                  : tab === 'google_onboarding'
+                  ? 'Choose Your Account Type'
                   : tab === 'recovery'
                   ? 'Set a New Password'
                   : 'Reset Your Password'}
@@ -277,7 +332,7 @@ export const AuthModal: React.FC = () => {
         </div>
 
         <>
-          {tab !== 'reset' && tab !== 'recovery' && (
+          {tab !== 'reset' && tab !== 'recovery' && tab !== 'google_onboarding' && (
               <div className="grid grid-cols-2 gap-1.5 bg-[#0A0A12] p-1 rounded-2xl border border-white/10">
                 <button
                   type="button"
@@ -420,7 +475,7 @@ export const AuthModal: React.FC = () => {
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={handleGoogleLogin}
+                  onClick={() => void handleGoogleLogin(false)}
                   className="w-full flex items-center justify-center gap-2.5 bg-white hover:bg-zinc-100 text-zinc-900 active:scale-[0.98] font-bold py-3 px-4 rounded-2xl text-xs transition-all shadow-md disabled:opacity-60 cursor-pointer"
                 >
                   <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
@@ -775,7 +830,7 @@ export const AuthModal: React.FC = () => {
                 <button
                   type="button"
                   disabled={busy || adminSettings.allowRegistrations === false}
-                  onClick={handleGoogleLogin}
+                  onClick={() => void handleGoogleLogin(true)}
                   className="w-full flex items-center justify-center gap-2.5 bg-white hover:bg-zinc-100 text-zinc-900 active:scale-[0.98] font-bold py-3 px-4 rounded-2xl text-xs transition-all shadow-md disabled:opacity-60 cursor-pointer"
                 >
                   <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
@@ -900,6 +955,180 @@ export const AuthModal: React.FC = () => {
                   </button>
                 </form>
               )
+            )}
+
+            {tab === 'google_onboarding' && (
+              <form onSubmit={handleGoogleOnboardingSubmit} className="space-y-4">
+                <div className="flex items-center gap-3 bg-[#181826] border border-white/10 rounded-2xl p-3">
+                  {firebaseUser?.photoURL || currentProfile?.avatarUrl ? (
+                    <img
+                      src={currentProfile?.avatarUrl || firebaseUser?.photoURL || ''}
+                      alt={firebaseUser?.displayName || 'Google account'}
+                      className="w-11 h-11 rounded-full object-cover ring-2 ring-[#C8F900]/45 shrink-0"
+                    />
+                  ) : (
+                    <div className="w-11 h-11 rounded-full bg-[#C8F900]/15 border border-[#C8F900]/35 flex items-center justify-center text-[#C8F900] font-extrabold shrink-0">
+                      {(firebaseUser?.displayName || firebaseUser?.email || 'Z').charAt(0).toUpperCase()}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <p className="text-sm font-extrabold text-white truncate">
+                      {firebaseUser?.displayName || currentProfile?.displayName || 'Welcome to Zedvevo'}
+                    </p>
+                    <p className="text-[11px] text-zinc-400 truncate">
+                      {firebaseUser?.email || 'Signed in with Google'}
+                    </p>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-zinc-200 mb-1.5">
+                    How will you use Zedvevo?
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {(
+                      [
+                        {
+                          id: 'listener' as AccountRole,
+                          label: 'Music Listener / Fan',
+                          desc: 'Stream, follow, like & playlists',
+                          icon: Headphones,
+                        },
+                        {
+                          id: 'artist' as AccountRole,
+                          label: 'Artist',
+                          desc: 'Music releases & stream stats',
+                          icon: Crown,
+                        },
+                        {
+                          id: 'creator' as AccountRole,
+                          label: 'Content Creator',
+                          desc: 'Video & photo publishing tools',
+                          icon: Video,
+                        },
+                        {
+                          id: 'label' as AccountRole,
+                          label: 'Record Label',
+                          desc: 'Artist roster & label management',
+                          icon: Building2,
+                        },
+                        {
+                          id: 'influencer' as AccountRole,
+                          label: 'Influencer',
+                          desc: 'Social reels, promos & audience',
+                          icon: Sparkles,
+                        },
+                      ]
+                    ).map((opt) => {
+                      const Icon = opt.icon;
+                      const selected = role === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setRole(opt.id)}
+                          className={`p-3 rounded-2xl border text-left transition-all flex items-center gap-2.5 ${
+                            selected
+                              ? 'border-[#C8F900] bg-[#C8F900]/12 text-white ring-1 ring-[#C8F900]/40'
+                              : 'border-white/10 bg-[#181826] text-zinc-300 hover:border-white/25'
+                          }`}
+                        >
+                          <Icon className={`w-4 h-4 shrink-0 ${selected ? 'text-[#C8F900]' : 'text-[#D946EF]'}`} />
+                          <div className="min-w-0">
+                            <p className="text-xs font-extrabold text-white truncate">{opt.label}</p>
+                            <p className="text-[10px] text-zinc-400 truncate">{opt.desc}</p>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {isCreatorOrProRole && (
+                  <div className="bg-[#181826] border border-white/10 rounded-2xl p-4 space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-bold text-zinc-300 mb-1">
+                          {role === 'label'
+                            ? 'Record Label Name *'
+                            : role === 'influencer'
+                              ? 'Influencer / Brand Name *'
+                              : role === 'creator'
+                                ? 'Creator / Channel Name *'
+                                : 'Artist / Stage Name *'}
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={artistName}
+                          onChange={(e) => setArtistName(e.target.value)}
+                          placeholder={firebaseUser?.displayName || 'Your public name'}
+                          className="w-full bg-[#0E0E17] border border-white/10 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-zinc-300 mb-1">Primary Genre / Niche</label>
+                        <input
+                          type="text"
+                          value={genre}
+                          onChange={(e) => setGenre(e.target.value)}
+                          placeholder="Afropop, Hip-Hop, Comedy..."
+                          className="w-full bg-[#0E0E17] border border-white/10 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-zinc-300 mb-1">Country</label>
+                        <select
+                          value={selectedCountry.code}
+                          onChange={(e) => {
+                            const info = findCountryInfo(e.target.value);
+                            setCountryCode(info.code);
+                            setCountry(info.name);
+                          }}
+                          className="w-full bg-[#0E0E17] border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none"
+                        >
+                          <optgroup label="African Countries">
+                            {AFRICAN_AND_GLOBAL_COUNTRIES.filter((c) => c.region === 'africa').map((c) => (
+                              <option key={c.code} value={c.code}>
+                                {c.name}
+                              </option>
+                            ))}
+                          </optgroup>
+                          <optgroup label="International">
+                            {AFRICAN_AND_GLOBAL_COUNTRIES.filter((c) => c.region === 'international').map((c) => (
+                              <option key={c.code} value={c.code}>
+                                {c.name}
+                              </option>
+                            ))}
+                          </optgroup>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-zinc-300 mb-1">City</label>
+                        <input
+                          type="text"
+                          value={city}
+                          onChange={(e) => setCity(e.target.value)}
+                          placeholder={isZmCountry ? 'Lusaka, Kitwe, Ndola...' : 'Enter your city...'}
+                          className="w-full bg-[#0E0E17] border border-white/10 rounded-xl px-3 py-2 text-xs text-white placeholder:text-zinc-500"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="w-full zed-btn-icon disabled:opacity-60 font-extrabold py-3 rounded-2xl text-xs"
+                >
+                  {busy
+                    ? 'Saving Account...'
+                    : isCreatorOrProRole
+                      ? `Continue as ${role === 'label' ? 'Record Label' : role.charAt(0).toUpperCase() + role.slice(1)}`
+                      : 'Continue as Listener'}
+                </button>
+              </form>
             )}
         </>
       </div>

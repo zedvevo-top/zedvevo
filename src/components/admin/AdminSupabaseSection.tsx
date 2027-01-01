@@ -87,6 +87,38 @@ begin
   end loop;
 end $$;
 
+-- Allow signed-in listeners, artists, creators, labels, and influencers (including Google OAuth accounts)
+-- to create and update their own profile rows while blocking self-assignment of admin.
+drop policy if exists "zedvevo_public_profiles_owner_insert" on public.public_profiles;
+create policy "zedvevo_public_profiles_owner_insert"
+  on public.public_profiles for insert to authenticated
+  with check (
+    auth.uid()::text = id
+    and lower(coalesce(role, 'listener')) in ('listener', 'artist', 'creator', 'label', 'influencer')
+    and lower(coalesce(payload ->> 'role', 'listener')) in ('listener', 'artist', 'creator', 'label', 'influencer')
+  );
+
+drop policy if exists "zedvevo_public_profiles_owner_update" on public.public_profiles;
+create policy "zedvevo_public_profiles_owner_update"
+  on public.public_profiles for update to authenticated
+  using (auth.uid()::text = id)
+  with check (
+    auth.uid()::text = id
+    and lower(coalesce(role, 'listener')) in ('listener', 'artist', 'creator', 'label', 'influencer')
+    and lower(coalesce(payload ->> 'role', 'listener')) in ('listener', 'artist', 'creator', 'label', 'influencer')
+  );
+
+drop policy if exists "zedvevo_artist_profiles_owner_insert" on public.artist_profiles;
+create policy "zedvevo_artist_profiles_owner_insert"
+  on public.artist_profiles for insert to authenticated
+  with check (auth.uid()::text = id);
+
+drop policy if exists "zedvevo_artist_profiles_owner_update" on public.artist_profiles;
+create policy "zedvevo_artist_profiles_owner_update"
+  on public.artist_profiles for update to authenticated
+  using (auth.uid()::text = id)
+  with check (auth.uid()::text = id);
+
 insert into storage.buckets (id, name, public)
 values ('zedvevo-media', 'zedvevo-media', true)
 on conflict (id) do nothing;

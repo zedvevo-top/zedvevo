@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import { GRAPH_API_VERSION, GRAPH_BASE_URL } from './metaIntegration';
+import { GRAPH_API_VERSION, GRAPH_BASE_URL } from './metaIntegration.ts';
 
 export type FacebookConnectionStatus = 'connected' | 'error' | 'untested' | 'disabled';
 
