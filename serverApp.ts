@@ -15589,7 +15589,7 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
   const SITE_VIEWS_DB_ID = 'site_views_ledger';
   const SITE_METRICS_SUMMARY_DB_ID = 'site_metrics';
   const SITE_VIEWS_SYNC_TTL_MS = 5_000;
-  const ACTIVE_VISITOR_WINDOW_MS = 180_000;
+  const ACTIVE_VISITOR_WINDOW_MS = 300_000;
   let inMemorySiteMetrics: SiteMetricsStore | null = null;
   let lastSiteViewsDbPullAt = 0;
   let siteViewsWriteQueue: Promise<void> = Promise.resolve();
@@ -16096,48 +16096,9 @@ export function createApiApp(options: CreateApiAppOptions = {}) {
     const sessionKey = safeSessionId || safeTabId;
     const tabKey = safeTabId || sessionKey;
 
-    const explicitClose = rawBody.explicitClose === true;
-    let shouldRemoveVisitor = false;
-    if (explicitClose && sessionKey) {
-      const tabs = activeTabsByVisitor.get(sessionKey);
-      if (tabs) {
-        tabs.delete(tabKey);
-        if (tabs.size === 0) {
-          activeTabsByVisitor.delete(sessionKey);
-          shouldRemoveVisitor = true;
-        }
-      } else {
-        shouldRemoveVisitor = true;
-      }
-    }
-
-    if (shouldRemoveVisitor && sessionKey) {
-      const now = Date.now();
-      recentlyLeftSessions.set(sessionKey, now);
-      if (store.recentSessions[sessionKey]) {
-        delete store.recentSessions[sessionKey];
-      }
-      store.updatedAt = new Date(now).toISOString();
-      writeSiteMetricsFileSync(store);
-      const formatted = formatSiteMetricsResponse(store, sbToken);
-      broadcastRealtimeEvent({
-        table: 'app_settings',
-        eventType: 'UPDATE',
-        id: SITE_METRICS_SUMMARY_DB_ID,
-        record: {
-          id: SITE_METRICS_SUMMARY_DB_ID,
-          ...formatted,
-          dailyCounts: store.dailyCounts,
-          updatedAt: store.updatedAt,
-        },
-      });
-      void persistSiteMetricsToDatabase(store, sbToken, {
-        broadcast: false,
-        removeSessionKey: sessionKey,
-      }).catch(() => {});
-    }
+    const storeFormatted = formatSiteMetricsResponse(store, sbToken);
     res.setHeader('Cache-Control', 'no-store, max-age=0');
-    res.json({ ok: true });
+    res.json(storeFormatted);
   }));
 
   // Track real page visits (public, deduplicated per visitor/session, persisted permanently to Supabase)

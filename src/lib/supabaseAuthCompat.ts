@@ -599,14 +599,28 @@ export async function signInWithPopup(
     }
   }
   const redirectTo = typeof window !== 'undefined' ? `${window.location.origin}/` : undefined;
-  const { error } = await client.auth.signInWithOAuth({
+  const { data, error } = await client.auth.signInWithOAuth({
     provider: 'google',
-    options: { redirectTo },
+    options: {
+      redirectTo,
+      queryParams: {
+        access_type: 'offline',
+        prompt: 'select_account',
+      },
+    },
   });
   if (error) {
     throw friendlyAuthError(error.message);
   }
-  throw new Error('Redirecting to Google sign-in...');
+  if (data?.url && typeof window !== 'undefined') {
+    window.location.assign(data.url);
+  }
+  return { user: (auth.currentUser || { uid: 'oauth-pending', email: '' }) as User };
+}
+
+export async function signInWithGoogle(): Promise<UserCredential> {
+  const provider = new GoogleAuthProvider();
+  return signInWithPopup(auth, provider);
 }
 
 export async function signOut(_authClient?: AuthClient): Promise<void> {

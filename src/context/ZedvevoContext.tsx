@@ -1150,6 +1150,7 @@ interface ZedvevoContextType {
 
   // Auth & Profile
   signInWithEmail: (email: string, password: string) => Promise<void>;
+  signInWithGoogle: () => Promise<void>;
   signUpWithEmail: (params: {
     email: string;
     password: string;
@@ -5259,6 +5260,25 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         details: `Signed in (${cred.user.email || cred.user.uid})`,
       });
       setIsAuthModalOpen(false);
+    } catch (err) {
+      throw new Error(formatFirebaseAuthError(err));
+    }
+  };
+
+  const signInWithGoogle = async () => {
+    try {
+      const provider = new GoogleAuthProvider();
+      await signInWithPopup(auth, provider);
+      if (auth.currentUser) {
+        await bootstrapVerifiedUserDocs(auth.currentUser).catch(() => {});
+        void recordActivityLog({
+          actionType: 'user_login',
+          affectedRecordId: auth.currentUser.uid,
+          targetType: 'user',
+          details: `Signed in with Google (${auth.currentUser.email || auth.currentUser.uid})`,
+        });
+        setIsAuthModalOpen(false);
+      }
     } catch (err) {
       throw new Error(formatFirebaseAuthError(err));
     }
@@ -15793,6 +15813,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         playbackError,
         clearPlaybackError,
         signInWithEmail,
+        signInWithGoogle,
         signUpWithEmail,
         sendPasswordReset,
         resetPasswordFromRecovery,
