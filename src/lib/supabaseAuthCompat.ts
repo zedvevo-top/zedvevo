@@ -3,6 +3,10 @@ import {
   getSupabaseAccessToken,
   getSupabaseAuthClient,
   getSupabaseConfig,
+  hasOAuthCallbackInUrl,
+  hasStoredSupabaseSession,
+  readStoredSupabaseSession,
+  SUPABASE_AUTH_STORAGE_KEY,
 } from './supabase';
 
 export interface SupabaseProviderData {
@@ -134,7 +138,7 @@ function clearRecoveryUrlParams(): void {
   if (typeof window === 'undefined' || !window.history?.replaceState) return;
   try {
     const url = new URL(window.location.href);
-    const sensitiveParams = ['code', 'token_hash', 'type', 'access_token', 'refresh_token', 'expires_at', 'expires_in', 'provider_token', 'error', 'error_code', 'error_description'];
+    const sensitiveParams = ['code', 'state', 'token_hash', 'type', 'access_token', 'refresh_token', 'expires_at', 'expires_in', 'provider_token', 'error', 'error_code', 'error_description'];
     let changed = false;
     for (const key of sensitiveParams) {
       if (url.searchParams.has(key)) {
@@ -183,6 +187,48 @@ export function consumeOAuthErrorFromUrl(): string | null {
   }
 }
 
+const authErrorListeners = new Set<(message: string) => void>();
+let lastAuthError: string | null = null;
+let authInitialized = false;
+let explicitSignOutInProgress = false;
+const oauthCallbackAtBoot = hasOAuthCallbackInUrl();
+let pendingOAuthSuccessRedirect = false;
+
+export function hadOAuthCallbackAtBoot(): boolean {
+  return oauthCallbackAtBoot;
+}
+
+export function consumePendingOAuthRedirect(): boolean {
+  if (!pendingOAuthSuccessRedirect) return false;
+  pendingOAuthSuccessRedirect = false;
+  return true;
+}
+
+function emitAuthError(message: string): void {
+  const clean = (message || '').trim();
+  if (!clean) return;
+  lastAuthError = clean;
+  for (const listener of Array.from(authErrorListeners)) {
+    try {
+      listener(clean);
+    } catch {
+      // Ignore listener errors
+    }
+  }
+}
+
+export function onAuthError(callback: (message: string) => void): () => void {
+  authErrorListeners.add(callback);
+  if (lastAuthError) {
+    const msg = lastAuthError;
+    lastAuthError = null;
+    queueMicrotask(() => callback(msg));
+  }
+  return () => {
+    authErrorListeners.delete(callback);
+  };
+}
+
 function notifyPasswordRecovery(): void {
   pendingPasswordRecovery = true;
   for (const listener of Array.from(recoveryListeners)) {
@@ -205,6 +251,18 @@ function setCurrentUser(user: User | null): void {
   }
 }
 
+function readHydratedStoredUser(): User | null {
+  try {
+    const stored = readStoredSupabaseSession();
+    if (stored?.user?.id && stored?.refresh_token) {
+      return mapSupabaseUser(stored.user as unknown as SupabaseUser);
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return null;
+}
+
 function ensureAuthSubscription(): void {
   if (authSubscriptionReady) return;
   if (urlLooksLikeRecovery()) {
@@ -214,9 +272,40 @@ function ensureAuthSubscription(): void {
   if (!client) return;
   authSubscriptionReady = true;
   client.auth.onAuthStateChange((event, session: Session | null) => {
-    setCurrentUser(mapSupabaseUser(session?.user));
+    const mapped = mapSupabaseUser(session?.user);
     if (event === 'PASSWORD_RECOVERY') {
+      if (mapped) setCurrentUser(mapped);
       notifyPasswordRecovery();
+      return;
+    }
+    if (event === 'SIGNED_IN') {
+      if (mapped) {
+        if (oauthCallbackAtBoot) {
+          pendingOAuthSuccessRedirect = true;
+        }
+        setCurrentUser(mapped);
+      }
+      return;
+    }
+    if (event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') {
+      if (mapped) {
+        setCurrentUser(mapped);
+      }
+      return;
+    }
+    if (event === 'SIGNED_OUT') {
+      // Only log out when deliberately signed out or when no valid session remains in storage
+      if (explicitSignOutInProgress || !hasStoredSupabaseSession()) {
+        setCurrentUser(null);
+      }
+      return;
+    }
+    if (event === 'INITIAL_SESSION') {
+      if (mapped) {
+        setCurrentUser(mapped);
+      } else if (authInitialized && !oauthCallbackAtBoot && !hasStoredSupabaseSession()) {
+        setCurrentUser(null);
+      }
     }
   });
 }
@@ -236,26 +325,177 @@ export function onPasswordRecovery(callback: RecoveryListener): () => void {
 
 let authReadyPromise: Promise<void> | null = null;
 
+async function handleImplicitHashSessionIfPresent(
+  client: NonNullable<ReturnType<typeof getSupabaseAuthClient>>
+): Promise<boolean> {
+  if (typeof window === 'undefined' || !window.location.hash) return false;
+  const hashRaw = window.location.hash.startsWith('#')
+    ? window.location.hash.slice(1)
+    : window.location.hash;
+  if (!hashRaw.includes('access_token=')) return false;
+  const params = new URLSearchParams(hashRaw);
+  const accessToken = params.get('access_token') || '';
+  const refreshToken = params.get('refresh_token') || '';
+  const typeParam = (params.get('type') || '').toLowerCase();
+  if (!accessToken || !refreshToken) return false;
+  try {
+    const { data, error } = await client.auth.setSession({
+      access_token: accessToken,
+      refresh_token: refreshToken,
+    });
+    if (error) {
+      emitAuthError(friendlyAuthError(error.message, (error as { code?: string }).code).message);
+      clearRecoveryUrlParams();
+      return false;
+    }
+    if (data?.session?.user) {
+      auth.currentUser = mapSupabaseUser(data.session.user);
+      if (typeParam === 'recovery') {
+        notifyPasswordRecovery();
+      } else {
+        pendingOAuthSuccessRedirect = true;
+      }
+    }
+    clearRecoveryUrlParams();
+    return true;
+  } catch (err) {
+    emitAuthError(
+      friendlyAuthError(err instanceof Error ? err.message : String(err)).message
+    );
+    clearRecoveryUrlParams();
+    return false;
+  }
+}
+
+async function handlePkceCodeCallbackIfPresent(
+  client: NonNullable<ReturnType<typeof getSupabaseAuthClient>>
+): Promise<'handled' | 'error' | 'none'> {
+  if (typeof window === 'undefined') return 'none';
+  let url: URL;
+  try {
+    url = new URL(window.location.href);
+  } catch {
+    return 'none';
+  }
+  // If Supabase/Google returned an OAuth error in query or hash, let consumeOAuthErrorFromUrl surface it
+  if (
+    url.searchParams.has('error') ||
+    url.searchParams.has('error_description') ||
+    /error=|error_description=/i.test(url.hash || '')
+  ) {
+    return 'none';
+  }
+  const code = (url.searchParams.get('code') || '').trim();
+  if (!code) return 'none';
+
+  const typeParam = (url.searchParams.get('type') || '').toLowerCase();
+  const hasCodeVerifier = (() => {
+    try {
+      return Boolean(window.localStorage?.getItem(`${SUPABASE_AUTH_STORAGE_KEY}-code-verifier`));
+    } catch {
+      return false;
+    }
+  })();
+
+  if (!hasCodeVerifier) {
+    // Check if an existing valid session already completed this sign-in in another step
+    const { data: existingData } = await client.auth.getSession().catch(() => ({ data: { session: null } }));
+    clearRecoveryUrlParams();
+    if (existingData?.session?.user) {
+      auth.currentUser = mapSupabaseUser(existingData.session.user);
+      pendingOAuthSuccessRedirect = true;
+      return 'handled';
+    }
+    emitAuthError(
+      'Google sign-in could not be verified because the browser session changed during redirect. Please start Google sign-in again from https://zedvevo.xyz.'
+    );
+    return 'error';
+  }
+
+  try {
+    const { data, error } = await client.auth.exchangeCodeForSession(code);
+    if (error) {
+      const msg = friendlyAuthError(error.message, (error as { code?: string }).code).message;
+      emitAuthError(msg);
+      clearRecoveryUrlParams();
+      return 'error';
+    }
+    if (data?.session?.user) {
+      auth.currentUser = mapSupabaseUser(data.session.user);
+      if (typeParam === 'recovery') {
+        notifyPasswordRecovery();
+      } else {
+        pendingOAuthSuccessRedirect = true;
+      }
+      clearRecoveryUrlParams();
+      return 'handled';
+    }
+    emitAuthError('Google sign-in completed without returning a session. Please try again.');
+    clearRecoveryUrlParams();
+    return 'error';
+  } catch (err) {
+    emitAuthError(friendlyAuthError(err instanceof Error ? err.message : String(err)).message);
+    clearRecoveryUrlParams();
+    return 'error';
+  }
+}
+
 function ensureAuthReady(): Promise<void> {
   if (authReadyPromise) return authReadyPromise;
   const client = getSupabaseAuthClient();
   if (!client) {
+    authInitialized = true;
     authReadyPromise = Promise.resolve();
     return authReadyPromise;
   }
-  authReadyPromise = client.auth
-    .getSession()
-    .then(({ data }) => {
-      auth.currentUser = mapSupabaseUser(data?.session?.user);
-    })
-    .catch(() => {
-      auth.currentUser = null;
-    });
+  ensureAuthSubscription();
+  authReadyPromise = (async () => {
+    try {
+      const pkceResult = await handlePkceCodeCallbackIfPresent(client);
+      if (pkceResult === 'none') {
+        const handledHash = await handleImplicitHashSessionIfPresent(client);
+        if (!handledHash) {
+          const { data, error } = await client.auth.getSession();
+          if (error && oauthCallbackAtBoot) {
+            emitAuthError(friendlyAuthError(error.message, (error as { code?: string }).code).message);
+          }
+          const mapped = mapSupabaseUser(data?.session?.user);
+          if (mapped) {
+            auth.currentUser = mapped;
+            if (oauthCallbackAtBoot) {
+              pendingOAuthSuccessRedirect = true;
+            }
+          } else if (hasStoredSupabaseSession()) {
+            // Keep locally stored user on transient network failure instead of auto-logging out
+            const hydrated = readHydratedStoredUser();
+            if (hydrated) {
+              auth.currentUser = hydrated;
+            }
+          } else {
+            auth.currentUser = null;
+          }
+        }
+      } else if (pkceResult === 'error' && !hasStoredSupabaseSession()) {
+        auth.currentUser = null;
+      }
+    } catch (err) {
+      if (oauthCallbackAtBoot) {
+        emitAuthError(friendlyAuthError(err instanceof Error ? err.message : String(err)).message);
+      }
+      if (!hasStoredSupabaseSession()) {
+        auth.currentUser = null;
+      } else if (!auth.currentUser) {
+        auth.currentUser = readHydratedStoredUser();
+      }
+    } finally {
+      authInitialized = true;
+    }
+  })();
   return authReadyPromise;
 }
 
 export const auth: AuthClient = {
-  currentUser: null,
+  currentUser: readHydratedStoredUser(),
   signOut: async () => {
     await signOut();
   },
@@ -387,19 +627,12 @@ export function onAuthStateChanged(
   }
 
   let active = true;
-  void client.auth
-    .getSession()
-    .then(({ data }) => {
-      if (!active) return;
-      const mapped = mapSupabaseUser(data?.session?.user);
-      auth.currentUser = mapped;
-      callback(mapped);
-    })
-    .catch(() => {
-      if (!active) return;
-      auth.currentUser = null;
-      callback(null);
-    });
+  // Wait for single-flight session & OAuth callback verification before emitting state
+  // so PKCE callbacks (?code=...) never trigger a premature null/logout event.
+  void ensureAuthReady().then(() => {
+    if (!active) return;
+    callback(auth.currentUser);
+  });
 
   return () => {
     active = false;
@@ -673,8 +906,8 @@ export async function signInWithGoogle(): Promise<UserCredential> {
 }
 
 export async function signOut(_authClient?: AuthClient): Promise<void> {
+  explicitSignOutInProgress = true;
   const client = getSupabaseAuthClient();
-  setCurrentUser(null);
   if (typeof window !== 'undefined' && window.localStorage) {
     try {
       window.localStorage.removeItem('zedvevo_pending_reg');
@@ -683,8 +916,13 @@ export async function signOut(_authClient?: AuthClient): Promise<void> {
       // Ignore storage errors
     }
   }
-  if (client) {
-    await client.auth.signOut().catch(() => {});
+  setCurrentUser(null);
+  try {
+    if (client) {
+      await client.auth.signOut().catch(() => {});
+    }
+  } finally {
+    explicitSignOutInProgress = false;
   }
 }
 

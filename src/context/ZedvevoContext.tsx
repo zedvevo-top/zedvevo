@@ -25,6 +25,9 @@ import {
   reportFirestoreListenerError,
   setFirebaseAdminDiagnosticMode,
   consumeOAuthErrorFromUrl,
+  hadOAuthCallbackAtBoot,
+  consumePendingOAuthRedirect,
+  onAuthError,
   OperationType,
 } from '../lib/supabaseAuthCompat';
 import {
@@ -160,6 +163,7 @@ import {
   fetchAllSupabaseCatalog,
   getSupabaseAccessToken,
   getSupabaseClient,
+  hasStoredSupabaseSession,
   subscribeSupabaseRealtime,
   type SupabaseRealtimeStatus,
   type SupabaseTableName,
@@ -1036,6 +1040,7 @@ function readPendingOAuthDraft(): PendingOAuthDraft | null {
 
 interface ZedvevoContextType {
   authReady: boolean;
+  authVerifying: boolean;
   firebaseUser: User | null;
   isAuthModalOpen: boolean;
   authModalMode: 'login' | 'register' | 'recovery' | 'google_onboarding';
@@ -1866,6 +1871,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     );
 
   const [authReady, setAuthReady] = useState(Boolean(initialUser || initialAuthCache));
+  const [authVerifying, setAuthVerifying] = useState<boolean>(() => hadOAuthCallbackAtBoot());
   const [firebaseUser, setFirebaseUser] = useState<User | null>(initialUser);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [authModalMode, setAuthModalMode] = useState<'login' | 'register' | 'recovery' | 'google_onboarding'>('login');
@@ -2631,6 +2637,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       let existingPubData: Partial<PublicProfile> | undefined = profiles.find((p) => p.uid === user.uid);
       let existingArtData: Partial<ArtistProfile> | undefined = artistProfiles.find((a) => a.uid === user.uid);
       let pubLookupSucceeded = false;
+      let pubLookupError = '';
 
       if (sb) {
         try {
@@ -2643,12 +2650,14 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
             if (pubRes.data?.payload && typeof pubRes.data.payload === 'object') {
               existingPubData = pubRes.data.payload as Partial<PublicProfile>;
             }
+          } else {
+            pubLookupError = pubRes.error.message || 'Database permission error while loading profile.';
           }
           if (!artRes.error && artRes.data?.payload && typeof artRes.data.payload === 'object') {
             existingArtData = artRes.data.payload as Partial<ArtistProfile>;
           }
-        } catch {
-          // Fallback to local state/auth profile
+        } catch (lookupErr) {
+          pubLookupError = lookupErr instanceof Error ? lookupErr.message : 'Unable to reach profile database.';
         }
       }
 
@@ -2769,8 +2778,17 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         );
       }
 
+      let pubSyncError = '';
       if (shouldSyncProfile) {
-        const pubSyncRes = await syncOwnItemToSupabase('public_profiles', profileRecordToPersist).catch(() => ({ ok: false }));
+        const pubSyncRes = await syncOwnItemToSupabase('public_profiles', profileRecordToPersist).catch(
+          (err: unknown) => ({
+            ok: false,
+            error: err instanceof Error ? err.message : 'Unable to save profile to database.',
+          })
+        );
+        if (!pubSyncRes.ok) {
+          pubSyncError = pubSyncRes.error || pubLookupError || 'Database rejected profile save.';
+        }
         if (artistPayload) {
           await syncOwnItemToSupabase('artist_profiles', {
             ...(artistPayload as unknown as Record<string, unknown>),
@@ -2839,10 +2857,19 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setFirebaseAdminDiagnosticMode(adminFlag);
       writeAuthProfileCache(user.uid, nextPublicProfile, adminFlag);
 
+      const pendingOAuthRedirect = consumePendingOAuthRedirect();
+      const shouldPromptGoogleOnboarding = isNewAccount && isGoogleUser && !draft && !oauthDraft && !adminFlag;
+
       // Prompt brand-new Google users who clicked "Sign In" (no Create Account draft) to pick Listener vs Artist
-      if (isNewAccount && isGoogleUser && !draft && !oauthDraft && !adminFlag) {
+      if (shouldPromptGoogleOnboarding) {
         setAuthModalMode('google_onboarding');
         setIsAuthModalOpen(true);
+      } else if (pendingOAuthRedirect && typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('zedvevo:auth-redirect', {
+            detail: { role: nextPublicProfile.role, isAdmin: adminFlag },
+          })
+        );
       }
 
       // Ensure every registered user always follows all admin accounts (and admins backfill existing users once per session)
@@ -2882,10 +2909,34 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
               );
             } else if (!autoRes.ok) {
               autoFollowSyncedRef.current.delete(syncKey);
+              if (shouldSyncProfile && !existingPubData && (pubSyncError || autoRes.error || pubLookupError)) {
+                const dbErrMsg =
+                  pubSyncError ||
+                  autoRes.error ||
+                  pubLookupError ||
+                  'Signed in, but your profile could not be saved to the database due to a permission error.';
+                setAuthModalError(dbErrMsg);
+                if (!shouldPromptGoogleOnboarding) {
+                  setAuthModalMode('login');
+                }
+                setIsAuthModalOpen(true);
+              }
             }
           })
-          .catch(() => {
+          .catch((autoErr: unknown) => {
             autoFollowSyncedRef.current.delete(syncKey);
+            if (shouldSyncProfile && !existingPubData && (pubSyncError || pubLookupError)) {
+              const errMsg =
+                pubSyncError ||
+                (autoErr instanceof Error ? autoErr.message : '') ||
+                pubLookupError ||
+                'Signed in, but your profile could not be saved to the database.';
+              setAuthModalError(errMsg);
+              if (!shouldPromptGoogleOnboarding) {
+                setAuthModalMode('login');
+              }
+              setIsAuthModalOpen(true);
+            }
           });
       }
       return adminFlag;
@@ -3162,22 +3213,39 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
   useEffect(() => {
     const oauthErr = consumeOAuthErrorFromUrl();
     if (oauthErr) {
+      setAuthVerifying(false);
       setAuthModalError(oauthErr);
       setAuthModalMode('login');
       setIsAuthModalOpen(true);
     }
+    const unsubscribeAuthError = onAuthError((message) => {
+      setAuthVerifying(false);
+      setAuthModalError(message);
+      setAuthModalMode('login');
+      setIsAuthModalOpen(true);
+    });
     const unsubscribeRecovery = onPasswordRecovery(() => {
+      setAuthVerifying(false);
       setAuthModalMode('recovery');
       setIsAuthModalOpen(true);
     });
-    return () => unsubscribeRecovery();
+    return () => {
+      unsubscribeAuthError();
+      unsubscribeRecovery();
+    };
   }, []);
 
   // Auth listener & immediate session login + background doc bootstrap
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
-      setFirebaseUser(user);
       if (!user) {
+        // Never wipe a valid stored Supabase session on a transient null emission or race condition
+        if (hasStoredSupabaseSession()) {
+          setAuthReady(true);
+          setAuthVerifying(false);
+          return;
+        }
+        setFirebaseUser(null);
         clearAuthProfileCache();
         setFirebaseAdminDiagnosticMode(false);
         setCurrentProfile(null);
@@ -3218,8 +3286,10 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setAwardVotes([]);
         setAwardTransactions([]);
         setAuthReady(true);
+        setAuthVerifying(false);
         return;
       }
+      setFirebaseUser(user);
 
       const cachedAuth = readAuthProfileCache(user.uid);
       const emailAdmin = Boolean(
@@ -3265,11 +3335,18 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }
       }
 
-      void bootstrapVerifiedUserDocs(user).catch((error) => {
-        if (!FIRESTORE_CATALOG_DISCONNECTED) {
-          reportFirestoreListenerError(error, OperationType.WRITE, `users/${user.uid}`);
-        }
-      });
+      void bootstrapVerifiedUserDocs(user)
+        .catch((error) => {
+          if (!FIRESTORE_CATALOG_DISCONNECTED) {
+            reportFirestoreListenerError(error, OperationType.WRITE, `users/${user.uid}`);
+          } else {
+            const msg = error instanceof Error ? error.message : 'Unable to load your Zedvevo profile.';
+            setAuthModalError(msg);
+          }
+        })
+        .finally(() => {
+          setAuthVerifying(false);
+        });
     });
 
     return () => unsubscribe();
@@ -5454,6 +5531,11 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
         });
       }
     } catch (err) {
+      try {
+        localStorage.removeItem(PENDING_OAUTH_REG_KEY);
+      } catch {
+        // Ignore storage errors
+      }
       throw new Error(formatFirebaseAuthError(err));
     }
   };
@@ -5610,6 +5692,13 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     });
     setIsAuthModalOpen(false);
     setAuthModalMode('login');
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('zedvevo:auth-redirect', {
+          detail: { role: safeRole, isAdmin },
+        })
+      );
+    }
   };
 
   const signUpWithEmail = async (params: {
@@ -16032,6 +16121,7 @@ export const ZedvevoProvider: React.FC<{ children: React.ReactNode }> = ({ child
     <ZedvevoContext.Provider
       value={{
         authReady,
+        authVerifying,
         firebaseUser,
         isAuthModalOpen,
         authModalMode,

@@ -9,12 +9,14 @@ import {
   scrollWindowToTop,
   setStoredBuildId,
 } from './utils/refreshHelper';
+import { hasOAuthCallbackInUrl } from './lib/supabase';
 
 let activeBuildId: string | null = getStoredBuildId();
 let versionCheckInFlight = false;
 
 async function checkServerBuildVersionAndResetIfChanged(): Promise<void> {
   if (typeof window === 'undefined' || versionCheckInFlight) return;
+  if (hasOAuthCallbackInUrl()) return;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   versionCheckInFlight = true;
   try {
@@ -31,6 +33,7 @@ async function checkServerBuildVersionAndResetIfChanged(): Promise<void> {
     if (activeBuildId !== nextBuildId) {
       activeBuildId = nextBuildId;
       setStoredBuildId(nextBuildId);
+      if (hasOAuthCallbackInUrl()) return;
       await purgeStaleBrowserCaches(true, false);
       const isMediaPlaying = Array.from(document.querySelectorAll('audio, video')).some(
         (el) => !(el as HTMLMediaElement).paused
@@ -52,6 +55,7 @@ async function checkServerBuildVersionAndResetIfChanged(): Promise<void> {
 if (typeof window !== 'undefined') {
   window.addEventListener('vite:preloadError', (event) => {
     event.preventDefault();
+    if (hasOAuthCallbackInUrl()) return;
     const guardKey = 'zedvevo_preload_reload_ts';
     try {
       const lastTs = Number(window.sessionStorage.getItem(guardKey) || 0);

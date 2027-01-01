@@ -14,6 +14,7 @@ import {
   Building2,
   Sparkles,
   Globe,
+  Loader2,
 } from 'lucide-react';
 import { useZedvevo } from '../context/ZedvevoContext';
 import { AccountRole } from '../types';
@@ -323,9 +324,28 @@ export const AuthModal: React.FC = () => {
           </div>
           <button
             type="button"
-            onClick={closeAuthModal}
+            disabled={busy}
+            onClick={() => {
+              if (tab === 'google_onboarding' && firebaseUser) {
+                setBusy(true);
+                void completeGoogleOnboarding({
+                  role: 'listener',
+                  displayName: fullName.trim() || firebaseUser.displayName || undefined,
+                })
+                  .catch((err) => {
+                    setErrorMsg(
+                      err instanceof Error
+                        ? err.message
+                        : 'Unable to save your account. Please try again.'
+                    );
+                  })
+                  .finally(() => setBusy(false));
+                return;
+              }
+              closeAuthModal();
+            }}
             aria-label="Close"
-            className="w-9 h-9 rounded-full bg-[#181826] hover:bg-white/15 flex items-center justify-center text-zinc-300 hover:text-white shrink-0"
+            className="w-9 h-9 rounded-full bg-[#181826] hover:bg-white/15 disabled:opacity-60 flex items-center justify-center text-zinc-300 hover:text-white shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -478,24 +498,28 @@ export const AuthModal: React.FC = () => {
                   onClick={() => void handleGoogleLogin(false)}
                   className="w-full flex items-center justify-center gap-2.5 bg-white hover:bg-zinc-100 text-zinc-900 active:scale-[0.98] font-bold py-3 px-4 rounded-2xl text-xs transition-all shadow-md disabled:opacity-60 cursor-pointer"
                 >
-                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
-                    <path
-                      fill="#4285F4"
-                      d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"
-                    />
-                    <path
-                      fill="#34A853"
-                      d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.25v3.15C3.26 21.36 7.33 24 12 24z"
-                    />
-                    <path
-                      fill="#FBBC05"
-                      d="M5.28 14.27c-.25-.72-.38-1.49-.38-2.27s.13-1.55.38-2.27V6.58H1.25C.45 8.18 0 10.03 0 12s.45 3.82 1.25 5.42l4.03-3.15z"
-                    />
-                    <path
-                      fill="#EA4335"
-                      d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.33 0 3.26 2.64 1.25 6.58l4.03 3.15c.95-2.83 3.6-4.98 6.72-4.98z"
-                    />
-                  </svg>
+                  {busy ? (
+                    <Loader2 className="w-4 h-4 shrink-0 animate-spin text-zinc-700" />
+                  ) : (
+                    <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
+                      <path
+                        fill="#4285F4"
+                        d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"
+                      />
+                      <path
+                        fill="#34A853"
+                        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.25v3.15C3.26 21.36 7.33 24 12 24z"
+                      />
+                      <path
+                        fill="#FBBC05"
+                        d="M5.28 14.27c-.25-.72-.38-1.49-.38-2.27s.13-1.55.38-2.27V6.58H1.25C.45 8.18 0 10.03 0 12s.45 3.82 1.25 5.42l4.03-3.15z"
+                      />
+                      <path
+                        fill="#EA4335"
+                        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.33 0 3.26 2.64 1.25 6.58l4.03 3.15c.95-2.83 3.6-4.98 6.72-4.98z"
+                      />
+                    </svg>
+                  )}
                   <span>{busy ? 'Connecting to Google...' : 'Sign In with Google'}</span>
                 </button>
 
@@ -833,24 +857,28 @@ export const AuthModal: React.FC = () => {
                   onClick={() => void handleGoogleLogin(true)}
                   className="w-full flex items-center justify-center gap-2.5 bg-white hover:bg-zinc-100 text-zinc-900 active:scale-[0.98] font-bold py-3 px-4 rounded-2xl text-xs transition-all shadow-md disabled:opacity-60 cursor-pointer"
                 >
-                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
-                    <path
-                      fill="#4285F4"
-                      d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"
-                    />
-                    <path
-                      fill="#34A853"
-                      d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.25v3.15C3.26 21.36 7.33 24 12 24z"
-                    />
-                    <path
-                      fill="#FBBC05"
-                      d="M5.28 14.27c-.25-.72-.38-1.49-.38-2.27s.13-1.55.38-2.27V6.58H1.25C.45 8.18 0 10.03 0 12s.45 3.82 1.25 5.42l4.03-3.15z"
-                    />
-                    <path
-                      fill="#EA4335"
-                      d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.33 0 3.26 2.64 1.25 6.58l4.03 3.15c.95-2.83 3.6-4.98 6.72-4.98z"
-                    />
-                  </svg>
+                  {busy ? (
+                    <Loader2 className="w-4 h-4 shrink-0 animate-spin text-zinc-700" />
+                  ) : (
+                    <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
+                      <path
+                        fill="#4285F4"
+                        d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"
+                      />
+                      <path
+                        fill="#34A853"
+                        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.25v3.15C3.26 21.36 7.33 24 12 24z"
+                      />
+                      <path
+                        fill="#FBBC05"
+                        d="M5.28 14.27c-.25-.72-.38-1.49-.38-2.27s.13-1.55.38-2.27V6.58H1.25C.45 8.18 0 10.03 0 12s.45 3.82 1.25 5.42l4.03-3.15z"
+                      />
+                      <path
+                        fill="#EA4335"
+                        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.33 0 3.26 2.64 1.25 6.58l4.03 3.15c.95-2.83 3.6-4.98 6.72-4.98z"
+                      />
+                    </svg>
+                  )}
                   <span>{busy ? 'Connecting to Google...' : 'Sign Up with Google'}</span>
                 </button>
               </form>
@@ -1120,8 +1148,9 @@ export const AuthModal: React.FC = () => {
                 <button
                   type="submit"
                   disabled={busy}
-                  className="w-full zed-btn-icon disabled:opacity-60 font-extrabold py-3 rounded-2xl text-xs"
+                  className="w-full zed-btn-icon disabled:opacity-60 font-extrabold py-3 rounded-2xl text-xs flex items-center justify-center gap-2"
                 >
+                  {busy && <Loader2 className="w-4 h-4 animate-spin shrink-0" />}
                   {busy
                     ? 'Saving Account...'
                     : isCreatorOrProRole

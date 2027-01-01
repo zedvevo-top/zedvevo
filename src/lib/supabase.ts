@@ -231,25 +231,54 @@ export function subscribeSupabaseRealtime(
 
 export const SUPABASE_MEDIA_BUCKET = 'zedvevo-media';
 
-const SUPABASE_AUTH_STORAGE_KEY = 'zedvevo-supabase-auth';
-const SUPABASE_REFRESH_COOLDOWN_MS = 60_000;
+export const SUPABASE_AUTH_STORAGE_KEY = 'zedvevo-supabase-auth';
+const SUPABASE_REFRESH_COOLDOWN_MS = 30_000;
 const SUPABASE_TOKEN_LEEWAY_MS = 30_000;
 
-interface StoredSupabaseSession {
+export function hasOAuthCallbackInUrl(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const search = window.location.search || '';
+    const hash = window.location.hash || '';
+    const qs = new URLSearchParams(search);
+    if (qs.has('code') || qs.has('error') || qs.has('error_description')) return true;
+    const hashRaw = hash.startsWith('#') ? hash.slice(1) : hash;
+    const hp = new URLSearchParams(hashRaw);
+    if (hp.has('access_token') || hp.has('refresh_token') || hp.has('error') || hp.has('error_description')) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export interface StoredSupabaseSession {
   access_token: string;
   refresh_token: string;
   expires_at?: number;
   expires_in?: number;
   token_type?: string;
-  user?: { id?: string; email?: string; [key: string]: unknown };
+  user?: {
+    id?: string;
+    email?: string;
+    email_confirmed_at?: string | null;
+    confirmed_at?: string | null;
+    is_anonymous?: boolean;
+    created_at?: string;
+    last_sign_in_at?: string;
+    app_metadata?: Record<string, unknown>;
+    user_metadata?: Record<string, unknown>;
+    identities?: Array<{ provider?: string; [key: string]: unknown }>;
+    [key: string]: unknown;
+  };
   [key: string]: unknown;
 }
 
 let cachedAuthClient: SupabaseClient | null = null;
 let supabaseRefreshCooldownUntil = 0;
-let pendingRefreshPromise: Promise<StoredSupabaseSession | null> | null = null;
 
-function readStoredSupabaseSession(): StoredSupabaseSession | null {
+export function readStoredSupabaseSession(): StoredSupabaseSession | null {
   if (typeof window === 'undefined' || !window.localStorage) return null;
   try {
     const raw = window.localStorage.getItem(SUPABASE_AUTH_STORAGE_KEY);
@@ -291,6 +320,10 @@ function isStoredSessionFresh(session: StoredSupabaseSession): boolean {
   return session.expires_at * 1000 > Date.now() + SUPABASE_TOKEN_LEEWAY_MS;
 }
 
+export function hasStoredSupabaseSession(): boolean {
+  return Boolean(readStoredSupabaseSession()?.refresh_token);
+}
+
 async function safeSupabaseRestFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   try {
     return await fetch(input, init);
@@ -308,19 +341,10 @@ async function safeSupabaseRestFetch(input: RequestInfo | URL, init?: RequestIni
 async function safeSupabaseAuthFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
   const isRefreshCall = urlStr.includes('/auth/v1/token') && urlStr.includes('grant_type=refresh_token');
-
-  const preserveSessionAfterTransientError = (snapshot: StoredSupabaseSession | null) => {
-    if (!snapshot || typeof window === 'undefined') return;
-    window.setTimeout(() => {
-      if (!readStoredSupabaseSession()) {
-        writeStoredSupabaseSession(snapshot);
-      }
-    }, 0);
-  };
+  const isRecoverCall = urlStr.includes('/auth/v1/recover');
 
   if (isRefreshCall && Date.now() < supabaseRefreshCooldownUntil) {
-    preserveSessionAfterTransientError(readStoredSupabaseSession());
-    // Return 500 (not in GoTrue NETWORK_ERROR_CODES [502,503,504]) so GoTrue stops its 30s retry storm
+    // Return 500 (not in GoTrue NETWORK_ERROR_CODES) so supabase-js does not retry-storm or wipe session
     return new Response(
       JSON.stringify({
         error: 'network_cooldown',
@@ -331,13 +355,11 @@ async function safeSupabaseAuthFetch(input: RequestInfo | URL, init?: RequestIni
     );
   }
 
-  const isRecoverCall = urlStr.includes('/auth/v1/recover');
-
   const formatGatewayErrorMessage = (status: number): string => {
     if (isRecoverCall) {
-      return `The email server timed out or could not be reached (HTTP ${status}) while sending your password reset email. Check your SMTP host, port (587 TLS / 465 SSL), username, password (or App Password), and Sender Email in Supabase Dashboard → Authentication → SMTP Settings.`;
+      return `The email server timed out or could not be reached (HTTP ${status}) while sending your password reset email. Check your SMTP settings in Supabase Dashboard → Authentication → SMTP Settings.`;
     }
-    return `Supabase Auth is temporarily unavailable (HTTP ${status}). Please try again in a moment.`;
+    return `Authentication service is temporarily unavailable (HTTP ${status}). Please try again in a moment.`;
   };
 
   try {
@@ -346,10 +368,8 @@ async function safeSupabaseAuthFetch(input: RequestInfo | URL, init?: RequestIni
       if (res.status === 502 || res.status === 503 || res.status === 504) {
         if (isRefreshCall) {
           supabaseRefreshCooldownUntil = Date.now() + SUPABASE_REFRESH_COOLDOWN_MS;
-          preserveSessionAfterTransientError(readStoredSupabaseSession());
         }
         const message = formatGatewayErrorMessage(res.status);
-        // Return 500 (not in GoTrue NETWORK_ERROR_CODES [502,503,504]) so supabase-js parses msg instead of JSON.stringify(Response) -> "{}"
         return new Response(
           JSON.stringify({
             error: `upstream_${res.status}`,
@@ -361,7 +381,7 @@ async function safeSupabaseAuthFetch(input: RequestInfo | URL, init?: RequestIni
         );
       }
 
-      // Guard against non-JSON or empty "{}" error bodies that cause supabase-js to display "{}"
+      // Guard against non-JSON or empty "{}" error bodies
       const clone = res.clone();
       const rawText = (await clone.text().catch(() => '')).trim();
       let hasUsefulField = false;
@@ -391,14 +411,14 @@ async function safeSupabaseAuthFetch(input: RequestInfo | URL, init?: RequestIni
           { status: res.status >= 400 && res.status < 600 ? res.status : 500, headers: { 'Content-Type': 'application/json' } }
         );
       }
+    } else if (isRefreshCall) {
+      supabaseRefreshCooldownUntil = 0;
     }
     return res;
   } catch {
     if (isRefreshCall) {
       supabaseRefreshCooldownUntil = Date.now() + SUPABASE_REFRESH_COOLDOWN_MS;
-      preserveSessionAfterTransientError(readStoredSupabaseSession());
     }
-    // Return 500 so supabase-js does not re-throw AuthRetryableFetchError or loop for 30s
     return new Response(
       JSON.stringify({
         error: 'network_unavailable',
@@ -412,69 +432,22 @@ async function safeSupabaseAuthFetch(input: RequestInfo | URL, init?: RequestIni
 
 async function resolveValidSupabaseSession(): Promise<StoredSupabaseSession | null> {
   const stored = readStoredSupabaseSession();
-  if (!stored) return null;
-  if (isStoredSessionFresh(stored)) return stored;
-  if (Date.now() < supabaseRefreshCooldownUntil) return null;
+  if (stored && isStoredSessionFresh(stored)) return stored;
 
-  const cfg = getSupabaseConfig();
-  if (!cfg.configured) return null;
-
-  if (pendingRefreshPromise) return pendingRefreshPromise;
-
-  pendingRefreshPromise = (async (): Promise<StoredSupabaseSession | null> => {
+  // Delegate session restoration and refresh exclusively to supabase-js (single-flight & lock-safe)
+  // so we never trigger refresh-token rotation races or accidentally delete valid sessions.
+  const client = getSupabaseAuthClient();
+  if (client) {
     try {
-      const res = await fetch(`${cfg.url}/auth/v1/token?grant_type=refresh_token`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          apikey: cfg.publishableKey,
-        },
-        body: JSON.stringify({ refresh_token: stored.refresh_token }),
-      });
-
-      if (!res.ok) {
-        if (res.status === 400 || res.status === 401) {
-          // Refresh token is genuinely expired or revoked — clear stale session so we stop retrying
-          writeStoredSupabaseSession(null);
-        } else {
-          supabaseRefreshCooldownUntil = Date.now() + SUPABASE_REFRESH_COOLDOWN_MS;
-        }
-        return null;
+      const { data } = await client.auth.getSession();
+      if (data?.session?.access_token) {
+        return data.session as unknown as StoredSupabaseSession;
       }
-
-      const data = (await res.json().catch(() => null)) as StoredSupabaseSession | null;
-      if (!data || !data.access_token || !data.refresh_token) {
-        supabaseRefreshCooldownUntil = Date.now() + SUPABASE_REFRESH_COOLDOWN_MS;
-        return null;
-      }
-      const normalized: StoredSupabaseSession = {
-        ...data,
-        expires_at:
-          typeof data.expires_at === 'number' && Number.isFinite(data.expires_at)
-            ? data.expires_at
-            : Math.floor(Date.now() / 1000) + Math.max(60, Number(data.expires_in || 3600)),
-      };
-      supabaseRefreshCooldownUntil = 0;
-      writeStoredSupabaseSession(normalized);
-      if (cachedAuthClient) {
-        void cachedAuthClient.auth
-          .setSession({
-            access_token: normalized.access_token,
-            refresh_token: normalized.refresh_token,
-          })
-          .catch(() => {});
-      }
-      return normalized;
     } catch {
-      // Transient network failure — keep stored session intact and pause retries cleanly
-      supabaseRefreshCooldownUntil = Date.now() + SUPABASE_REFRESH_COOLDOWN_MS;
-      return null;
-    } finally {
-      pendingRefreshPromise = null;
+      // Preserve any locally stored session on transient network error
     }
-  })();
-
-  return pendingRefreshPromise;
+  }
+  return stored || null;
 }
 
 export function getSupabaseAuthClient(): SupabaseClient | null {
@@ -485,9 +458,13 @@ export function getSupabaseAuthClient(): SupabaseClient | null {
     cachedAuthClient = createClient(cfg.url, cfg.publishableKey, {
       auth: {
         persistSession: true,
-        autoRefreshToken: false,
-        detectSessionInUrl: true,
+        autoRefreshToken: true,
+        flowType: 'pkce',
+        // Handled explicitly in supabaseAuthCompat.ensureAuthReady() so both PKCE (?code=...)
+        // and implicit/recovery (#access_token=...) callbacks work and surface real errors.
+        detectSessionInUrl: false,
         storageKey: SUPABASE_AUTH_STORAGE_KEY,
+        storage: typeof window !== 'undefined' ? window.localStorage : undefined,
       },
       global: {
         fetch: safeSupabaseAuthFetch,

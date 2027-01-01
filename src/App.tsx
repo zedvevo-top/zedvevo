@@ -15,7 +15,7 @@ import {
   installZedvevoAppCreatorWindowBridge,
   pingAppCreator24Connect,
 } from './utils/appCreatorBridge';
-import { getSupabaseAccessToken } from './lib/supabase';
+import { getSupabaseAccessToken, hasOAuthCallbackInUrl } from './lib/supabase';
 
 const MusicView = lazy(() => import('./components/views/MusicView').then((m) => ({ default: m.MusicView })));
 const VideosView = lazy(() => import('./components/views/VideosView').then((m) => ({ default: m.VideosView })));
@@ -193,6 +193,7 @@ function ZedvevoAppContent() {
   const {
     adminSettings,
     isAdmin,
+    authVerifying,
     openAuthModal,
     sharedRouteTab,
     sharedRoutePostId,
@@ -222,9 +223,30 @@ function ZedvevoAppContent() {
     return () => window.removeEventListener('zedvevo:open-contribute', onOpenContribute);
   }, []);
 
+  useEffect(() => {
+    const onAuthRedirect = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ role?: string; isAdmin?: boolean }>).detail || {};
+      const role = String(detail.role || '').toLowerCase();
+      if (detail.isAdmin || role === 'admin') {
+        setActiveTab('admin_dashboard');
+      } else if (role === 'artist' || role === 'creator' || role === 'label' || role === 'influencer') {
+        setActiveTab('artist_dashboard');
+      } else {
+        setActiveTab('profile');
+      }
+    };
+    window.addEventListener('zedvevo:auth-redirect', onAuthRedirect);
+    return () => window.removeEventListener('zedvevo:auth-redirect', onAuthRedirect);
+  }, []);
+
   const setActiveTab = (nextTab: string, opts?: { skipHistory?: boolean }) => {
     setActiveTabState(nextTab);
     if (typeof window !== 'undefined' && !opts?.skipHistory && nextTab !== 'video_download') {
+      // Never strip OAuth callback query/hash params before Supabase finishes exchanging them
+      if (hasOAuthCallbackInUrl()) {
+        scrollWindowToTop();
+        return;
+      }
       const targetPath = TAB_TO_PATH[nextTab] || '/';
       const currentCleanPath = window.location.pathname.replace(/\/+$/, '') || '/';
       const qs = new URLSearchParams(window.location.search);
@@ -581,6 +603,21 @@ function ZedvevoAppContent() {
         {showContribute && <ContributeModal onClose={() => setShowContribute(false)} />}
       </Suspense>
       <AuthModal />
+      {authVerifying && (
+        <div
+          className="fixed inset-0 z-[70] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="bg-[#11111A] border border-white/15 rounded-2xl px-6 py-5 flex items-center gap-3.5 shadow-2xl">
+            <span className="w-5 h-5 rounded-full border-2 border-[#C8F900] border-t-transparent animate-spin shrink-0" />
+            <div>
+              <p className="text-sm font-extrabold text-white">Completing sign-in...</p>
+              <p className="text-[11px] text-zinc-400">Verifying your Zedvevo account session</p>
+            </div>
+          </div>
+        </div>
+      )}
       <HelpWhatsAppButton />
       <PushNotificationPrompt />
       <AdsterraGlobalScripts activeTab={activeTab} />
