@@ -531,7 +531,7 @@ export const AdminDashboard: React.FC = () => {
       const data = (await res.json().catch(() => ({}))) as { ok?: boolean; status?: SmtpStatusPayload; error?: string };
       if (res.ok && data.status) {
         setSmtpStatus(data.status);
-        if (!smtpDirty) {
+        if (!smtpDirty && !smtpHost) {
           setSmtpHost(data.status.host || '');
           setSmtpPort(String(data.status.port || 587));
           setSmtpSecure(Boolean(data.status.secure));

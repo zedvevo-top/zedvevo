@@ -1042,7 +1042,7 @@ function createRateLimiter(options: { windowMs: number; max: number; label: stri
 const paymentRateLimiter = createRateLimiter({ windowMs: 60_000, max: 25, label: 'payment' });
 const uploadRateLimiter = createRateLimiter({ windowMs: 60_000, max: 120, label: 'upload' });
 const chunkUploadRateLimiter = createRateLimiter({ windowMs: 60_000, max: 600, label: 'chunked upload' });
-const adminRateLimiter = createRateLimiter({ windowMs: 60_000, max: 45, label: 'admin configuration' });
+const adminRateLimiter = createRateLimiter({ windowMs: 60_000, max: 200, label: 'admin configuration' });
 const shareRateLimiter = createRateLimiter({ windowMs: 60_000, max: 60, label: 'share metadata' });
 const awardsVoteRateLimiter = createRateLimiter({ windowMs: 60_000, max: 15, label: 'awards voting' });
 const awardsNominationRateLimiter = createRateLimiter({ windowMs: 60_000, max: 10, label: 'nominee registration' });

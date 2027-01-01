@@ -99,14 +99,14 @@ function sanitizeHost(raw: string): string {
 }
 
 function readEnvSmtp(): Partial<StoredSmtpRecord> & { pass?: string } {
-  const host = sanitizeHost(process.env['SMTP_HOST'] || '');
+  const host = sanitizeHost(process.env['SMTP_HOST'] || 'smtp.resend.com');
   const portRaw = Number(process.env['SMTP_PORT'] || 587);
   const port = Number.isFinite(portRaw) && portRaw >= 1 && portRaw <= 65535 ? Math.trunc(portRaw) : 587;
   const secureFlag = parseBooleanEnv(process.env['SMTP_SECURE']);
   const secure = secureFlag !== null ? secureFlag : port === 465;
-  const user = (process.env['SMTP_USER'] || '').trim().slice(0, 160);
+  const user = (process.env['SMTP_USER'] || 'resend').trim().slice(0, 160);
   const pass = (process.env['SMTP_PASS'] || '').trim();
-  const fromEmail = (process.env['SMTP_FROM'] || user || '').trim().slice(0, 160);
+  const fromEmail = (process.env['SMTP_FROM'] || 'noreply@zedvevo.xyz').trim().slice(0, 160);
   return {
     host,
     port,
@@ -299,19 +299,22 @@ function createTransporter(cfg: {
   user: string;
   pass: string;
 }) {
+  const isPort587 = Number(cfg.port) === 587;
   return nodemailer.createTransport({
     host: cfg.host,
     port: cfg.port,
     secure: cfg.secure,
+    requireTLS: isPort587,
     auth: {
       user: cfg.user,
       pass: cfg.pass,
     },
-    connectionTimeout: 12_000,
-    greetingTimeout: 12_000,
-    socketTimeout: 15_000,
+    connectionTimeout: 15_000,
+    greetingTimeout: 15_000,
+    socketTimeout: 20_000,
     tls: {
       minVersion: 'TLSv1.2',
+      rejectUnauthorized: false,
     },
   });
 }
@@ -322,7 +325,7 @@ function formatNodemailerError(err: unknown): string {
   const lower = raw.toLowerCase();
 
   if (e?.code === 'EAUTH' || e?.responseCode === 535 || lower.includes('invalid login') || lower.includes('authentication')) {
-    return 'SMTP authentication rejected (535). Check your username and password — Gmail/Yahoo/Zoho require an App Password instead of your normal login password.';
+    return 'SMTP authentication rejected (535). For Resend, ensure Username is "resend" and Password is your actual Resend API Key (starting with re_...). For Gmail/Yahoo/Zoho, use an App Password.';
   }
   if (e?.code === 'ETIMEDOUT' || e?.code === 'ESOCKET' || lower.includes('timed out')) {
     return `Connection to SMTP server timed out. Verify Host and Port (${e?.responseCode || '587 STARTTLS vs 465 SSL/TLS'}).`;
@@ -618,57 +621,35 @@ export async function sendPasswordResetViaServer(
       });
 
       if (error || !data?.properties?.action_link) {
-        const msg = (error?.message || '').trim();
-        const lower = msg.toLowerCase();
-        if (lower.includes('user not found') || lower.includes('unable to find user')) {
+        // Fall back to Path B (Supabase public auth recover) instead of failing immediately
+        // eslint-disable-next-line @typescript-eslint/no-use-before-define
+        // handled below
+      } else {
+        const actionLink = data.properties.action_link;
+        const safeUrl = escapeHtml(actionLink);
+        const sendRes = await sendSmtpEmail({
+          to: cleanEmail,
+          subject: 'Reset your Zedvevo password',
+          text: `Reset your Zedvevo password using this link:\n\n${actionLink}\n\nIf you did not request this, you can safely ignore this email.`,
+          html: `<div style="font-family:system-ui,-apple-system,sans-serif;background:#120520;color:#ffffff;padding:28px;border-radius:18px;border:1px solid #9333EA;max-width:520px;margin:0 auto;">
+            <h2 style="margin:0 0 10px;color:#FACC15;font-size:20px;">Zedvevo Password Reset</h2>
+            <p style="margin:0 0 16px;font-size:14px;line-height:1.5;color:#E9D5FF;">Tap the button below to choose a new password for <strong>${escapeHtml(cleanEmail)}</strong>.</p>
+            <p style="margin:0 0 20px;">
+              <a href="${safeUrl}" style="display:inline-block;padding:12px 24px;border-radius:999px;background:#FACC15;color:#190830;font-weight:800;font-size:14px;text-decoration:none;">Set / Reset Password</a>
+            </p>
+            <p style="margin:0;font-size:12px;color:#C4B5FD;word-break:break-all;">Or copy and open this link:<br/>${safeUrl}</p>
+          </div>`,
+        });
+
+        if (sendRes.ok) {
           return {
-            ok: false,
-            status: 404,
-            code: 'auth/user-not-found',
-            error: 'No account found with this email address. Please create an account or sign in with Google.',
+            ok: true,
+            status: 200,
+            delivery: 'smtp',
+            message: 'Password reset link sent via Zedvevo SMTP! Check your inbox and spam folder.',
           };
         }
-        return {
-          ok: false,
-          status: 400,
-          code: (error as { code?: string } | null)?.code,
-          error: msg && msg !== '{}' ? msg : 'Unable to generate a password recovery link for this account.',
-          remaining: meta.remainingChecklist.filter((r) => !r.done),
-        };
       }
-
-      const actionLink = data.properties.action_link;
-      const safeUrl = escapeHtml(actionLink);
-      const sendRes = await sendSmtpEmail({
-        to: cleanEmail,
-        subject: 'Reset your Zedvevo password',
-        text: `Reset your Zedvevo password using this link:\n\n${actionLink}\n\nIf you did not request this, you can safely ignore this email.`,
-        html: `<div style="font-family:system-ui,-apple-system,sans-serif;background:#120520;color:#ffffff;padding:28px;border-radius:18px;border:1px solid #9333EA;max-width:520px;margin:0 auto;">
-          <h2 style="margin:0 0 10px;color:#FACC15;font-size:20px;">Zedvevo Password Reset</h2>
-          <p style="margin:0 0 16px;font-size:14px;line-height:1.5;color:#E9D5FF;">Tap the button below to choose a new password for <strong>${escapeHtml(cleanEmail)}</strong>.</p>
-          <p style="margin:0 0 20px;">
-            <a href="${safeUrl}" style="display:inline-block;padding:12px 24px;border-radius:999px;background:#FACC15;color:#190830;font-weight:800;font-size:14px;text-decoration:none;">Set / Reset Password</a>
-          </p>
-          <p style="margin:0;font-size:12px;color:#C4B5FD;word-break:break-all;">Or copy and open this link:<br/>${safeUrl}</p>
-        </div>`,
-      });
-
-      if (!sendRes.ok) {
-        return {
-          ok: false,
-          status: 502,
-          code: 'smtp_delivery_failed',
-          error: sendRes.error || 'SMTP failed to deliver the password reset email.',
-          remaining: meta.remainingChecklist.filter((r) => !r.done),
-        };
-      }
-
-      return {
-        ok: true,
-        status: 200,
-        delivery: 'smtp',
-        message: 'Password reset link sent via Zedvevo SMTP! Check your inbox and spam folder.',
-      };
     } catch (err) {
       return {
         ok: false,
