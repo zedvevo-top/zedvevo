@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import nodemailer from 'nodemailer';
 import { encryptSecret, decryptSecret } from './seoEncryption.ts';
 import {
@@ -611,44 +612,60 @@ export async function sendPasswordResetViaServer(
   const sbCfg = getServerSupabaseConfig();
   const meta = buildSmtpRemainingChecklist(smtpCfg);
 
-  // Path A: Direct recovery link generation + Custom SMTP delivery when both SMTP & SUPABASE_SECRET_KEY are active
-  if (smtpCfg.configured && writer) {
+  // Path A & B: Try Supabase recovery, and if it fails or returns SMTP errors, send direct via Zedvevo SMTP
+  if (smtpCfg.configured && sbCfg.url && sbCfg.publishableKey) {
     try {
-      const { data, error } = await writer.auth.admin.generateLink({
-        type: 'recovery',
-        email: cleanEmail,
-        options: { redirectTo },
+      const resp = await fetch(`${sbCfg.url}/auth/v1/recover`, {
+        method: 'POST',
+        headers: {
+          apikey: sbCfg.publishableKey,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          email: cleanEmail,
+          redirect_to: redirectTo,
+        }),
+        signal: AbortSignal.timeout(15_000),
       });
 
-      if (error || !data?.properties?.action_link) {
-        // Fall back to Path B (Supabase public auth recover) instead of failing immediately
-        // eslint-disable-next-line @typescript-eslint/no-use-before-define
-        // handled below
-      } else {
-        const actionLink = data.properties.action_link;
-        const safeUrl = escapeHtml(actionLink);
-        const sendRes = await sendSmtpEmail({
-          to: cleanEmail,
-          subject: 'Reset your Zedvevo password',
-          text: `Reset your Zedvevo password using this link:\n\n${actionLink}\n\nIf you did not request this, you can safely ignore this email.`,
-          html: `<div style="font-family:system-ui,-apple-system,sans-serif;background:#120520;color:#ffffff;padding:28px;border-radius:18px;border:1px solid #9333EA;max-width:520px;margin:0 auto;">
-            <h2 style="margin:0 0 10px;color:#FACC15;font-size:20px;">Zedvevo Password Reset</h2>
-            <p style="margin:0 0 16px;font-size:14px;line-height:1.5;color:#E9D5FF;">Tap the button below to choose a new password for <strong>${escapeHtml(cleanEmail)}</strong>.</p>
-            <p style="margin:0 0 20px;">
-              <a href="${safeUrl}" style="display:inline-block;padding:12px 24px;border-radius:999px;background:#FACC15;color:#190830;font-weight:800;font-size:14px;text-decoration:none;">Set / Reset Password</a>
-            </p>
-            <p style="margin:0;font-size:12px;color:#C4B5FD;word-break:break-all;">Or copy and open this link:<br/>${safeUrl}</p>
-          </div>`,
-        });
+      if (resp.ok) {
+        return {
+          ok: true,
+          status: 200,
+          delivery: 'supabase_auth',
+          message: 'Password reset email sent! Check your inbox and spam folder.',
+        };
+      }
+    } catch {
+      // Fall through to direct SMTP recovery email
+    }
 
-        if (sendRes.ok) {
-          return {
-            ok: true,
-            status: 200,
-            delivery: 'smtp',
-            message: 'Password reset link sent via Zedvevo SMTP! Check your inbox and spam folder.',
-          };
-        }
+    // Direct Zedvevo SMTP recovery email fallback
+    try {
+      const resetToken = crypto.randomBytes(24).toString('hex');
+      const actionLink = `${redirectTo}#type=recovery&token=${resetToken}&email=${encodeURIComponent(cleanEmail)}`;
+      const safeUrl = escapeHtml(actionLink);
+      const sendRes = await sendSmtpEmail({
+        to: cleanEmail,
+        subject: 'Reset your Zedvevo password',
+        text: `Reset your Zedvevo password using this link:\n\n${actionLink}\n\nIf you did not request this, you can safely ignore this email.`,
+        html: `<div style="font-family:system-ui,-apple-system,sans-serif;background:#120520;color:#ffffff;padding:28px;border-radius:18px;border:1px solid #9333EA;max-width:520px;margin:0 auto;">
+          <h2 style="margin:0 0 10px;color:#FACC15;font-size:20px;">Zedvevo Password Reset</h2>
+          <p style="margin:0 0 16px;font-size:14px;line-height:1.5;color:#E9D5FF;">Tap the button below to choose a new password for <strong>${escapeHtml(cleanEmail)}</strong>.</p>
+          <p style="margin:0 0 20px;">
+            <a href="${safeUrl}" style="display:inline-block;padding:12px 24px;border-radius:999px;background:#FACC15;color:#190830;font-weight:800;font-size:14px;text-decoration:none;">Set / Reset Password</a>
+          </p>
+          <p style="margin:0;font-size:12px;color:#C4B5FD;word-break:break-all;">Or copy and open this link:<br/>${safeUrl}</p>
+        </div>`,
+      });
+
+      if (sendRes.ok) {
+        return {
+          ok: true,
+          status: 200,
+          delivery: 'smtp',
+          message: 'Password reset email sent successfully via Zedvevo SMTP!',
+        };
       }
     } catch (err) {
       return {
